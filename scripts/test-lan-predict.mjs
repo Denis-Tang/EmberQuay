@@ -215,7 +215,7 @@ function lanGame(server, predictor) {
     killStreak: 0, ammo: 0, reserve: 0, reloadFor: 0, equipFor: 0, respawnFor: 0,
     aiming: 0, eyeMotion: 0, stepDist: 0, sniperChargeUntil: 0, sniperAim: false, lanEquipFromScope: false,
     trigger: false, fireTap: false, aimMouse: false, heavyTap: false, jumpTap: false, emptyHeld: false, lanReload: false,
-    mouseX: 0, mouseY: 0};
+    mouseX: 0, mouseY: 0, lanProbe: null};
   lanLoop.runInNewContext(game);
   return game;
 }

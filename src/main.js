@@ -14,6 +14,9 @@ import {createAudio} from './audio.js';
 import {createEffects} from './effects.js';
 import {createUI} from './ui.js';
 import {createLanActors} from './lan-actors.js';
+import {loadLanLayout} from './lan-layout.js';
+import {SUBSTEP} from './lan-movement.js';
+import {createLanPredictor} from './lan-predict.js';
 import {layoutVersion} from './lan-world.js';
 import {traceLanHitboxes} from './lan-hitboxes.js';
 import {CROSSHAIR_HIT_SECONDS,crosshairMode,crosshairTone,hasVisibleEnemy} from './crosshair.js';
@@ -127,6 +130,7 @@ async function boot({district=defaultDistrict,session=null}={}) {
   const landscape=cyber?createTransit(scene):(await import('./landscape.js')).createLandscape(scene,{sunDirection});
   const env=cyber?createCyberSky(scene):null;
   const map=createMap(scene);
+  const predictor=session?createLanPredictor(await loadLanLayout(district)):null;
   if(bootRoom) {
     // Loading the scene can span the end of a round. A lobby change is not a layout mismatch or a leave.
     if(session.room.matchId!==bootRoom.matchId||session.room.map!==bootRoom.map){returnToLan();return;}
@@ -176,11 +180,12 @@ async function boot({district=defaultDistrict,session=null}={}) {
   const remote=session?createLanActors(scene):null;
   const rows=bots?[player,...bots.actors].map(a=>({name:a.name,isPlayer:a===player,kills:0,deaths:0})):[];
   // LAN queues weapon input here; the shared HUD/equipment state uses server snapshots.
-  let lanWeapon='rifle', lanFrame=null, lanSelf=null, lanPeers=[], lanSendClock=0, lanReload=false, lanEquipFromScope=false;
+  let lanWeapon='rifle', lanFrame=null, lanSelf=null, lanPeers=[], lanRenderedPeers=[], lanStepTime=0, lanView, lanReload=false, lanEquipFromScope=false;
+  const lanCorrection=new T.Vector3();
   const lanNames=new Map();
   const lanFrom=new T.Vector3(),lanTo=new T.Vector3();
   const crosshairRay=new T.Vector3();
-  const traceAimTargets=session?(o,d,max)=>traceLanHitboxes(lanPeers,session.id,o,d,max):bots.trace;
+  const traceAimTargets=session?(o,d,max)=>traceLanHitboxes(lanRenderedPeers,session.id,o,d,max):bots.trace;
   let confirmedUntil=0;
   const radar={...map.bounds,blocks:map.blocks.filter(b=>b.top>2.1&&b.bottom<.01)};
   const dir=new T.Vector3(), side=new T.Vector3(), upper=new T.Vector3(), impactPoint=new T.Vector3(), start=new T.Vector3();
@@ -241,7 +246,7 @@ async function boot({district=defaultDistrict,session=null}={}) {
   function inputsOff(){
     confirmedUntil=0;ui.setCrosshair('hidden','neutral');
     keys.clear();trigger=fireTap=aimMouse=heavyTap=jumpTap=emptyHeld=lanReload=false;mouseX=mouseY=0;
-    if(session)sendLanInput(false);
+    if(session){lanStepTime=0;sendLanInput(false);}
   }
   function spawn(p,fresh=false) {
     Object.assign(player,{x:p.x,y:0,z:p.z,yaw:p.yaw??0,pitch:fresh?.007:0,alive:true,hp:100,invulnerable:true,crouch:0});
@@ -302,20 +307,62 @@ async function boot({district=defaultDistrict,session=null}={}) {
     audio.unlock();
     try {renderer.domElement.requestPointerLock()?.catch(lockFailed);}catch{lockFailed();}
   };
+  function enterPlay(kind) {
+    pending=null;inputsOff();
+    if(kind==='new'&&!session)resetRound();
+    mode='playing';ui.screen(mode);
+    if(session){
+      // The menu camera is unrelated to the player's server-authoritative spawn.
+      camera.position.set(player.x,player.y+eyeHeight(player.crouch),player.z);
+      camera.rotation.set(player.pitch,player.yaw,0);
+      if(!player.alive)deathEyeY=camera.position.y;
+    }
+    syncHud();
+    if(kind==='new') {audio.spawn();ui.notice(session?'联机死斗 · 击倒任意对手得分':'个人死斗 · 击倒任意对手得分');}
+  }
+
+  // Host-safe LAN verification uses real input and render state without locking the pointer.
+  const lanProbe=session&&navigator.webdriver===true&&query.has('lanprobe')?(()=>{
+    const frames=[];
+    let active=false,turnRate=0;
+    window.__emberLanProbe={
+      enter(){
+        if(!ready||!lanSelf||!session.connected||session.room.phase!=='playing')return null;
+        active=true;turnRate=0;frames.length=0;
+        enterPlay('new');
+        return session.id;
+      },
+      hold(actions){
+        if(actions.includes('jump')&&!held('jump')&&player.alive)jumpTap=true;
+        keys.clear();
+        for(const action of actions){
+          const binding=ui.settings.bindings[action];
+          if(binding)keys.add(binding);
+        }
+        const fire=actions.includes('fire');
+        if(fire&&!trigger)fireTap=true;
+        if(!fire)emptyHeld=false;
+        trigger=fire;
+      },
+      turn(radiansPerSecond){turnRate=radiansPerSecond;},
+      frames:()=>frames.slice(),
+    };
+    return {
+      get active(){return active;},
+      look(rawDt,mouse){if(active)mouseX-=turnRate*rawDt/mouse;},
+      record(now){
+        if(!active)return;
+        frames.push({t:performance.timeOrigin+now,cam:camera.position.toArray(),
+          self:[player.x,player.y,player.z],correction:lanCorrection.length(),
+          remote:Object.fromEntries(remote.actors.filter(a=>a.model.root.visible)
+            .map(a=>[a.id,a.model.root.position.toArray()]))});
+        if(frames.length>3000)frames.shift();
+      },
+    };
+  })():null;
   document.addEventListener('pointerlockchange',()=>{
-    if(document.pointerLockElement===renderer.domElement&&pending) {
-      const kind=pending;pending=null;inputsOff();
-      if(kind==='new'&&!session)resetRound();
-      mode='playing';ui.screen(mode);
-      if(session){
-        // The menu camera is unrelated to the player's server-authoritative spawn.
-        camera.position.set(player.x,player.y+eyeHeight(player.crouch),player.z);
-        camera.rotation.set(player.pitch,player.yaw,0);
-        if(!player.alive)deathEyeY=camera.position.y;
-      }
-      syncHud();
-      if(kind==='new') {audio.spawn();ui.notice(session?'联机死斗 · 击倒任意对手得分':'个人死斗 · 击倒任意对手得分');}
-    } else if(document.pointerLockElement!==renderer.domElement)pause();
+    if(document.pointerLockElement===renderer.domElement&&pending)enterPlay(pending);
+    else if(document.pointerLockElement!==renderer.domElement){if(!lanProbe?.active)pause();}
     else if(session&&(mode==='results'||mode==='error'))document.exitPointerLock();
   });
   document.addEventListener('pointerlockerror',lockFailed);
@@ -330,11 +377,11 @@ async function boot({district=defaultDistrict,session=null}={}) {
     ui.screen('error',{message:'浏览器已释放显卡资源。请刷新页面重新开始。'});
   });
   document.addEventListener('mousemove',event=>{
-    if(mode!=='playing'||document.pointerLockElement!==renderer.domElement)return;
+    if(mode!=='playing'||(!lanProbe?.active&&document.pointerLockElement!==renderer.domElement))return;
     mouseX+=event.movementX;mouseY+=event.movementY;
   });
   document.addEventListener('mousedown',event=>{
-    if(mode!=='playing'||document.pointerLockElement!==renderer.domElement)return;
+    if(mode!=='playing'||(!lanProbe?.active&&document.pointerLockElement!==renderer.domElement))return;
     if(event.button===0){trigger=true;fireTap=true;event.preventDefault();}
     if(event.button===2){
       event.preventDefault();
@@ -356,7 +403,7 @@ async function boot({district=defaultDistrict,session=null}={}) {
     aim=sniperAim=aimMouse=trigger=fireTap=heavyTap=emptyHeld=false;
     if(session){
       lanWeapon=next;lanEquipFromScope=wasScoped;lanReload=false;
-      sendLanInput(false);
+      if(mode!=='playing'||(!lanProbe?.active&&document.pointerLockElement!==renderer.domElement))sendLanInput(false);
       return;
     }
     equipment.select(next,wasScoped);
@@ -366,7 +413,7 @@ async function boot({district=defaultDistrict,session=null}={}) {
   }
   function swap(){equip((session?lanWeapon:weapon)==='knife'?primary:'knife');}
   renderer.domElement.addEventListener('wheel',event=>{
-    if(mode!=='playing'||document.pointerLockElement!==renderer.domElement||!event.deltaY)return;
+    if(mode!=='playing'||(!lanProbe?.active&&document.pointerLockElement!==renderer.domElement)||!event.deltaY)return;
     event.preventDefault();
     const now=performance.now();if(now-lastWheel>170)swap();lastWheel=now;
   },{passive:false});
@@ -495,7 +542,7 @@ async function boot({district=defaultDistrict,session=null}={}) {
     if(alive) {
       const pitch=clamp(player.pitch+yKick+Math.sin(elapsed*39)*aimWobble*(1-aiming*.4),-maxAng,maxAng);
       const eye=eyeHeight(player.crouch), stride=eyeMotion*(1-player.crouch*.48);
-      const bob=session?0:Math.sin(avatarClock)*stride*.013*(1-aiming*.83);
+      const bob=Math.sin(avatarClock)*stride*.013*(1-aiming*.83);
       camera.position.set(player.x,player.y+eye+bob,player.z);
       camera.rotation.set(pitch,player.yaw+xKick,Math.sin(avatarClock*.5)*stride*.0016*(1-aiming));
     } else {
@@ -638,14 +685,17 @@ async function boot({district=defaultDistrict,session=null}={}) {
   }
 
   function sendLanInput(active) {
-    if(session?.room.phase!=='playing')return;
     const canAct=active&&player.alive;
-    const sent=session.sendInput({forward:canAct&&held('forward'),back:canAct&&held('back'),left:canAct&&held('left'),right:canAct&&held('right'),
+    const control={forward:canAct&&held('forward'),back:canAct&&held('back'),left:canAct&&held('left'),right:canAct&&held('right'),
       jump:canAct&&jumpTap,crouch:canAct&&held('crouch'),sprint:canAct&&held('sprint'),fire:canAct&&(trigger||fireTap),
       heavy:canAct&&lanWeapon==='knife'&&heavyTap,
       aim:canAct&&aimIntent(lanWeapon),yaw:player.yaw,pitch:player.pitch,
-      reload:canAct&&lanReload,weapon:lanWeapon});
-    if(sent)fireTap=heavyTap=jumpTap=lanReload=false;
+      reload:canAct&&lanReload,weapon:lanWeapon,view:lanView};
+    const sent=session.sendInput(control);
+    if(sent){
+      fireTap=heavyTap=jumpTap=lanReload=false;
+      if(lanSelf?.alive&&lanSelf.ack!==undefined)predictor.advance(control,sent);
+    }
   }
 
   function applyLanState(state) {
@@ -663,11 +713,17 @@ async function boot({district=defaultDistrict,session=null}={}) {
     primary=self.primary??(self.weapon==='knife'?primary:self.weapon);
     // A stalled/background tab can receive the respawn without ever rendering the dead frame.
     if(!old||(self.alive&&(!old.alive||old.deaths!==self.deaths))) {
-      Object.assign(player,{x:self.x,y:self.y,z:self.z,yaw:self.yaw,pitch:self.pitch});
+      if(self.ack!==undefined)predictor.reset(self);
+      lanCorrection.set(0,0,0);lanStepTime=0;
+      Object.assign(player,{x:self.x,y:self.y,z:self.z,crouch:self.crouch,yaw:self.yaw,pitch:self.pitch});
       lanWeapon=self.weapon;sniperAim=lanEquipFromScope=false;aiming=eyeMotion=stepDist=sniperChargeUntil=0;
       killStreak=0;ui.resetKillBadge?.();
       equipment.reset(weapon);
       if(old&&mode==='playing'){inputsOff();audio.spawn();ui.notice('已重生');}
+    }else if(self.ack!==undefined){
+      const {dx,dy,dz,snap}=predictor.reconcile(self);
+      if(snap||!self.alive)lanCorrection.set(0,0,0);
+      else{lanCorrection.x-=dx;lanCorrection.y-=dy;lanCorrection.z-=dz;}
     }
     if(old?.alive&&!self.alive){
       deathEyeY=mode==='playing'?camera.position.y:self.y+eyeHeight(self.crouch);
@@ -678,7 +734,6 @@ async function boot({district=defaultDistrict,session=null}={}) {
     if(!old?.reloadFor&&self.reloadFor>0&&mode==='playing')audio.reload();
     ammo=self.ammo;reserve=self.reserve;reloadFor=self.reloadFor;equipFor=self.equipFor;
     respawnFor=!self.alive&&old?.alive===false?Math.min(respawnFor,self.respawnFor):self.respawnFor;
-    grounded=self.grounded;
   }
 
   function lanEvents() {
@@ -741,42 +796,50 @@ async function boot({district=defaultDistrict,session=null}={}) {
     }
   }
 
-  function lanSimulation(dt) {
+  function lanSimulation(dt,rawDt) {
     const state=session.latest;
     if(state&&state.matchId===session.room.matchId&&lanFrame!==state){lanFrame=state;applyLanState(state);}
     const p=lanSelf;
     if(!p)return;
     if(!p.alive)respawnFor=Math.max(0,respawnFor-dt);
-    const active=mode==='playing'&&document.pointerLockElement===renderer.domElement;
-    const oldX=player.x,oldZ=player.z;
-    const snap=!player.alive||Math.hypot(player.x-p.x,player.y-p.y,player.z-p.z)>2;
-    // Render the latest confirmed local eye position, not a second interpolated
-    // position behind the server. Only remote poses and cosmetic gait interpolate.
-    player.x=p.x;player.y=p.y;player.z=p.z;player.crouch=p.crouch;
-    moveX=damp(moveX,snap?0:(p.x-oldX)/dt,18,dt);moveZ=damp(moveZ,snap?0:(p.z-oldZ)/dt,18,dt);
+    const active=mode==='playing'&&(lanProbe?.active||document.pointerLockElement===renderer.domElement);
+    const canAct=active&&player.alive&&!state?.over;
+    const {players:peers,clock}=session.sampleRemote(performance.now());
+    lanRenderedPeers=peers;lanView=Number.isFinite(clock)?clock:undefined;
     aim=active&&player.alive&&weapon===lanWeapon&&canAim();
     sprint=active&&p.sprint;
-    if(active&&player.alive) {
+    if(canAct) {
       const mouse=.00176*ui.settings.sensitivity*(aim?(weapon==='sniper'?.30:.72):1);
+      lanProbe?.look(rawDt,mouse);
       player.yaw=(player.yaw-mouseX*mouse)%TAU;
       player.pitch=clamp(player.pitch-mouseY*mouse,-maxAng,maxAng);
-      const distance=snap?0:Math.hypot(player.x-oldX,player.z-oldZ),gait=grounded?clamp(distance/(dt*5.35),0,1):0;
+      lanStepTime=Math.min(lanStepTime+rawDt,6*SUBSTEP);
+      while(lanStepTime>=SUBSTEP){lanStepTime-=SUBSTEP;sendLanInput(true);}
+    }else lanStepTime=0;
+    if(p.ack===undefined){
+      const snap=!p.alive||!dt||Math.hypot(player.x-p.x,player.y-p.y,player.z-p.z)>2;
+      moveX=damp(moveX,snap?0:(p.x-player.x)/dt,18,dt);moveZ=damp(moveZ,snap?0:(p.z-player.z)/dt,18,dt);
+      player.x=p.x;player.y=p.y;player.z=p.z;player.crouch=p.crouch;grounded=p.grounded;
+    }else{
+      const pose=predictor.sample(canAct?lanStepTime/SUBSTEP:1);
+      lanCorrection.multiplyScalar(Math.exp(-rawDt/.08));
+      player.x=pose.x+lanCorrection.x;player.y=pose.y+lanCorrection.y;player.z=pose.z+lanCorrection.z;player.crouch=pose.crouch;
+      grounded=pose.grounded;moveX=pose.vx;moveZ=pose.vz;
+    }
+    if(canAct){
+      const speed=Math.hypot(moveX,moveZ),gait=grounded?clamp(speed/5.35,0,1):0;
       avatarClock+=dt*gait*(sprint?8.1:6.4);eyeMotion=damp(eyeMotion,gait,11,dt);
       if(grounded) {
-        stepDist+=distance;
+        stepDist+=speed*dt;
         if(stepDist>(sprint?1.61:1.45)){audio.step(player.crouch?.38:sprint?1.21:.89);stepDist=0;}
       }
     }
     if(mode==='playing')poseCamera(dt);
-    remote.update(lanPeers,session.id,dt);
+    remote.update(peers,session.id,dt);
     lanEvents();
     equipment.update(dt,{moving:clamp(Math.hypot(moveX,moveZ)/5.35,0,1),sprinting:sprint,grounded,aim,
       lookX:mouseX,lookY:mouseY,raise:player.alive?1:0,reload:reloadFor>0?1-reloadFor/guns[primary].reload:0});
     mouseX=mouseY=0;
-    if(active){
-      lanSendClock+=dt;
-      if(lanSendClock>=1/30){lanSendClock%=1/30;sendLanInput(true);}
-    }
     tickHud(dt);
     if(state?.over)finish();
     fx.update(dt);
@@ -832,7 +895,7 @@ async function boot({district=defaultDistrict,session=null}={}) {
     fpsCount++;fpsAccum+=rawDt;
     if(fpsAccum>=.64){fps=fpsCount/fpsAccum;fpsCount=fpsAccum=0;}
     if(session){
-      lanSimulation(dt);
+      lanSimulation(dt,rawDt);
       if(mode==='start'||mode==='results'){warmTime+=dt;placed(mode==='start'?shots.vista:shots.quay,true);}
     }else if(inspection){
       placed(inspection);if(inspection.weapon&&!inspection.hold)view().update(dt,{});
@@ -865,6 +928,7 @@ async function boot({district=defaultDistrict,session=null}={}) {
     bench?.drive(rawDt);
     const started=bench?performance.now():0;
     tick(Math.min(.052,rawDt),rawDt);render();
+    lanProbe?.record(now);
     if(calibrating)render();
     bench?.record(performance.now()-started);
     requestAnimationFrame(frame);

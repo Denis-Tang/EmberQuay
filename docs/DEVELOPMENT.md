@@ -64,7 +64,10 @@ python scripts/compare-shots.py .cache/shots-before .cache/shots-after --diff-ou
 
 ```bash
 npm run verify:visual -- --out .cache/visual-check
+npm run verify:lan-smooth -- --out .cache/lan-smooth --seconds 30  # 先 npm run build
 ```
+
+联机平滑度检查默认测 8 秒，按 `--seconds` 指定的时长循环运行。报告包含本地相机和远端角色的逐帧位移、本地预测修正，以及 A 在每次房间步进前的输入队列深度、溢出和合并次数。截图在采样结束后生成。
 
 测速会分段记录每帧 GPU 时间（倒影、主画面、AO、合成、第一人称模型）。比较两个版本的每帧耗时时加上 `--uncapped`，让显卡满载、频率稳定。完整规则见 [放行门禁](../verification/regression-gates.md)。
 

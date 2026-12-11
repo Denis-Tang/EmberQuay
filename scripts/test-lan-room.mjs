@@ -586,6 +586,28 @@ test('a stalled pump catches up with bounded 30 Hz steps and one snapshot per ba
   assert.ok(gaps.every(gap => gap >= 1 && gap <= 4), `invalid catch-up batch sizes: ${gaps}`);
 });
 
+test('a WebSocket knife stab produces a heavy shot and rejects non-boolean heavy input', { timeout: 5000 }, async t => {
+  const { url } = await serve(t, { botCount: 0 });
+  const peer = await client(url);
+  const { id } = await enter(peer, '刀具测试');
+  await confirmLayouts(peer, [peer], 'cyber');
+  peer.send({ type: 'start' });
+  assert.equal(playerIn(await peer.wait('state'), id).ack, -1);
+  peer.send(input(0, { weapon: 'knife' }));
+  await peer.wait('state', s => {
+    const p = playerIn(s, id);
+    return p.ack === 0 && p.weapon === 'knife' && p.equipFor === 0;
+  });
+
+  peer.send(input(1, { weapon: 'knife', heavy: 'true' }));
+  assert.match((await peer.wait('error')).message, /无效的游戏输入/);
+  peer.send(input(1, { weapon: 'knife', heavy: true }));
+  peer.send(input(2, { weapon: 'knife', heavy: false }));
+  const state = await peer.wait('state', s => s.events.some(e => e.type === 'shot'));
+  const shot = state.events.find(e => e.type === 'shot');
+  assert.deepEqual([shot.shooter, shot.weapon, shot.heavy, playerIn(state, id).ack], [id, 'knife', true, 2]);
+});
+
 function twoPoses(world, blocked) {
   const sites = world.spawnPoints.filter(p => playerFits(world, p.x, 0, p.z));
   for (const a of sites) for (const b of sites) {

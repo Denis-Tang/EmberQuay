@@ -1,3 +1,5 @@
+import { QUALITY_IDS } from './render-budget.js';
+
 export const BINDING_LABELS = Object.freeze({
   forward: '向前', back: '向后', left: '向左', right: '向右',
   sprint: '疾跑', crouch: '蹲下', jump: '跳跃', reload: '换弹', scores: '查看战绩',
@@ -65,7 +67,10 @@ export function loadSettings() {
     }
   }
   return {
-    quality: ['high', 'balanced', 'fast'].includes(saved?.quality) ? saved.quality : 'high',
+    // Older saves said 'high' for the supersampled 2K look; it now means native resolution,
+    // and that look is the explicit 'ultra' choice. New players start on 'auto'.
+    quality: QUALITY_IDS.includes(saved?.quality) ? saved.quality : 'auto',
+    frameRate: ['full', 'half'].includes(saved?.frameRate) ? saved.frameRate : 'full',
     volume: numberSetting(saved?.volume, 0.65, 0, 1),
     sensitivity: numberSetting(saved?.sensitivity, 1, 0.3, 2.5),
     bindings: new Set(Object.values(bindings)).size === Object.keys(bindings).length ? bindings : { ...DEFAULT_BINDINGS },

@@ -58,6 +58,8 @@ async function sample(origin, map, reference, trial) {
     await context.addInitScript(() => {
       let seed = 0x7151de;
       Math.random = () => { seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0; return seed / 4294967296; };
+      // Pin the preset: the default 'auto' may settle on another preset from measured GPU time.
+      try { localStorage.setItem('ember-quay.settings', JSON.stringify({ quality: 'high' })); } catch {}
     });
     const page = await context.newPage();
     page.on('pageerror', error => failures.push(error.message));

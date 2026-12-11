@@ -2,7 +2,7 @@
 // the page never receives OS mouse/keyboard input, and any pointer-lock request fails the run.
 //
 //   node scripts/bench-gpu.mjs [--maps cyber,harbor] [--quality default|high|balanced|fast]
-//     [--size 1920x1080] [--runs 3] [--menu 6] [--warm 3] [--play 15] [--pause 5] [--out DIR]
+//     [--size 1920x1080] [--runs 3] [--menu 6] [--warm 3] [--play 15] [--pause 5] [--uncapped] [--out DIR]
 //
 // Output: DIR/bench.json with raw per-frame CPU timings, per-section GPU timer samples,
 // and a summary per map/phase. Compare two runs with scripts/compare-bench.mjs.
@@ -18,6 +18,7 @@ const { values: opt } = parseArgs({ options: {
   size: { type: 'string', default: '1920x1080' }, runs: { type: 'string', default: '3' },
   menu: { type: 'string', default: '6' }, warm: { type: 'string', default: '3' },
   play: { type: 'string', default: '15' }, pause: { type: 'string', default: '5' }, out: { type: 'string' },
+  uncapped: { type: 'boolean', default: false },
 } });
 const [width, height] = opt.size.split('x').map(Number);
 const maps = opt.maps.split(',');
@@ -116,7 +117,10 @@ let browser;
 const report = { createdAt: new Date().toISOString(), options: { ...opt, width, height }, results: {} };
 try {
   browser = await chromium.launch({ executablePath, headless: true,
-    args: ['--disable-renderer-backgrounding', '--disable-background-timer-throttling'] });
+    // --uncapped keeps the GPU saturated so it holds one clock state: per-frame GPU time is then
+    // comparable between builds. Capped (vsync) runs show the real per-second load instead.
+    args: ['--disable-renderer-backgrounding', '--disable-background-timer-throttling',
+      ...(opt.uncapped ? ['--disable-gpu-vsync', '--disable-frame-rate-limit'] : [])] });
   for (const map of maps) {
     report.results[map] = [];
     for (let i = 0; i < runs; i++) {

@@ -32,7 +32,8 @@ try {
   await wait(()=>window.__ember?.snapshot().seq>=12||document.querySelector('.eq-ui')?.dataset.screen==='error',undefined,40000);
   assert.deepEqual(errors,[],'engine initialization');
   assert.ok((await read()).spawnCount>=8);
-  assert.deepEqual((await read()).viewport,[2560,1440],'high preset uses a 2K drawing buffer for either CSS viewport');
+  // 'auto' starts on high, which now draws native pixels (2K supersampling is the explicit 'ultra' preset).
+  assert.deepEqual((await read()).viewport,[size.width,size.height],'high preset draws the native drawing buffer');
   console.log(`GPU ${await act(()=>__ember.gpu())}`);
   check('WebGL 2 boot, high preset, local spawn points');
 
@@ -167,6 +168,8 @@ try {
     assert.equal(await knifeKey.innerText(),'3');await page.locator('[data-eq="close-bindings"]').click();
     await page.getByTestId('quality').selectOption('fast');
     assert.deepEqual((await read()).viewport,[1280,720]);
+    await page.getByTestId('quality').selectOption('ultra');
+    assert.deepEqual((await read()).viewport,[2560,1440],'ultra supersamples to a 2K drawing buffer');
     await page.getByTestId('quality').selectOption('high');
     await page.getByTestId('resume').click();await lock();
     await act(()=>__ember.expire(.28));await wait(()=>__ember.snapshot().mode==='results');

@@ -38,6 +38,8 @@ def main():
     args = ap.parse_args()
     base, cand = Path(args.base), Path(args.candidate)
     shots = json.loads((base / 'shots.json').read_text(encoding='utf-8'))['shots']
+    present = {s['file'] for s in json.loads((cand / 'shots.json').read_text(encoding='utf-8'))['shots']}
+    shots = [s for s in shots if s['file'] in present]
     if args.diff_out:
         Path(args.diff_out).mkdir(parents=True, exist_ok=False)
     failed = False

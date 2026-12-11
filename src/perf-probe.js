@@ -1,5 +1,7 @@
 // GPU time per render section via EXT_disjoint_timer_query_webgl2 (bench mode only).
-// TIME_ELAPSED queries cannot nest, so sections must be sequential within a frame.
+// TIME_ELAPSED queries cannot nest, so sections must be sequential within a frame, and
+// probes share one lock: while one probe's query is open, the others skip their sections.
+let open = null;
 // Results arrive a few frames late; poll() drains finished queries in order.
 export function createGpuProbe(gl) {
   const ext = gl.getExtension('EXT_disjoint_timer_query_webgl2');
@@ -10,15 +12,15 @@ export function createGpuProbe(gl) {
     /** Start a new frame; `meta` is copied onto every sample from this frame. */
     frame(meta) { frame++; tag = meta; },
     begin(name) {
-      if (!ext || active || !tag) return;
+      if (!ext || active || open || !tag) return;
       const query = free.pop() || gl.createQuery();
       gl.beginQuery(ext.TIME_ELAPSED_EXT, query);
-      active = { query, name, frame, tag };
+      active = { query, name, frame, tag }; open = active;
     },
     end() {
       if (!active) return;
       gl.endQuery(ext.TIME_ELAPSED_EXT);
-      pending.push(active); active = null;
+      pending.push(active); active = null; open = null;
     },
     poll() {
       if (!ext) return;

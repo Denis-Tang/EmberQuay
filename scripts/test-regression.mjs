@@ -1,0 +1,31 @@
+// Host regression gate. Every stage runs even when an earlier one fails, so a
+// single red test cannot hide the results of the others; exit is non-zero if any failed.
+import { spawnSync } from 'node:child_process';
+
+const tests = [
+  // poses
+  'scripts/test-player-collision.mjs', 'scripts/test-knife-pose.mjs', 'scripts/test-viewmodels.mjs',
+  // replay
+  'scripts/test-viewmodel-replay.mjs',
+  // lan
+  'scripts/test-lan-world.mjs', 'scripts/test-lan-match.mjs', 'scripts/test-lan-room.mjs',
+  // art
+  'scripts/test-art-catalog.mjs', 'scripts/test-art-space.mjs', 'scripts/test-art-character.mjs',
+  'scripts/test-equip-motion.mjs', 'scripts/test-art-score.mjs',
+  // gameplay and rendering budgets
+  'scripts/test-gameplay-audio.mjs', 'scripts/test-crosshair.mjs', 'scripts/test-render-budget.mjs', 'scripts/test-high-quality-composite.mjs',
+  'scripts/test-effects-pools.mjs', 'scripts/test-reflection-pass.mjs', 'scripts/test-2k-load.mjs',
+];
+const stages = [
+  ['node --test', ['--test', ...tests]],
+  ['shot fixtures', ['scripts/verify-gameplay-feel.mjs', '--fixtures-only']],
+];
+const results = stages.map(([name, args]) => {
+  console.log(`\n=== ${name} ===`);
+  const { status, error } = spawnSync(process.execPath, args, { stdio: 'inherit' });
+  if (error) console.error(error);
+  return [name, status];
+});
+console.log('\n=== regression summary ===');
+for (const [name, status] of results) console.log(`${status === 0 ? 'PASS' : 'FAIL'} ${name} (exit ${status})`);
+process.exit(results.every(([, status]) => status === 0) ? 0 : 1);

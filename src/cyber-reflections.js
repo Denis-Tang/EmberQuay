@@ -1,9 +1,10 @@
 import * as T from 'three';
 import {Reflector} from 'three/addons/objects/Reflector.js';
+import {QUALITY_PRESETS} from './render-budget.js';
 
 // One planar view for all puddles. It renders only the city, never the
 // first-person model, HUD, AO pass, or the pavement reading this target.
-// At the 2K high preset it scales up to crisp 1920x1080 MSAA reflections.
+// Its size and MSAA come from the quality preset's `reflection` budget (null = off).
 export function createStreetReflection(scene){
   const plane=new Reflector(new T.BufferGeometry(),{textureWidth:512,textureHeight:288,multisample:0,clipBias:.0008});
   plane.rotation.x=-Math.PI/2;plane.position.y=.021;plane.updateMatrixWorld();
@@ -51,17 +52,20 @@ export function createStreetReflection(scene){
     });
   }
   return {
-    update(renderer,camera,quality,time,enabled=true,reference=false){
+    update(renderer,camera,budget,time,enabled=true,reference=false){
       if(!mirrors.size)return;
-      const active=(enabled&&quality!=='fast')?1:0;
+      if(typeof budget==='string')budget=QUALITY_PRESETS[budget]?.reflection??null;
+      const active=(enabled&&budget)?1:0;
       for(const wet of mirrors){wet.time.value=time;wet.active.value=active;}
       if(!active)return;
       camera.updateWorldMatrix(true,false);
       if(!reference&&!needsReflection(renderer,camera))return;
-      const high=quality==='high', scale=high?.75:.45, cap=high?1920:480;
+      const {scale,cap,samples}=budget;
       const w=Math.max(1,Math.min(cap,Math.round(renderer.domElement.width*scale)));
       const h=Math.max(1,Math.round(w/camera.aspect));
-      const target=plane.getRenderTarget(), samples=high?2:0;
+      const target=plane.getRenderTarget();
+      // Only the mirror colour is sampled; skip resolving its MSAA depth.
+      target.resolveDepthBuffer=false;
       const changedSamples=target.samples!==samples;
       target.samples=samples;
       if(target.width!==w||target.height!==h)target.setSize(w,h);

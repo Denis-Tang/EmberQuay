@@ -141,7 +141,8 @@ export function createUI(root, { district = 'cyber', lan = false, onLobby, onSta
 
         <aside class="eq-settings eq-glass" aria-label="对局设置">
           <header><div><span class="eq-eyebrow">CONFIG / 01</span><h2>对局设置</h2></div><svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M5 4v16m7-16v16m7-16v16M2 9h6m1 6h6m1-8h6" stroke="currentColor" stroke-width="1.25"/></svg></header>
-          <label class="eq-setting-row" for="eq-quality"><span>画面质量</span><select id="eq-quality" data-testid="quality"><option value="high" selected>极清 2K</option><option value="balanced">均衡</option><option value="fast">流畅</option></select></label>
+          <label class="eq-setting-row" for="eq-quality"><span>画面质量</span><select id="eq-quality" data-testid="quality"><option value="auto" selected>自动（推荐）</option><option value="ultra">极清 2K 超采样</option><option value="high">极清</option><option value="balanced">均衡</option><option value="fast">流畅</option></select></label>
+          <label class="eq-setting-row" for="eq-frame-rate"><span>帧率</span><select id="eq-frame-rate" data-testid="frame-rate"><option value="full" selected>跟随显示器</option><option value="half">半帧（省电）</option></select></label>
           <label class="eq-setting-row" for="eq-volume"><span>主音量 <output for="eq-volume">65%</output></span><input id="eq-volume" data-testid="volume" type="range" min="0" max="1" step="0.01" value="0.65"></label>
           <label class="eq-setting-row" for="eq-sensitivity"><span>鼠标灵敏度 <output for="eq-sensitivity">1.00</output></span><input id="eq-sensitivity" data-testid="sensitivity" type="range" min="0.3" max="2.5" step="0.05" value="1"></label>
           <label class="eq-setting-row" for="eq-crosshair-style"><span>准星</span><select id="eq-crosshair-style" data-testid="crosshair-style"><option value="cross">十字</option><option value="dot">点</option></select></label>
@@ -301,6 +302,17 @@ export function createUI(root, { district = 'cyber', lan = false, onLobby, onSta
     saveSettings(settings);
     onQuality?.(settings.quality);
   });
+  const frameRate = test('frame-rate');
+  frameRate.value = settings.frameRate;
+  frameRate.addEventListener('change', () => {
+    settings.frameRate = frameRate.value;
+    saveSettings(settings);
+  });
+  const autoOption = quality.querySelector('option[value="auto"]');
+  function setAutoQuality(pick) {
+    const name = { ultra: '极清 2K 超采样', high: '极清', balanced: '均衡', fast: '流畅' }[pick];
+    autoOption.textContent = name ? `自动（当前：${name}）` : '自动（推荐）';
+  }
   const crosshairStyle = test('crosshair-style');
   const crosshairStyleKey = 'ember-quay.crosshair-style';
   try { if (localStorage.getItem(crosshairStyleKey) === 'dot') crosshairStyle.value = 'dot'; } catch { /* Storage may be unavailable. */ }
@@ -791,5 +803,5 @@ export function createUI(root, { district = 'cyber', lan = false, onLobby, onSta
   }
 
   screen('start');
-  return { screen, update, setCrosshair, backpack, impact, hurt, killfeed, notice, settings, styles };
+  return { screen, update, setCrosshair, backpack, impact, hurt, killfeed, notice, settings, styles, setAutoQuality };
 }

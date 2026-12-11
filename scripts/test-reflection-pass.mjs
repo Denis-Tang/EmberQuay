@@ -35,7 +35,7 @@ function fixture(aspect=16/9) {
   }
   function start() {
     const pass=createStreetReflection(scene);
-    return (time,quality='high',enabled=true,reference=false)=>pass.update(renderer,camera,quality,time,enabled,reference);
+    return (time,quality='ultra',enabled=true,reference=false)=>pass.update(renderer,camera,quality,time,enabled,reference);
   }
   return {scene,camera,renderer,material,wet,draws,slab,start};
 }
@@ -49,7 +49,7 @@ test('an off-frustum slab skips the draw; reference mode still runs the old sche
   assert.equal(wet.texture.value,null);
   assert.equal(wet.time.value,1);
   assert.equal(wet.active.value,1);
-  update(2,'high',true,true);
+  update(2,'ultra',true,true);
   assert.deepEqual(draws,[[1920,1080,2]]);
   const texture=wet.texture.value, matrix=wet.matrix.value.clone();
   assert.ok(texture.isTexture);
@@ -109,7 +109,7 @@ test('camera re-entry refreshes projection and texture in that update, without f
   assert.ok(wet.matrix.value.equals(first));
   camera.rotation.y=baseline.camera.rotation.y=.18;
   update(3);
-  updateReference(3,'high',true,true);
+  updateReference(3,'ultra',true,true);
   assert.equal(draws.length,2,'the very first returning update must draw');
   assert.ok(!wet.matrix.value.equals(first));
   assert.ok(wet.matrix.value.equals(baseline.wet.matrix.value));
@@ -160,6 +160,7 @@ test('frustumCulled=false and unknown bounds fall back to rendering',()=>{
   assert.equal(draws.length,3);
 });
 
+// 'ultra' keeps the original 2K mirror; 'high' (native resolution) uses the smaller preset budget.
 test('scale, caps, MSAA and disabled/fast material time are unchanged',()=>{
   const {renderer,wet,draws,slab,start}=fixture();
   slab();
@@ -181,4 +182,13 @@ test('scale, caps, MSAA and disabled/fast material time are unchanged',()=>{
   assert.equal(wet.time.value,6);
   assert.equal(wet.texture.value,texture);
   assert.deepEqual(draws,[[1200,675,2],[1920,1080,2],[405,228,0],[480,270,0]]);
+});
+
+test('high mirror follows its preset budget at native resolution',()=>{
+  const {renderer,draws,slab,start}=fixture();
+  slab();
+  const update=start();
+  renderer.domElement.width=1920;
+  update(1,'high');
+  assert.deepEqual(draws,[[960,540,2]]);
 });

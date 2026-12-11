@@ -1,6 +1,8 @@
 import * as T from 'three';
 import {GTAOPass} from 'three/addons/postprocessing/GTAOPass.js';
 import {createHighQualityComposite} from './high-quality-composite.js';
+import {QUALITY_PRESETS,drawingScale,estimateRefreshMs,pickAutoQuality,renderDue} from './render-budget.js';
+import {createGpuProbe} from './perf-probe.js';
 import {createCyberSky} from './cyber-sky.js';
 import {createTransit} from './cyber-transit.js';
 import {createStreetReflection} from './cyber-reflections.js';
@@ -24,11 +26,6 @@ const SNIPER_CADENCE=.94;
 const {clamp,damp,degToRad}=T.MathUtils;
 const TAU=2*Math.PI;
 const recoilPattern=[0,-.0018,.0011,.0028,.0039,.0007,-.0037,-.0029,-.0016,.0021,.0035,.0014];
-const qualityPresets={
-  high:{pixelLimit:2560*1440,maxDpr:2.0,shadow:4096,tick:3,aoScale:.78,anisotropy:16},
-  balanced:{pixelLimit:1708*960,maxDpr:1.25,shadow:2048,tick:5,aoScale:.58,anisotropy:8},
-  fast:{pixelLimit:1280*720,maxDpr:1.0,shadow:1024,tick:8,aoScale:.5,anisotropy:4},
-};
 const root=document.querySelector('#app');
 const query=new URLSearchParams(location.search);
 const defaultDistrict=query.get('map')==='harbor'?'harbor':'cyber';
@@ -74,7 +71,7 @@ async function boot({district=defaultDistrict,session=null}={}) {
     ui.screen('error',{message:'无法初始化 WebGL 2。请用新版 Chrome 或 Edge，并开启浏览器的图形加速。'});
     return;
   }
-  const probe=benchMode?(await import('./perf-probe.js')).createGpuProbe(renderer.getContext()):null;
+  const probe=benchMode?createGpuProbe(renderer.getContext()):null;
   renderer.domElement.className='game-canvas';
   renderer.domElement.setAttribute('aria-label',`${districtName} 3D 游戏画面`);
   root.prepend(renderer.domElement);
@@ -164,7 +161,7 @@ async function boot({district=defaultDistrict,session=null}={}) {
   const highComposite=createHighQualityComposite(scene,camera,ao,{reference:renderReference});
 
   const player={id:'player',name:'你',kills:0,deaths:0,alive:true,hp:100,x:defaultSpawn.x,y:0,z:defaultSpawn.z,yaw:defaultSpawn.yaw,pitch:0,crouch:0};
-  let mode='start', pending=null, ready=false, quality='high', config=qualityPresets.high;
+  let mode='start', pending=null, ready=false, quality='high', config=QUALITY_PRESETS.high;
   let duration=ROUND_SECONDS, seq=0, avatarClock=0, fps=0, fpsAccum=0,fpsCount=0,elapsed=0, hudClock=0,warmTime=0;
   let ammo=30, reserve=120, reloadFor=0, shotCool=0, respawnFor=0, shield=0;
   let aim=false, sprint=false, aiming=0, aimZoom=17, packFromScope=false, moveX=0, moveZ=0, dy=0, grounded=true, xKick=0, yKick=0;
@@ -194,18 +191,21 @@ async function boot({district=defaultDistrict,session=null}={}) {
 
   function resize() {
     const w=Math.max(1,root.clientWidth||window.innerWidth), h=Math.max(1,root.clientHeight||window.innerHeight);
-    const targetScale=Math.min(Math.max(window.devicePixelRatio||1,quality==='high'?1.5:1),config.maxDpr,Math.sqrt(config.pixelLimit/(w*h)));
+    const targetScale=drawingScale({dpr:window.devicePixelRatio||1,width:w,height:h,preset:quality});
     renderer.setPixelRatio(targetScale);
     renderer.setSize(w,h,false);
     camera.aspect=w/h;camera.updateProjectionMatrix();vm.resize(w/h);sniperVM.resize(w/h);knifeVM.resize(w/h);
-    if(quality==='high'){
+    if(config.composite){
       const bw=Math.max(1,renderer.domElement.width), bh=Math.max(1,renderer.domElement.height);
-      highComposite.setSize(bw,bh,config.aoScale);
+      highComposite.setSize(bw,bh,config.ao.scale);
     }
   }
-  changeQuality=(value)=>{
-    if(!qualityPresets[value])return;
-    quality=value;config=qualityPresets[quality];
+  // 'auto' starts on high and, on the start screen, measures the real GPU time of that
+  // preset; it then settles once per page load (never mid-match).
+  let autoTune=null;
+  function applyQuality(value){
+    if(!QUALITY_PRESETS[value])return;
+    quality=value;config=QUALITY_PRESETS[quality];
     if(sun.shadow.mapSize.x!==config.shadow) {
       sun.shadow.map?.dispose();sun.shadow.map=null;
       sun.shadow.mapSize.set(config.shadow,config.shadow);sun.shadow.needsUpdate=true;
@@ -213,6 +213,15 @@ async function boot({district=defaultDistrict,session=null}={}) {
     applyAnisotropy(scene,config.anisotropy);
     for(const model of Object.values(models))applyAnisotropy(model.scene,config.anisotropy);
     resize();
+  }
+  changeQuality=(setting)=>{
+    if(setting!=='auto'){if(autoTune&&!autoTune.pick)autoTune.cancelled=true;applyQuality(setting);return;}
+    if(!autoTune||autoTune.cancelled){
+      const tuneProbe=createGpuProbe(renderer.getContext());
+      autoTune={probe:tuneProbe,samples:[],pick:tuneProbe.supported?null:'high',cancelled:false};
+    }
+    applyQuality(autoTune.pick??'high');
+    ui.setAutoQuality?.(autoTune.pick);
   };
   changeQuality(ui.settings.quality);
   window.addEventListener('resize',resize);
@@ -740,19 +749,38 @@ async function boot({district=defaultDistrict,session=null}={}) {
   function render() {
     // Shadow maps are drawn inside the first renderer.render() of a frame that needs them.
     probe?.frame(bench.phase?{phase:bench.phase,shadow:sun.shadow.needsUpdate}:null);
+    const tuning=autoTuning();
+    if(tuning){autoTune.probe.frame({phase:'auto'});autoTune.probe.begin('frame');}
     renderer.info.autoReset=false;renderer.info.reset();
     renderer.autoClear=true;
     probe?.begin('reflection');
-    streetMirror?.update(renderer,camera,quality,elapsed,mirrorEnabled,renderReference);
+    streetMirror?.update(renderer,camera,config.reflection,elapsed,mirrorEnabled,renderReference);
     probe?.end();
-    if(quality==='high')highComposite.render(renderer,probe);
+    if(config.composite)highComposite.render(renderer,probe);
     else {probe?.begin('world');renderer.render(scene,camera);probe?.end();}
     if((mode==='playing'&&!inspection&&!scoped())||inspection?.weapon){
       probe?.begin('viewmodel');
       renderer.autoClear=false;renderer.clearDepth();renderer.render(view().scene,view().camera);
       probe?.end();
     }
+    if(tuning){autoTune.probe.end();settleAutoQuality();}
     stats={calls:renderer.info.render.calls,triangles:renderer.info.render.triangles};
+  }
+  const autoPending=()=>Boolean(autoTune&&!autoTune.pick&&!autoTune.cancelled&&mode==='start'&&quality==='high');
+  // Calibration starts only once the display interval is known from undisturbed frames:
+  // the doubled calibration draws slow rAF down and would make a slow GPU look like a slow display.
+  const autoTuning=()=>autoPending()&&autoTune.refreshMs!=null;
+  function settleAutoQuality(){
+    autoTune.probe.poll();
+    for(const sample of autoTune.probe.drain().samples)autoTune.samples.push(sample.ms);
+    // Skip the first frames, which include shader compilation and texture uploads.
+    if(autoTune.samples.length<72)return;
+    const steady=autoTune.samples.slice(24).sort((a,b)=>a-b);
+    const highGpuMs=steady[steady.length>>1], refreshMs=autoTune.refreshMs;
+    autoTune.pick=pickAutoQuality({highGpuMs,refreshMs});
+    console.info(`[auto quality] high ${highGpuMs.toFixed(2)} ms/frame, display ${refreshMs?.toFixed(2)} ms → ${autoTune.pick}`);
+    if(autoTune.pick!==quality)applyQuality(autoTune.pick);
+    ui.setAutoQuality?.(autoTune.pick);
   }
   let then=performance.now();
   function tick(dt,rawDt) {
@@ -774,12 +802,26 @@ async function boot({district=defaultDistrict,session=null}={}) {
     if(mode==='playing')syncCrosshair();
     landscape.update(elapsed);
   }
+  // Menus and pause redraw a 30 FPS backdrop; gameplay renders every display frame
+  // (or every other one when the player picks half rate).
+  const rafIntervals=[];
+  let lastRaf=0,lastDraw=-Infinity;
   function frame(now) {
     if(mode==='error'||stepped)return;
+    if(lastRaf){rafIntervals.push(now-lastRaf);if(rafIntervals.length>120)rafIntervals.shift();}
+    lastRaf=now;
+    // Auto-quality calibration (about half a second on the start screen) draws every frame twice:
+    // a GPU with headroom downclocks under light load, which would overstate its frame cost.
+    if(autoPending()&&autoTune.refreshMs==null&&rafIntervals.length>=30)autoTune.refreshMs=estimateRefreshMs(rafIntervals)??1000/60;
+    const calibrating=autoTuning();
+    if(!calibrating&&!renderDue({mode,sinceLastMs:now-lastDraw,frameDivisor:ui.settings.frameRate==='half'?2:1,
+      refreshMs:estimateRefreshMs(rafIntervals)??1000/60})){requestAnimationFrame(frame);return;}
+    lastDraw=now;
     const rawDt=Math.max(1e-4,(now-then)*.001);then=now;
     bench?.drive(rawDt);
     const started=bench?performance.now():0;
     tick(Math.min(.052,rawDt),rawDt);render();
+    if(calibrating)render();
     bench?.record(performance.now()-started);
     requestAnimationFrame(frame);
   }

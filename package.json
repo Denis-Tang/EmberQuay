@@ -4,6 +4,9 @@
   "license": "Apache-2.0",
   "private": true,
   "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
   "scripts": {
     "dev": "vite --host 127.0.0.1 --port 4173 --strictPort",
     "dev:armory": "vite --host 127.0.0.1 --port 4175 --strictPort",
@@ -18,7 +21,10 @@
     "verify:loadout": "node scripts/verify-loadout.mjs",
     "test:poses": "node --test scripts/test-player-collision.mjs scripts/test-knife-pose.mjs scripts/test-viewmodels.mjs",
     "test:replay": "node --test scripts/test-viewmodel-replay.mjs",
-    "test:regression": "npm run test:poses && npm run test:replay && npm run test:lan && npm run test:art && node --test scripts/test-gameplay-audio.mjs scripts/test-crosshair.mjs scripts/test-high-quality-composite.mjs scripts/test-effects-pools.mjs scripts/test-reflection-pass.mjs scripts/test-2k-load.mjs && node scripts/verify-gameplay-feel.mjs --fixtures-only",
+    "test:regression": "node scripts/test-regression.mjs",
+    "bench:gpu": "node scripts/bench-gpu.mjs",
+    "bench:compare": "node scripts/compare-bench.mjs",
+    "shots": "node scripts/capture-quality-shots.mjs",
     "verify:crosshair": "node scripts/verify-gameplay-feel.mjs --crosshair-only",
     "verify:2k": "node scripts/verify-2k.mjs",
     "check:2k-load": "node scripts/check-2k-load.mjs",

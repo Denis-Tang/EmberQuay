@@ -7,6 +7,8 @@ import { loadLanWorld } from '../server/lan-world.mjs';
 import { BUTTONS, JUMP, SUBSTEP, inputEdges, stepMovement } from '../src/lan-movement.js';
 import { createLanPredictor, lanInputDue } from '../src/lan-predict.js';
 import { createSnapshotBuffer } from '../src/lan-interp.js';
+import { createLanShotTimeline } from '../src/lan-shot-timeline.js';
+import { createLanShotPresentation } from '../src/weapon-presentation.js';
 
 const tickMs = 1000/30, frames = 10/SUBSTEP, inputDelay = 4, lostSeq = 24;
 const idle = Object.fromEntries(BUTTONS.map(key => [key, false]));
@@ -205,6 +207,8 @@ function lanGame(server, predictor) {
   const session = {id: 'self', room: {matchId: 'test'}, latest: server.snapshot(0), connected: true,
     sampleRemote: () => ({players: []}), sendInput(control) { server.enqueue({...control, seq: ++seq}); return seq; }};
   const game = {session, predictor, player, keys, renderer: {domElement}, document: {pointerLockElement: domElement},
+    lanShotTimeline: createLanShotTimeline(session.id, {own: assert.fail, hurt: assert.fail}),
+    lanShots: createLanShotPresentation({predicted: assert.fail, fallback: assert.fail, hit: assert.fail, wall: assert.fail}),
     performance, SUBSTEP, lanInputDue, TAU: 2*Math.PI, maxAng: 1.5, clamp: (x, a, b) => Math.min(b, Math.max(a, x)),
     damp: (a, b, rate, dt) => b+(a-b)*Math.exp(-rate*dt), held: key => keys.has(key), aimIntent: () => false, canAim: () => false,
     lanNames: new Map(), lanCorrection: new Vector3(), lanStepTime: 0, lanWeapon: 'rifle', weapon: 'rifle', mode: 'playing',
@@ -366,13 +370,14 @@ test('interpolation uses the short yaw arc and switches staged, life and warp tr
 
 test('snapshot buffer discards stale ticks, caps extrapolation and resets for a new match', () => {
   const buffer = createSnapshotBuffer({tickMs: 40, delayMs: 0, capacity: 2});
-  assert.deepEqual(buffer.sample(0), {players: [], clock: undefined, mode: 'starved'});
+  assert.deepEqual(buffer.sample(0), {players: [], clock: undefined, tick: -Infinity, mode: 'starved'});
   buffer.push(state(4, [moving(10)]), 160);
   buffer.push(state(5, [moving(11)]), 200);
   buffer.push(state(6, [moving(12, {vy: 2, vz: -3})]), 240);
   buffer.push(state(5, [moving(99)]), 250);
   buffer.push(state(6, [moving(99)]), 260);
   assert.equal(buffer.sample(160).players[0].x, 11);
+  assert.equal(buffer.sample(160).tick, 5);
   near(buffer.sample(260).players[0].x, 12.1);
   assert.equal(buffer.sample(260).mode, 'extrap');
   const [held] = buffer.sample(280).players;
@@ -381,6 +386,7 @@ test('snapshot buffer discards stale ticks, caps extrapolation and resets for a 
   near(held.z, -.12);
   assert.deepEqual(buffer.sample(1000).players, [held]);
   assert.equal(buffer.sample(1000).mode, 'starved');
+  assert.equal(buffer.sample(1000).tick, 7);
   buffer.push(state(0, [moving(-10)], 'b'), 1001);
   assert.equal(buffer.sample(1001).players[0].x, -10);
   near(buffer.sample(1021).players[0].x, -9.9);

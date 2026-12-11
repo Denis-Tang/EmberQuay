@@ -10,7 +10,7 @@ import { startLanServer } from '../server/index.mjs';
 import { createMatch } from '../server/match.mjs';
 import { LAN_INTERPOLATION_DELAY_MS as remoteDelayMs } from '../src/lan-interp.js';
 import { random } from '../src/world-kit.js';
-import { formatTiming, intervals as timingIntervals, timingDistribution } from './lan-timing-metrics.mjs';
+import { formatTiming, intervals as timingIntervals, openingFrameTiming, timingDistribution } from './lan-timing-metrics.mjs';
 
 const { values } = parseArgs({ options: { out: { type: 'string' }, seconds: { type: 'string', default: '8' } } });
 const { out } = values;
@@ -284,15 +284,14 @@ function fireMetrics(frames) {
   const confirmed = rounds.filter(([, phase]) => phase === 'confirmed');
   const fallback = rounds.filter(([, phase]) => phase === 'fallback').length;
   const shown = new Set(rounds.filter(([, phase]) => phase !== 'confirmed').map(roundKey));
-  // A server-first round can legitimately fall back. Every confirmed round still
-  // needs exactly one animation, and the initial press must present locally.
   const oncePerRound = shown.size === predicted + fallback && modelFires === shown.size &&
     confirmed.length > 0 && confirmed.every(round => shown.has(roundKey(round)));
   const inMuzzleRegion = ([x, y]) => x > viewport.width / 2 && y > viewport.height / 2 &&
     x < viewport.width && y < viewport.height && Math.hypot(x - viewport.width / 2, y - viewport.height / 2) > 20;
-  return { pressed: press >= 0, predicted, modelFires, fallback, confirmed: confirmed.length, oncePerRound,
+  const timing = openingFrameTiming(frames);
+  return { pressed: press >= 0, predicted, modelFires, fallback, confirmed: confirmed.length, oncePerRound, timing,
     first, firstModelFire, muzzles, rounds,
-    passed: first === 0 && firstModelFire === 0 && oncePerRound &&
+    passed: first === 0 && firstModelFire === 0 && oncePerRound && timing.passed && fallback === 0 &&
       muzzles.length > 0 && muzzles.every(inMuzzleRegion) };
 }
 
@@ -310,11 +309,12 @@ try {
   await a.evaluate(() => document.querySelector('[data-testid="lan-start"]').click());
   await Promise.all([a, b].map(page => waitFor(page, () =>
     window.__emberLanProbe && document.documentElement.dataset.emberReady === '1')));
-  const ids = await Promise.all([a, b].map(page => page.evaluate(() => {
-    const id = window.__emberLanProbe.enter();
+  const ids = await Promise.all([a, b].map(page => page.evaluate(async () => {
+    const id = await window.__emberLanProbe.enter();
     window.__emberLanTiming.id = id;
     return id;
   })));
+  const [loadA, loadB] = await Promise.all([a, b].map(page => page.evaluate(() => window.__emberLanProbe.loading())));
   if (ids.some(id => !id) || ids[0] === ids[1]) throw new Error('Both clients must enter the playing LAN match');
   await delay(warmupMs);
 
@@ -388,6 +388,7 @@ try {
   const report = {
     passed, viewport, quality, botCount, randomSeed, initialSpawns, warmupMs, intervals, durationMs: end - start, remoteDelayMs,
     stepEpsilonMeters, stallShareLimit, ackP95LimitMs, pointerLockAttempts, metrics, queue, timing, fire, arrivalFile, screenshots, errors,
+    loadMs: { A: loadA.loadMs, B: loadB.loadMs }, menuMs: { A: loadA.menuMs, B: loadB.menuMs },
   };
   await writeFile(join(out, 'report.json'), JSON.stringify(report, null, 2) + '\n');
   for (const label of ['A', 'B']) {
@@ -414,9 +415,13 @@ try {
     `${fire.confirmed} confirmed, ${fire.modelFires} model.fire calls (${fire.oncePerRound ? 'once per round' : 'round mismatch'}), ` +
     `first prediction / model.fire delay ${fire.first} / ${fire.firstModelFire} frames, ` +
     `muzzle pixels ${fire.muzzles.map(point => point.map(n => n.toFixed(1)).join(',')).join(' / ') || 'none'}`);
+  console.log(`A first-shot frame: ${fire.timing.firstShotMs?.toFixed(2) ?? 'n/a'} ms, steady p50 ` +
+    `${fire.timing.steadyP50Ms?.toFixed(2) ?? 'n/a'} ms, limit ${fire.timing.limitMs?.toFixed(2) ?? 'n/a'} ms`);
+  console.log(`Scene boot to ready: A=${loadA.loadMs.toFixed(1)} ms, B=${loadB.loadMs.toFixed(1)} ms ` +
+    `(menu A=${loadA.menuMs.toFixed(1)} ms, B=${loadB.menuMs.toFixed(1)} ms)`);
   console.log(`Pointer-lock attempts: A=${pointerLockAttempts.A}, B=${pointerLockAttempts.B}`);
   if (errors.length) console.error(errors.join('\n'));
-  console.log(`${passed ? 'PASS' : 'FAIL'} (same-frame fire and muzzle projection, A/B stalls ≤ ${percent(stallShareLimit)}, A ack p95 ≤ ${ackP95LimitMs} ms) — ${join(out, 'report.json')}`);
+  console.log(`${passed ? 'PASS' : 'FAIL'} (same-frame fire and muzzle projection, first-shot frame within limit, zero fallback, A/B stalls ≤ ${percent(stallShareLimit)}, A ack p95 ≤ ${ackP95LimitMs} ms) — ${join(out, 'report.json')}`);
   if (!passed) process.exitCode = 1;
 } catch (error) {
   console.error(`Pointer-lock attempts before failure: A=${pointerLockAttempts.A}, B=${pointerLockAttempts.B}`);

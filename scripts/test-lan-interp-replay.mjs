@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { createSnapshotBuffer, lanInterpolationOptions } from '../src/lan-interp.js';
+import { createLanShotTimeline } from '../src/lan-shot-timeline.js';
 import { intervals, formatTiming, timingDistribution } from './lan-timing-metrics.mjs';
 
 const { source, tickRate, arrivals } = JSON.parse(readFileSync(new URL('./fixtures/lan-t2b-browser-arrivals.json', import.meta.url)));
@@ -53,4 +54,66 @@ test('144 Hz playback picks the shortest supported delay on measured Chromium ar
 
 test('servers without a tick rate use 30 Hz snapshot timestamps', () => {
   assert.deepEqual(lanInterpolationOptions(), { tickMs: 1000 / 30, delayMs: 67 });
+});
+
+test('remote shots follow rendered snapshots while own shots and received damage stay immediate', () => {
+  const buffer = createSnapshotBuffer({ tickMs: 20, delayMs: 50 });
+  const remote = (tick, eventIndex = 0, hit = null) => ({ shooter: 'bot', tick, eventIndex, hit });
+  const own = { shooter: 'me', tick: 3, eventIndex: 1 };
+  const hit = remote(3, 0, 'me');
+  const burst = [hit, remote(3, 2), remote(4)];
+  const arrivals = [[0, 100], [1, 127], [2, 142], [3, 169, [hit, own, hit, burst[1]]],
+    [4, 184, [burst[2]]], [5, 202], [6, 221]];
+  const shown = [], crossed = new Map(), immediate = [];
+  let now, packet = 0;
+  const timeline = createLanShotTimeline('me', {
+    own: event => immediate.push(['own', event, now]),
+    hurt: event => immediate.push(['hurt', event, now]),
+  });
+  for (let frame = 0; frame < 28; frame++) {
+    now = 100 + frame * 7;
+    while (packet < arrivals.length && arrivals[packet][1] <= now) {
+      const [tick, at, events = []] = arrivals[packet++];
+      buffer.push({ matchId: 'round-a', tick, players: [
+        { id: 'bot', x: tick, y: 0, z: 0, vx: 50, yaw: 0, pitch: 0, crouch: 0 },
+      ] }, at);
+      for (const event of events) timeline.receive(event);
+    }
+    const sample = buffer.sample(now);
+    for (const { tick } of burst) {
+      if (sample.players[0].x >= tick && !crossed.has(tick)) crossed.set(tick, frame);
+    }
+    for (const event of timeline.takeThrough(sample.tick, sample.players)) shown.push({ event, frame });
+  }
+  assert.deepEqual(immediate, [['hurt', hit, 170], ['own', own, 170]]);
+  assert.deepEqual(shown.map(s => s.event), burst);
+  for (const { event, frame } of shown) {
+    assert.ok(frame >= crossed.get(event.tick) && frame - crossed.get(event.tick) <= 1);
+  }
+  timeline.receive(hit);
+  assert.deepEqual(timeline.takeThrough(100, []), []);
+  assert.equal(immediate.length, 2);
+});
+
+test('remote queue orders batches and resets at respawn, round end, disconnect and match change', () => {
+  const timeline = createLanShotTimeline('me', { own: assert.fail, hurt: assert.fail });
+  const shot = tick => ({ shooter: 'bot', tick, eventIndex: 0 });
+  timeline.receive(shot(11));
+  timeline.receive(shot(9));
+  assert.deepEqual(timeline.takeThrough(10, []), [shot(9)]);
+  timeline.reset(12); // Local respawn with a backlog from the previous life.
+  timeline.receive(shot(11));
+  timeline.receive(shot(13));
+  assert.deepEqual(timeline.takeThrough(20, []), [shot(13)]);
+  for (const boundary of ['round end', 'disconnect', 'new match']) {
+    timeline.receive(shot(21));
+    timeline.reset();
+    assert.deepEqual(timeline.takeThrough(100, []), [], boundary);
+    timeline.receive(shot(1));
+    assert.deepEqual(timeline.takeThrough(1, []), [shot(1)], boundary);
+  }
+  const previousLife = { ...shot(2), shooterDeaths: 0 }, nextLife = { ...shot(3), shooterDeaths: 1 };
+  timeline.receive(previousLife);
+  timeline.receive(nextLife);
+  assert.deepEqual(timeline.takeThrough(3, [{ id: 'bot', deaths: 1, alive: true }]), [nextLife]);
 });

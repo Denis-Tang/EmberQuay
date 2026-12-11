@@ -127,6 +127,38 @@ test('G2b: local fire presents on the input frame and only server hits get confi
   }
 });
 
+test('shot presentation retires old acknowledged rounds without reviving late feedback', async () => {
+  const {createLanShotPresentation} = await import('../src/weapon-presentation.js');
+  const calls = [];
+  const presentation = createLanShotPresentation({
+    predicted: e => calls.push(['predicted', e.seq]), fallback: e => calls.push(['fallback', e.seq]),
+    hit: e => calls.push(['hit', e.seq]), wall: e => calls.push(['wall', e.seq]),
+  });
+  const opener = {seq: 1, shotIndex: 0, pressSeq: 1, pressShot: 0, hit: 'bot'};
+  const heldRound = {...opener, seq: 121, pressShot: 22};
+  const knife = {seq: 122, shotIndex: 0, hit: 'bot'};
+  presentation.predict(opener);
+  presentation.confirm(opener);
+  presentation.predict(heldRound);
+  presentation.predict(knife);
+  presentation.acknowledge(241);
+  presentation.acknowledge(190);
+  presentation.confirm(opener);
+  presentation.predict(opener);
+  presentation.confirm(heldRound);
+  presentation.confirm(knife);
+  presentation.confirm(knife);
+  const next = {...heldRound, seq: 242, pressShot: 45};
+  presentation.predict(next);
+  presentation.confirm(next);
+  presentation.acknowledge(400);
+  presentation.confirm(next);
+  assert.deepEqual(calls, [
+    ['predicted', 1], ['hit', 1], ['predicted', 121], ['predicted', 122], ['hit', 122],
+    ['predicted', 242], ['hit', 242],
+  ]);
+});
+
 test('G2c: shared tracer projects the viewmodel muzzle and only sniper spawns a trail', async () => {
   let effects;
   try { effects = await import('../src/weapon-presentation.js'); }

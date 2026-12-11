@@ -555,5 +555,5 @@ export function createBots({ scene, map, onShot, onKill, count = 6, seed = 0x454
   }
 
   reset();
-  return { actors, update, trace, hurt, reset, findSpawn, dispose };
+  return { actors, update, trace, hurt, reset, findSpawn, dispose, flashMeshes: models.flashMeshes };
 }

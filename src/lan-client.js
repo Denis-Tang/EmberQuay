@@ -356,7 +356,9 @@ export function openLanLobby(root, { district = 'cyber' } = {}) {
   function receiveState(message) {
     if (id == null || (message.roomId != null && message.roomId !== roomId) || message.matchId == null ||
       !Number.isFinite(message.tick) || !Array.isArray(message.players)) return;
-    const batch = Array.isArray(message.events) ? message.events : [];
+    const batch = Array.isArray(message.events) ? message.events.map((event, eventIndex) => ({
+      ...event, tick: event.tick ?? message.tick, eventIndex,
+    })) : [];
     const receivedAt = performance.now();
     if (!room || room.phase === 'lobby' || room.matchId !== message.matchId) {
       if (handedOff) return;

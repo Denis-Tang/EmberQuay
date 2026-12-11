@@ -268,7 +268,8 @@ export function createMatch(world, {players = [], botCount = 0, seconds = 300, w
     const reach = !botRay && !victim && !wall && !knife ? 63 : distance;
     const protectedHit = victim?.shieldUntil > clock;
     const rolledDamage = botRay && victim && !protectedHit ? botDamage(head, random) : undefined;
-    events.push({type: 'shot', shooter: p.id, weapon, ...(attack ? {seq: attack.seq, shotIndex: attack.shotIndex} : {}),
+    events.push({type: 'shot', shooter: p.id, shooterDeaths: p.deaths, weapon,
+      ...(attack ? {seq: attack.seq, shotIndex: attack.shotIndex} : {}),
       ...(attack?.pressSeq === undefined ? {} : {pressSeq: attack.pressSeq, pressShot: attack.pressShot}),
       ...(heavy ? {heavy: true} : {}), from: [o.x, o.y, o.z],
       to: [o.x+d.x*reach, o.y+d.y*reach, o.z+d.z*reach], hit: victim?.id ?? null, head,

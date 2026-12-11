@@ -123,7 +123,7 @@ export function createLanRoom({ id, worlds, seconds, winScore, random, makeMatch
   }
   const playerData = ({ id, name, appearance }) => ({ id, name, appearance });
   const frame = ({ time, clock, over, players }, events = []) => ({ type: 'state', roomId: id, matchId,
-    tick, tickRate: TICK_RATE, time, clock, over, players, events });
+    tick, tickRate: TICK_RATE, time, clock, over, players, events: events.map(event => ({ ...event, tick })) });
   function confirmLayout(p, message) {
     if (phase === 'results') return;
     if (message.map !== map) return error(p.socket, '地图已切换，请确认当前地图。', 'layout-map');

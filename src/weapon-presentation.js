@@ -23,25 +23,35 @@ export function emitLocalTracer({weapon, scoped, model, camera, direction, start
 }
 
 export function createLanShotPresentation({predicted, fallback, hit, wall}) {
-  // Keep identities for the match so replay, delayed knife contact and repeated events
-  // cannot replay either presentation or confirmed feedback after an ack.
+  // Delayed knife contact and server/client rifle cadence can outlive their input ack.
+  // Keep two seconds of substeps, measured from the round seq, including for held rifle fire.
+  const historySubsteps = 120;
   const shown = new Map();
+  let retiredThrough = -Infinity;
   function key({seq, shotIndex, pressSeq, pressShot}) {
     if (Number.isSafeInteger(pressSeq) && Number.isSafeInteger(pressShot)) return `rifle:${pressSeq}:${pressShot}`;
     if (Number.isSafeInteger(seq) && Number.isSafeInteger(shotIndex)) return `${seq}:${shotIndex}`;
   }
   return {
+    acknowledge(seq) {
+      if (!Number.isSafeInteger(seq) || seq - historySubsteps <= retiredThrough) return;
+      retiredThrough = seq - historySubsteps;
+      for (const [id, attack] of shown) {
+        if (attack.seq <= retiredThrough) shown.delete(id);
+      }
+    },
     predict(attack) {
       const id = key(attack);
-      if (shown.has(id)) return;
-      shown.set(id, 'predicted');
+      if (attack.seq <= retiredThrough || shown.has(id)) return;
+      shown.set(id, {seq: attack.seq, confirmed: false});
       predicted(attack);
     },
     confirm(event) {
+      if (event.seq <= retiredThrough) return;
       const id = key(event), state = shown.get(id);
-      if (state === 'confirmed') return;
-      if (id !== undefined) shown.set(id, 'confirmed');
-      if (state !== 'predicted') fallback(event);
+      if (state?.confirmed) return;
+      if (id !== undefined) shown.set(id, {seq: Math.max(state?.seq ?? event.seq, event.seq), confirmed: true});
+      if (!state) fallback(event);
       if (event.hit && !event.protected) hit(event);
       else if (event.wall) wall(event);
     },

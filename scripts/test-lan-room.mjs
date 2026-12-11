@@ -652,6 +652,7 @@ test('real Harbor and Cyber layouts drive networked wall hits, damage, respawn a
     a.send(input(100, { yaw: origin.yaw, fire: true }));
     const fired = await b.wait('state', s => s.events.some(e => e.type === 'shot' && e.shooter === shooter.id));
     const shot = fired.events.find(e => e.type === 'shot');
+    assert.ok(fired.events.every(event => event.tick === fired.tick), 'events use their simulation tick');
     assert.equal(playerIn(fired, shooter.id).ammo, 29);
     assert.equal(playerIn(fired, shooter.id).hp, 100);
     assert.equal(playerIn(fired, shooter.id).x, origin.x);

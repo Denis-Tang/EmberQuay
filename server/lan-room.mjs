@@ -9,12 +9,12 @@ const WEAPONS = ['rifle', 'sniper', 'knife'];
 const BUTTONS = ['forward', 'back', 'left', 'right', 'jump', 'crouch', 'sprint', 'fire', 'aim', 'reload'];
 
 function readInput(message) {
-  const { seq, yaw, pitch, weapon, heavy, view } = message;
+  const { seq, yaw, pitch, weapon, heavy, view, active = false } = message;
   if (!Number.isSafeInteger(seq) || seq < 0 || !Number.isFinite(yaw) || !Number.isFinite(pitch) ||
       Math.abs(pitch) > Math.PI / 2 || !WEAPONS.includes(weapon) ||
       BUTTONS.some(button => typeof message[button] !== 'boolean') ||
-      (heavy !== undefined && typeof heavy !== 'boolean')) return null;
-  return { seq, yaw: yaw % (2 * Math.PI), pitch, weapon, heavy,
+      (heavy !== undefined && typeof heavy !== 'boolean') || typeof active !== 'boolean') return null;
+  return { seq, yaw: yaw % (2 * Math.PI), pitch, weapon, heavy, active,
     ...(Number.isFinite(view) ? { view } : {}),
     ...Object.fromEntries(BUTTONS.map(button => [button, message[button]])) };
 }

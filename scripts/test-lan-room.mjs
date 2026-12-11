@@ -95,7 +95,7 @@ function http(url, pathname, options = {}) {
   });
 }
 
-const input = (seq, overrides = {}) => ({ type: 'input', seq, forward: false, back: false,
+const input = (seq, overrides = {}) => ({ type: 'input', seq, active: true, forward: false, back: false,
   left: false, right: false, jump: false, crouch: false, sprint: false, fire: false, aim: false,
   yaw: 0, pitch: 0, reload: false, weapon: 'rifle', ...overrides });
 const playerIn = (state, clientId) => state.players.find(({ id }) => id === clientId);
@@ -514,6 +514,7 @@ test('active disconnect freezes an airborne player, permits room-bound resume an
   assert.equal(restored.name, parked.name);
   assert.equal(restored.appearance, parked.appearance);
   assert.equal(restored.ammo, parked.ammo);
+  assert.equal(restored.staged, true);
   if (restored.connected !== undefined) assert.equal(restored.connected, true);
   a.send(input(1, { yaw: 1.25 })); // A new connection restarts input sequence numbers.
   await b.wait('state', s => playerIn(s, owner.id)?.yaw === 1.25);
@@ -642,6 +643,11 @@ test('real Harbor and Cyber layouts drive networked wall hits, damage, respawn a
     const [origin, destination] = poses.get(map);
     assert.equal(playerIn(initial, shooter.id).x, origin.x);
     assert.equal(playerIn(initial, target.id).z, destination.z);
+    b.send(input(0, {yaw: destination.yaw}));
+    await b.wait('state', s => {
+      const p = playerIn(s, target.id);
+      return !p.staged && (map === 'harbor' || p.shield === 0);
+    });
     a.send(input(100, { yaw: origin.yaw, fire: true, x: 9999, hp: 1, kills: 999, id: target.id }));
     a.send(input(101, { yaw: origin.yaw }));
     a.send(input(100, { yaw: origin.yaw, fire: true }));
@@ -696,8 +702,12 @@ test('real Harbor and Cyber layouts drive networked wall hits, damage, respawn a
   a.send({ type: 'start' });
   const scoreRound = await b.wait('room', r => r.phase === 'playing');
   await b.wait('state', s => s.tick === 0);
-  a.send(input(0, { yaw: poses.get('cyber')[0].yaw, fire: true }));
-  a.send(input(1, { yaw: poses.get('cyber')[0].yaw }));
+  const [aPose, bPose] = poses.get('cyber');
+  a.send(input(0, {yaw: aPose.yaw}));
+  b.send(input(0, {yaw: bPose.yaw}));
+  await b.wait('state', s => !playerIn(s, target.id).staged && playerIn(s, target.id).shield === 0);
+  a.send(input(1, { yaw: aPose.yaw, fire: true }));
+  a.send(input(2, { yaw: aPose.yaw }));
   const terminal = await b.wait('state', s => s.over);
   assert.equal(terminal.matchId, scoreRound.matchId);
   assert.ok(terminal.time > 0);

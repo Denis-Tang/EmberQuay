@@ -77,7 +77,7 @@ try {
   events.enable();
   inputs = setInterval(()=>{
     seq++;
-    for(const [i,p] of peers.entries())send(p,{type:'input',seq,weapon:'rifle',yaw:i*Math.PI/2+seq*.014,pitch:-.03,
+    for(const [i,p] of peers.entries())send(p,{type:'input',seq,active:true,weapon:'rifle',yaw:i*Math.PI/2+seq*.014,pitch:-.03,
       forward:seq%180<120,back:false,left:false,right:seq%180>=120,jump:seq%65===1,crouch:false,sprint:false,
       aim:seq%80<20,fire:seq%45<10,reload:seq%90===1});
   },50);

@@ -65,7 +65,7 @@ export function createLanActors(scene) {
   function update(peers,self,dt) {
     const next = [], visible = new Set();
     for (const p of peers) {
-      if (p.id===self || p.connected===false) continue;
+      if (p.id===self || p.connected===false || p.staged) continue;
       visible.add(p.id);
       const style = uniform(p), existing = byId.get(p.id);
       if (existing && existing.style !== style) remove(p.id,existing);

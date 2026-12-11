@@ -686,7 +686,7 @@ async function boot({district=defaultDistrict,session=null}={}) {
 
   function sendLanInput(active) {
     const canAct=active&&player.alive;
-    const control={forward:canAct&&held('forward'),back:canAct&&held('back'),left:canAct&&held('left'),right:canAct&&held('right'),
+    const control={active:canAct,forward:canAct&&held('forward'),back:canAct&&held('back'),left:canAct&&held('left'),right:canAct&&held('right'),
       jump:canAct&&jumpTap,crouch:canAct&&held('crouch'),sprint:canAct&&held('sprint'),fire:canAct&&(trigger||fireTap),
       heavy:canAct&&lanWeapon==='knife'&&heavyTap,
       aim:canAct&&aimIntent(lanWeapon),yaw:player.yaw,pitch:player.pitch,

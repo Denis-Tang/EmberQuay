@@ -12,7 +12,7 @@ const fixture = (blocks = [], spawnPoints = spawns) => ({bounds, blocks, spawnPo
 const roster = (...ids) => ids.map(id => ({id, name: id.toUpperCase()}));
 const buttons = {forward: false, back: false, left: false, right: false, jump: false, crouch: false,
   sprint: false, fire: false, aim: false, reload: false};
-const frame = (seq, intent) => ({seq, ...buttons, weapon: 'rifle', yaw: 0, pitch: 0, ...intent});
+const frame = (seq, intent) => ({seq, ...buttons, active: true, weapon: 'rifle', yaw: 0, pitch: 0, ...intent});
 const member = (match, id = 'a') => match.snapshot().players.find(p => p.id === id);
 const near = (actual, expected, tolerance = 1e-6) => assert.ok(Math.abs(actual-expected) <= tolerance, `${actual} ≉ ${expected}`);
 const dt = 1/30;
@@ -29,7 +29,9 @@ function start(world = fixture(), options) {
   const hold = (id, intent, ticks) => {
     for (let i = 0; i < ticks; i++) { send(id, intent); match.step(dt); }
   };
-  return {match, send, hold, tap(id, intent) {
+  const enter = (...ids) => { for (const id of ids) send(id); };
+  const ready = (...ids) => { enter(...ids); match.step(1.25); };
+  return {match, send, hold, enter, ready, tap(id, intent) {
     send(id, {...intent, fire: true});
     send(id, {...intent, fire: false});
     match.step(dt);
@@ -39,7 +41,8 @@ function start(world = fixture(), options) {
 test('four-player FFA starts on legal distinct spawns and only returns detached state', () => {
   const world = fixture([wall], [{x: 0, z: -4.05}, ...spawns, {x: 4, z: 4}, {x: -8, z: 4}]);
   const players = roster('a', 'b', 'c', 'd').map((p, appearance) => ({...p, appearance}));
-  const {match} = start(world, {players});
+  const {match, enter} = start(world, {players});
+  enter(...players.map(p => p.id));
   const snap = match.snapshot();
   assert.equal(snap.time, 300);
   assert.equal(snap.over, false);
@@ -61,19 +64,20 @@ test('four-player FFA starts on legal distinct spawns and only returns detached 
 
 test('verification start poses are validated, indexed and never reused for respawn', () => {
   const initialSpawns = [{x: 3, y: .4, z: 1, yaw: .2, pitch: .125}, {x: 3, y: .4, z: -4, yaw: .3, pitch: -.15}];
-  const {match, tap, send} = start(fixture(), {initialSpawns});
+  const {match, tap, send, ready} = start(fixture(), {initialSpawns});
   for (const [index, id] of ['a', 'b'].entries()) {
     const p = member(match, id), expected = initialSpawns[index];
     assert.deepEqual([p.x, p.y, p.z, p.yaw, p.pitch], [expected.x, expected.y, expected.z, expected.yaw, expected.pitch]);
   }
+  ready('a', 'b');
   send('b', {});
   send('b', {forward: true, jump: true});
   tap('a');
   assert.equal(member(match, 'b').alive, false);
-  assert.equal(member(match, 'b').ack, 0, 'death discards later queued inputs');
+  assert.equal(member(match, 'b').ack, 1, 'death discards later queued inputs');
   match.step(2.2);
   const b = member(match, 'b');
-  assert.equal(b.ack, 0, 'respawn preserves the last consumed sequence');
+  assert.equal(b.ack, 1, 'respawn preserves the last consumed sequence');
   assert.deepEqual([b.x, b.y, b.z, b.yaw, b.pitch, b.alive], [0, 0, -8, Math.PI, 0, true]);
   for (const invalid of [{x: 0, z: -4.05, yaw: 0}, {x: 20, z: 0, yaw: 0}, {x: NaN, z: 0, yaw: 0},
     {x: 0, z: 0, yaw: 0, pitch: 2}, {x: 0, z: 0, yaw: Infinity}]) {
@@ -82,7 +86,7 @@ test('verification start poses are validated, indexed and never reused for respa
 });
 
 test('authority validates identity, sequence, button types, angles and weapon atomically', () => {
-  const {match} = start();
+  const {match} = start(fixture(), {initialSpawns: spawns});
   assert.equal(match.input('unknown', frame(0)), false);
   for (const k of Object.keys(buttons)) assert.equal(match.input('a', frame(100, {[k]: 1})), false, k);
   for (const [key, value] of [['seq', -.5], ['seq', -1], ['seq', 2**53], ['yaw', Infinity], ['pitch', NaN],
@@ -150,7 +154,8 @@ test('expired input clears move, auto-fire and aim without resetting view; dupli
 
 test('server ray aligns with camera yaw and pitch, and reports only the nearest legal target', () => {
   const world = fixture([], [{x: 0, z: 0}, {x: 8, z: 0}, {x: 4, z: 0}, {x: -3, z: 4}]);
-  const {match, tap} = start(world, {players: roster('a', 'b', 'c', 'd')});
+  const {match, tap, ready} = start(world, {players: roster('a', 'b', 'c', 'd')});
+  ready('a', 'b', 'c', 'd');
   const target = match.snapshot().players.find(p => p.x === 4);
   const yaw = -Math.PI/2, pitch = Math.atan2(1.3-eyeHeight(), 4);
   tap('a', {yaw, pitch});
@@ -166,13 +171,15 @@ test('server ray aligns with camera yaw and pitch, and reports only the nearest 
 
 test('walls win an obstructed ray and crouch lowers the target without changing the standing crosshair', () => {
   const blocked = start(fixture([wall]));
+  blocked.enter('a', 'b');
   blocked.tap('a');
   const [hit] = shots(blocked.match);
   assert.deepEqual([hit.hit, hit.head, hit.wall], [null, false, [0, 0, 1]]);
   near(hit.to[2], wall.maxZ);
   assert.equal(member(blocked.match, 'b').hp, 100);
 
-  const {match, hold, tap} = start();
+  const {match, hold, tap, ready} = start();
+  ready('a', 'b');
   hold('b', {crouch: true}, 5);
   tap('a');
   assert.equal(shots(match)[0].hit, null);
@@ -184,8 +191,9 @@ test('walls win an obstructed ray and crouch lowers the target without changing 
 
 function strafeShot({weapon = 'rifle', age = .067, viewAge, blocks = []} = {}) {
   const initialSpawns = [spawns[0], {x: -4, z: -8, yaw: 0}];
-  const {match, send, hold} = start(fixture(blocks), {initialSpawns});
+  const {match, send, hold, ready} = start(fixture(blocks), {initialSpawns});
   assert.equal(match.snapshot().clock, 0);
+  ready('b');
   hold('a', {weapon}, 18);
   const poses = [];
   for (let i = 0; i < 42; i++) {
@@ -246,7 +254,8 @@ test('a view older than 200 ms is clamped even when the older pose is in history
 test('rewind skips a same-slice kill and cannot hit a respawn at its old position', () => {
   const initialSpawns = [...spawns, {x: 1, z: 0, yaw: 0}];
   const respawn = {x: 8, z: 8, yaw: 0};
-  const {match, send} = start(fixture([], [...spawns, respawn]), {players: roster('a', 'b', 'c'), initialSpawns});
+  const {match, send, ready} = start(fixture([], [...spawns, respawn]), {players: roster('a', 'b', 'c'), initialSpawns});
+  ready('a', 'b', 'c');
   match.step(.15);
   const view = match.snapshot().clock;
   send('a', {fire: true, view});
@@ -272,13 +281,15 @@ test('rewind skips a same-slice kill and cannot hit a respawn at its old positio
 
 test('rewind cannot hit a target before its current connection period', () => {
   const initialSpawns = [...spawns, {x: 1, z: 0, yaw: 0}];
-  const {match, send} = start(fixture(), {players: roster('a', 'b', 'c'), initialSpawns});
+  const {match, send, enter} = start(fixture(), {players: roster('a', 'b', 'c'), initialSpawns});
+  enter('a', 'b', 'c');
   match.step(.1);
   const online = match.snapshot().clock-.03;
   assert.equal(match.suspendPlayer('b'), true);
   match.step(.08);
   const offline = match.snapshot().clock-.03;
   assert.equal(match.resumePlayer('b'), true);
+  assert.equal(match.input('b', frame(0)), true);
   send('a', {fire: true, view: offline});
   send('c', {fire: true, yaw: Math.atan2(1, 8), view: online});
   match.step(SUBSTEP);
@@ -288,8 +299,9 @@ test('rewind cannot hit a target before its current connection period', () => {
 test('knife contact uses the applied view at contact time', () => {
   for (const rewind of [false, true]) {
     const initialSpawns = [spawns[0], {x: 0, z: -1.47, yaw: 0}];
-    const {match, hold, send} = start(fixture(), {initialSpawns});
+    const {match, hold, send, ready} = start(fixture(), {initialSpawns});
     const knife = {weapon: 'knife', pitch: -.16};
+    ready('b');
     hold('a', knife, 15);
     hold('b', {forward: true}, 2);
     send('a', {...knife, fire: true, view: 10});
@@ -304,7 +316,8 @@ test('knife contact uses the applied view at contact time', () => {
 });
 
 test('rifle cadence, death accounting, and automatic respawn are server owned', () => {
-  const {match, hold} = start();
+  const {match, hold, ready} = start();
+  ready('a', 'b');
   const pitch = Math.atan2(1.3-eyeHeight(), 8);
   hold('a', {fire: true, pitch}, 12);
   const events = match.drainEvents().slice(2);
@@ -316,7 +329,7 @@ test('rifle cadence, death accounting, and automatic respawn are server owned', 
   assert.equal(member(match, 'b').alive, false);
   const respawnFor = member(match, 'b').respawnFor;
   assert.equal(match.input('b', frame(10, {fire: true, forward: true})), true);
-  assert.equal(member(match, 'b').ack, -1, 'dead inputs are accepted without being consumed');
+  assert.equal(member(match, 'b').ack, 0, 'dead inputs are accepted without being consumed');
   match.step(respawnFor-.02);
   assert.equal(member(match, 'b').alive, false);
   match.step(.021);
@@ -388,7 +401,8 @@ test('reload fills only missing rounds; switching cancels it and retains both ma
 test('knife attack has contact delay, limited range, occlusion and fixed damage without using ammunition', () => {
   const nearSpawns = [{x: 0, z: 0}, {x: 0, z: -1.4}];
   for (const [world, expected] of [[fixture([], nearSpawns), 'b'], [fixture([{...wall, minZ: -.8, maxZ: -.75}], nearSpawns), null], [fixture(), null]]) {
-    const {match, hold, tap} = start(world);
+    const {match, hold, tap, ready} = start(world);
+    ready('a', 'b');
     hold('a', {weapon: 'knife'}, 15);
     tap('a', {weapon: 'knife'});
     assert.deepEqual(shots(match), []);
@@ -401,7 +415,8 @@ test('knife attack has contact delay, limited range, occlusion and fixed damage 
     assert.deepEqual([member(match).ammo, member(match).reserve], [30, 120]);
   }
   // Heavy stab: 0.23s contact delay, 100 lethal damage, emits heavy: true on shot & weapon: 'knife' on kill.
-  const {match: hMatch, hold: hHold, send: hSend} = start(fixture([], nearSpawns));
+  const {match: hMatch, hold: hHold, send: hSend, ready} = start(fixture([], nearSpawns));
+  ready('a', 'b');
   hHold('a', {weapon: 'knife'}, 15);
   hSend('a', {weapon: 'knife', heavy: true});
   hSend('a', {weapon: 'knife', heavy: false});
@@ -421,10 +436,10 @@ test('knife attack has contact delay, limited range, occlusion and fixed damage 
 test('disconnect discards pending actions while other participants continue; time and score end rounds', () => {
   const {match, send} = start(fixture(), {seconds: 1});
   send('a', {fire: true});
+  send('b', {forward: true});
   assert.equal(match.remove('a'), true);
   assert.equal(match.remove('a'), false);
   assert.equal(match.input('a', frame(1)), false);
-  send('b', {forward: true});
   match.step(dt);
   assert.ok(member(match, 'b').z < -8);
   for (let i = 1; i < 30; i++) match.step(dt);
@@ -433,11 +448,13 @@ test('disconnect discards pending actions while other participants continue; tim
   assert.equal(match.input('b', frame(20)), false);
 
   const scored = start(fixture(), {winScore: 1});
+  scored.ready('a', 'b');
+  const timeBeforeShot = scored.match.snapshot().time;
   scored.send('b', {fire: true, yaw: Math.PI});
   scored.tap('a');
   const finished = scored.match.snapshot();
   assert.equal(finished.over, true);
-  assert.ok(finished.time > 299);
+  assert.ok(finished.time > timeBeforeShot-1);
   assert.deepEqual([member(scored.match).kills, member(scored.match, 'b').deaths, member(scored.match, 'b').ammo], [1, 1, 30]);
   assert.deepEqual(scored.match.drainEvents().slice(2).map(e => e.type), ['shot', 'kill']);
   scored.match.step(10);
@@ -446,7 +463,8 @@ test('disconnect discards pending actions while other participants continue; tim
 
 test('late joins are legal, initialized participants; suspended humans keep their room slot', () => {
   const world = fixture([], [{x: 0, z: 0, yaw: 0}]);
-  const {match} = start(world, {players: roster('a')});
+  const {match, enter} = start(world, {players: roster('a')});
+  enter('a');
   match.step(.25);
   const before = match.snapshot();
   match.drainEvents();
@@ -454,6 +472,9 @@ test('late joins are legal, initialized participants; suspended humans keep thei
   assert.equal(match.addPlayer(newPlayer), true);
   assert.equal(match.addPlayer(newPlayer), false);
   assert.equal(match.addPlayer(null), false);
+  assert.deepEqual(match.drainEvents(), []);
+  assert.equal(member(match, 'b').staged, true);
+  enter('b');
   assert.deepEqual(match.drainEvents(), [{type: 'spawn', id: 'b'}]);
   assert.equal(match.snapshot().time, before.time);
   assert.deepEqual(member(match), before.players[0]);
@@ -468,6 +489,7 @@ test('late joins are legal, initialized participants; suspended humans keep thei
   assert.equal(match.remove('a'), true);
   assert.equal(match.resumePlayer('a'), false);
   assert.equal(match.addPlayer({id: 'e'}), true);
+  enter('c', 'd', 'e');
   const {players} = match.snapshot();
   for (const p of players) {
     assert.ok(playerFits(world, p.x, p.y, p.z));
@@ -477,7 +499,8 @@ test('late joins are legal, initialized participants; suspended humans keep thei
 
 test('suspended human is frozen and transparent to shots; resume preserves gear, damage and score', () => {
   const poses = [{x: 0, z: 0, yaw: 0}, {x: 0, z: -8, yaw: Math.PI}, {x: 0, z: 8, yaw: 0}];
-  const {match, hold, tap, send} = start(fixture([], poses), {players: roster('a', 'b', 'c'), initialSpawns: poses});
+  const {match, hold, tap, send, ready} = start(fixture([], poses), {players: roster('a', 'b', 'c'), initialSpawns: poses});
+  ready('a', 'b', 'c');
   const opposing = {yaw: Math.PI, pitch: Math.atan2(1.3-eyeHeight(), 8)};
   tap('a', {yaw: Math.PI});
   match.step(2.2);
@@ -501,7 +524,7 @@ test('suspended human is frozen and transparent to shots; resume preserves gear,
   assert.equal(match.resumePlayer('a'), true);
   assert.equal(match.resumePlayer('a'), false);
   match.step(.2);
-  assert.deepEqual(member(match), {...offline, connected: true, ack: -1});
+  assert.deepEqual(member(match), {...offline, connected: true, staged: true, ack: -1});
   assert.deepEqual(shots(match), []);
   assert.equal(match.input('a', frame(0, {weapon: 'knife', yaw: .6, forward: true})), true, 'new input stream starts at seq 0');
   assert.equal(match.input('a', frame(0)), false);
@@ -512,15 +535,19 @@ test('suspended human is frozen and transparent to shots; resume preserves gear,
 });
 
 test('reconnect relocates an occupied live pose without respawning and pauses a dead pose until connected', () => {
-  const {match, tap} = start(fixture(), {players: roster('a', 'b')});
+  const {match, tap, enter, ready} = start(fixture(), {players: roster('a', 'b')});
+  ready('a', 'b');
   tap('b', {yaw: Math.PI, pitch: Math.atan2(1.3-eyeHeight(), 8)});
   const saved = member(match);
   assert.equal(saved.hp, 63);
   assert.equal(match.suspendPlayer('a'), true);
   assert.equal(match.addPlayer({id: 'c', name: 'C'}), true);
+  enter('c');
   assert.deepEqual([member(match, 'c').x, member(match, 'c').z], [saved.x, saved.z]);
   match.drainEvents();
   assert.equal(match.resumePlayer('a'), true);
+  assert.equal(member(match).staged, true);
+  assert.equal(match.input('a', frame(0)), true);
   const a = member(match);
   assert.ok(Math.hypot(a.x-saved.x, a.z-saved.z) >= 2*BODY_RADIUS);
   assert.equal(a.hp, 63);
@@ -546,6 +573,7 @@ test('six autonomous bots move, shoot, score and respawn deterministically while
     let seed = 191;
     const random = () => (seed = (Math.imul(seed, 1664525)+1013904223) >>> 0)/2**32;
     const match = createMatch(world, {players: [{id: 'host', appearance: 2}], botCount: 6, winScore: 100, random});
+    assert.equal(match.input('host', frame(0)), true);
     const botIds = match.snapshot().players.filter(p => p.kind === 'bot').map(p => p.id);
     assert.equal(new Set(botIds).size, 6);
     assert.deepEqual(botIds.map(id => member(match, id).appearance), [0, 1, 2, 3, 4, 5]);
@@ -560,6 +588,7 @@ test('six autonomous bots move, shoot, score and respawn deterministically while
         assert.equal(after.time, before.time);
         assert.deepEqual(after.players.slice(0, -1), before.players);
         assert.deepEqual(after.players.filter(p => p.kind === 'bot').map(p => p.id), botIds);
+        assert.equal(match.input('friend', frame(0)), true);
       }
       match.step(dt);
       trace.push({state: match.snapshot(), events: match.drainEvents()});
@@ -583,7 +612,8 @@ test('six autonomous bots move, shoot, score and respawn deterministically while
 });
 
 test('a bot drops a suspended opponent even in the middle of its attack', () => {
-  const {match} = start(fixture(), {players: roster('a'), botCount: 1});
+  const {match, enter} = start(fixture(), {players: roster('a'), botCount: 1, initialSpawns: [spawns[1]]});
+  enter('a');
   let hit;
   for (let i = 0; i < 90 && !hit; i++) {
     match.step(dt);
@@ -599,8 +629,9 @@ test('a bot drops a suspended opponent even in the middle of its attack', () => 
 
 test('bots stay on their side of a solid partition and cannot shoot a hidden human', () => {
   const barrier = {...wall, minX: bounds.minX, maxX: bounds.maxX};
-  const world = fixture([barrier]);
-  const {match} = start(world, {players: roster('a'), botCount: 1});
+  const world = fixture([barrier], [spawns[1], spawns[0]]);
+  const {match, enter} = start(world, {players: roster('a'), botCount: 1, initialSpawns: [spawns[0]]});
+  enter('a');
   const bot = match.snapshot().players.find(p => p.kind === 'bot');
   let moved = false;
   for (let i = 0; i < 150; i++) {

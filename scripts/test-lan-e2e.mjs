@@ -40,7 +40,7 @@ async function connect(t, url) {
 
 function controls(step) {
   const yaw = step <= 120 ? straightYaw : straightYaw*Math.max(0, (144-step)/24);
-  return {...idle, yaw, pitch: 0, weapon: 'rifle', heavy: false,
+  return {...idle, active: true, yaw, pitch: 0, weapon: 'rifle', heavy: false,
     forward: step > 0, right: step > 126 && step <= 259, jump: step === 184,
     crouch: step >= 242 && step < 288, sprint: step >= 300};
 }
@@ -66,6 +66,7 @@ test('live cyber LAN reconciles 60 Hz controls and renders both views at 144 Hz'
   const {matchId} = firstA.message, self = find(firstA.message, aId);
   assert.equal(firstB.message.matchId, matchId);
   assert.ok(find(firstB.message, bId)?.alive);
+  b.send({type: 'input', ...controls(0), yaw: initialSpawns[1].yaw, seq: 0});
 
   const predictor = createLanPredictor(world), buffer = createSnapshotBuffer({delayTicks: 2});
   const corrections = [], acks = [self.ack], localSteps = [], remoteSteps = [];

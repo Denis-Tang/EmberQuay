@@ -51,7 +51,7 @@ export function createSnapshotBuffer({tickMs = 1000/30, delayTicks = 2.5, capaci
       const players = newer.players.map(p => {
         const q = older.byId.get(p.id);
         if (!q) return p;
-        if (p.alive !== q.alive || p.deaths !== q.deaths || Math.hypot(p.x-q.x, p.y-q.y, p.z-q.z) > 3) return t === 1 ? p : q;
+        if (p.staged !== q.staged || p.alive !== q.alive || p.deaths !== q.deaths || Math.hypot(p.x-q.x, p.y-q.y, p.z-q.z) > 3) return t === 1 ? p : q;
         const turn = Math.atan2(Math.sin(p.yaw-q.yaw), Math.cos(p.yaw-q.yaw));
         return {...p, x: mix(q.x, p.x, t), y: mix(q.y, p.y, t), z: mix(q.z, p.z, t),
           pitch: mix(q.pitch, p.pitch, t), crouch: mix(q.crouch, p.crouch, t), yaw: q.yaw+turn*t};

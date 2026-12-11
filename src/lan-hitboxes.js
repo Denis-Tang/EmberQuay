@@ -26,7 +26,7 @@ function capsuleDistance(x, y, z, d, low, high, r) {
 export function traceLanHitboxes(peers, selfId, o, d, max) {
   let distance = max, victim = null, head = false;
   for (const other of peers) {
-    if (other.id === selfId || !other.connected || !other.alive) continue;
+    if (other.id === selfId || !other.connected || !other.alive || other.staged) continue;
     const x = o.x-other.x, y = o.y-other.y, z = o.z-other.z, c = other.crouch;
     const skull = sphereDistance(x, y-eyeHeight(c)+.006, z, d, .139);
     const torso = capsuleDistance(x, y, z, d, .76-.28*c, 1.31-.55*c, .232);

@@ -21,7 +21,7 @@ function scenario(pose) {
   let seq = 0;
   const state = () => match.snapshot().players[0];
   function tick(intent = {}) {
-    assert.equal(match.input('p', {seq: seq++, ...buttons, weapon: 'rifle', yaw: pose.yaw, pitch: 0, ...intent}), true);
+    assert.equal(match.input('p', {seq: seq++, ...buttons, active: true, weapon: 'rifle', yaw: pose.yaw, pitch: 0, ...intent}), true);
     match.step(dt);
     const p = state();
     assert.ok(playerFits(world, p.x, p.y, p.z, p.crouch), `invalid hull ${JSON.stringify(p)}`);

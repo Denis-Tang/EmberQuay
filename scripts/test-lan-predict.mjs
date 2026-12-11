@@ -321,23 +321,24 @@ test('clock slews when the least-delayed arrival expires', () => {
   }
 });
 
-test('interpolation uses the short yaw arc and switches life transitions and warps at the newer tick', () => {
+test('interpolation uses the short yaw arc and switches staged, life and warp transitions at the newer tick', () => {
   const buffer = createSnapshotBuffer({tickMs: 40, delayTicks: 0});
   const respawn = moving(1, {id: 'respawn', alive: false}), died = moving(1, {id: 'died'}),
-    missedDeath = moving(1, {id: 'missed-death'}), warp = moving(1, {id: 'warp'}), joined = moving(5, {id: 'joined'});
+    missedDeath = moving(1, {id: 'missed-death'}), warp = moving(1, {id: 'warp'}), joined = moving(5, {id: 'joined'}),
+    staged = moving(1, {id: 'staged', staged: true});
   const changed = [{...respawn, x: 2, alive: true}, {...died, x: 2, alive: false},
-    {...missedDeath, x: 2, deaths: 1}, {...warp, x: 30}];
+    {...missedDeath, x: 2, deaths: 1}, {...warp, x: 30}, moving(2, {id: 'staged'})];
   buffer.push({...state(0, [moving(0, {yaw: Math.PI-.1, hp: 100}), moving(1, {id: 'left'}),
-    respawn, died, missedDeath, warp]), clock: 1}, 0);
+    respawn, died, missedDeath, warp, staged]), clock: 1}, 0);
   buffer.push({...state(1, [moving(2, {yaw: -Math.PI+.1, y: 1, z: 1, pitch: .4, crouch: .8, hp: 60}),
     joined, ...changed]), clock: 1.04}, 40);
   const [peer, ...rest] = buffer.sample(20).players;
   near(peer.yaw, Math.PI);
   assert.deepEqual([peer.x, peer.y, peer.z, peer.pitch, peer.crouch, peer.hp], [1, .5, .5, .2, .4, 60]);
-  assert.deepEqual(rest, [joined, respawn, died, missedDeath, warp]);
+  assert.deepEqual(rest, [joined, respawn, died, missedDeath, warp, staged]);
   const lastOld = buffer.sample(39.999), firstNew = buffer.sample(40);
   assert.ok(lastOld.clock < 1.04);
-  assert.deepEqual(lastOld.players.slice(2), [respawn, died, missedDeath, warp]);
+  assert.deepEqual(lastOld.players.slice(2), [respawn, died, missedDeath, warp, staged]);
   assert.equal(firstNew.clock, 1.04);
   assert.deepEqual(firstNew.players.slice(2), changed);
 });

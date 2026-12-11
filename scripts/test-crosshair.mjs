@@ -65,18 +65,22 @@ test('solo aiming uses the existing bot trace and cover, and drops dead targets'
 });
 
 test('LAN aim and real authoritative shot agree on unobstructed vs covered opponents', () => {
-  const buttons = {forward: false, back: false, left: false, right: false, jump: false, crouch: false,
-    sprint: false, fire: true, aim: false, reload: false};
+  const buttons = {active: true, forward: false, back: false, left: false, right: false, jump: false, crouch: false,
+    sprint: false, fire: false, aim: false, reload: false};
   for (const blocks of [[], [wall]]) {
     const map = world(blocks);
     const match = createMatch(map, {players: [{id: 'self', name: 'You'}, {id: 'target', name: 'Rival'}], initialSpawns: spawns});
+    for (const id of ['self', 'target']) {
+      assert.equal(match.input(id, {seq: 0, weapon: 'rifle', yaw: 0, pitch: 0, ...buttons}), true);
+    }
+    match.step(1.25);
     let {players} = match.snapshot();
     const trace = (o, d, max) => traceLanHitboxes(players, 'self', o, d, max);
     assert.equal(hasVisibleEnemy(map, origin, offTarget, trace), false, 'never trace the local player');
     const expected = blocks.length === 0;
     assert.equal(hasVisibleEnemy(map, origin, forward, trace), expected);
     assert.equal(match.drainEvents().some(e => e.type === 'shot' || e.type === 'kill'), false, 'aim does not produce events');
-    assert.equal(match.input('self', {seq: 0, weapon: 'rifle', yaw: 0, pitch: 0, ...buttons}), true);
+    assert.equal(match.input('self', {seq: 1, weapon: 'rifle', yaw: 0, pitch: 0, ...buttons, fire: true}), true);
     match.step(1/60);
     const shot = match.drainEvents().find(e => e.type === 'shot');
     assert.equal(shot.hit, expected ? 'target' : null);

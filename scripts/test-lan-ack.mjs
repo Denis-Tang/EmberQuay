@@ -16,7 +16,7 @@ function start(blocks = []) {
   const world = {bounds, blocks, spawnPoints: [pose], ...collisionWorld(blocks, bounds)};
   const match = createMatch(world, {players: [{id: 'a'}], botCount: 0, initialSpawns: [pose]});
   return {world, match, player: () => match.snapshot().players[0], send(seq, intent) {
-    const control = {seq, ...buttons, yaw: 0, pitch: 0, weapon: 'rifle', heavy: false, ...intent};
+    const control = {seq, ...buttons, active: true, yaw: 0, pitch: 0, weapon: 'rifle', heavy: false, ...intent};
     assert.equal(match.input('a', control), true);
     return control;
   }};
@@ -102,7 +102,7 @@ test('two inputs arriving before a tick apply in order, with one ack per slice',
   assert.equal(player().ack, 1);
 });
 
-test('LAN state serializes the match clock and input forwards only finite numeric views', () => {
+test('LAN serializes the match clock and sanitizes view and active input', () => {
   const {world} = start();
   world.layoutVersion = 'fixture';
   const states = [], inputs = [];
@@ -117,14 +117,17 @@ test('LAN state serializes the match clock and input forwards only finite numeri
   const player = room.join({}, {name: 'A'});
   room.receive(player, {type: 'layout', map: 'cyber', layoutVersion: world.layoutVersion});
   room.receive(player, {type: 'start'});
+  const input = {type: 'input', ...buttons, weapon: 'rifle', yaw: 0, pitch: 0};
+  room.receive(player, {...input, seq: 100, active: 'true'});
   for (const [seq, view] of [0, .125, '0.125', null, NaN, Infinity, undefined].entries()) {
-    room.receive(player, {type: 'input', seq, ...buttons, weapon: 'rifle', yaw: 0, pitch: 0, view});
+    room.receive(player, {...input, seq, view, ...(seq === 0 ? {} : {active: seq > 1})});
   }
-  assert.deepEqual(inputs.map(p => [p.seq, Object.hasOwn(p, 'view'), p.view]), [
-    [0, true, 0], [1, true, .125], ...Array.from({length: 5}, (_, i) => [i+2, false, undefined]),
+  assert.deepEqual(inputs.map(p => [p.seq, Object.hasOwn(p, 'view'), p.view, p.active]), [
+    [0, true, 0, false], [1, true, .125, false], ...Array.from({length: 5}, (_, i) => [i+2, false, undefined, true]),
   ]);
   room.step(room.nextDue());
   assert.deepEqual(states.map(p => p.clock), [0, 2*SUBSTEP]);
+  assert.deepEqual(states.map(s => Boolean(s.players[0].staged)), [true, false]);
 });
 
 test('queue overflow carries jump across weapons but cannot turn a sniper tap into rifle fire', () => {

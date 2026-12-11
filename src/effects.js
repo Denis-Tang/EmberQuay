@@ -1,6 +1,65 @@
 import * as THREE from 'three';
+import { SKIN_LUMINOUS_PALETTES } from './weapon-fx.js';
 
 const HIT_MIST_LIFE = 0.28;
+const SNIPER_TRAIL_POOL_SIZE = 6;
+const SNIPER_TRAIL_DURATION = 0.92;
+
+// Pure-JS procedural FBM vapor + incandescent core + ionized tendril DataTexture (works identically in WebGL & Node tests).
+function sniperTrailTexture() {
+  const w = 256;
+  const h = 64;
+  const pixels = new Uint8Array(w * h * 4);
+  const hash = (x, y) => {
+    const n = Math.sin(x * 127.1 + y * 311.7) * 43758.5453123;
+    return n - Math.floor(n);
+  };
+  const vnoise = (x, y) => {
+    const ix = Math.floor(x), iy = Math.floor(y);
+    const fx = x - ix, fy = y - iy;
+    const ux = fx * fx * (3 - 2 * fx);
+    const uy = fy * fy * (3 - 2 * fy);
+    const a = hash(ix, iy);
+    const b = hash(ix + 1, iy);
+    const c = hash(ix, iy + 1);
+    const d = hash(ix + 1, iy + 1);
+    return a + (b - a) * ux + (c - a) * uy + (a - b - c + d) * ux * uy;
+  };
+  const fbm = (x, y) => {
+    let val = 0, amp = 0.52, freq = 1;
+    for (let o = 0; o < 4; o++) {
+      val += amp * vnoise(x * freq, y * freq);
+      freq *= 2.08;
+      amp *= 0.5;
+    }
+    return val;
+  };
+  for (let y = 0; y < h; y++) {
+    const v = (y / (h - 1)) * 2 - 1;
+    const av = Math.abs(v);
+    for (let x = 0; x < w; x++) {
+      const u = x / (w - 1);
+      const core = Math.exp(-av * av * 92.0) * (0.82 + 0.18 * vnoise(u * 24, 2.3));
+      const swirl = fbm(u * 14.0 + v * 1.4, (v + 1.0) * 3.4);
+      const streak = fbm(u * 26.0, (v + 1.0) * 6.2 + swirl * 1.8);
+      const vaporMask = Math.exp(-av * av * 4.2) * (1 - Math.pow(av, 2.4));
+      const vapor = Math.min(1, Math.max(0, (swirl * 0.65 + streak * 0.55) * vaporMask * 1.45));
+      const twist = Math.sin(u * 38.0 + swirl * 4.0) * 0.24;
+      const tendril = Math.exp(-Math.pow((v - twist) * 8.5, 2.0)) * (0.45 + 0.55 * streak);
+      const idx = (y * w + x) * 4;
+      pixels[idx + 0] = Math.round(Math.min(1, Math.max(0, core)) * 255);
+      pixels[idx + 1] = Math.round(vapor * 255);
+      pixels[idx + 2] = Math.round(Math.min(1, Math.max(0, tendril)) * 255);
+      pixels[idx + 3] = Math.round(Math.min(1, Math.max(0, 1 - Math.pow(av, 2.2))) * 255);
+    }
+  }
+  const tex = new THREE.DataTexture(pixels, w, h, THREE.RGBAFormat);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.ClampToEdgeWrapping;
+  tex.magFilter = tex.minFilter = THREE.LinearFilter;
+  tex.needsUpdate = true;
+  return tex;
+}
 
 function hitMistTexture() {
   const size = 48;
@@ -70,6 +129,183 @@ export function createEffects(scene, { reference = false } = {}) {
     return { cloud, velocity: new THREE.Vector3(), age: 0 };
   });
   let nextMist = 0;
+
+  // Zero-GC fixed-size pool for shooter-exclusive lingering sniper air ballistic trails.
+  // Strictly depthTest:true (never clips through walls/cover) and NEVER spawned by EQ-17 rifle.
+  const trailTex = sniperTrailTexture();
+  const sniperTrailGroup = new THREE.Group();
+  sniperTrailGroup.name = 'SniperBallisticTrails';
+  sniperTrailGroup.visible = reference;
+  group.add(sniperTrailGroup);
+
+  const vaporGeo = new THREE.PlaneGeometry(1, 0.32, 32, 1);
+  const coreGeo = new THREE.PlaneGeometry(1, 0.084, 24, 1);
+  const shockRingGeo = new THREE.RingGeometry(0.055, 0.086, 20);
+  const _sDir = new THREE.Vector3();
+  const _sMid = new THREE.Vector3();
+  const _sUpRef = new THREE.Vector3();
+  const _sRight = new THREE.Vector3();
+  const _sUp = new THREE.Vector3();
+  const _sBasis = new THREE.Matrix4();
+
+  const sniperTrails = Array.from({ length: SNIPER_TRAIL_POOL_SIZE }, () => {
+    const pal = SKIN_LUMINOUS_PALETTES.tactical;
+    const uniforms = {
+      uTex: { value: trailTex },
+      uAge: { value: SNIPER_TRAIL_DURATION },
+      uDuration: { value: SNIPER_TRAIL_DURATION },
+      uLength: { value: 1 },
+      uCoreCol: { value: new THREE.Color(pal.trailCore) },
+      uAccentCol: { value: new THREE.Color(pal.trailAccent) },
+      uSecondCol: { value: new THREE.Color(pal.trailSecondary) },
+      uSmokeCol: { value: new THREE.Color(pal.trailSmoke) },
+    };
+
+    const vaporMat = new THREE.ShaderMaterial({
+      uniforms,
+      transparent: true,
+      depthTest: true,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+      blending: THREE.NormalBlending,
+      vertexShader: `
+        uniform float uAge, uDuration, uLength;
+        varying vec2 vUv;
+        void main() {
+          vUv = uv;
+          float p = clamp(uAge / uDuration, 0.0, 1.0);
+          vec3 pos = position;
+          float swell = 0.85 + p * 1.95 * smoothstep(0.0, 0.12, uv.x);
+          pos.y *= swell;
+          pos.y += p * (0.06 + 0.14 * p) * sin(uv.x * uLength * 0.48 + p * 3.6);
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(pos, 1.0);
+        }
+      `,
+      fragmentShader: `
+        uniform sampler2D uTex;
+        uniform float uAge, uDuration, uLength;
+        uniform vec3 uCoreCol, uAccentCol, uSecondCol, uSmokeCol;
+        varying vec2 vUv;
+        void main() {
+          float p = clamp(uAge / uDuration, 0.0, 1.0);
+          float u = vUv.x;
+          float v = vUv.y;
+          float curl = sin(u * uLength * 0.75 + uAge * 3.4) * 0.07 * (0.35 + p);
+          vec2 uvA = vec2(u * (uLength * 0.13) - uAge * 0.22, clamp(v + curl, 0.0, 1.0));
+          vec2 uvB = vec2(u * (uLength * 0.24) + uAge * 0.14, clamp(v - curl * 0.7, 0.0, 1.0));
+          vec4 sA = texture2D(uTex, uvA);
+          vec4 sB = texture2D(uTex, uvB);
+          float endMask = smoothstep(0.0, 0.04, u) * (1.0 - smoothstep(0.96, 1.0, u));
+          float wisps = clamp(sA.g * 0.72 + sB.g * 0.58, 0.0, 1.0);
+          float breakup = smoothstep(p * 0.42, p * 0.42 + 0.45, wisps);
+          float life = smoothstep(0.0, 0.04, p) * pow(max(0.0, 1.0 - p), 0.82);
+          vec3 energyTint = mix(uAccentCol, uSecondCol, clamp(u * 0.8 + p * 0.4, 0.0, 1.0));
+          vec3 smokeRgb = mix(uSmokeCol * 0.65, energyTint * 1.15, clamp(sA.b * 0.7 + (1.0 - p) * 0.35, 0.0, 1.0));
+          float alpha = breakup * wisps * life * endMask * 0.64;
+          if (alpha < 0.005) discard;
+          gl_FragColor = vec4(smokeRgb, alpha);
+          #include <colorspace_fragment>
+        }
+      `,
+    });
+
+    const coreMat = new THREE.ShaderMaterial({
+      uniforms,
+      transparent: true,
+      depthTest: true,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
+      toneMapped: false,
+      vertexShader: `
+        uniform float uAge, uDuration;
+        varying vec2 vUv;
+        void main() {
+          vUv = uv;
+          float p = clamp(uAge / uDuration, 0.0, 1.0);
+          vec3 pos = position;
+          pos.y *= (1.0 + p * 0.55);
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(pos, 1.0);
+        }
+      `,
+      fragmentShader: `
+        uniform sampler2D uTex;
+        uniform float uAge, uDuration, uLength;
+        uniform vec3 uCoreCol, uAccentCol, uSecondCol;
+        varying vec2 vUv;
+        void main() {
+          float p = clamp(uAge / uDuration, 0.0, 1.0);
+          float u = vUv.x;
+          float v = vUv.y;
+          vec2 uvCore = vec2(u * (uLength * 0.22) - uAge * 0.55, v);
+          vec4 sCore = texture2D(uTex, uvCore);
+          float endMask = smoothstep(0.0, 0.03, u) * (1.0 - smoothstep(0.97, 1.0, u));
+          float coreLife = pow(max(0.0, 1.0 - p * 1.28), 1.35);
+          float hotFlash = exp(-p * 6.5);
+          float coreMask = sCore.r * (0.25 + 1.45 * coreLife);
+          float tendrilMask = sCore.b * pow(max(0.0, 1.0 - p * 1.05), 1.2) * 0.72;
+          vec3 energyGrad = mix(uAccentCol, uSecondCol, clamp(u * 0.85 + p * 0.35, 0.0, 1.0));
+          vec3 coreCol = mix(energyGrad, uCoreCol, clamp(0.62 + 0.38 * hotFlash, 0.0, 1.0));
+          vec3 finalRgb = coreCol * coreMask * (1.35 + 0.95 * hotFlash) + energyGrad * tendrilMask * 1.05;
+          float alpha = clamp((coreMask * 0.92 + tendrilMask * 0.48) * endMask, 0.0, 0.95);
+          if (alpha < 0.005) discard;
+          gl_FragColor = vec4(finalRgb, alpha);
+          #include <colorspace_fragment>
+        }
+      `,
+    });
+
+    const root = new THREE.Group();
+    root.visible = false;
+    root.frustumCulled = false;
+
+    const beamGroup = new THREE.Group();
+    const vaporA = new THREE.Mesh(vaporGeo, vaporMat);
+    const vaporB = new THREE.Mesh(vaporGeo, vaporMat);
+    vaporB.rotation.x = Math.PI * 0.5;
+    const coreA = new THREE.Mesh(coreGeo, coreMat);
+    const coreB = new THREE.Mesh(coreGeo, coreMat);
+    coreB.rotation.x = Math.PI * 0.5;
+    vaporA.frustumCulled = vaporB.frustumCulled = coreA.frustumCulled = coreB.frustumCulled = false;
+    beamGroup.add(vaporA, vaporB, coreA, coreB);
+    root.add(beamGroup);
+
+    const shockRings = [0.06, 0.22, 0.40].map((frac, idx) => {
+      const mat = new THREE.MeshBasicMaterial({
+        color: pal.trailAccent,
+        transparent: true,
+        opacity: 0,
+        depthTest: true,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+        side: THREE.DoubleSide,
+        toneMapped: false,
+      });
+      const ring = new THREE.Mesh(shockRingGeo, mat);
+      ring.rotation.y = Math.PI * 0.5;
+      ring.frustumCulled = false;
+      ring.visible = false;
+      root.add(ring);
+      return { mesh: ring, mat, frac, delay: idx * 0.02 };
+    });
+
+    sniperTrailGroup.add(root);
+    return {
+      root,
+      beamGroup,
+      vaporMat,
+      coreMat,
+      shockRings,
+      uniforms,
+      active: false,
+      age: 0,
+      duration: SNIPER_TRAIL_DURATION,
+      length: 1,
+      style: 'tactical',
+    };
+  });
+  let nextSniperTrail = 0;
+  let activeSniperTrails = 0;
 
   function take(p) {
     const index = p.next;
@@ -166,6 +402,55 @@ export function createEffects(scene, { reference = false } = {}) {
     draw(decals, item, size, size, size);
   }
 
+  function spawnSniperTrail(start, end, style = 'tactical') {
+    if (!start || !end) return false;
+    _sDir.subVectors(end, start);
+    const length = _sDir.length();
+    if (!(length >= 0.15) || !Number.isFinite(length)) return false;
+    _sDir.multiplyScalar(1 / length);
+
+    const cleanStyle = SKIN_LUMINOUS_PALETTES[style] ? style : 'tactical';
+    const pal = SKIN_LUMINOUS_PALETTES[cleanStyle];
+    const slot = sniperTrails[nextSniperTrail];
+    nextSniperTrail = (nextSniperTrail + 1) % SNIPER_TRAIL_POOL_SIZE;
+    if (!slot.active) activeSniperTrails++;
+    slot.active = true;
+    slot.age = 0;
+    slot.duration = SNIPER_TRAIL_DURATION;
+    slot.length = length;
+    slot.style = cleanStyle;
+
+    _sMid.addVectors(start, end).multiplyScalar(0.5);
+    slot.root.position.copy(_sMid);
+    if (Math.abs(_sDir.y) > 0.92) _sUpRef.set(1, 0, 0);
+    else _sUpRef.set(0, 1, 0);
+    _sRight.crossVectors(_sDir, _sUpRef).normalize();
+    _sUp.crossVectors(_sRight, _sDir).normalize();
+    _sBasis.makeBasis(_sDir, _sUp, _sRight);
+    slot.root.quaternion.setFromRotationMatrix(_sBasis);
+    slot.beamGroup.scale.set(length, 1, 1);
+
+    slot.uniforms.uAge.value = 0;
+    slot.uniforms.uDuration.value = slot.duration;
+    slot.uniforms.uLength.value = length;
+    slot.uniforms.uCoreCol.value.setHex(pal.trailCore);
+    slot.uniforms.uAccentCol.value.setHex(pal.trailAccent);
+    slot.uniforms.uSecondCol.value.setHex(pal.trailSecondary);
+    slot.uniforms.uSmokeCol.value.setHex(pal.trailSmoke);
+
+    for (const r of slot.shockRings) {
+      r.mesh.position.set((r.frac - 0.5) * length, 0, 0);
+      r.mesh.scale.setScalar(0.8);
+      r.mat.color.setHex(pal.trailAccent);
+      r.mat.opacity = 0.72;
+      r.mesh.visible = true;
+    }
+
+    slot.root.visible = true;
+    sniperTrailGroup.visible = true;
+    return true;
+  }
+
   function casing(position, velocity) {
     const item = take(casings);
     item.position.copy(position);
@@ -205,6 +490,25 @@ export function createEffects(scene, { reference = false } = {}) {
         draw(tracers, item, item.width, Math.max(0.001, head - tail), item.width);
       }
     }
+    for (const slot of sniperTrails) {
+      if (!slot.active) continue;
+      slot.age += dt;
+      if (slot.age >= slot.duration) {
+        slot.active = false;
+        slot.root.visible = false;
+        if (--activeSniperTrails === 0 && !reference) sniperTrailGroup.visible = false;
+        continue;
+      }
+      slot.uniforms.uAge.value = slot.age;
+      for (const r of slot.shockRings) {
+        const rp = THREE.MathUtils.clamp((slot.age - r.delay) / 0.34, 0, 1);
+        r.mesh.visible = slot.age >= r.delay && rp < 1;
+        if (r.mesh.visible) {
+          r.mesh.scale.setScalar(0.8 + rp * 3.2);
+          r.mat.opacity = (1 - rp) * (1 - rp) * 0.72;
+        }
+      }
+    }
     for (const p of [dust, chips, casings]) {
       for (const item of p.items) {
         if (!item.active) continue;
@@ -232,6 +536,15 @@ export function createEffects(scene, { reference = false } = {}) {
   function reset() {
     for (const mist of hitMist) mist.cloud.visible = false;
     nextMist = 0;
+    for (const slot of sniperTrails) {
+      slot.active = false;
+      slot.age = slot.duration;
+      slot.root.visible = false;
+      for (const r of slot.shockRings) r.mesh.visible = false;
+    }
+    nextSniperTrail = 0;
+    activeSniperTrails = 0;
+    sniperTrailGroup.visible = reference;
     for (const p of [tracers, dust, chips, casings, decals]) {
       p.items.forEach((item, index) => {
         item.active = false;
@@ -244,5 +557,25 @@ export function createEffects(scene, { reference = false } = {}) {
     }
   }
 
-  return { tracer, impact, casing, update, reset };
+  function dispose() {
+    reset();
+    vaporGeo.dispose();
+    coreGeo.dispose();
+    shockRingGeo.dispose();
+    trailTex.dispose();
+    mistMap.dispose();
+    mistPoint.dispose();
+    for (const slot of sniperTrails) {
+      slot.vaporMat.dispose();
+      slot.coreMat.dispose();
+      for (const r of slot.shockRings) r.mat.dispose();
+    }
+    for (const mist of hitMist) mist.cloud.material.dispose();
+    for (const p of [tracers, dust, chips, casings, decals]) {
+      p.mesh.geometry.dispose();
+      p.mesh.material.dispose();
+    }
+  }
+
+  return { tracer, impact, casing, spawnSniperTrail, update, reset, dispose };
 }

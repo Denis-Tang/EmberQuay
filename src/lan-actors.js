@@ -42,7 +42,7 @@ export function createLanActors(scene) {
       if (human) dyeUniform(model.root,humanDyes[index]);
     }
     scene.add(model.root);
-    const actor = { ...peer, model, style, flash:0, slash:0, stride:0, clock:0, fall:0, gait:0 };
+    const actor = { ...peer, model, style, flash:0, slash:0, stride:0, clock:0, fall:0, gait:0, crouch:0 };
     byId.set(peer.id,actor);
     reset(actor,peer);
     return actor;
@@ -56,9 +56,10 @@ export function createLanActors(scene) {
   }
 
   function reset(a,peer) {
-    Object.assign(a,{x:peer.x,y:peer.y,z:peer.z,yaw:peer.yaw,flash:0,slash:0,gait:0,fall:0});
+    Object.assign(a,{x:peer.x,y:peer.y,z:peer.z,yaw:peer.yaw,flash:0,slash:0,gait:0,fall:0,crouch:peer.crouch??0});
+    a.model.root.scale.set(1,1,1);
     a.model.collapse(null,0);
-    a.model.pose();
+    a.model.pose({crouch:a.crouch});
   }
 
   function update(peers,self,dt) {
@@ -76,17 +77,17 @@ export function createLanActors(scene) {
       const targetGait = p.grounded && p.alive ? clamp(distance/Math.max(dt*5.35,1e-6),0,1) : 0;
       a.x=x;a.y=y;a.z=z;a.yaw+=turn(a.yaw,p.yaw)*(1-Math.exp(-dt*22));
       a.hp=p.hp;a.alive=p.alive;a.deaths=p.deaths;
-      a.gait=damp(a.gait,targetGait,12,dt);a.stride+=distance*3.55;a.clock+=dt;
+      a.gait=damp(a.gait,targetGait,12,dt);a.crouch=damp(a.crouch,p.crouch??0,14,dt);a.stride+=distance*3.55;a.clock+=dt;
       a.flash=Math.max(0,a.flash-dt);a.slash=Math.max(0,a.slash-dt);
       a.model.root.position.set(x,y,z);
       a.model.root.rotation.y=a.yaw+Math.PI;
-      a.model.root.scale.y=1-(p.crouch??0)*.34;
+      a.model.root.scale.set(1,1,1);
       a.model.root.visible=p.alive || a.fall<.85;
       if (!p.alive) {
         a.fall+=dt;
         a.model.collapse(null,MathUtils.smoothstep(a.fall,0,.42)*1.36);
       } else {
-        a.model.pose({ gait:a.gait,stride:a.stride,aim:p.aim?1:0,pitch:p.pitch,flashTime:a.flash,idle:a.clock,
+        a.model.pose({ gait:a.gait,stride:a.stride,aim:p.aim?1:0,pitch:p.pitch,crouch:a.crouch,flashTime:a.flash,idle:a.clock,
           weapon:p.weapon,slash:a.slash>0?Math.sin(a.slash/.19*Math.PI):0,motion:true,dt });
       }
       next.push(a);

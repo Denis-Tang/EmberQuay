@@ -185,7 +185,7 @@ test('rifle cadence, death accounting, and automatic respawn are server owned', 
   const fired = events.filter(e => e.type === 'shot');
   assert.equal(fired.length, 5);
   assert.deepEqual(fired.map(e => e.hit), ['b', 'b', 'b', null, null]);
-  assert.deepEqual(events.filter(e => e.type === 'kill'), [{type: 'kill', killer: 'a', victim: 'b', head: false}]);
+  assert.deepEqual(events.filter(e => e.type === 'kill'), [{type: 'kill', killer: 'a', victim: 'b', head: false, weapon: 'rifle'}]);
   assert.deepEqual([member(match).ammo, member(match).kills, member(match, 'b').hp, member(match, 'b').deaths], [25, 1, 0, 1]);
   assert.equal(member(match, 'b').alive, false);
   const respawnFor = member(match, 'b').respawnFor;
@@ -217,18 +217,22 @@ test('sniper uses latched aim and distinct down edges; switching cannot bypass c
   hold('a', {...scoped, fire: true}, 34);
   assert.equal(shots(match).length, 1);
   assert.equal(member(match).ammo, 4);
+  assert.equal(member(match).aim, false, 'sniper auto-unscopes immediately on actual shot even while stale aim:true is still arriving');
   hold('a', {...scoped, aim: false}, 1);
   assert.equal(member(match).aim, false);
   tap('a', {...scoped, aim: false});
   assert.equal(shots(match).length, 1, 'unscoped tap also fires');
   hold('a', {weapon: 'knife'}, 1);
   hold('a', scoped, 19);
+  assert.equal(member(match).aim, true, 're-opening scope after release works cleanly');
   tap('a', scoped);
   assert.equal(shots(match).length, 0, 'drawing another weapon does not reset sniper cooldown');
+  assert.equal(member(match).aim, true, 'rejected cooldown shot does not unscope');
   hold('a', scoped, 12);
   tap('a', scoped);
   assert.equal(shots(match).length, 1);
   assert.equal(member(match).ammo, 2);
+  assert.equal(member(match).aim, false, 'second sniper shot also auto-unscopes');
 });
 
 test('reload fills only missing rounds; switching cancels it and retains both magazines', () => {
@@ -269,6 +273,22 @@ test('knife attack has contact delay, limited range, occlusion and fixed damage 
     hold('a', {}, 12);
     assert.deepEqual([member(match).ammo, member(match).reserve], [30, 120]);
   }
+  // Heavy stab: 0.23s contact delay, 100 lethal damage, emits heavy: true on shot & weapon: 'knife' on kill.
+  const {match: hMatch, hold: hHold, send: hSend} = start(fixture([], nearSpawns));
+  hHold('a', {weapon: 'knife'}, 15);
+  hSend('a', {weapon: 'knife', heavy: true});
+  hSend('a', {weapon: 'knife', heavy: false});
+  hMatch.step(dt);
+  assert.deepEqual(shots(hMatch), []);
+  hMatch.step(0.14);
+  assert.deepEqual(shots(hMatch), [], 'heavy stab waits for synchronized 0.23s visual thrust peak');
+  hMatch.step(0.12);
+  const ev = hMatch.drainEvents();
+  const [hSlash] = ev.filter(e => e.type === 'shot');
+  const [hKill] = ev.filter(e => e.type === 'kill');
+  assert.deepEqual([hSlash.weapon, hSlash.heavy, hSlash.hit], ['knife', true, 'b']);
+  assert.deepEqual(hKill, {type: 'kill', killer: 'a', victim: 'b', head: false, weapon: 'knife'});
+  assert.equal(member(hMatch, 'b').alive, false);
 });
 
 test('disconnect discards pending actions while other participants continue; time and score end rounds', () => {

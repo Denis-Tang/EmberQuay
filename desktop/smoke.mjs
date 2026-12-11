@@ -118,6 +118,50 @@ export async function runSmoke({ args, log, lan, updater, windowOptions, pointer
         modal: d.matches(':modal'), pointerEvents: cs.pointerEvents, position: cs.position, zIndex: cs.zIndex,
         parent: (() => { const p = getComputedStyle(d.parentElement); return { pe: p.pointerEvents, transform: p.transform, filter: p.filter, contain: p.contain, opacity: p.opacity, visibility: p.visibility }; })() }; })()`);
     check('desktop LAN dialog opens from the start screen', dialogOpen > 0 && dialogBox.hitInside && dialogBox.w > 200, { rows: dialogOpen, ...dialogBox });
+
+    // 3D Armory popup: open via the real in-game anchor link (same path as exiting a match -> 3D showcase),
+    // verify the child window opens, renders non-blank 3D pixels, reuses a single instance, and closes cleanly on "返回游戏".
+    await win.webContents.executeJavaScript(`(() => {
+      document.querySelector('.eq-desktop-dialog')?.close?.();
+      const link = document.querySelector('a[href*="armory.html"]');
+      if (!link) throw new Error('armory link missing');
+      link.click();
+    })()`);
+    let armoryWin = null;
+    for (let i = 0; i < 40; i++) {
+      armoryWin = BrowserWindow.getAllWindows().find(w => w !== win && !w.isDestroyed());
+      if (armoryWin) break;
+      await delay(150);
+    }
+    if (!armoryWin) {
+      check('3D armory popup opens and renders', false, { reason: 'child window did not open' });
+    } else {
+      armoryWin.webContents.on('console-message', (_e, ...rest) => {
+        const detail = typeof rest[0] === 'object' ? rest[0] : { level: rest[0], message: rest[1] };
+        if (detail.level === 'error' || detail.level === 3) report.pageErrors.push(`[armory] ${detail.message}`);
+      });
+      await waitFor(armoryWin.webContents, `document.documentElement.dataset.armoryReady === '1'`, 45_000, 'armory ready');
+      await delay(800);
+      const armoryImg = await armoryWin.webContents.capturePage();
+      writeFileSync(join(out, 'armory.png'), armoryImg.toPNG());
+      const armoryStats = imageStats(armoryImg);
+      // Clicking the armory link a second time must reuse the single instance rather than spawning duplicates.
+      await win.webContents.executeJavaScript(`document.querySelector('a[href*="armory.html"]')?.click()`);
+      await delay(250);
+      const winCountAfterSecondClick = BrowserWindow.getAllWindows().length;
+      check('3D armory popup opens, renders, and stays single-instance',
+        armoryStats.spread > 10 && armoryStats.width > 0 && winCountAfterSecondClick === 2,
+        { ...armoryStats, windows: winCountAfterSecondClick });
+      await armoryWin.webContents.executeJavaScript(`document.querySelector('.armory-back-link')?.click()`);
+      let closedCleanly = false;
+      for (let i = 0; i < 30; i++) {
+        if (armoryWin.isDestroyed() || BrowserWindow.getAllWindows().length === 1) { closedCleanly = true; break; }
+        await delay(100);
+      }
+      if (!armoryWin.isDestroyed()) armoryWin.destroy();
+      check('3D armory back link closes popup cleanly', closedCleanly, { remainingWindows: BrowserWindow.getAllWindows().length });
+    }
+
     // With a fixed --smoke-user-data profile, a run after an update reads the previous run's version:
     // that is the evidence that localStorage settings survive updates.
     const stored = await win.webContents.executeJavaScript(`(() => { const previous = localStorage.getItem('ember-quay.smoke-version');

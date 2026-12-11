@@ -272,8 +272,11 @@ async function verifyMap(browser, origin, map, lane, result) {
     check('sniper scope alone survives RMB release', scope.fov < 19 && scope.scope && !scope.cross.visible);
     await photo('sniper-scope');
     const second = await fire('sniper', 0, 1);
-    check('scoped hit is confirmed without hip overlay', second.scope && !second.cross.visible && second.hitActive);
+    check('scoped sniper shot auto-unscopes and confirms hit', !second.scope && second.hitActive);
     if (crosshairOnly) {
+      await page.mouse.down({ button: 'right' });
+      await page.mouse.up({ button: 'right' });
+      await phase(72);
       await page.keyboard.press('Digit3');
       const knife = await phase(1);
       check('switching from scope to knife immediately restores a neutral HUD reticle', knife.weapon === 'knife' && !knife.scope &&

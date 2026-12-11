@@ -690,6 +690,17 @@ function initArmory() {
       btn.classList.toggle('is-active', btn.dataset.viewMode === next);
     }
     handleResize();
+
+  // In popup windows opened from the game, "返回游戏" closes this showcase window and focuses the game
+  // instead of spawning a nested second copy of index.html inside the armory window.
+  const backLinkEl = document.querySelector('.armory-back-link');
+  backLinkEl?.addEventListener('click', (e) => {
+    if (window.opener && !window.opener.closed) {
+      e.preventDefault();
+      try { window.opener.focus?.(); } catch { /* ignore */ }
+      window.close();
+    }
+  });
     syncActionButtonStates();
   }
 
@@ -1173,8 +1184,13 @@ function initArmory() {
   function computeOrbitTarget(out) {
     const aspect = viewportW / Math.max(1, viewportH);
     if (state.category === 'knife') {
-      const narrow = clamp(aspect / 1.55, 0.45, 1.0);
-      return out.set(0.22 * narrow, -0.15, -0.59);
+      const safeHandle = knifeVM.scene?.getObjectByName('RightGripRail');
+      if (safeHandle) {
+        knifeVM.scene.updateMatrixWorld(true);
+        return out.set(0, -0.04, 0).applyMatrix4(safeHandle.matrixWorld);
+      }
+      const narrow = clamp(aspect / 1.55, 0.48, 1.0);
+      return out.set(0.18 * narrow, -0.14, -0.43);
     }
     if (state.category === 'rifle') {
       const narrow = clamp(aspect / 1.45, 0.58, 1.06);
@@ -1202,6 +1218,17 @@ function initArmory() {
     setScopePreview(true, { silent: true });
   }
   handleResize();
+
+  // In popup windows opened from the game, "返回游戏" closes this showcase window and focuses the game
+  // instead of spawning a nested second copy of index.html inside the armory window.
+  const backLinkEl = document.querySelector('.armory-back-link');
+  backLinkEl?.addEventListener('click', (e) => {
+    if (window.opener && !window.opener.closed) {
+      e.preventDefault();
+      try { window.opener.focus?.(); } catch { /* ignore */ }
+      window.close();
+    }
+  });
 
   // Expose non-invasive control surface for programmatic inspection & verification.
   window.__ARMORY__ = {
@@ -1381,7 +1408,7 @@ function initArmory() {
       studio.orbitCamera.lookAt(0, 0, 0);
     }
 
-    const baseFov = state.category === 'sniper' ? 65 : 52;
+    const baseFov = state.category === 'sniper' ? 65 : state.category === 'knife' ? (knifeVM.camera?.fov ?? 64) : 52;
     const targetFov = wantScope ? 18 : baseFov;
     studio.update(dt, {
       isOrbit,
@@ -1400,6 +1427,9 @@ function initArmory() {
     if (!showScopeOverlay) {
       renderer.clearDepth();
       renderer.render(activeScene, isOrbit ? orbitCamera : activeFpsCam);
+    }
+    if (document.documentElement.dataset.armoryReady !== '1') {
+      document.documentElement.dataset.armoryReady = '1';
     }
 
     requestAnimationFrame(frame);

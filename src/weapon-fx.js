@@ -542,3 +542,385 @@ export function addGlowTube(parent, from, to, rCore, rAura, coreMat, auraMat, si
   }
   return core;
 }
+
+// ===========================================================================
+// Luminous V2 Weapon Shader Suite (Multi-layer Iridescent Fresnel, Diagonal
+// Sweeping Light Wave, Flowing Photonic Light-Guide Channels & Flux Rings)
+// ===========================================================================
+export const SKIN_LUMINOUS_PALETTES = Object.freeze({
+  tactical: Object.freeze({
+    iridA: 0x9cf7ff,
+    iridB: 0x38e8c8,
+    iridC: 0xffd7a4,
+    waveTint: 0x76fff0,
+    guideA: 0x26d8c0,
+    guideB: 0x98fbff,
+    guideCore: 0xf4ffff,
+    overload: 0x5effea,
+    trimHex: 0x8ca8b8,
+    trailCore: 0xf4ffff,
+    trailAccent: 0x3ef2d6,
+    trailSecondary: 0x86f6ff,
+    trailSmoke: 0x92dce6,
+  }),
+  luminous: Object.freeze({
+    iridA: 0x38eeff,
+    iridB: 0x8d64ff,
+    iridC: 0xff6ed8,
+    waveTint: 0x62f4ff,
+    guideA: 0x2cd8ff,
+    guideB: 0xa266ff,
+    guideCore: 0xf8feff,
+    overload: 0x76c8ff,
+    trimHex: 0xb6d2e8,
+    trailCore: 0xf7fbff,
+    trailAccent: 0x4ae8ff,
+    trailSecondary: 0x9970ff,
+    trailSmoke: 0x96bfff,
+  }),
+  shadow: Object.freeze({
+    iridA: 0xff1654,
+    iridB: 0xa626ff,
+    iridC: 0xff5a2a,
+    waveTint: 0xff2466,
+    guideA: 0xff1858,
+    guideB: 0xc834ff,
+    guideCore: 0xffeef4,
+    overload: 0xff2c68,
+    trimHex: 0x3b3240,
+    trailCore: 0xfff0ea,
+    trailAccent: 0xff2866,
+    trailSecondary: 0xc238ff,
+    trailSmoke: 0xe0749a,
+  }),
+});
+
+/**
+ * Multi-layer luminous armor PBR shader:
+ * - tactical / luminous: opalescent mother-of-pearl / anodized titanium Fresnel + diagonal silk light wave + etched micro-filigree.
+ * - shadow: strictly deep matte-satin obsidian 2x2 carbon weave; crimson/violet shimmer stays confined to sharp bevel rims & overload pulse (zero pink/gray washout).
+ * - Honors artGlow A/B toggle via `enabled` uniform (compatible with viewmodel.js traversal).
+ */
+export function luminousArmorFinish(baseColor, roughness = 0.24, metalness = 0.55, {
+  skin = 'luminous',
+  clock = { value: 0 },
+  overload = { value: 0 },
+  enabled = { value: 1 },
+  waveBoost = 1.0,
+} = {}) {
+  const pal = SKIN_LUMINOUS_PALETTES[skin] || SKIN_LUMINOUS_PALETTES.luminous;
+  const col = new THREE.Color(baseColor);
+  const hsl = { h: 0, s: 0, l: 0 };
+  col.getHSL(hsl);
+  const isShadow = skin === 'shadow';
+  const isDarkBase = isShadow || hsl.l < 0.24;
+  if (isShadow) col.multiplyScalar(0.68);
+  else if (isDarkBase) col.multiplyScalar(0.84);
+
+  const clampedRough = isShadow
+    ? THREE.MathUtils.clamp(roughness * 0.96, 0.38, 0.62)
+    : THREE.MathUtils.clamp(roughness * 0.68, 0.12, 0.56);
+  const clampedMetal = isShadow
+    ? THREE.MathUtils.clamp(metalness + 0.04, 0.24, 0.62)
+    : THREE.MathUtils.clamp(metalness + 0.16, 0.24, 0.94);
+
+  const mat = new THREE.MeshPhysicalMaterial({
+    color: col,
+    roughness: clampedRough,
+    metalness: clampedMetal,
+    clearcoat: isShadow ? 0.20 : 1.0,
+    clearcoatRoughness: isShadow ? 0.34 : 0.07,
+    reflectivity: isShadow ? 0.48 : 1.0,
+  });
+  mat.customProgramCacheKey = () => 'eq-luminous-armor-v5';
+  const sharedGlow = enabled;
+  mat.userData.luminousClock = clock;
+  mat.userData.luminousOverload = overload;
+  mat.userData.luminousEnabled = sharedGlow;
+
+  mat.onBeforeCompile = (shader) => {
+    shader.uniforms.uClock = clock;
+    shader.uniforms.uOverload = overload;
+    shader.uniforms.uGlowEnabled = sharedGlow;
+    shader.uniforms.uIridA = { value: new THREE.Color(pal.iridA) };
+    shader.uniforms.uIridB = { value: new THREE.Color(pal.iridB) };
+    shader.uniforms.uIridC = { value: new THREE.Color(pal.iridC) };
+    shader.uniforms.uWaveTint = { value: new THREE.Color(pal.waveTint) };
+    shader.uniforms.uOverloadCol = { value: new THREE.Color(pal.overload) };
+    shader.uniforms.uParams = { value: new THREE.Vector3(isDarkBase ? 1.0 : 0.0, waveBoost, isShadow ? 1.0 : 0.0) };
+
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 eqLPos;\nvarying vec3 eqLNrm;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\neqLPos = position;\neqLNrm = normal;');
+
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', `#include <common>
+        varying vec3 eqLPos;
+        varying vec3 eqLNrm;
+        uniform float uClock;
+        uniform float uOverload;
+        uniform float uGlowEnabled;
+        uniform vec3 uIridA;
+        uniform vec3 uIridB;
+        uniform vec3 uIridC;
+        uniform vec3 uWaveTint;
+        uniform vec3 uOverloadCol;
+        uniform vec3 uParams;
+
+        float eqMicroHash(vec3 p) {
+          p = fract(p * vec3(0.1031, 0.1030, 0.0973));
+          p += dot(p, p.yxz + 33.33);
+          return fract((p.x + p.y) * p.z);
+        }
+        float eqCarbonWeave(vec3 p, vec3 n) {
+          vec3 ax = abs(normalize(n));
+          ax *= ax;
+          vec3 th = p * vec3(185.0, 185.0, 210.0);
+          th.y += th.z * 0.65 + th.x * 0.45;
+          vec2 wYZ = cos(th.yz * 6.2831853) * (1.0 - smoothstep(vec2(0.18), vec2(0.65), fwidth(th.yz)));
+          vec2 wZX = cos(th.zx * 6.2831853) * (1.0 - smoothstep(vec2(0.18), vec2(0.65), fwidth(th.zx)));
+          vec2 wXY = cos(th.xy * 6.2831853) * (1.0 - smoothstep(vec2(0.18), vec2(0.65), fwidth(th.xy)));
+          return dot(ax, vec3(0.36 * (wYZ.x + wYZ.y) + 0.28 * wYZ.x * wYZ.y,
+                              0.36 * (wZX.x + wZX.y) + 0.28 * wZX.x * wZX.y,
+                              0.36 * (wXY.x + wXY.y) + 0.28 * wXY.x * wXY.y));
+        }
+        float eqMachinedGrain(vec3 p, vec3 n, float isShadow) {
+          float fleck = eqMicroHash(floor(p * 440.0)) - 0.5;
+          fleck *= 1.0 - smoothstep(0.35, 1.1, length(fwidth(p) * 440.0));
+          float brush = sin(p.z * 420.0 + p.y * 90.0) * (1.0 - smoothstep(0.6, 2.2, fwidth(p.z * 420.0)));
+          float weave = eqCarbonWeave(p, n) * isShadow;
+          return fleck * 0.08 + brush * 0.04 + weave * 0.24;
+        }
+        float eqHexFiligree(vec2 p) {
+          vec2 g1 = abs(fract(vec2(p.x * 22.0 + p.y * 12.0, p.y * 24.0)) - 0.5);
+          vec2 g2 = abs(fract(vec2(p.x * 22.0 - p.y * 12.0, p.y * 24.0)) - 0.5);
+          float l1 = 1.0 - smoothstep(0.012, 0.042, min(g1.x, g1.y));
+          float l2 = 1.0 - smoothstep(0.012, 0.042, min(g2.x, g2.y));
+          float aa = 1.0 - smoothstep(0.16, 0.55, length(fwidth(p * 22.0)));
+          return clamp((l1 + l2) * 0.50, 0.0, 1.0) * aa;
+        }
+      `)
+      .replace('#include <color_fragment>', `#include <color_fragment>
+        float eqGrain = eqMachinedGrain(eqLPos, eqLNrm, uParams.z);
+        diffuseColor.rgb *= (1.0 + eqGrain);
+      `)
+      .replace('#include <lights_fragment_end>', `#include <lights_fragment_end>
+        vec3 eqN = normalize(geometryNormal);
+        vec3 eqV = normalize(geometryViewDir);
+        float eqNdotV = clamp(dot(eqN, eqV), 0.0, 1.0);
+        float eqFresnel = pow(1.0 - eqNdotV, 2.35);
+        float eqSharpRim = pow(1.0 - eqNdotV, 4.2);
+        float eqDark = uParams.x;
+        float eqShadow = uParams.z;
+        float eqGlowOn = step(0.5, uGlowEnabled);
+
+        float eqFilm = (1.0 - eqNdotV) * 2.65 + dot(eqLPos, vec3(0.42, 0.80, -0.68)) * 1.35 + uClock * 0.40;
+        float eqMix1 = 0.5 + 0.5 * sin(eqFilm * 3.14159);
+        float eqMix2 = 0.5 + 0.5 * sin(eqFilm * 3.14159 + 2.094);
+        vec3 eqIridCol = mix(mix(uIridA, uIridB, eqMix1), uIridC, eqMix2 * (eqShadow > 0.5 ? 0.25 : 0.68));
+
+        float eqDiag = dot(eqLPos, vec3(0.32, 0.66, -1.12));
+        float eqPhase = fract(eqDiag * 0.44 - uClock * 0.36);
+        float eqSilkBand = exp(-pow((eqPhase - 0.50) * (eqShadow > 0.5 ? 11.5 : 6.2), 2.0));
+        float eqRazorCrest = exp(-pow((eqPhase - 0.52) * (eqShadow > 0.5 ? 42.0 : 30.0), 2.0));
+        float eqPhase2 = fract(eqDiag * 0.78 - uClock * 0.60 + 0.44);
+        float eqSubWave = exp(-pow((eqPhase2 - 0.50) * 18.0, 2.0)) * (eqShadow > 0.5 ? 0.16 : 0.48);
+
+        float eqFiligree = eqHexFiligree(vec2(eqLPos.z, eqLPos.y + eqLPos.x * 0.4));
+        float eqWaveTotal = (eqSilkBand * 0.68 + eqRazorCrest * 1.35 + eqSubWave) * uParams.y * eqGlowOn;
+        vec3 eqWaveCol = mix(eqIridCol, uWaveTint, 0.48);
+
+        vec3 eqR = reflect(-eqV, eqN);
+        float eqSpecStrip = exp(-pow((dot(eqR, normalize(vec3(0.30, 0.78, 0.55))) - 0.36) * 5.2, 2.0));
+        float eqRimBack = pow(max(0.0, dot(eqR, normalize(vec3(-0.76, 0.34, -0.54)))), 4.6);
+
+        float eqOverZ = mix(0.55, -1.45, 1.0 - uOverload);
+        float eqOverWave = exp(-pow((eqLPos.z - eqOverZ) * 7.5, 2.0)) * uOverload * eqGlowOn;
+
+        if (eqShadow > 0.5) {
+          float eqCarbonRim = pow(1.0 - eqNdotV, 7.2);
+          float eqMicroRim = pow(1.0 - eqNdotV, 10.5);
+          float eqBevelCatch = smoothstep(0.30, 0.90, eqCarbonRim);
+          vec3 eqRubyEdge = mix(uIridA, uIridB, eqMix1 * 0.28);
+          vec3 eqCarbonGlint = vec3(0.24, 0.22, 0.26) * (eqSilkBand * 0.10 * eqGlowOn + eqSpecStrip * 0.12);
+          vec3 eqEdgeRim = eqRubyEdge * (eqCarbonRim * 0.55 + eqMicroRim * 0.90) * eqGlowOn
+                         + eqRimBack * uIridA * 0.12 * eqGlowOn;
+          reflectedLight.indirectSpecular += (eqCarbonGlint + eqEdgeRim) * (0.35 + 0.65 * material.specularColor);
+
+          float eqEdgeCrest = eqRazorCrest * (0.02 + 0.55 * eqBevelCatch) * eqGlowOn;
+          float eqEdgeOverload = (eqMicroRim * 0.55 + eqOverWave * (0.02 + 0.80 * eqCarbonRim)) * uOverload * eqGlowOn;
+          totalEmissiveRadiance += eqRubyEdge * (eqEdgeCrest * 0.48 + eqMicroRim * 0.24 * eqGlowOn)
+                                 + uOverloadCol * eqEdgeOverload * 0.58;
+        } else {
+          float eqBaseFill = mix(0.14, 0.02, eqDark);
+          float eqFresnelWeight = mix(1.18, 0.85, eqDark);
+          float eqWaveFace = mix(0.32, 0.10, eqDark);
+          float eqSheenScale = mix(0.84, 0.42, eqDark);
+
+          vec3 eqSheen = eqIridCol * (eqBaseFill + eqFresnel * eqFresnelWeight) * eqSheenScale * (0.35 + 0.65 * eqGlowOn)
+                       + eqWaveCol * eqWaveTotal * (eqWaveFace + 0.78 * eqFresnel + 0.65 * eqFiligree) * eqSheenScale
+                       + eqSpecStrip * mix(vec3(0.95, 0.98, 1.0), eqIridCol, 0.55) * mix(0.42, 0.20, eqDark)
+                       + eqRimBack * uIridA * mix(0.58, 0.44, eqDark) * eqGlowOn;
+
+          reflectedLight.indirectSpecular += eqSheen * (0.55 + 0.45 * material.specularColor);
+          float eqOverEdge = uOverload * eqGlowOn * (eqFresnel * 0.42 + eqOverWave * (0.24 + 0.75 * eqFiligree + 0.68 * eqFresnel));
+          totalEmissiveRadiance += eqWaveCol * (eqRazorCrest * (0.26 + 0.64 * eqFiligree) + eqSilkBand * eqFiligree * 0.30 + eqSharpRim * 0.32) * mix(0.92, 0.60, eqDark) * eqGlowOn
+                                 + uOverloadCol * eqOverEdge * 0.48;
+        }
+      `);
+  };
+  return mat;
+}
+
+// Flowing Photonic Particle Light-Guide Channel Shader (honors artGlow via `enabled` uniform).
+export function flowingLightGuideMaterial(clock, overload, skin = 'luminous') {
+  const pal = SKIN_LUMINOUS_PALETTES[skin] || SKIN_LUMINOUS_PALETTES.luminous;
+  return new THREE.ShaderMaterial({
+    uniforms: {
+      uClock: clock,
+      uOverload: overload,
+      enabled: { value: 1 },
+      cA: { value: new THREE.Color(pal.guideA) },
+      cB: { value: new THREE.Color(pal.guideB) },
+      cCore: { value: new THREE.Color(pal.guideCore) },
+    },
+    transparent: true,
+    depthWrite: false,
+    toneMapped: false,
+    blending: THREE.AdditiveBlending,
+    side: THREE.DoubleSide,
+    vertexShader: `
+      varying vec2 vUv;
+      void main() {
+        vUv = uv;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: `
+      varying vec2 vUv;
+      uniform float uClock, uOverload, enabled;
+      uniform vec3 cA, cB, cCore;
+      void main() {
+        if (enabled < 0.5) discard;
+        float u = vUv.x;
+        float v = abs(vUv.y * 2.0 - 1.0);
+        float coreBand = exp(-v * v * 9.5);
+        float softBand = 1.0 - smoothstep(0.15, 1.0, v);
+
+        float flow = 0.5 + 0.5 * sin(u * 10.0 - uClock * 3.8);
+        vec3 baseCol = mix(cA, cB, flow);
+
+        float speedBoost = 1.0 + uOverload * 1.4;
+        float p1 = fract(u * 2.2 - uClock * 0.85 * speedBoost);
+        float bead1 = exp(-pow((p1 - 0.18) * 18.0, 2.0)) + exp(-pow((p1 - 0.10) * 6.5, 2.0)) * 0.42;
+        float p2 = fract(u * 3.7 - uClock * 1.35 * speedBoost + 0.43);
+        float bead2 = exp(-pow((p2 - 0.22) * 26.0, 2.0)) * 0.85;
+        float p3 = fract(u * 6.5 - uClock * 2.15 * speedBoost + 0.17);
+        float spark = exp(-pow((p3 - 0.50) * 34.0, 2.0)) * 0.70;
+
+        float energy = 0.42 * softBand + coreBand * (0.65 + 1.35 * bead1 + 0.95 * bead2 + 0.65 * spark);
+        energy *= (1.0 + uOverload * 1.35);
+
+        vec3 col = mix(baseCol, cCore, clamp((bead1 * 0.85 + bead2 * 0.65 + spark * 0.5 + uOverload * 0.45) * coreBand, 0.0, 1.0));
+        float endFade = smoothstep(0.0, 0.06, u) * (1.0 - smoothstep(0.94, 1.0, u));
+        gl_FragColor = vec4(col * 1.55, clamp(energy * endFade, 0.0, 0.98));
+        #include <colorspace_fragment>
+      }
+    `,
+  });
+}
+
+// Iridescent Harmonic Flux Ring Shader (honors artGlow via `enabled` uniform).
+export function fluxRingMaterial(clock, overload, skin = 'luminous') {
+  const pal = SKIN_LUMINOUS_PALETTES[skin] || SKIN_LUMINOUS_PALETTES.luminous;
+  return new THREE.ShaderMaterial({
+    uniforms: {
+      uClock: clock,
+      uOverload: overload,
+      enabled: { value: 1 },
+      cA: { value: new THREE.Color(pal.iridA) },
+      cB: { value: new THREE.Color(pal.iridB) },
+      cC: { value: new THREE.Color(pal.iridC) },
+    },
+    transparent: true,
+    depthWrite: false,
+    toneMapped: false,
+    blending: THREE.AdditiveBlending,
+    side: THREE.DoubleSide,
+    vertexShader: `
+      varying vec2 vUv;
+      void main() {
+        vUv = uv;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: `
+      varying vec2 vUv;
+      uniform float uClock, uOverload, enabled;
+      uniform vec3 cA, cB, cC;
+      void main() {
+        if (enabled < 0.5) discard;
+        float ang = vUv.x * 6.2831853;
+        float arc1 = smoothstep(0.2, 0.95, sin(ang * 2.0 - uClock * 3.2) * 0.5 + 0.5);
+        float arc2 = smoothstep(0.45, 0.98, sin(ang * 3.0 + uClock * 2.4) * 0.5 + 0.5);
+        float pulse = 0.32 + 0.78 * arc1 + 0.55 * arc2 + uOverload * 0.9;
+        vec3 col = mix(mix(cA, cB, arc1), cC, arc2 * 0.55);
+        gl_FragColor = vec4(col * (1.35 + uOverload * 0.8), clamp(pulse * 0.72, 0.0, 0.95));
+        #include <colorspace_fragment>
+      }
+    `,
+  });
+}
+
+// Recessed flank light-guide ribbon geometry along a 2D (z, y) path at given x offset.
+export function addRibbonChannel(parent, mat, x, pathPoints, width) {
+  const pos = [];
+  const uvs = [];
+  const idx = [];
+  let accum = 0;
+  for (let i = 0; i < pathPoints.length; i++) {
+    const [z, y] = pathPoints[i];
+    if (i > 0) accum += Math.hypot(z - pathPoints[i - 1][0], y - pathPoints[i - 1][1]);
+    const prev = pathPoints[Math.max(0, i - 1)];
+    const next = pathPoints[Math.min(pathPoints.length - 1, i + 1)];
+    const dz = next[0] - prev[0];
+    const dy = next[1] - prev[1];
+    const len = Math.max(1e-4, Math.hypot(dz, dy));
+    const nz = -dy / len;
+    const ny = dz / len;
+    const hw = width * 0.5;
+    pos.push(x, y - ny * hw, z - nz * hw, x, y + ny * hw, z + nz * hw);
+    uvs.push(accum * 1.45, 0, accum * 1.45, 1);
+    if (i > 0) {
+      const a = i * 2;
+      idx.push(a - 2, a - 1, a, a, a - 1, a + 1);
+    }
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  geo.setIndex(idx);
+  geo.computeVertexNormals();
+  const strip = new THREE.Mesh(geo, mat);
+  strip.renderOrder = 5;
+  parent.add(strip);
+  return strip;
+}
+
+// Safely dispose geometries & materials under a weapon/prop subtree to prevent GPU memory leaks on skin switches.
+export function disposeObject3D(root) {
+  if (!root) return;
+  const geos = new Set();
+  const mats = new Set();
+  root.traverse((obj) => {
+    if (obj.geometry && !obj.userData?.sharedGeometry) geos.add(obj.geometry);
+    if (obj.material) {
+      const list = Array.isArray(obj.material) ? obj.material : [obj.material];
+      for (const m of list) {
+        if (m && !m.userData?.sharedMaterial) mats.add(m);
+      }
+    }
+  });
+  for (const g of geos) g.dispose();
+  for (const m of mats) m.dispose();
+}

@@ -72,7 +72,7 @@ export function createLanActors(scene) {
       const a = byId.get(p.id) ?? add(p,style);
       const movedLife = p.deaths!==a.deaths || p.alive!==a.alive;
       if (movedLife || Math.hypot(p.x-a.x,p.y-a.y,p.z-a.z)>3) reset(a,p);
-      const x = damp(a.x,p.x,24,dt), y = damp(a.y,p.y,25,dt), z = damp(a.z,p.z,24,dt);
+      const {x,y,z} = p;
       const distance = Math.hypot(x-a.x,z-a.z);
       const targetGait = p.grounded && p.alive ? clamp(distance/Math.max(dt*5.35,1e-6),0,1) : 0;
       a.x=x;a.y=y;a.z=z;a.yaw+=turn(a.yaw,p.yaw)*(1-Math.exp(-dt*22));

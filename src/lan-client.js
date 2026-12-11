@@ -1,4 +1,5 @@
 import { loadLanLayout } from './lan-layout.js';
+import { createSnapshotBuffer } from './lan-interp.js';
 import { desktopServer } from './lan-endpoint.js';
 import './lan.css';
 
@@ -137,6 +138,7 @@ export function openLanLobby(root, { district = 'cyber' } = {}) {
   let resume = savedSession(), id = null, roomId = null, room = null, latest = null;
   let rooms = null, selected = resume?.roomId ?? ROOM_IDS[0], preselectedMap = district;
   let pending = null, events = [], seq = 0, handedOff = false, left = false;
+  let snapshots = createSnapshotBuffer({ delayTicks: 2 });
   let layoutCheck = null, layoutProblem = '', rosterKey = '';
   // The DOM limit counts UTF-16 units; the server limit counts Unicode code points.
   name.maxLength = 2 * NAME_LIMIT;
@@ -166,6 +168,7 @@ export function openLanLobby(root, { district = 'cyber' } = {}) {
     get room() { return room; },
     get latest() { return latest; },
     get connected() { return socketOpen(); },
+    sampleRemote(now) { return snapshots.sample(now); },
     takeEvents() {
       const batch = events;
       events = [];
@@ -173,8 +176,7 @@ export function openLanLobby(root, { district = 'cyber' } = {}) {
     },
     sendInput(fields) {
       if (id == null || room?.phase !== 'playing' || !send({ ...fields, type: 'input', seq: seq + 1 })) return false;
-      seq++;
-      return true;
+      return ++seq;
     },
     requestLobby() { return id != null && send({ type: 'lobby' }); },
     leave() {
@@ -341,6 +343,7 @@ export function openLanLobby(root, { district = 'cyber' } = {}) {
       if (pending?.state.matchId === room.matchId) {
         latest = pending.state;
         events = pending.events;
+        snapshots = pending.snapshots;
       }
       pending = null;
     }
@@ -354,18 +357,23 @@ export function openLanLobby(root, { district = 'cyber' } = {}) {
     if (id == null || (message.roomId != null && message.roomId !== roomId) || message.matchId == null ||
       !Number.isFinite(message.tick) || !Array.isArray(message.players)) return;
     const batch = Array.isArray(message.events) ? message.events : [];
+    const receivedAt = performance.now();
     if (!room || room.phase === 'lobby' || room.matchId !== message.matchId) {
       if (handedOff) return;
       // A first state may precede the room notification at the round boundary.
-      if (pending?.state.matchId !== message.matchId) pending = { state: message, events: [...batch] };
-      else if (message.tick > pending.state.tick) {
+      if (pending?.state.matchId !== message.matchId) {
+        pending = { state: message, events: [...batch], snapshots: createSnapshotBuffer({ delayTicks: 2 }) };
+      } else {
+        if (message.tick <= pending.state.tick) return;
         pending.state = message;
         pending.events.push(...batch);
       }
+      pending.snapshots.push(message, receivedAt);
       return;
     }
     if (latest?.matchId === message.matchId && message.tick <= latest.tick) return;
     latest = message;
+    snapshots.push(message, receivedAt);
     events.push(...batch);
     handoff();
     if (room.phase === 'results') render();

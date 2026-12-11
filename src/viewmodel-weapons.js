@@ -1,10 +1,16 @@
 import * as THREE from 'three';
 import {
+  SKIN_LUMINOUS_PALETTES,
   addGlowTube,
+  addRibbonChannel,
+  disposeObject3D,
+  flowingLightGuideMaterial,
+  fluxRingMaterial,
   glowAuraMaterial,
   glowCoreMaterial,
   holoPanelMaterial,
   holoReticleMaterial,
+  luminousArmorFinish,
   orientedCylinder,
   plasmaChamberMaterial,
   plateGeometry,
@@ -818,6 +824,230 @@ function buildSniperShadow(body, clock, animated) {
   };
 }
 
+function applyLuminousEnhancements(body, kind, skinKey, clock, animated) {
+  const pal = SKIN_LUMINOUS_PALETTES[skinKey] || SKIN_LUMINOUS_PALETTES.luminous;
+  const overload = { value: 0 };
+  const glowEnabled = { value: 1 };
+  const isSniper = kind === 'sniper';
+  const isShadow = skinKey === 'shadow';
+
+  // PASS 1: Upgrade opaque armor & metal surfaces with the multi-layer luminous shader.
+  const matCache = new Map();
+  body.traverse((obj) => {
+    if (!obj.isMesh || !obj.material) return;
+    const srcMat = obj.material;
+    if (srcMat.isMeshStandardMaterial || srcMat.isMeshPhysicalMaterial) {
+      if (!matCache.has(srcMat)) {
+        const hsl = { h: 0, s: 0, l: 0 };
+        srcMat.color.getHSL(hsl);
+        const isDark = isShadow || hsl.l < 0.16;
+        matCache.set(
+          srcMat,
+          luminousArmorFinish(srcMat.color, srcMat.roughness, srcMat.metalness, {
+            skin: skinKey,
+            clock,
+            overload,
+            enabled: glowEnabled,
+            waveBoost: isDark ? 0.85 : 1.28,
+          }),
+        );
+      }
+      obj.material = matCache.get(srcMat);
+    }
+  });
+  for (const oldMat of matCache.keys()) oldMat.dispose();
+
+  // PASS 2: Precision mechanical layering + flowing photonic light-guide channels.
+  const chamferPlateMat = luminousArmorFinish(
+    isShadow ? 0x161922 : skinKey === 'tactical' ? 0xdbe5ea : 0xebf2fa,
+    isShadow ? 0.34 : 0.18,
+    isShadow ? 0.52 : 0.42,
+    { skin: skinKey, clock, overload, enabled: glowEnabled, waveBoost: isShadow ? 0.85 : 1.48 },
+  );
+  const darkSeamMat = new THREE.MeshStandardMaterial({ color: 0x10151d, roughness: 0.56, metalness: 0.62 });
+  const rivetMat = luminousArmorFinish(pal.trimHex, 0.22, 0.92, {
+    skin: skinKey,
+    clock,
+    overload,
+    enabled: glowEnabled,
+    waveBoost: 0.9,
+  });
+  const tickEnamelMat = new THREE.MeshBasicMaterial({ color: pal.guideB });
+  const guideMat = flowingLightGuideMaterial(clock, overload, skinKey);
+  const fluxMat = fluxRingMaterial(clock, overload, skinKey);
+
+  const rivetGeo = new THREE.CylinderGeometry(0.0048, 0.0056, 0.0055, 6);
+  const rivetPinGeo = new THREE.CylinderGeometry(0.0022, 0.0022, 0.0068, 6);
+
+  const detailGroup = new THREE.Group();
+  detailGroup.name = 'LuminousPrecisionDetails';
+  body.add(detailGroup);
+
+  const addHexRivet = (x, y, z, sideSign) => {
+    const g = new THREE.Group();
+    g.position.set(x, y, z);
+    g.rotation.z = sideSign * Math.PI * 0.5;
+    g.add(new THREE.Mesh(rivetGeo, rivetMat));
+    g.add(new THREE.Mesh(rivetPinGeo, darkSeamMat));
+    detailGroup.add(g);
+  };
+
+  const flankX = isSniper ? 0.072 : 0.076;
+  for (const s of [-1, 1]) {
+    // 2A. Chamfered shoulder shroud & forward barrel winglets.
+    const platePts = isSniper
+      ? [[-0.28, 0.014], [-0.20, 0.068], [0.28, 0.070], [0.38, 0.036], [0.32, 0.004], [-0.22, -0.004]]
+      : [[-0.22, 0.016], [-0.14, 0.068], [0.26, 0.068], [0.34, 0.034], [0.28, 0.006], [-0.16, 0.004]];
+    const shroud = new THREE.Mesh(plateGeometry(platePts, 0.012, 0.0038, 2), chamferPlateMat);
+    shroud.rotation.y = Math.PI / 2;
+    shroud.position.set(s * (flankX + 0.004), 0.002, 0);
+    detailGroup.add(shroud);
+
+    const wingPts = isSniper
+      ? [[0.52, 0.042], [1.14, 0.036], [1.26, 0.012], [1.18, -0.008], [0.56, 0.008]]
+      : [[0.42, 0.044], [0.76, 0.038], [0.84, 0.014], [0.78, -0.006], [0.44, 0.010]];
+    const wing = new THREE.Mesh(plateGeometry(wingPts, 0.010, 0.003, 2), chamferPlateMat);
+    wing.rotation.y = Math.PI / 2;
+    wing.position.set(s * (isSniper ? 0.062 : 0.070), 0.022, 0);
+    detailGroup.add(wing);
+
+    // 2B. Precision angled cooling louvers with recessed glowing thermal strip.
+    const louverCount = isSniper ? 7 : 5;
+    const louverStartZ = isSniper ? -0.58 : -0.44;
+    const louverStep = isSniper ? -0.078 : -0.058;
+    const bayLen = louverCount * Math.abs(louverStep) + 0.03;
+    const bayCenterZ = louverStartZ + (louverCount - 1) * louverStep * 0.5;
+    box(detailGroup, darkSeamMat, 0.007, 0.028, bayLen, s * (isSniper ? 0.060 : 0.070), -0.018, bayCenterZ, 0.0015);
+    addRibbonChannel(
+      detailGroup,
+      guideMat,
+      s * (isSniper ? 0.0642 : 0.0742),
+      [[bayCenterZ + bayLen * 0.48, -0.018], [bayCenterZ - bayLen * 0.48, -0.018]],
+      0.019,
+    );
+    for (let i = 0; i < louverCount; i++) {
+      const z = louverStartZ + i * louverStep;
+      box(detailGroup, rivetMat, 0.011, 0.025, 0.013, s * (isSniper ? 0.067 : 0.077), -0.018, z, 0.0018).rotation.x = 0.56;
+    }
+
+    // 2C. Countersunk precision hex rivets.
+    const rivetCoords = isSniper
+      ? [[0.056, 0.16], [0.056, -0.06], [0.056, -0.26], [-0.036, 0.24], [-0.036, -0.18], [0.052, -0.56], [0.048, -1.10]]
+      : [[0.058, 0.14], [0.058, -0.06], [0.058, -0.24], [-0.032, 0.14], [-0.032, -0.22], [0.052, -0.44], [0.048, -0.72]];
+    for (const [ry, rz] of rivetCoords) {
+      addHexRivet(s * (rz < -0.40 ? (isSniper ? 0.067 : 0.074) : flankX + 0.010), ry, rz, s);
+    }
+
+    // 2D. Recessed photonic particle light-guide channels.
+    const mainTrack = isSniper
+      ? [[0.42, -0.006], [0.18, 0.010], [-0.14, 0.016], [-0.40, 0.022], [-0.72, 0.032], [-1.28, 0.026]]
+      : [[0.24, 0.002], [0.04, 0.016], [-0.22, 0.022], [-0.46, 0.026], [-0.78, 0.020]];
+    addRibbonChannel(detailGroup, darkSeamMat, s * (flankX + 0.0112), mainTrack, 0.013);
+    addRibbonChannel(detailGroup, guideMat, s * (flankX + 0.0124), mainTrack, 0.009);
+
+    const subTrack = isSniper
+      ? [[-0.50, -0.024], [-0.88, -0.022], [-1.34, -0.016]]
+      : [[-0.36, -0.026], [-0.60, -0.024], [-0.82, -0.016]];
+    addRibbonChannel(detailGroup, guideMat, s * (isSniper ? 0.069 : 0.078), subTrack, 0.0065);
+  }
+
+  // 2E. Top Picatinny rail engraved calibration scale ticks.
+  const railStartZ = isSniper ? 0.24 : 0.18;
+  const railCount = isSniper ? 18 : 14;
+  const railY = isSniper ? 0.082 : 0.094;
+  for (let i = 0; i < railCount; i++) {
+    const z = railStartZ - i * 0.048;
+    box(detailGroup, rivetMat, 0.054, 0.006, 0.014, 0, railY, z, 0.0012);
+    if (i % 3 === 0) {
+      box(detailGroup, tickEnamelMat, 0.022, 0.0022, 0.004, 0, railY + 0.004, z, 0.0004);
+      for (const s of [-1, 1]) {
+        box(detailGroup, tickEnamelMat, 0.003, 0.005, 0.004, s * 0.029, railY, z, 0.0004);
+      }
+    }
+  }
+
+  // 2F. Floating chromatic flux rings + micro photonic motes along barrel channel.
+  const fluxRings = [];
+  const ringZList = isSniper ? [-0.66, -1.02, -1.36] : [-0.56, -0.84];
+  const ringY = isSniper ? 0.020 : 0.018;
+  for (let i = 0; i < ringZList.length; i++) {
+    const pivot = new THREE.Group();
+    pivot.position.set(0, ringY, ringZList[i]);
+    const r = (isSniper ? 0.066 : 0.058) - i * 0.006;
+    const ringMesh = new THREE.Mesh(new THREE.TorusGeometry(r, 0.0028, 8, 36), fluxMat);
+    ringMesh.renderOrder = 6;
+    pivot.add(ringMesh);
+    for (let k = 0; k < 3; k++) {
+      const a = (k / 3) * Math.PI * 2;
+      box(pivot, rivetMat, 0.005, 0.012, 0.005, Math.cos(a) * (r + 0.005), Math.sin(a) * (r + 0.005), 0, 0.001).rotation.z = a;
+    }
+    detailGroup.add(pivot);
+    fluxRings.push(pivot);
+  }
+
+  const moteCount = 14;
+  const motePos = new Float32Array(moteCount * 3);
+  const moteMeta = Array.from({ length: moteCount }, (_, i) => ({
+    zBase: (isSniper ? -0.52 : -0.34) - (i / moteCount) * (isSniper ? 0.96 : 0.64),
+    radius: (isSniper ? 0.088 : 0.082) + (i % 3) * 0.012,
+    speed: 1.1 + (i % 4) * 0.35,
+    phase: i * 1.37,
+  }));
+  const moteGeo = new THREE.BufferGeometry();
+  moteGeo.setAttribute('position', new THREE.BufferAttribute(motePos, 3).setUsage(THREE.DynamicDrawUsage));
+  const moteMat = new THREE.PointsMaterial({
+    color: pal.guideCore,
+    size: 0.014,
+    transparent: true,
+    opacity: 0.80,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+    toneMapped: false,
+  });
+  const motes = new THREE.Points(moteGeo, moteMat);
+  motes.renderOrder = 7;
+  detailGroup.add(motes);
+
+  let lastT = null;
+  animated.push((t) => {
+    const dt = lastT === null ? 0 : Math.min(0.05, Math.max(0, t >= lastT ? t - lastT : (60 - lastT) + t));
+    lastT = t;
+    if (overload.value > 0 && dt > 0) {
+      overload.value = Math.max(0, overload.value - dt * 1.15);
+    }
+    // Mirror viewmodel.js `artGlow` toggle seamlessly onto luminous armor & motes.
+    const enabledVal = guideMat.uniforms.enabled?.value ?? 1;
+    glowEnabled.value = enabledVal;
+    motes.visible = enabledVal >= 0.5;
+    const ov = overload.value;
+
+    fluxRings.forEach((ring, idx) => {
+      ring.rotation.z = t * (1.1 + idx * 0.45) * (idx % 2 ? -1 : 1);
+      ring.scale.setScalar(1 + 0.045 * Math.sin(t * 3.2 - idx * 1.1) + ov * 0.16);
+    });
+    if (motes.visible) {
+      for (let i = 0; i < moteCount; i++) {
+        const m = moteMeta[i];
+        const ang = t * m.speed + m.phase;
+        const r = m.radius * (1 + ov * 0.25);
+        motePos[i * 3 + 0] = Math.cos(ang) * r;
+        motePos[i * 3 + 1] = ringY + Math.sin(ang) * r * 0.72;
+        motePos[i * 3 + 2] = m.zBase + Math.sin(t * 1.4 + m.phase) * 0.04;
+      }
+      moteGeo.attributes.position.needsUpdate = true;
+      moteMat.opacity = Math.min(1, 0.68 + ov * 0.32);
+    }
+  });
+
+  return {
+    overload,
+    triggerOverload: (strength = 1) => {
+      overload.value = Math.min(1, Math.max(overload.value, strength));
+    },
+    dispose: () => disposeObject3D(body),
+  };
+}
+
 export function buildWeaponModel(kind, style, clock) {
   const body = new THREE.Group();
   body.name = kind === 'sniper' ? `NT-90 (${style})` : `EQ-17 (${style})`;
@@ -833,5 +1063,6 @@ export function buildWeaponModel(kind, style, clock) {
     else spec = buildRifleTactical(body, clock, animated);
   }
   spec.cell.name = 'Reload cell';
-  return { body, ...spec };
+  const enhanced = applyLuminousEnhancements(body, kind, style, clock, animated);
+  return { body, ...spec, ...enhanced };
 }

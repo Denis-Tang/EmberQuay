@@ -38,6 +38,7 @@ class ClockedAudioContext {
   createBufferSource() { return this.node('buffer'); }
   createOscillator() { return this.node('oscillator'); }
   createBiquadFilter() { return this.node('filter'); }
+  createConvolver() { return this.node('convolver'); }
   createBuffer(channels, length, rate) {
     const data = Array.from({length: channels}, () => new Float32Array(length));
     return {duration: length/rate, getChannelData: i => data[i]};
@@ -65,7 +66,15 @@ async function withAudio(check) {
         const envelope = chain.find(n => n.kind === 'gain').events.gain;
         const ramp = envelope.find(e => e.method === 'linearRampToValueAtTime');
         assert.ok(ramp?.args[0] > 0);
-        return {kind: node.kind, gain: ramp.args[0], pan: chain.find(n => n.kind === 'panner')?.pan.value ?? 0};
+        const compressor = chain.find(n => n.kind === 'compressor');
+        return {
+          kind: node.kind,
+          gain: ramp.args[0],
+          pan: chain.find(n => n.kind === 'panner')?.pan.value ?? 0,
+          onset,
+          endAt: node.endAt,
+          busThreshold: compressor?.threshold.value ?? 0,
+        };
       });
     };
     await check({audio, context, at});
@@ -107,6 +116,32 @@ test('enemy shot synthesis attenuates distance, preserves pan and reports rapid-
   assert.ok(ratio > 1, '8 vs 40 units, lead-envelope attenuation; final relative level uses PCM');
   console.log(`enemyShot: ${near.length} normal voices; +22ms=${overlap.length} voices; +24ms=${retry.length} voices; pan ${near[0].pan.toFixed(3)}/${right[0].pan.toFixed(3)}; 8/40u gain ${ratio.toFixed(2)}x (${(20*Math.log10(ratio)).toFixed(2)} dB envelope, not PCM)`);
   console.log('NOT VERIFIED here: player walk/stop audio routing, Bot gun/footstep audio routing or audibility, physical playback. Run the isolated capture for game routing and PCM.');
+}));
+
+test('heavy 4-layer sniper shot uses high-headroom bus and remote sniper shot distinguishes weapon=sniper', () => withAudio(async ({audio, at}) => {
+  assert.equal(await audio.unlock(), true);
+  const rifle = at(1, a => a.shot(false));
+  const sniper = at(2, a => a.shot(true));
+  assert.ok(rifle.length >= 4, 'rifle shot schedules voices');
+  assert.ok(sniper.length >= 14, `heavy 4-layer sniper should schedule layered crack+sub+bolt+tail voices, got ${sniper.length}`);
+  assert.ok(rifle.every(v => v.busThreshold === -20), 'rifle stays on standard mix bus');
+  assert.ok(sniper.every(v => v.busThreshold > -5), 'sniper uses dedicated high-headroom bus (not -20dB crushed)');
+  const sniperPeak = Math.max(...sniper.map(v => v.gain));
+  const riflePeak = Math.max(...rifle.map(v => v.gain));
+  assert.ok(sniperPeak > riflePeak, `sniper peak gain (${sniperPeak}) should exceed rifle (${riflePeak})`);
+  const sniperMaxTail = Math.max(...sniper.map(v => v.endAt - 2));
+  assert.ok(sniperMaxTail >= 0.85, `sniper open-air tail should exceed 0.85s, got ${sniperMaxTail.toFixed(3)}s`);
+
+  // Remote shot distinguishes weapon === 'sniper' (via both playRemoteShot and enemyShot).
+  const remoteRifle = at(4, a => a.playRemoteShot(12, -0.6, 'rifle'));
+  const remoteSniperNear = at(5, a => a.playRemoteShot(12, -0.6, 'sniper'));
+  const remoteSniperFar = at(6, a => a.playRemoteShot(135, 0.7, 'sniper'));
+  const remoteRifleTooFar = at(7, a => a.playRemoteShot(135, 0.7, 'rifle'));
+  assert.ok(remoteSniperNear.length > remoteRifle.length, 'remote sniper has heavier layered boom + echo than rifle');
+  assert.ok(remoteSniperNear.every(v => v.busThreshold > -5), 'remote sniper uses high-headroom sniper bus');
+  assert.ok(remoteSniperNear[0].pan < 0 && remoteSniperFar[0].pan > 0, 'remote sniper preserves stereo pan');
+  assert.ok(remoteSniperNear[0].gain > remoteSniperFar[0].gain, 'remote sniper attenuates with distance');
+  assert.ok(remoteSniperFar.length > 0 && remoteRifleTooFar.length === 0, 'remote sniper carries farther (135u) than rifle (105u cutoff)');
 }));
 
 test('local light/heavy knife audio and the LAN spatial knife cue stay separate', () => withAudio(async ({audio, at}) => {

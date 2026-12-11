@@ -147,7 +147,7 @@ async function boot({district=defaultDistrict,session=null}={}) {
     model.setLighting?.(district);
     if(env){model.scene.environment=env;model.scene.environmentIntensity=.72;}
   }
-  let weapon='rifle', equipFor=0, slashContact=0, slashDamage=55, lastWheel=-Infinity;
+  let weapon='rifle', equipFor=0, slashContact=0, slashDamage=55, lastWheel=-Infinity, killStreak=0, lastHitWeapon='rifle', lastSniperScopeToggleAt=-Infinity;
   const equipment=createEquipMotion(models,weapon,DRAW_TIME);
   const view=equipment.view;
   let primary='rifle',sniperReady=0,sniperChargeUntil=0;
@@ -233,6 +233,10 @@ async function boot({district=defaultDistrict,session=null}={}) {
     knifeVM.setStyles?.({hand,knife});
     for(const model of Object.values(models))applyAnisotropy(model.scene,config.anisotropy);
   };
+  // Hot-apply style changes saved in the 3D Armory showcase window immediately!
+  window.addEventListener('storage',(e)=>{
+    if(!e.key||e.key==='ember-quay.viewmodel-styles')ui.syncStylesFromStorage?.();
+  });
 
   function inputsOff(){
     confirmedUntil=0;ui.setCrosshair('hidden','neutral');
@@ -245,7 +249,7 @@ async function boot({district=defaultDistrict,session=null}={}) {
     [ammo,reserve]=stored[primary];reloadFor=shotCool=respawnFor=dy=moveX=moveZ=stepDist=sniperReady=sniperChargeUntil=0;
     weapon=primary;equipment.reset(weapon);equipFor=slashContact=0;lastWheel=-Infinity;aim=sniperAim=sprint=false;audio.stopReload();inputsOff();
     xKick=yKick=aimWobble=eyeMotion=aiming=0;
-    shield=fresh?1.25:1.55;grounded=true;burst=0;
+    shield=fresh?1.25:1.55;grounded=true;burst=0;killStreak=0;ui.resetKillBadge?.();
   }
   function resetRound() {
     duration=ROUND_SECONDS;player.kills=player.deaths=0;
@@ -335,8 +339,8 @@ async function boot({district=defaultDistrict,session=null}={}) {
     if(event.button===2){
       event.preventDefault();
       if(!aimMouse&&player.alive){
-        if(weapon==='sniper'&&(!session||lanWeapon===weapon))sniperAim=!sniperAim;
-        else if(!session&&weapon==='knife')heavyTap=true;
+        if(weapon==='sniper'&&(!session||lanWeapon===weapon)){sniperAim=!sniperAim;lastSniperScopeToggleAt=elapsed;}
+        else if(weapon==='knife'&&(!session||lanWeapon==='knife'))heavyTap=true;
       }
       aimMouse=true;
     }
@@ -394,7 +398,12 @@ async function boot({district=defaultDistrict,session=null}={}) {
     victim.deaths++;
     if(killer&&killer!==victim)killer.kills++;
     ui.killfeed({killer:killer?.name??districtName,victim:victim.name,head,local:killer===player||victim===player});
-    if(killer===player){audio.kill();ui.notice(head?'爆头淘汰':'目标淘汰');}
+    if(victim===player){killStreak=0;ui.resetKillBadge?.();}
+    if(killer===player){
+      killStreak++;
+      audio.kill();
+      ui.showKillBadge({head,weapon:lastHitWeapon,streak:killStreak,victim:victim.name});
+    }
   }
   function botShot({x,y,z,target,hit,damage,from,to,actor}) {
     const dist=Math.hypot(x-player.x,y-eyeHeight(player.crouch)-player.y,z-player.z);
@@ -502,14 +511,19 @@ async function boot({district=defaultDistrict,session=null}={}) {
       if(reserve&&reloadFor<=0)beginReload();return;
     }
     ammo--;burst=Math.min(burst+1,18);shield=0;player.invulnerable=false;
-    const precision=weapon==='sniper', model=models[weapon];
+    const precision=weapon==='sniper', model=models[weapon], wasScoped=scoped();
+    lastHitWeapon=precision?'sniper':'rifle';
     if(precision)sniperChargeUntil=elapsed+SNIPER_CADENCE;
     audio.shot(precision);model.fire();
     const moving=Math.hypot(moveX,moveZ);
-    const bloom=(precision?(scoped()?.00025:.015):(aim?.0013:.0030))+moving*(aim?.00068:.00100)+(precision?0:burst*.00048)+(grounded?0:.012);
+    const bloom=(precision?(wasScoped?.00025:.015):(aim?.0013:.0030))+moving*(aim?.00068:.00100)+(precision?0:burst*.00048)+(grounded?0:.012);
     dir.set((Math.random()+Math.random()-1)*bloom,(Math.random()+Math.random()-1)*bloom,-1).normalize().applyQuaternion(camera.quaternion);
     const wall=map.impact(camera.position,dir,98);
     const hit=bots.trace(camera.position,dir,wall?.distance??98);
+    if(precision){
+      // Sniper auto-unscopes immediately on actual shot so the shooter sees recoil + lingering air trail.
+      sniperAim=false;aim=false;
+    }
     if(hit){
       const damage=precision?(hit.head?180:105):(hit.head?112:37)*Math.max(.76,1-Math.max(0,hit.distance-26)*.0063);
       impactPoint.copy(camera.position).addScaledVector(dir,hit.distance);
@@ -521,15 +535,21 @@ async function boot({district=defaultDistrict,session=null}={}) {
       impactPoint.copy(camera.position).addScaledVector(dir,wall?.distance??63);
       if(wall&&wall.normal.lengthSq()>.5)fx.impact(impactPoint,wall.normal,false);
     }
-    if((wall?.distance??100)>1.45&&(hit?.distance??100)>1.45){
-      // Match the screen-space nozzle across the viewmodel and world camera FOVs.
-      model.muzzle(start);
-      const projection=model.camera.projectionMatrix.elements[5]/camera.projectionMatrix.elements[5];
-      start.x*=projection;start.y*=projection;
-      start.applyQuaternion(camera.quaternion).add(camera.position);
-      fx.tracer(start,impactPoint,true);
-    }
     side.set(1,0,0).applyQuaternion(camera.quaternion);upper.set(0,1,0).applyQuaternion(camera.quaternion);
+    if((wall?.distance??100)>1.45&&(hit?.distance??100)>1.45){
+      if(precision&&wasScoped){
+        start.copy(camera.position).addScaledVector(side,.095).addScaledVector(upper,-.075).addScaledVector(dir,.55);
+      }else{
+        // Match the screen-space nozzle across the viewmodel and world camera FOVs.
+        model.muzzle(start);
+        const projection=model.camera.projectionMatrix.elements[5]/camera.projectionMatrix.elements[5];
+        start.x*=projection;start.y*=projection;
+        start.applyQuaternion(camera.quaternion).add(camera.position);
+      }
+      fx.tracer(start,impactPoint,true);
+      // Lingering textured ballistic air trail is strictly sniper-only & shooter-only (ZERO trail on EQ-17 rifle!).
+      if(precision)fx.spawnSniperTrail?.(start,impactPoint,ui.styles.sniper);
+    }
     ejection.copy(camera.position).addScaledVector(side,.325).addScaledVector(upper,-.23).addScaledVector(dir,.66);
     velocity.copy(side).multiplyScalar(2.4+Math.random()*.7).addScaledVector(upper,1.44).addScaledVector(dir,-.32);
     fx.casing(ejection,velocity);
@@ -549,6 +569,7 @@ async function boot({district=defaultDistrict,session=null}={}) {
       const limit=Math.min(KNIFE_REACH,map.raycast(camera.position,dir,KNIFE_REACH));
       const hit=bots.trace(camera.position,dir,limit);
       if(!hit)continue;
+      lastHitWeapon='knife';
       if(bots.hurt(hit.actor,slashDamage,player)){
         impactPoint.copy(camera.position).addScaledVector(dir,hit.distance);
         fx.impact(impactPoint,side.copy(dir).negate(),true);ui.impact();audio.hit();
@@ -611,8 +632,8 @@ async function boot({district=defaultDistrict,session=null}={}) {
     if(heavy)knifeVM.heavySlash();else knifeVM.slash();
     audio.slash(heavy);
     slashDamage=heavy?100:55;
-    slashContact=heavy?.145:.085;
-    shotCool=heavy?(knifeModel.KNIFE_HEAVY_CADENCE??.64):(knifeModel.KNIFE_LIGHT_CADENCE??.46);
+    slashContact=heavy?(knifeModel.KNIFE_HEAVY_HIT_DELAY??.2304):(knifeModel.KNIFE_LIGHT_HIT_DELAY??.1218);
+    shotCool=heavy?(knifeModel.KNIFE_HEAVY_CADENCE??.72):(knifeModel.KNIFE_LIGHT_CADENCE??.42);
     shield=0;player.invulnerable=false;
   }
 
@@ -621,9 +642,10 @@ async function boot({district=defaultDistrict,session=null}={}) {
     const canAct=active&&player.alive;
     const sent=session.sendInput({forward:canAct&&held('forward'),back:canAct&&held('back'),left:canAct&&held('left'),right:canAct&&held('right'),
       jump:canAct&&jumpTap,crouch:canAct&&held('crouch'),sprint:canAct&&held('sprint'),fire:canAct&&(trigger||fireTap),
+      heavy:canAct&&lanWeapon==='knife'&&heavyTap,
       aim:canAct&&aimIntent(lanWeapon),yaw:player.yaw,pitch:player.pitch,
       reload:canAct&&lanReload,weapon:lanWeapon});
-    if(sent)fireTap=jumpTap=lanReload=false;
+    if(sent)fireTap=heavyTap=jumpTap=lanReload=false;
   }
 
   function applyLanState(state) {
@@ -643,12 +665,13 @@ async function boot({district=defaultDistrict,session=null}={}) {
     if(!old||(self.alive&&(!old.alive||old.deaths!==self.deaths))) {
       Object.assign(player,{x:self.x,y:self.y,z:self.z,yaw:self.yaw,pitch:self.pitch});
       lanWeapon=self.weapon;sniperAim=lanEquipFromScope=false;aiming=eyeMotion=stepDist=sniperChargeUntil=0;
+      killStreak=0;ui.resetKillBadge?.();
       equipment.reset(weapon);
       if(old&&mode==='playing'){inputsOff();audio.spawn();ui.notice('已重生');}
     }
     if(old?.alive&&!self.alive){
       deathEyeY=mode==='playing'?camera.position.y:self.y+eyeHeight(self.crouch);
-      aim=sniperAim=sprint=false;view().cancelInspect?.();
+      aim=sniperAim=sprint=false;killStreak=0;ui.resetKillBadge?.();view().cancelInspect?.();
     }
     Object.assign(player,{id:self.id,name:self.name,hp:self.hp,alive:self.alive,kills:self.kills,deaths:self.deaths});
     if(old?.reloadFor>0&&!self.reloadFor)audio.stopReload();
@@ -663,7 +686,12 @@ async function boot({district=defaultDistrict,session=null}={}) {
     for(const e of session.takeEvents()) {
       if(e.type==='kill'){
         ui.killfeed({killer:name(e.killer),victim:name(e.victim),head:e.head,local:e.killer===session.id||e.victim===session.id});
-        if(e.killer===session.id&&mode==='playing'){audio.kill();ui.notice(e.head?'爆头淘汰':'目标淘汰');}
+        if(e.victim===session.id){killStreak=0;ui.resetKillBadge?.();}
+        if(e.killer===session.id&&mode==='playing'){
+          killStreak++;
+          audio.kill();
+          ui.showKillBadge({head:e.head,weapon:e.weapon??weapon,streak:killStreak,victim:name(e.victim)});
+        }
         continue;
       }
       if(e.type!=='shot')continue;
@@ -672,19 +700,34 @@ async function boot({district=defaultDistrict,session=null}={}) {
       const dist=camera.position.distanceTo(lanFrom);
       if(e.weapon!=='knife'&&lanFrom.distanceToSquared(lanTo)>1.45**2)fx.tracer(lanFrom,lanTo,own);
       if(own){
-        if(e.weapon==='knife'){knifeVM.slash();if(mode==='playing')audio.slash(false);}
-        else {
+        if(e.weapon==='knife'){
+          if(e.heavy){knifeVM.heavySlash();if(mode==='playing')audio.slash(true);}
+          else {knifeVM.slash();if(mode==='playing')audio.slash(false);}
+        } else {
           // Visual charge only: LAN cadence and ammo are still server-authoritative.
           const sniper=e.weapon==='sniper';
-          if(sniper&&player.alive)sniperChargeUntil=elapsed+SNIPER_CADENCE;
+          if(sniper&&player.alive){
+            sniperChargeUntil=elapsed+SNIPER_CADENCE;
+            // Race-free LAN auto-unscope: only clear if player hasn't intentionally toggled scope fresh right now.
+            if(sniperAim&&elapsed-lastSniperScopeToggleAt>0.06){sniperAim=false;aim=false;}
+            // Shooter-only sniper ballistic air trail (never shown for rifle or remote players).
+            if(lanFrom.distanceToSquared(lanTo)>1.45**2){
+              side.set(1,0,0).applyQuaternion(camera.quaternion);upper.set(0,1,0).applyQuaternion(camera.quaternion);
+              dir.subVectors(lanTo,lanFrom).normalize();
+              start.copy(camera.position).addScaledVector(side,.095).addScaledVector(upper,-.075).addScaledVector(dir,.55);
+              fx.spawnSniperTrail?.(start,lanTo,ui.styles.sniper);
+            }
+          }
           if(mode==='playing')audio.shot(sniper);
           models[e.weapon].fire();
         }
       }else{
         remote.shot(e.shooter,e.weapon);
-        if(dist<61&&mode==='playing'){
+        if(dist<165&&mode==='playing'){
           const pan=clamp(((lanFrom.x-player.x)*Math.cos(player.yaw)-(lanFrom.z-player.z)*Math.sin(player.yaw))/Math.max(1,dist),-1,1);
-          if(e.weapon==='knife')audio.remoteSlash(dist,pan);else audio.enemyShot(dist,pan);
+          if(e.weapon==='knife'){if(dist<61)audio.remoteSlash(dist,pan);}
+          else if(e.weapon==='sniper')audio.playRemoteShot(dist,pan,'sniper');
+          else if(dist<61)audio.playRemoteShot(dist,pan,'rifle');
         }
       }
       if(e.hit){
@@ -888,6 +931,17 @@ async function boot({district=defaultDistrict,session=null}={}) {
         crouched:player.crouch>0,grounded,sprinting:sprint,kills:player.kills,deaths:player.deaths,time:duration,fps,quality,fov:camera.fov,photo:inspection?.hold===true,viewport:[renderer.domElement.width,renderer.domElement.height],
         map:map.stat, stats, renderReference, spawnCount:map.spawnPoints.length,actors:bots.actors.map(({x,z,hp,alive,kills,deaths})=>({x,z,hp,alive,kills,deaths}))}),
       inspect:(name,weapon=false)=>{inspection=name?{...shots[name],weapon}:null;if(inspection&&weapon)view().update(.05,{raise:1});},
+      lookAt:(cam,weapon=false)=>{inspection=cam?{x:cam.x,y:cam.y??1.52,z:cam.z,yaw:cam.yaw??0,pitch:cam.pitch??0,fov:cam.fov??65,weapon}:null;},
+      demoSniperTrail:(style='luminous')=>{
+        const fwd=new T.Vector3(0,0,-1).applyQuaternion(camera.quaternion);
+        const right=new T.Vector3(1,0,0).applyQuaternion(camera.quaternion);
+        const up=new T.Vector3(0,1,0).applyQuaternion(camera.quaternion);
+        const from=camera.position.clone().addScaledVector(right,.14).addScaledVector(up,-.09).addScaledVector(fwd,.65);
+        const hitWall=map.impact(camera.position,fwd,65);
+        const to=camera.position.clone().addScaledVector(fwd,hitWall?hitWall.distance:45);
+        fx.spawnSniperTrail?.(from,to,style);
+      },
+      demoKillBadge:(spec)=>ui.showKillBadge(spec),
       recordShot:()=>{
         const p=shots.lane;
         if(!placePlayer(p.x,p.z,p.yaw,p.pitch-.035))return false;

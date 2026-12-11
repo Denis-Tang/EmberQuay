@@ -3,12 +3,45 @@ const floor = 0.0001;
 
 /** Offline game audio. Volume is normalized 0..1; enemy distance is in scene units. */
 export function createAudio() {
-  let ctx, bus, master, noiseBuffer;
+  let ctx, bus, master, sniperBus, sniperMaster, sniperWetSend, crackCurve, noiseBuffer;
   let volume = 0.58;
   let lastShot = -Infinity, lastEnemy = -Infinity, lastStep = -Infinity;
   let lastHurt = -Infinity, lastFeedback = -Infinity;
   let stepSide = 1;
   let reloadSounds = [];
+
+  function createCanyonImpulse(audioCtx, seconds = 1.45) {
+    const rate = audioCtx.sampleRate;
+    const len = Math.max(64, Math.floor(rate * seconds));
+    const buffer = audioCtx.createBuffer(2, len, rate);
+    const taps = [
+      [0.026, 0.55, 0.34],
+      [0.051, 0.32, 0.52],
+      [0.088, 0.44, 0.28],
+      [0.142, 0.25, 0.38],
+      [0.215, 0.28, 0.22],
+    ];
+    for (let ch = 0; ch < 2; ch++) {
+      const data = buffer.getChannelData(ch);
+      let lp = 0;
+      for (let i = 0; i < len; i++) {
+        const t = i / rate;
+        const white = Math.random() * 2 - 1;
+        const alpha = clamp(0.45 * Math.exp(-t * 2.1) + 0.04, 0.03, 0.5);
+        lp += alpha * (white - lp);
+        const decay = Math.exp(-t * 2.65) * (1 - Math.exp(-t * 28));
+        data[i] = lp * decay * 0.60;
+      }
+      for (const [delayS, gainL, gainR] of taps) {
+        const idx = Math.floor(delayS * rate);
+        const g = ch === 0 ? gainL : gainR;
+        for (let k = 0; k < 24 && idx + k < len; k++) {
+          data[idx + k] += (Math.random() * 2 - 1) * g * (1 - k / 24) * 0.40;
+        }
+      }
+    }
+    return buffer;
+  }
 
   async function unlock() {
     const AudioContext = globalThis.AudioContext || globalThis.webkitAudioContext;
@@ -34,7 +67,41 @@ export function createAudio() {
         master.gain.value = volume * 0.65;
         bus.connect(softLimit).connect(master).connect(ctx.destination);
 
-        noiseBuffer = ctx.createBuffer(1, Math.ceil(ctx.sampleRate * 1.4), ctx.sampleRate);
+        // Dedicated high-headroom sniper bus: transparent safety peak limiter ONLY above -1.8 dB
+        // so transient crack & uncompressed sub-bass retain full physical weight without clipping.
+        sniperBus = ctx.createDynamicsCompressor();
+        sniperBus.threshold.value = -1.8;
+        sniperBus.knee.value = 3.0;
+        sniperBus.ratio.value = 14;
+        sniperBus.attack.value = 0.001;
+        sniperBus.release.value = 0.085;
+        sniperMaster = ctx.createGain();
+        sniperMaster.gain.value = volume * 0.92;
+        sniperBus.connect(sniperMaster).connect(ctx.destination);
+
+        crackCurve = new Float32Array(513);
+        for (let i = 0; i < crackCurve.length; i++) {
+          const x = (i / (crackCurve.length - 1)) * 2 - 1;
+          crackCurve[i] = Math.tanh(x * 1.65) * 0.92;
+        }
+
+        sniperWetSend = null;
+        if (typeof ctx.createConvolver === 'function') {
+          try {
+            const convolver = ctx.createConvolver();
+            convolver.buffer = createCanyonImpulse(ctx, 1.45);
+            const wetFilter = ctx.createBiquadFilter();
+            wetFilter.type = 'lowpass';
+            wetFilter.frequency.value = 1850;
+            sniperWetSend = ctx.createGain();
+            sniperWetSend.gain.value = 0.42;
+            sniperWetSend.connect(convolver).connect(wetFilter).connect(sniperBus);
+          } catch {
+            sniperWetSend = null;
+          }
+        }
+
+        noiseBuffer = ctx.createBuffer(1, Math.ceil(ctx.sampleRate * 1.8), ctx.sampleRate);
         const samples = noiseBuffer.getChannelData(0);
         for (let i = 0; i < samples.length; i++) samples[i] = Math.random() * 2 - 1;
       }
@@ -49,8 +116,9 @@ export function createAudio() {
   function setVolume(value) {
     if (!Number.isFinite(value)) return;
     volume = clamp(value, 0, 1);
-    if (ctx && master && ctx.state !== 'closed') {
-      master.gain.setTargetAtTime(volume * 0.65, ctx.currentTime, 0.022);
+    if (ctx && ctx.state !== 'closed') {
+      if (master) master.gain.setTargetAtTime(volume * 0.65, ctx.currentTime, 0.022);
+      if (sniperMaster) sniperMaster.gain.setTargetAtTime(volume * 0.92, ctx.currentTime, 0.022);
     }
   }
 
@@ -105,35 +173,155 @@ export function createAudio() {
     return voice(osc, [], t, amp, duration, pan, attack);
   }
 
-  function shot(precision=false) {
+  // High-headroom sniper bus voice helpers (preserves full transient & sub-bass headroom).
+  function sniperVoice(source, filters, t, amp, duration, pan = 0, attack = 0.0015, { noiseOffset, sendWet = 0, shape = false } = {}) {
+    if (amp <= floor) return;
+    const chain = [source, ...filters];
+    if (shape && crackCurve) {
+      const ws = ctx.createWaveShaper();
+      ws.curve = crackCurve;
+      chain.push(ws);
+    }
+    const envelope = ctx.createGain();
+    envelope.gain.setValueAtTime(floor, t);
+    envelope.gain.linearRampToValueAtTime(amp, t + attack);
+    envelope.gain.exponentialRampToValueAtTime(floor, t + duration);
+    chain.push(envelope);
+    if (pan && typeof ctx.createStereoPanner === 'function') {
+      const panner = ctx.createStereoPanner();
+      panner.pan.value = pan;
+      chain.push(panner);
+    }
+    for (let i = 1; i < chain.length; i++) chain[i - 1].connect(chain[i]);
+    const tail = chain[chain.length - 1];
+    let wetTap = null;
+    if (sendWet > 0 && sniperWetSend) {
+      wetTap = ctx.createGain();
+      wetTap.gain.value = sendWet;
+      tail.connect(wetTap);
+      wetTap.connect(sniperWetSend);
+    }
+    tail.connect(sniperBus);
+    source.onended = () => {
+      for (const node of chain) node.disconnect();
+      if (wetTap) wetTap.disconnect();
+    };
+    if (noiseOffset !== undefined) source.start(t, noiseOffset);
+    else source.start(t);
+    source.stop(t + duration + 0.015);
+    return source;
+  }
+
+  function sniperNoise(t, amp, duration, type, f0, q = 0.8, pan = 0, f1 = f0, attack = 0.001, opts = {}) {
+    if (amp <= floor) return;
+    const source = ctx.createBufferSource();
+    source.buffer = noiseBuffer;
+    const filter = ctx.createBiquadFilter();
+    filter.type = type;
+    filter.Q.value = q;
+    filter.frequency.setValueAtTime(f0, t);
+    if (f1 !== f0) filter.frequency.exponentialRampToValueAtTime(f1, t + duration);
+    const maxOffset = Math.max(0.01, noiseBuffer.duration - duration - 0.02);
+    return sniperVoice(source, [filter], t, amp, duration, pan, attack, { ...opts, noiseOffset: Math.random() * maxOffset });
+  }
+
+  function sniperTone(t, amp, duration, f0, f1 = f0, type = 'sine', pan = 0, attack = 0.0015, { f2, tMid, lpFreq = 0, sendWet = 0 } = {}) {
+    if (amp <= floor) return;
+    const osc = ctx.createOscillator();
+    osc.type = type;
+    osc.frequency.setValueAtTime(f0, t);
+    if (tMid && f2) {
+      osc.frequency.exponentialRampToValueAtTime(f1, t + tMid);
+      osc.frequency.exponentialRampToValueAtTime(f2, t + duration);
+    } else if (f1 !== f0) {
+      osc.frequency.exponentialRampToValueAtTime(f1, t + duration);
+    }
+    const filters = [];
+    if (lpFreq > 0) {
+      const lp = ctx.createBiquadFilter();
+      lp.type = 'lowpass';
+      lp.frequency.value = lpFreq;
+      filters.push(lp);
+    }
+    return sniperVoice(osc, filters, t, amp, duration, pan, attack, { sendWet });
+  }
+
+  function shot(precision = false) {
     const t = time();
     if (t - lastShot < 0.045 || !Number.isFinite(t)) return;
     lastShot = t;
-    const grit = 0.91 + Math.random() * 0.18;
-    if(precision){
-      tone(t,.26,.21,112,32,'triangle',0,.003);
-      noise(t+.045,.18,.37,'bandpass',780,.64,-.12,175,.014);
-      tone(t+.14,.039,.19,610,380,'sine',.2,.017);
+    const isSniper = precision === true || precision === 'sniper';
+    const grit = 0.94 + Math.random() * 0.12;
+    if (isSniper) {
+      // 4-Layer High-Headroom Anti-Materiel Heavy Sniper Synth (uncompressed sub + crisp crack + bolt + wide canyon tail)
+      // Layer 1: Supersonic high-frequency crack & muzzle impulse
+      sniperNoise(t, 0.86, 0.022, 'highpass', 2100 * grit, 0.6, 0, 980, 0.0005, { shape: true, sendWet: 0.45 });
+      sniperNoise(t, 0.76, 0.105, 'bandpass', 3600 * grit, 0.75, -0.14, 720, 0.0008, { shape: true, sendWet: 0.72 });
+      sniperNoise(t + 0.004, 0.66, 0.135, 'bandpass', 2350 * grit, 0.68, 0.16, 420, 0.0012, { shape: true, sendWet: 0.68 });
+      sniperNoise(t + 0.007, 0.28, 0.068, 'highpass', 4400 * grit, 0.9, 0.08, 6800, 0.002, { sendWet: 0.25 });
+
+      // Layer 2: Clean, uncompressed chest-thump sub-bass cannon punch
+      sniperTone(t, 0.90, 0.42, 152 * grit, 46, 'sine', 0, 0.0015, { tMid: 0.058, f2: 26 });
+      sniperTone(t, 0.44, 0.21, 224 * grit, 54, 'triangle', 0, 0.002, { lpFreq: 420, sendWet: 0.18 });
+      sniperTone(t, 0.36, 0.032, 680 * grit, 145, 'sine', 0, 0.0008);
+
+      // Layer 3: Heavy metallic breech/bolt ring + post-fire magnetic-bolt vent cycle (matches auto-unscope timing)
+      sniperNoise(t + 0.015, 0.25, 0.085, 'bandpass', 1280 * grit, 2.3, 0.22, 620, 0.002, { sendWet: 0.22 });
+      sniperTone(t + 0.014, 0.082, 0.145, 960 * grit, 890, 'triangle', 0.20, 0.002);
+      sniperTone(t + 0.018, 0.052, 0.120, 1640 * grit, 1510, 'sine', -0.16, 0.002);
+      sniperTone(t + 0.020, 0.030, 0.095, 2820 * grit, 2640, 'sine', 0.24, 0.002);
+      sniperNoise(t + 0.27, 0.13, 0.055, 'bandpass', 2950, 1.7, 0.28, 1550, 0.003);
+      sniperTone(t + 0.275, 0.058, 0.042, 2150, 1280, 'triangle', 0.28, 0.0015);
+      sniperTone(t + 0.365, 0.066, 0.048, 1680, 920, 'triangle', 0.24, 0.0015);
+      sniperNoise(t + 0.362, 0.10, 0.040, 'highpass', 2600, 1.4, 0.24, 1800, 0.002);
+
+      // Layer 4: Wide open-air stereo canyon / harbor thunder tail
+      sniperNoise(t + 0.036, 0.40, 0.56, 'bandpass', 620, 0.58, -0.46, 145, 0.016, { sendWet: 0.88 });
+      sniperNoise(t + 0.068, 0.34, 0.72, 'bandpass', 510, 0.54, 0.48, 118, 0.022, { sendWet: 0.90 });
+      sniperNoise(t + 0.165, 0.17, 0.88, 'lowpass', 440, 0.6, -0.18, 120, 0.038, { sendWet: 0.55 });
+      return;
     }
-    noise(t, 0.44, 0.076, 'bandpass', 2150 * grit, 0.65, 0.06, 510, 0.0015);
-    tone(t, 0.16, 0.087, 144 * grit, 44, 'triangle', 0.05, 0.002);
-    noise(t + 0.011, 0.16, 0.060, 'highpass', 2700 * grit, 0.61, 0.19, 1420);
+    const rifleGrit = 0.91 + Math.random() * 0.18;
+    noise(t, 0.44, 0.076, 'bandpass', 2150 * rifleGrit, 0.65, 0.06, 510, 0.0015);
+    tone(t, 0.16, 0.087, 144 * rifleGrit, 44, 'triangle', 0.05, 0.002);
+    noise(t + 0.011, 0.16, 0.060, 'highpass', 2700 * rifleGrit, 0.61, 0.19, 1420);
     noise(t + 0.034, 0.15, 0.24, 'bandpass', 590, 0.51, -0.12, 240, 0.009);
     noise(t + 0.10, 0.041, 0.16, 'bandpass', 820, 0.74, 0.27, 510, 0.012);
   }
 
-  function enemyShot(distance = 0, pan = 0) {
+  function enemyShot(distance = 0, pan = 0, weapon = 'rifle') {
     const t = time();
     if (!Number.isFinite(t) || t - lastEnemy < 0.023) return;
     distance = Number.isFinite(distance) ? Math.max(0, distance) : 0;
     pan = Number.isFinite(pan) ? clamp(pan, -1, 1) * 0.84 : 0;
-    if (distance > 105) return;
+    const isSniper = weapon === 'sniper' || weapon === true;
+    const maxDist = isSniper ? 165 : 105;
+    if (distance > maxDist) return;
     lastEnemy = t;
+
+    if (isSniper) {
+      // Heavy distant anti-materiel sniper report: unmistakable deep boom + supersonic crack + canyon echo
+      const g = 1 / (1 + distance * 0.052 + distance * distance * 0.00055);
+      const color = 2250 / (1 + distance * 0.024);
+      const grit = 0.93 + Math.random() * 0.14;
+      const echoDelay = 0.042 + Math.min(0.085, distance * 0.0014);
+      sniperNoise(t, 0.58 * g, 0.115, 'bandpass', color * grit, 0.72, pan, color * 0.34, 0.0015, { shape: true, sendWet: 0.65 });
+      sniperTone(t, 0.62 * g, 0.32, 128 * grit, 32, 'sine', pan, 0.002, { tMid: 0.07, f2: 26 });
+      sniperTone(t, 0.28 * g, 0.18, 195 * grit, 48, 'triangle', pan * 0.85, 0.003, { lpFreq: 360 });
+      sniperNoise(t + echoDelay, 0.32 * g, 0.52, 'bandpass', color * 0.45, 0.56, pan * 0.52, color * 0.16, 0.016, { sendWet: 0.82 });
+      sniperNoise(t + echoDelay + 0.065, 0.22 * g, 0.64, 'lowpass', Math.max(280, color * 0.32), 0.6, -pan * 0.35, 115, 0.026, { sendWet: 0.60 });
+      return;
+    }
+
     const g = 1 / (1 + distance * 0.082 + distance * distance * 0.0012);
     const color = 1560 / (1 + distance * 0.028);
     noise(t, 0.25 * g, 0.11, 'bandpass', color * (0.90 + Math.random() * 0.19), 0.77, pan, color * 0.57);
     tone(t, 0.12 * g, 0.10, 117, 43, 'triangle', pan, 0.004);
     noise(t + 0.029 + Math.min(0.06, distance * 0.001), 0.136 * g, 0.23, 'bandpass', color * 0.7, 0.57, pan * 0.62, color * 0.36, 0.012);
+  }
+
+  function playRemoteShot(distance = 0, pan = 0, weapon = 'rifle') {
+    return enemyShot(distance, pan, weapon);
   }
 
   function hit(head = false) {
@@ -257,5 +445,5 @@ export function createAudio() {
     tone(t + 0.13, 0.067, 0.29, 436, 441, 'sine', 0.14, 0.032);
   }
 
-  return { unlock, shot, enemyShot, hit, kill, step, reload, stopReload, equip, slash, remoteSlash, inspectKnife, empty, hurt, spawn, setVolume };
+  return { unlock, shot, enemyShot, playRemoteShot, hit, kill, step, reload, stopReload, equip, slash, remoteSlash, inspectKnife, empty, hurt, spawn, setVolume };
 }

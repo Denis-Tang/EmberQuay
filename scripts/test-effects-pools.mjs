@@ -100,4 +100,57 @@ run('tracer', origin, target, true);
 verify('reuse after reset', [1, 7, 8, 1, 1]);
 run('reset');
 verify('second reset', [0, 0, 0, 0, 0]);
-console.log(`effects pools: ${checks} states verified`);
+
+// Sniper-exclusive lingering air ballistic trail pool verification (zero-GC, depthTest:true, 3 skin palettes).
+const trailGroupOpt = optimized.group.getObjectByName('SniperBallisticTrails');
+const trailGroupRef = reference.group.getObjectByName('SniperBallisticTrails');
+assert.ok(trailGroupOpt && trailGroupRef, 'sniper trail pool group must be pre-allocated');
+assert.equal(trailGroupOpt.children.length, 6, 'fixed-size pool of 6 sniper trail slots');
+assert.equal(trailGroupOpt.visible, false, 'sniper trail pool hidden when idle');
+
+// Verify every sniper trail material strictly enforces depthTest:true & depthWrite:false (no wall clipping).
+let checkedTrailMats = 0;
+trailGroupOpt.traverse((obj) => {
+  if (obj.isMesh && obj.material) {
+    assert.equal(obj.material.depthTest, true, 'sniper trail must keep depthTest:true to never clip through walls');
+    assert.equal(obj.material.depthWrite, false, 'sniper trail must keep depthWrite:false');
+    checkedTrailMats++;
+  }
+});
+assert.ok(checkedTrailMats >= 6 * 7, `expected all pooled trail meshes checked, got ${checkedTrailMats}`);
+
+// Degenerate shot is safely ignored.
+assert.equal(optimized.effects.spawnSniperTrail(origin, origin, 'luminous'), false);
+assert.equal(trailGroupOpt.visible, false);
+
+// Spawn across all 3 skins and verify distinct palette colors + active visibility.
+const endA = new THREE.Vector3(0, 1.6, -28);
+const endB = new THREE.Vector3(-2.5, 1.6, -36);
+const endC = new THREE.Vector3(1.2, 4.2, -50);
+run('spawnSniperTrail', origin, endA, 'tactical');
+run('spawnSniperTrail', origin, endB, 'luminous');
+run('spawnSniperTrail', origin, endC, 'shadow');
+assert.equal(trailGroupOpt.visible, true);
+assert.equal(trailGroupOpt.children.filter((c) => c.visible).length, 3);
+const accentColors = [0, 1, 2].map((i) => {
+  const mesh = trailGroupOpt.children[i].children[0].children[0];
+  return mesh.material.uniforms.uAccentCol.value.getHex();
+});
+assert.equal(new Set(accentColors).size, 3, 'all 3 sniper skins must map to distinct air trail accent colors');
+
+// Lifespan 0.85~1.0s: still lingering at 0.50s, cleanly expired at 1.05s.
+run('update', 0.50);
+assert.equal(trailGroupOpt.children.filter((c) => c.visible).length, 3, 'sniper trails must still linger at 0.50s');
+run('update', 0.55);
+assert.equal(trailGroupOpt.children.filter((c) => c.visible).length, 0, 'sniper trails must expire by 1.05s');
+assert.equal(trailGroupOpt.visible, false, 'sniper trail group must hide after expiration');
+
+// Pool ring overflow keeps exact child count (zero scene-graph allocation).
+for (let i = 0; i < 10; i++) run('spawnSniperTrail', origin, endB, i % 2 ? 'luminous' : 'shadow');
+assert.equal(trailGroupOpt.children.length, 6, 'overflow must reuse fixed pool without growing scene graph');
+assert.equal(trailGroupOpt.children.filter((c) => c.visible).length, 6);
+run('reset');
+assert.equal(trailGroupOpt.children.filter((c) => c.visible).length, 0, 'reset must clear all sniper trails');
+assert.equal(trailGroupOpt.visible, false);
+
+console.log(`effects pools: ${checks} states + sniper trail pool verified`);

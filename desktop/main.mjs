@@ -43,6 +43,7 @@ async function start() {
   log.info(`Ember Quay ${app.getVersion()} (Electron ${process.versions.electron}, Chrome ${process.versions.chrome}) web=${webRoot}`);
   const lan = createLanHost({ webRoot, log });
   let mainWindow = null;
+  let armoryWindow = null;
   const broadcast = (channel, value) => { for (const w of BrowserWindow.getAllWindows()) w.webContents.send(channel, value); };
   const updater = createUpdater({ log, feed: args.updateFeed,
     enabled: (app.isPackaged || Boolean(args.updateFeed)) && !args.smoke && !args.smokeSecond,
@@ -75,9 +76,53 @@ async function start() {
 
   app.on('web-contents-created', (_event, contents) => {
     contents.on('will-navigate', (event, url) => { if (!url.startsWith(`${APP_ORIGIN}/`)) event.preventDefault(); });
-    contents.setWindowOpenHandler(({ url }) => url.startsWith(`${APP_ORIGIN}/armory.html`)
-      ? { action: 'allow', overrideBrowserWindowOptions: windowOptions({ width: 1280, height: 800 }) }
-      : { action: 'deny' });
+    contents.setWindowOpenHandler(({ url }) => {
+      if (!url.startsWith(`${APP_ORIGIN}/armory.html`)) return { action: 'deny' };
+      if (armoryWindow && !armoryWindow.isDestroyed()) {
+        if (!args.hidden) {
+          if (armoryWindow.isMinimized()) armoryWindow.restore();
+          armoryWindow.show();
+          armoryWindow.focus();
+        }
+        return { action: 'deny' };
+      }
+      const extra = args.hidden
+        ? { width: 1280, height: 800, title: '夜汐军械库 · 3D 展示台', show: false, focusable: false, skipTaskbar: true }
+        : { width: 1280, height: 800, title: '夜汐军械库 · 3D 展示台' };
+      const opts = windowOptions(extra);
+      if (args.hidden) opts.webPreferences = { ...opts.webPreferences, offscreen: true };
+      return { action: 'allow', overrideBrowserWindowOptions: opts };
+    });
+    contents.on('did-create-window', (childWin, details) => {
+      if (!details?.url?.startsWith(`${APP_ORIGIN}/armory.html`)) return;
+      armoryWindow = childWin;
+      childWin.on('closed', () => { if (armoryWindow === childWin) armoryWindow = null; });
+      childWin.webContents.on('will-navigate', (navEvent, navUrl) => {
+        if (navUrl === `${APP_ORIGIN}/` || navUrl.startsWith(`${APP_ORIGIN}/index.html`)) {
+          navEvent.preventDefault();
+          if (mainWindow && !mainWindow.isDestroyed() && !args.hidden) {
+            if (mainWindow.isMinimized()) mainWindow.restore();
+            mainWindow.show();
+            mainWindow.focus();
+          }
+          childWin.close();
+        }
+      });
+      if (args.hidden) {
+        childWin.webContents.setFrameRate(30);
+        return;
+      }
+      const reveal = () => {
+        if (childWin.isDestroyed()) return;
+        if (childWin.isMinimized()) childWin.restore();
+        childWin.show();
+        childWin.focus();
+      };
+      childWin.once('ready-to-show', reveal);
+      childWin.webContents.once('did-finish-load', () => {
+        if (!childWin.isDestroyed() && !childWin.isVisible()) reveal();
+      });
+    });
     contents.on('render-process-gone', (_e, details) => log.error('renderer gone', details));
     contents.on('unresponsive', () => log.warn('renderer unresponsive'));
     contents.on('console-message', (_e, ...rest) => {
@@ -153,6 +198,9 @@ async function start() {
       defaultId: 1, cancelId: 1, title: '房间仍在运行', message: '你开的局域网房间还在运行。',
       detail: '退出后，房间里的朋友会断开连接。' });
     if (choice !== 0) event.preventDefault();
+  });
+  mainWindow.on('closed', () => {
+    if (armoryWindow && !armoryWindow.isDestroyed()) armoryWindow.close();
   });
   await mainWindow.loadURL(`${APP_ORIGIN}/`);
   updater.schedule();

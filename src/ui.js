@@ -22,12 +22,250 @@ const styleCategories = [
 ];
 const primaryOptions = [
   { kind: 'rifle', key: 1, name: 'EQ-17 步枪', role: '突击 / ASSAULT', description: '适合街巷交火与持续压制。', shape: 'M14 39h48l9-9h48l5-7h31l4 7h14l5 7h31v7h-32l-5 7h-37l2 22h-15l-10-22h-10l-7 18H84l3-18H60L24 62H14Z', detail: 'M24 50h34l13-11h37m19 1h34m-38 6h33m-39 12 6 9m61-26h21' },
-  { kind: 'sniper', key: 2, name: 'NT-90 狙击枪', role: '精确 / PRECISION', description: '点击右键开镜，再点右键关镜。', shape: 'M10 45h48l12-7h55l9 5h76v-3h15v11h-94l-9 7h-16l-2 15H91l-5-15H73l-6 13H56l5-13H49L19 70h-9Zm64-23h8l7 4h20l6-6h17v14h-17l-7-4H89l-7 5h-8Z', detail: 'M19 59l29-9h36m3-4h34m-7 7h10l7-5h72m-105 16v5' },
+  { kind: 'sniper', key: 2, name: 'NT-90 狙击枪', role: '精确 / PRECISION', description: '点击右键开镜，射击后自动关镜。', shape: 'M10 45h48l12-7h55l9 5h76v-3h15v11h-94l-9 7h-16l-2 15H91l-5-15H73l-6 13H56l5-13H49L19 70h-9Zm64-23h8l7 4h20l6-6h17v14h-17l-7-4H89l-7 5h-8Z', detail: 'M19 59l29-9h36m3-4h34m-7 7h10l7-5h72m-105 16v5' },
 ];
 const primaryArt = ({ shape, detail }) => `<svg class="eq-primary-art" viewBox="0 0 236 92" fill="none" aria-hidden="true">
   <path class="eq-art-guide" d="M5 11h17M5 11v12m226-12h-17m17 0v12M5 81h17M5 81V69m226 12h-17m17 0V69M5 46h226"/>
   <path class="eq-art-shape" d="${shape}"/><path class="eq-art-detail" d="${detail}"/>
 </svg>`;
+
+const KB_TIERS = {
+  1: {
+    cn: '击杀', en: 'KILL', primary: '#5ee6f5', secondary: '#9cf6ff', edge: '#e8fcff',
+    backing: '#0a1621eb', backingDeep: '#050b12f4', glow: '#5ee6f566', shadow: '#4ad6e655',
+    sparkCount: 6, slamScale: 1.44, ringScale: 1.55,
+  },
+  2: {
+    cn: '双杀', en: 'DOUBLE KILL', primary: '#ffaa3b', secondary: '#ffd478', edge: '#fff4d6',
+    backing: '#1d1309ee', backingDeep: '#0f0904f5', glow: '#ffaa3b75', shadow: '#ff962466',
+    sparkCount: 9, slamScale: 1.52, ringScale: 1.72,
+  },
+  3: {
+    cn: '三杀', en: 'TRIPLE KILL', primary: '#ff523b', secondary: '#ff9e66', edge: '#ffe8d9',
+    backing: '#220b0bef', backingDeep: '#120506f6', glow: '#ff4d3b85', shadow: '#ff3b2872',
+    sparkCount: 12, slamScale: 1.60, ringScale: 1.92,
+  },
+  4: {
+    cn: '四杀', en: 'QUADRA KILL', primary: '#d85cff', secondary: '#ff70c8', edge: '#fff0ff',
+    backing: '#190a24f2', backingDeep: '#0d0414f7', glow: '#d85cff8c', shadow: '#c842ff7a',
+    sparkCount: 15, slamScale: 1.68, ringScale: 2.12,
+  },
+  5: {
+    cn: '五杀', en: 'PENTA KILL', primary: '#ffd24c', secondary: '#ff3d6e', edge: '#fffce8',
+    backing: '#1a0c15f5', backingDeep: '#0d050af9', glow: '#ffd24c9e', shadow: '#ff6e4a88',
+    sparkCount: 20, slamScale: 1.76, ringScale: 2.35,
+  },
+};
+
+const KB_TYPES = {
+  normal: { pill: '', hot: null, hotGold: null, pillBg: '#ffffff14', pillBorder: '#ffffff33', pillInk: '#eefcff' },
+  headshot: { pill: '爆头', hot: '#ff3b4f', hotGold: '#ffd559', pillBg: '#ff3b4f33', pillBorder: '#ff8a5c99', pillInk: '#ffe9b8' },
+  knife: { pill: '刀杀', hot: '#b97aff', hotGold: '#e8f7ff', pillBg: '#b97aff30', pillBorder: '#d7b5ff99', pillInk: '#f4e8ff' },
+  sniper: { pill: '狙杀', hot: '#5af4ff', hotGold: '#ffffff', pillBg: '#5af4ff2b', pillBorder: '#9cfaff99', pillInk: '#e3feff' },
+};
+
+function buildKillBadgeWings(tier, cfg) {
+  if (tier === 1) {
+    return `<g class="eq-kb-wings" data-part="wings-t1">
+      <path d="M84 58h-12M176 58h12" stroke="${cfg.primary}" stroke-width="2" stroke-linecap="square"/>
+      <polygon points="88,53 82,58 88,63" fill="${cfg.primary}" fill-opacity="0.8"/>
+      <polygon points="172,53 178,58 172,63" fill="${cfg.primary}" fill-opacity="0.8"/>
+    </g>`;
+  }
+  if (tier === 2) {
+    return `<g class="eq-kb-wings" data-part="wings-t2">
+      <polygon points="94,48 64,42 74,58 60,67 93,68" fill="${cfg.backing}" stroke="${cfg.primary}" stroke-width="1.6"/>
+      <polygon points="166,48 196,42 186,58 200,67 167,68" fill="${cfg.backing}" stroke="${cfg.primary}" stroke-width="1.6"/>
+      <polyline points="90,52 72,49 79,58 70,63 90,63" stroke="${cfg.edge}" stroke-width="1.2" stroke-opacity="0.72"/>
+      <polyline points="170,52 188,49 181,58 190,63 170,63" stroke="${cfg.edge}" stroke-width="1.2" stroke-opacity="0.72"/>
+    </g>`;
+  }
+  if (tier === 3) {
+    return `<g class="eq-kb-wings" data-part="wings-t3">
+      <polygon points="96,46 44,34 62,51 48,58 92,60" fill="${cfg.backing}" stroke="${cfg.primary}" stroke-width="1.7"/>
+      <polygon points="164,46 216,34 198,51 212,58 168,60" fill="${cfg.backing}" stroke="${cfg.primary}" stroke-width="1.7"/>
+      <polygon points="94,63 58,66 72,76 96,74" fill="${cfg.backingDeep}" stroke="${cfg.secondary}" stroke-width="1.4"/>
+      <polygon points="166,63 202,66 188,76 164,74" fill="${cfg.backingDeep}" stroke="${cfg.secondary}" stroke-width="1.4"/>
+      <path d="M90 50L57 42M170 50L203 42M90 67L68 70M170 67L192 70" stroke="${cfg.edge}" stroke-width="1.35" stroke-opacity="0.85"/>
+      <polygon points="130,9 144,22 138,26 130,18 122,26 116,22" fill="${cfg.primary}" stroke="${cfg.edge}" stroke-width="1"/>
+    </g>`;
+  }
+  if (tier === 4) {
+    return `<g class="eq-kb-wings" data-part="wings-t4">
+      <polygon points="95,43 26,26 52,46 34,53 91,56" fill="${cfg.backing}" stroke="${cfg.primary}" stroke-width="1.8"/>
+      <polygon points="165,43 234,26 208,46 226,53 169,56" fill="${cfg.backing}" stroke="${cfg.primary}" stroke-width="1.8"/>
+      <polygon points="93,59 42,61 62,72 95,70" fill="${cfg.backingDeep}" stroke="${cfg.secondary}" stroke-width="1.5"/>
+      <polygon points="167,59 218,61 198,72 165,70" fill="${cfg.backingDeep}" stroke="${cfg.secondary}" stroke-width="1.5"/>
+      <polygon points="97,73 66,80 78,87 104,80" fill="${cfg.backingDeep}" stroke="${cfg.primary}" stroke-width="1.3"/>
+      <polygon points="163,73 194,80 182,87 156,80" fill="${cfg.backingDeep}" stroke="${cfg.primary}" stroke-width="1.3"/>
+      <path d="M90 48L44 36M170 48L216 36M90 64L56 66M170 64L204 66" stroke="${cfg.edge}" stroke-width="1.4" stroke-opacity="0.88"/>
+      <polygon points="116,23 108,8 124,18" fill="${cfg.secondary}" stroke="${cfg.edge}" stroke-width="0.9"/>
+      <polygon points="144,23 152,8 136,18" fill="${cfg.secondary}" stroke="${cfg.edge}" stroke-width="0.9"/>
+      <polygon points="130,6 138,19 130,24 122,19" fill="${cfg.edge}"/>
+    </g>
+    <g class="eq-kb-orbit-cw" data-part="orbit-t4">
+      <circle cx="130" cy="58" r="45" stroke="${cfg.primary}" stroke-opacity="0.52" stroke-width="1.4" stroke-dasharray="16 12 6 12"/>
+    </g>`;
+  }
+  return `<g class="eq-kb-orbit-cw" data-part="orbit-t5-outer">
+    <circle cx="130" cy="58" r="50" stroke="${cfg.primary}" stroke-opacity="0.58" stroke-width="1.6" stroke-dasharray="22 10 5 10"/>
+  </g>
+  <g class="eq-kb-orbit-ccw" data-part="orbit-t5-inner">
+    <circle cx="130" cy="58" r="43" stroke="${cfg.secondary}" stroke-opacity="0.72" stroke-width="1.3" stroke-dasharray="10 14 28 14"/>
+  </g>
+  <g class="eq-kb-wings" data-part="wings-t5">
+    <polygon points="96,42 12,18 44,42 22,49 90,54" fill="${cfg.backing}" stroke="url(#eq-kb-grad-t5)" stroke-width="2"/>
+    <polygon points="164,42 248,18 216,42 238,49 170,54" fill="${cfg.backing}" stroke="url(#eq-kb-grad-t5)" stroke-width="2"/>
+    <polygon points="92,56 26,59 52,72 95,69" fill="${cfg.backingDeep}" stroke="${cfg.primary}" stroke-width="1.7"/>
+    <polygon points="168,56 234,59 208,72 165,69" fill="${cfg.backingDeep}" stroke="${cfg.primary}" stroke-width="1.7"/>
+    <polygon points="96,72 52,82 72,91 106,82" fill="${cfg.backingDeep}" stroke="${cfg.secondary}" stroke-width="1.5"/>
+    <polygon points="164,72 208,82 188,91 154,82" fill="${cfg.backingDeep}" stroke="${cfg.secondary}" stroke-width="1.5"/>
+    <path d="M89 46L30 28M171 46L230 28M88 62L44 65M172 62L216 65M94 76L66 84M166 76L194 84" stroke="${cfg.edge}" stroke-width="1.5" stroke-opacity="0.92"/>
+    <polygon points="130,3 139,18 130,25 121,18" fill="${cfg.edge}" stroke="${cfg.primary}" stroke-width="1.2"/>
+    <polygon points="113,24 102,7 121,19" fill="${cfg.primary}" stroke="${cfg.edge}" stroke-width="0.9"/>
+    <polygon points="147,24 158,7 139,19" fill="${cfg.primary}" stroke="${cfg.edge}" stroke-width="0.9"/>
+    <polygon points="130,103 138,91 130,94 122,91" fill="${cfg.primary}" stroke="${cfg.edge}" stroke-width="0.9"/>
+  </g>`;
+}
+
+function buildKillBadgeShield(tier, cfg, hotAccent) {
+  const rimStroke = tier >= 5 ? 'url(#eq-kb-grad-t5)' : (hotAccent || cfg.primary);
+  const innerStroke = tier >= 3 ? cfg.edge : cfg.secondary;
+  if (tier === 1) {
+    return `<g class="eq-kb-shield" data-part="shield-t1">
+      <polygon points="130,22 166,58 130,94 94,58" fill="url(#eq-kb-grad-bg)" stroke="${rimStroke}" stroke-width="2.2"/>
+      <polygon points="130,29 159,58 130,87 101,58" fill="none" stroke="${innerStroke}" stroke-opacity="0.45" stroke-width="1.1"/>
+    </g>`;
+  }
+  if (tier === 2) {
+    return `<g class="eq-kb-shield" data-part="shield-t2">
+      <polygon points="130,19 164,37 168,68 130,96 92,68 96,37" fill="url(#eq-kb-grad-bg)" stroke="${rimStroke}" stroke-width="2.4"/>
+      <polygon points="130,26 158,41 161,65 130,89 99,65 102,41" fill="none" stroke="${innerStroke}" stroke-opacity="0.55" stroke-width="1.2"/>
+    </g>`;
+  }
+  return `<g class="eq-kb-shield" data-part="shield-t${tier}">
+    <polygon points="130,18 162,32 172,58 159,81 130,97 101,81 88,58 98,32" fill="url(#eq-kb-grad-bg)" stroke="${rimStroke}" stroke-width="${tier >= 5 ? 2.8 : 2.5}"/>
+    <polygon points="130,25 156,37 164,58 153,76 130,90 107,76 96,58 104,37" fill="none" stroke="${innerStroke}" stroke-opacity="0.62" stroke-width="1.25"/>
+    <path d="M107 34l6-5M153 34l-6-5M105 82l7 5M155 82l-7 5" stroke="${cfg.edge}" stroke-width="1.5" stroke-opacity="0.82"/>
+  </g>`;
+}
+
+function buildKillBadgeCore(type, cfg) {
+  if (type === 'headshot') {
+    const red = '#ff364c';
+    const gold = '#ffd559';
+    const spikes = [];
+    for (let i = 0; i < 12; i++) {
+      const rad = (i * 30 * Math.PI) / 180;
+      const r0 = i % 2 === 0 ? 27 : 29;
+      const r1 = i % 2 === 0 ? 41 : 35;
+      spikes.push(`<line x1="${(130 + Math.cos(rad) * r0).toFixed(1)}" y1="${(58 + Math.sin(rad) * r0).toFixed(1)}" x2="${(130 + Math.cos(rad) * r1).toFixed(1)}" y2="${(58 + Math.sin(rad) * r1).toFixed(1)}" stroke="${i % 2 === 0 ? gold : red}" stroke-width="${i % 2 === 0 ? 2.1 : 1.5}"/>`);
+    }
+    return `<g class="eq-kb-type-fx eq-kb-fx-headshot" data-part="fx-headshot">
+      <circle cx="130" cy="58" r="29" fill="none" stroke="${red}" stroke-width="2.4" stroke-dasharray="10 5"/>
+      ${spikes.join('')}
+    </g>
+    <g class="eq-kb-core" data-part="core-headshot">
+      <circle cx="130" cy="58" r="20" fill="${red}" fill-opacity="0.22" stroke="${gold}" stroke-width="2.2"/>
+      <circle cx="130" cy="58" r="12" fill="none" stroke="${red}" stroke-width="1.8"/>
+      <path d="M130 31v13M130 72v13M103 58h13M144 58h13" stroke="#fff7dc" stroke-width="2.3" stroke-linecap="square"/>
+      <polygon points="130,50 138,58 130,66 122,58" fill="${gold}" stroke="#ffffff" stroke-width="1.2"/>
+      <circle cx="130" cy="58" r="3" fill="#ffffff"/>
+    </g>`;
+  }
+  if (type === 'knife') {
+    const bladeBright = '#f0faff';
+    const bladeEdge = '#c47dff';
+    return `<g class="eq-kb-core" data-part="core-knife">
+      <polygon points="103,33 114,35 153,74 157,83 148,79 109,40" fill="${bladeBright}" stroke="${bladeEdge}" stroke-width="1.2"/>
+      <line x1="108" y1="38" x2="147" y2="77" stroke="#533273" stroke-width="1.2"/>
+      <polygon points="157,33 146,35 107,74 103,83 112,79 151,40" fill="${bladeBright}" stroke="${bladeEdge}" stroke-width="1.2"/>
+      <line x1="152" y1="38" x2="113" y2="77" stroke="#533273" stroke-width="1.2"/>
+      <polygon points="130,49 139,58 130,67 121,58" fill="#180a26" stroke="#ffffff" stroke-width="1.6"/>
+      <polygon points="130,53 135,58 130,63 125,58" fill="${bladeEdge}"/>
+    </g>
+    <g class="eq-kb-type-fx eq-kb-fx-knife" data-part="fx-knife">
+      <polygon points="74,24 186,92 178,95 68,28" fill="#ffffff" fill-opacity="0.92"/>
+      <polygon points="186,24 74,92 82,95 192,28" fill="${bladeEdge}" fill-opacity="0.9"/>
+    </g>`;
+  }
+  if (type === 'sniper') {
+    const beamCyan = '#6ef7ff';
+    return `<g class="eq-kb-type-fx eq-kb-fx-sniper" data-part="fx-sniper">
+      <rect x="6" y="55.5" width="248" height="5" fill="url(#eq-kb-grad-beam)" fill-opacity="0.65"/>
+      <rect x="16" y="57.2" width="228" height="1.6" fill="#ffffff"/>
+    </g>
+    <g class="eq-kb-core" data-part="core-sniper">
+      <circle cx="130" cy="58" r="21" fill="#071824b8" stroke="${beamCyan}" stroke-width="2"/>
+      <circle cx="130" cy="58" r="14" fill="none" stroke="#ffffff" stroke-opacity="0.55" stroke-width="1" stroke-dasharray="6 4"/>
+      <path d="M98 58h24M138 58h24M130 28v22M130 66v22" stroke="#e9feff" stroke-width="1.5"/>
+      <path d="M114 55v6M120 56v4M140 56v4M146 55v6M127 42h6M127 74h6" stroke="${beamCyan}" stroke-width="1.2"/>
+      <path d="M111 43l4-4h5M149 43l-4-4h-5M111 73l4 4h5M149 73l-4 4h-5" stroke="${cfg.edge}" stroke-width="1.3"/>
+      <circle cx="130" cy="58" r="3.4" fill="#ff4d6a" stroke="#ffffff" stroke-width="1.2"/>
+    </g>`;
+  }
+  return `<g class="eq-kb-core" data-part="core-normal">
+    <polygon points="130,38 148,50 144,69 130,78 116,69 112,50" fill="${cfg.primary}" fill-opacity="0.22" stroke="${cfg.edge}" stroke-width="1.9"/>
+    <polygon points="120,54 128,58 121,61" fill="${cfg.edge}"/>
+    <polygon points="140,54 132,58 139,61" fill="${cfg.edge}"/>
+    <path d="M124 68h12M127 72h6" stroke="${cfg.primary}" stroke-width="1.8" stroke-linecap="square"/>
+    <path d="M130 33v5M130 78v5M106 58h6M148 58h6" stroke="${cfg.primary}" stroke-width="1.6"/>
+  </g>
+  <g class="eq-kb-type-fx eq-kb-fx-normal" data-part="fx-normal">
+    <polygon points="130,28 160,58 130,88 100,58" fill="none" stroke="${cfg.edge}" stroke-opacity="0.85" stroke-width="1.4"/>
+  </g>`;
+}
+
+function buildKillBadgePips(streak, tier, cfg) {
+  const count = Math.min(5, Math.max(1, streak));
+  const spacing = 14;
+  const startX = 130 - ((count - 1) * spacing) / 2;
+  const pips = [];
+  for (let i = 0; i < count; i++) {
+    const cx = startX + i * spacing;
+    const cy = 111;
+    if (tier >= 5) {
+      pips.push(`<polygon points="${cx},${cy - 5.5} ${cx + 2},${cy - 1.8} ${cx + 5.5},${cy} ${cx + 2},${cy + 1.8} ${cx},${cy + 5.5} ${cx - 2},${cy + 1.8} ${cx - 5.5},${cy} ${cx - 2},${cy - 1.8}" fill="${cfg.edge}" stroke="${cfg.primary}" stroke-width="0.9"/>`);
+    } else {
+      pips.push(`<polygon points="${cx},${cy - 4.4} ${cx + 4.4},${cy} ${cx},${cy + 4.4} ${cx - 4.4},${cy}" fill="${cfg.edge}" stroke="${cfg.primary}" stroke-width="1.1"/>`);
+    }
+  }
+  return `<g class="eq-kb-pips" data-part="streak-pips">${pips.join('')}</g>`;
+}
+
+function buildKillBadgeSvg({ streak, tier, type }) {
+  const cfg = KB_TIERS[tier];
+  const hotAccent = type === 'headshot' ? '#ff4a4f' : (type === 'sniper' ? '#6ef7ff' : null);
+  return `<defs>
+    <linearGradient id="eq-kb-grad-bg" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="${cfg.backing}"/>
+      <stop offset="100%" stop-color="${cfg.backingDeep}"/>
+    </linearGradient>
+    <linearGradient id="eq-kb-grad-t5" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#fff8d6"/>
+      <stop offset="48%" stop-color="#ffd24c"/>
+      <stop offset="100%" stop-color="#ff3d6e"/>
+    </linearGradient>
+    <linearGradient id="eq-kb-grad-beam" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#6ef7ff" stop-opacity="0"/>
+      <stop offset="18%" stop-color="#6ef7ff" stop-opacity="0.95"/>
+      <stop offset="50%" stop-color="#ffffff" stop-opacity="1"/>
+      <stop offset="82%" stop-color="#6ef7ff" stop-opacity="0.95"/>
+      <stop offset="100%" stop-color="#6ef7ff" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="eq-kb-grad-sheen" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0"/>
+      <stop offset="50%" stop-color="#ffffff" stop-opacity="0.62"/>
+      <stop offset="100%" stop-color="#ffffff" stop-opacity="0"/>
+    </linearGradient>
+    <clipPath id="eq-kb-clip-sheen"><rect x="8" y="6" width="244" height="98" rx="4"/></clipPath>
+  </defs>
+  ${buildKillBadgeWings(tier, cfg)}
+  ${buildKillBadgeShield(tier, cfg, hotAccent)}
+  ${buildKillBadgeCore(type, cfg)}
+  <g clip-path="url(#eq-kb-clip-sheen)"><rect class="eq-kb-sheen-bar" x="112" y="4" width="38" height="106" fill="url(#eq-kb-grad-sheen)"/></g>
+  ${buildKillBadgePips(streak, tier, cfg)}`;
+}
 const matchScreen = (kind) => kind === 'playing' || kind === 'backpack';
 const clamp = (x, min, max) => Math.max(min, Math.min(max, x));
 const clock = (seconds = 0) => {
@@ -39,7 +277,7 @@ export function createUI(root, { district = 'cyber', lan = false, onLobby, onSta
   const cyber = district !== 'harbor';
   const currentDistrict = cyber ? 'cyber' : 'harbor';
   const menuKeyLabel = lan ? '对局菜单' : '暂停';
-  const rightClickLabel = `步枪按住瞄准／狙击点击开关镜${lan ? '' : '／持刀重刺'}`;
+  const rightClickLabel = `步枪按住瞄准／狙击点击开镜（射击后自动关镜）${lan ? '' : '／持刀重刺'}`;
   const districtPicker = lan ? '' : `<div class="eq-district" data-eq="district" role="group" aria-label="选择地图">
     <strong>选择地图</strong>
     <div class="eq-district-options">
@@ -69,6 +307,20 @@ export function createUI(root, { district = 'cyber', lan = false, onLobby, onSta
       <div class="eq-feed" aria-label="淘汰记录"></div>
       <div class="eq-cross" aria-hidden="true" hidden><i></i><i></i><i></i><i></i><b></b></div>
       <div class="eq-hit" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
+      <div class="eq-kb-stage" aria-live="polite">
+        <div class="eq-kill-badge" data-testid="kill-badge" data-streak="0" data-headshot="false" data-weapon="rifle" data-kill-type="normal" data-tier="1" data-active="false" role="status" hidden>
+          <div class="eq-kb-halo" aria-hidden="true"></div>
+          <div class="eq-kb-shockwave eq-kb-shock-inner" aria-hidden="true"></div>
+          <div class="eq-kb-shockwave eq-kb-shock-outer" aria-hidden="true"></div>
+          <div class="eq-kb-particles" aria-hidden="true"></div>
+          <svg class="eq-kb-glyph" data-eq="badge-glyph" viewBox="0 0 260 128" fill="none" aria-hidden="true"></svg>
+          <div class="eq-kb-caption">
+            <span class="eq-kb-title" data-eq="kb-title">击杀</span>
+            <span class="eq-kb-sub" data-eq="kb-sub">KILL · ×1</span>
+            <span class="eq-kb-type-pill" data-eq="kb-pill" hidden>爆头</span>
+          </div>
+        </div>
+      </div>
       <div class="eq-notice" role="status" hidden></div>
       <div class="eq-respawn eq-glass" hidden>
         <span class="eq-eyebrow">重生中</span><strong>0.0</strong><span>秒后返回对局</span>
@@ -263,6 +515,12 @@ export function createUI(root, { district = 'cyber', lan = false, onLobby, onSta
   const hit = find('.eq-hit');
   const damage = find('.eq-damage');
   const feed = find('.eq-feed');
+  const killBadge = test('kill-badge');
+  const killBadgeGlyph = killBadge.querySelector('[data-eq="badge-glyph"]');
+  const killBadgeParticles = killBadge.querySelector('.eq-kb-particles');
+  const killBadgeTitle = named('kb-title');
+  const killBadgeSub = named('kb-sub');
+  const killBadgePill = named('kb-pill');
   const callout = find('.eq-notice');
   const respawn = find('.eq-respawn');
   const respawnTime = respawn.querySelector('strong');
@@ -281,6 +539,10 @@ export function createUI(root, { district = 'cyber', lan = false, onLobby, onSta
   let boardKey = '';
   let radarTime = -Infinity;
   let noticeTimeout;
+  let killStreak = 0;
+  let wasDead = false;
+  let badgeTimers = [];
+  let badgeAnims = [];
   let scopeActive = false;
   let scopeSwayX = 0;
   let scopeSwayY = 0;
@@ -434,10 +696,34 @@ export function createUI(root, { district = 'cyber', lan = false, onLobby, onSta
   }, true);
   endBinding('请选择要修改的键位。', false);
 
+  const clearKillBadgeMotion = () => {
+    for (const id of badgeTimers) window.clearTimeout(id);
+    badgeTimers = [];
+    for (const anim of badgeAnims) {
+      try { anim.cancel(); } catch { /* Animation already ended. */ }
+    }
+    badgeAnims = [];
+    killBadge.classList.remove('is-active', 'is-holding', 'is-exiting', 'is-double-ring');
+    killBadgeParticles.replaceChildren();
+  };
+
+  function resetKillBadge() {
+    clearKillBadgeMotion();
+    killStreak = 0;
+    killBadge.hidden = true;
+    killBadge.dataset.streak = '0';
+    killBadge.dataset.headshot = 'false';
+    killBadge.dataset.weapon = 'rifle';
+    killBadge.dataset.killType = 'normal';
+    killBadge.dataset.tier = '1';
+    killBadge.dataset.active = 'false';
+  }
+
   const clearFeedback = () => {
     feed.replaceChildren();
     clearTimeout(noticeTimeout);
     callout.hidden = true;
+    resetKillBadge();
     hit.classList.remove('is-active');
     damage.classList.remove('is-active');
   };
@@ -475,6 +761,16 @@ export function createUI(root, { district = 'cyber', lan = false, onLobby, onSta
     scopeOverlay.setStyle(styles.sniper);
     paintStyles();
     onStyles?.({ ...styles });
+  }
+  function syncStylesFromStorage() {
+    const loaded = loadStyles();
+    const changed = Object.keys(loaded).some((k) => styles[k] !== loaded[k]);
+    if (!changed) return false;
+    Object.assign(styles, loaded);
+    scopeOverlay.setStyle(styles.sniper);
+    paintStyles();
+    onStyles?.({ ...styles });
+    return true;
   }
   for (const button of presetButtons) {
     button.addEventListener('click', () => {
@@ -654,6 +950,12 @@ export function createUI(root, { district = 'cyber', lan = false, onLobby, onSta
       if (menu.contains(document.activeElement)) document.activeElement.blur();
       if (lastState) update(lastState);
     } else {
+      if (kind === 'start' || kind === 'results') resetKillBadge();
+      else {
+        clearKillBadgeMotion();
+        killBadge.hidden = true;
+        killBadge.dataset.active = 'false';
+      }
       setCrosshair('hidden', 'neutral');
       lastScopedState = false;
       scopeSwayX = scopeSwayY = 0;
@@ -672,11 +974,14 @@ export function createUI(root, { district = 'cyber', lan = false, onLobby, onSta
     const sniperCharge = Number.isFinite(state.sniperCharge) ? state.sniperCharge : 1;
     const now = performance.now();
     board.hidden = !showBoard;
-    hud.classList.toggle('is-dead', Boolean(state.dead));
-    if (state.dead) {
+    const dead = Boolean(state.dead);
+    hud.classList.toggle('is-dead', dead);
+    if (dead) {
+      if (!wasDead || killStreak > 0 || !killBadge.hidden) resetKillBadge();
       damage.classList.remove('is-active');
       hit.classList.remove('is-active');
     }
+    wasDead = dead;
     if (scoped) {
       // UI repaints with the same simulation state must not advance optics.
       const scopeDt = lastScopeTick === null ? 0 : clamp(state.elapsed - lastScopeTick, 0, 0.1);
@@ -718,7 +1023,7 @@ export function createUI(root, { district = 'cyber', lan = false, onLobby, onSta
     const knifeHint = `左键轻挥${lan ? '' : ' · 右键重刺'} · ${keyLabel(settings.bindings.inspect)} 转刀`;
     setText(weaponState, state.dead ? '等待重生' : state.equipping ? '切换中…' : knife ? knifeHint : state.reloading ? '换弹中…'
       : state.ammo === 0 && state.reserve === 0 ? '弹药耗尽' : state.ammo === 0 ? `按 ${keyLabel(settings.bindings.reload)} 换弹`
-        : sniper ? (scoped ? '右键关镜' : '右键开镜') : '弹匣 / 备弹');
+        : sniper ? (scoped ? '射击自动关镜 / 右键关镜' : '右键开镜') : '弹匣 / 备弹');
     setText(timer, clock(state.time));
     matchClock.classList.toggle('is-ending', (state.time ?? 0) <= 20);
     setText(kills, state.kills ?? 0);
@@ -795,6 +1100,110 @@ export function createUI(root, { district = 'cyber', lan = false, onLobby, onSta
     window.setTimeout(() => row.remove(), 5800);
   }
 
+  function spawnKillBadgeSparks(tier, cfg, type) {
+    if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return;
+    const count = cfg.sparkCount + (type === 'headshot' ? 4 : 0);
+    const colors = [cfg.edge, cfg.primary, cfg.secondary];
+    if (type === 'headshot') colors.push('#ff3b4f', '#ffd559');
+    if (type === 'knife') colors.push('#ffffff', '#c47dff');
+    if (type === 'sniper') colors.push('#6ef7ff', '#ffffff');
+    for (let i = 0; i < count; i++) {
+      const spark = document.createElement('i');
+      spark.className = 'eq-kb-spark';
+      const angle = ((i / count) * Math.PI * 2) + (i % 2 === 0 ? 0.14 : -0.14);
+      const dist = 46 + tier * 14 + ((i * 23) % 30);
+      const tx = Math.cos(angle) * dist;
+      const ty = Math.sin(angle) * dist * 0.62;
+      const deg = (Math.atan2(ty, tx) * 180) / Math.PI;
+      spark.style.setProperty('--sp-color', colors[i % colors.length]);
+      spark.style.setProperty('--sp-w', `${6 + (i % 4) * 3}px`);
+      spark.style.setProperty('--sp-h', `${2 + (tier >= 4 ? 1 : 0)}px`);
+      killBadgeParticles.append(spark);
+      if (typeof spark.animate === 'function') {
+        badgeAnims.push(spark.animate(
+          [
+            { opacity: 1, transform: `translate(0px, 0px) rotate(${deg}deg) scaleX(0.4)` },
+            { opacity: 0.95, transform: `translate(${tx * 0.65}px, ${ty * 0.65}px) rotate(${deg}deg) scaleX(1.35)`, offset: 0.35 },
+            { opacity: 0, transform: `translate(${tx}px, ${ty}px) rotate(${deg}deg) scaleX(0.35)` },
+          ],
+          { duration: 350 + tier * 32 + (i % 3) * 50, easing: 'cubic-bezier(0.14, 0.84, 0.25, 1)', fill: 'forwards' }
+        ));
+      }
+    }
+  }
+
+  function showKillBadge({ headshot = false, head, weapon = 'rifle', streak, victim = '' } = {}) {
+    clearKillBadgeMotion();
+    const isHead = Boolean(headshot || head);
+    const normWeapon = weapon === 'knife' || weapon === 'sniper' ? weapon : 'rifle';
+    const nextStreak = Number.isFinite(streak) && streak > 0 ? Math.floor(streak) : killStreak + 1;
+    killStreak = nextStreak;
+
+    const tier = Math.min(5, Math.max(1, nextStreak));
+    const killType = isHead ? 'headshot' : (normWeapon === 'knife' ? 'knife' : normWeapon === 'sniper' ? 'sniper' : 'normal');
+    const cfg = KB_TIERS[tier];
+    const typeMeta = KB_TYPES[killType];
+
+    killBadge.dataset.streak = String(nextStreak);
+    killBadge.dataset.headshot = isHead ? 'true' : 'false';
+    killBadge.dataset.weapon = normWeapon;
+    killBadge.dataset.killType = killType;
+    killBadge.dataset.tier = String(tier);
+    killBadge.dataset.active = 'true';
+
+    const accent = typeMeta.hot || cfg.primary;
+    killBadge.style.setProperty('--kb-accent', accent);
+    killBadge.style.setProperty('--kb-hot', typeMeta.hotGold || cfg.edge);
+    killBadge.style.setProperty('--kb-glow', isHead ? '#ff465588' : cfg.glow);
+    killBadge.style.setProperty('--kb-shadow', isHead ? '#ff404a78' : cfg.shadow);
+    killBadge.style.setProperty('--kb-line', `${accent}66`);
+    killBadge.style.setProperty('--kb-line-soft', `${accent}28`);
+    killBadge.style.setProperty('--kb-text', cfg.edge);
+    killBadge.style.setProperty('--kb-slam', String(cfg.slamScale));
+    killBadge.style.setProperty('--kb-ring-scale', String(cfg.ringScale));
+    killBadge.style.setProperty('--kb-type-bg', typeMeta.pillBg);
+    killBadge.style.setProperty('--kb-type-border', typeMeta.pillBorder);
+    killBadge.style.setProperty('--kb-type-ink', typeMeta.pillInk);
+
+    killBadgeGlyph.innerHTML = buildKillBadgeSvg({ streak: nextStreak, tier, type: killType });
+
+    const titleText = nextStreak > 5 ? `${nextStreak}连杀 · 超神` : cfg.cn;
+    const subText = nextStreak > 5 ? `UNSTOPPABLE · ×${nextStreak}` : `${cfg.en} · ×${nextStreak}`;
+    const pillText = isHead
+      ? (normWeapon === 'sniper' ? '爆头 · 狙杀' : normWeapon === 'knife' ? '爆头 · 刀杀' : '爆头')
+      : typeMeta.pill;
+    setText(killBadgeTitle, titleText);
+    setText(killBadgeSub, subText);
+    if (pillText) {
+      setText(killBadgePill, pillText);
+      killBadgePill.hidden = false;
+    } else {
+      killBadgePill.hidden = true;
+    }
+    killBadge.setAttribute('aria-label', `${titleText}${pillText ? ` ${pillText}` : ''}${victim ? ` ${victim}` : ''}`);
+
+    killBadge.hidden = false;
+    void killBadge.offsetWidth; // Guarantee instant restart of CSS @keyframes on rapid multi-kills.
+    killBadge.classList.add('is-active');
+    if (tier >= 2 || isHead) killBadge.classList.add('is-double-ring');
+    spawnKillBadgeSparks(tier, cfg, killType);
+
+    badgeTimers.push(window.setTimeout(() => {
+      killBadge.classList.add('is-holding');
+    }, 130));
+
+    badgeTimers.push(window.setTimeout(() => {
+      killBadge.classList.remove('is-holding');
+      killBadge.classList.add('is-exiting');
+    }, 1230));
+
+    badgeTimers.push(window.setTimeout(() => {
+      clearKillBadgeMotion();
+      killBadge.hidden = true;
+      killBadge.dataset.active = 'false';
+    }, 1490));
+  }
+
   function notice(text) {
     setText(callout, text);
     callout.hidden = !text;
@@ -803,5 +1212,8 @@ export function createUI(root, { district = 'cyber', lan = false, onLobby, onSta
   }
 
   screen('start');
-  return { screen, update, setCrosshair, backpack, impact, hurt, killfeed, notice, settings, styles, setAutoQuality };
+  return {
+    screen, update, setCrosshair, backpack, impact, hurt, killfeed, notice,
+    showKillBadge, resetKillBadge, syncStylesFromStorage, settings, styles, setAutoQuality,
+  };
 }

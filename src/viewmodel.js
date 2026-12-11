@@ -302,7 +302,10 @@ export function createViewmodel(kind = 'rifle', {
   }
 
   function rebuildWeapon(style) {
-    if (weaponBuild) rig.remove(weaponBuild.body);
+    if (weaponBuild) {
+      rig.remove(weaponBuild.body);
+      weaponBuild.dispose?.();
+    }
     currentWeaponStyle = style;
     weaponBuild = buildWeaponModel(kind, style, clock);
     rig.add(weaponBuild.body);
@@ -434,6 +437,7 @@ export function createViewmodel(kind = 'rifle', {
     inspectTimer = 0;
     kick = Math.min(kick + (sniper ? 0.44 : 0.28), 1);
     kickVelocity = Math.min(kickVelocity + (sniper ? 13.5 : 10.6), 16);
+    weaponBuild?.triggerOverload?.(sniper ? 1.0 : 0.72);
     flash();
   }
 
@@ -499,6 +503,10 @@ export function createViewmodel(kind = 'rifle', {
     dt = Math.min(dt, 0.05);
 
     for (const fn of weaponBuild.animated) fn(clock.value);
+    if (weaponBuild.overload && weaponBuild.overload.value > 0.0005) {
+      weaponBuild.overload.value *= Math.exp(-5.4 * dt);
+      if (weaponBuild.overload.value < 0.001) weaponBuild.overload.value = 0;
+    }
 
     if (aim || sprinting || reload > 0 || equip < 0.98) inspectTimer = 0;
     if (inspectTimer > 0) inspectTimer = Math.max(0, inspectTimer - dt);

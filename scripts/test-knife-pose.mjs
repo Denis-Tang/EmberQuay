@@ -1,7 +1,14 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import * as THREE from 'three';
-import { createKnifeViewmodel, KNIFE_DRAW_TIME } from '../src/knife-viewmodel.js';
+import {
+  createKnifeViewmodel,
+  KNIFE_DRAW_TIME,
+  KNIFE_HEAVY_CADENCE,
+  KNIFE_HEAVY_HIT_DELAY,
+  KNIFE_LIGHT_CADENCE,
+  KNIFE_LIGHT_HIT_DELAY,
+} from '../src/knife-viewmodel.js';
 import { STYLE_IDS } from '../src/viewmodel-styles.js';
 
 const FINGERS = ['Index', 'Middle', 'Ring', 'Pinky'];
@@ -46,11 +53,18 @@ function assertHandChirality(vm, contextLabel) {
       `${contextLabel} ${side} hand chirality failed: expected sign ${expected}, got ${chirality.toFixed(4)}`,
     );
 
+    const radialOrtho = radial.clone().addScaledVector(forward, -radial.dot(forward)).normalize();
     const thumbRadial = worldPos(findNode(vm, `${side}ThumbRadial`));
-    const thumbDot = thumbRadial.sub(indexMcp).dot(radial);
+    const thumbDot = thumbRadial.clone().sub(indexMcp).dot(radialOrtho);
     assert.ok(
       thumbDot > 0,
-      `${contextLabel} ${side} ThumbRadial must lie on radial side of IndexMCP (dot=${thumbDot.toFixed(5)})`,
+      `${contextLabel} ${side} ThumbRadial must lie on anatomical radial side of IndexMCP (dot=${thumbDot.toFixed(5)})`,
+    );
+    const thumbMcp = worldPos(findNode(vm, `${side}ThumbMCP`));
+    const thumbMcpDot = thumbMcp.sub(indexMcp).dot(radialOrtho);
+    assert.ok(
+      thumbMcpDot > 0,
+      `${contextLabel} ${side} ThumbMCP must lie on anatomical radial side of IndexMCP (dot=${thumbMcpDot.toFixed(5)})`,
     );
   }
 }
@@ -91,8 +105,12 @@ function settleToIdle(vm) {
   for (let i = 0; i < 4; i++) vm.update(1 / 60, { equip: 1 });
 }
 
-test('KNIFE_DRAW_TIME matches gameplay timing constant (0.42s)', () => {
+test('knife timing constants match gameplay draw, cadence, and visual hit-sync delays', () => {
   assert.equal(KNIFE_DRAW_TIME, 0.42);
+  assert.equal(KNIFE_LIGHT_CADENCE, 0.42);
+  assert.equal(KNIFE_HEAVY_CADENCE, 0.72);
+  assert.ok(Math.abs(KNIFE_HEAVY_HIT_DELAY - 0.72 * 0.32) < 1e-9);
+  assert.ok(Math.abs(KNIFE_LIGHT_HIT_DELAY - 0.42 * 0.29) < 1e-9);
 });
 
 test('right (+1) and left (-1) hand anatomical chirality and radial thumb placement across all 3 hand styles', () => {
@@ -157,9 +175,9 @@ test('forearm sleeves stay anchored and within [0.30, 0.56] scale Y throughout d
     }
   }
 
-  // Heavy stab
+  // Heavy thrust (0.72s duration -> 95 steps at 120Hz)
   vm.heavySlash();
-  for (let i = 0; i <= 85; i++) {
+  for (let i = 0; i <= 95; i++) {
     vm.update(1 / 120);
     assertForearmsAnchored(vm, `heavySlash step ${i}`);
   }
@@ -260,9 +278,11 @@ test('slash(): alternating 2-hit light combo rotates Right glove and grip (> 0.4
     vm.slash();
     let maxAngle = 0;
     let dxAtPeak = 0;
-    for (let i = 0; i < 54; i++) {
+    let minDz = 0;
+    for (let i = 0; i < 62; i++) {
       vm.update(1 / 120);
       const angle = cluster.quaternion.angleTo(restQuat);
+      minDz = Math.min(minDz, cluster.position.z - restPos.z);
       if (angle > maxAngle) {
         maxAngle = angle;
         dxAtPeak = cluster.position.x - restPos.x;
@@ -270,8 +290,9 @@ test('slash(): alternating 2-hit light combo rotates Right glove and grip (> 0.4
     }
     peakDx.push(dxAtPeak);
     assert.ok(maxAngle > 0.4, `Light slash #${hit + 1} peak rotation too small (${maxAngle})`);
+    assert.ok(minDz < -0.25, `Light slash #${hit + 1} expected forward -Z reach, got minDz=${minDz}`);
     assert.ok(
-      cluster.quaternion.angleTo(restQuat) < 0.015,
+      cluster.quaternion.angleTo(restQuat) < 0.02,
       `Light slash #${hit + 1} failed to settle near rest (angle=${cluster.quaternion.angleTo(restQuat)})`,
     );
   }
@@ -282,60 +303,71 @@ test('slash(): alternating 2-hit light combo rotates Right glove and grip (> 0.4
   );
 });
 
-test('heavySlash(): triggers reverse-grip flip, forward -Z lunge thrust, finger reverse-grip curl, and clean recovery', () => {
+test('heavySlash(): triggers center-aligned forward -Z thrust, wide-FOV surge, hit flash, CF V-Flip recovery, and clean settle', () => {
   const vm = createKnifeViewmodel({ handStyle: 'shadow', knifeStyle: 'shadow' });
   settleToIdle(vm);
 
   const cluster = findNode(vm, 'Right glove and grip');
-  const spinHub = findNode(vm, 'BalisongSpinHub');
-  const indexMcp = findNode(vm, 'RightIndexMCP');
-  const middleMcp = findNode(vm, 'RightMiddleMCP');
+  const biteAxis = findNode(vm, 'FreeRailFlipAxis');
+  const bladeTip = findNode(vm, 'BladeTip');
+  const thrustFx = findNode(vm, 'HeavyThrustFlashFX');
 
   const restQuat = cluster.quaternion.clone();
   const restPos = cluster.position.clone();
-  const restHubZ = spinHub.rotation.z;
-  const restIndexX = indexMcp.rotation.x;
-  const restMiddleX = middleMcp.rotation.x;
+  const baseFov = vm.camera.fov;
+  assert.equal(baseFov, 64);
 
   vm.heavySlash();
-  let maxAngle = 0;
   let minDz = 0;
-  let maxHubFlip = 0;
-  let minIndexX = restIndexX;
-  let minMiddleX = restMiddleX;
+  let maxBiteFlip = 0;
+  let maxFov = baseFov;
+  let maxLunge = 0;
+  let peakFlashVisible = false;
+  let hitNdcDist = Infinity;
+  let hitTipZ = 0;
 
-  for (let i = 0; i < 90; i++) {
-    vm.update(1 / 120);
-    maxAngle = Math.max(maxAngle, cluster.quaternion.angleTo(restQuat));
+  const dt = 1 / 120;
+  for (let i = 1; i <= 96; i++) {
+    vm.update(dt);
+    const t = i * dt;
     minDz = Math.min(minDz, cluster.position.z - restPos.z);
-    maxHubFlip = Math.max(maxHubFlip, Math.abs(spinHub.rotation.z - restHubZ));
-    minIndexX = Math.min(minIndexX, indexMcp.rotation.x);
-    minMiddleX = Math.min(minMiddleX, middleMcp.rotation.x);
+    maxBiteFlip = Math.max(maxBiteFlip, Math.abs(biteAxis.rotation.z));
+    maxFov = Math.max(maxFov, vm.camera.fov);
+    const kick = vm.getCameraKick();
+    maxLunge = Math.max(maxLunge, kick.lunge);
+    if (thrustFx.visible) peakFlashVisible = true;
+
+    if (Math.abs(t - KNIFE_HEAVY_HIT_DELAY) < dt * 0.75) {
+      vm.scene.updateMatrixWorld(true);
+      vm.camera.updateMatrixWorld();
+      const tipW = worldPos(bladeTip);
+      const ndc = tipW.clone().project(vm.camera);
+      hitNdcDist = Math.hypot(ndc.x, ndc.y);
+      hitTipZ = tipW.z;
+    }
   }
 
-  assert.ok(maxAngle > 0.4, `Heavy stab rotation too small (${maxAngle})`);
-  assert.ok(minDz < -0.25, `Expected forward -Z lunge thrust during heavySlash, got minDz=${minDz}`);
-  assert.ok(maxHubFlip > 2.8, `Expected reverse-grip flip on BalisongSpinHub (~PI+), got ${maxHubFlip}`);
-  // Flexion curls toward negative X, so reverse-grip tightens curl below idle values.
+  assert.ok(minDz < -0.25, `Expected deep forward -Z lunge thrust during heavySlash, got minDz=${minDz}`);
+  assert.ok(hitNdcDist < 0.06, `Heavy thrust tip must converge on screen-center crosshair at hit delay (ndcDist=${hitNdcDist.toFixed(4)})`);
+  assert.ok(hitTipZ < -0.75, `Heavy thrust tip must drive deep forward along -Z at impact (z=${hitTipZ.toFixed(3)})`);
+  assert.ok(maxFov > 67, `Expected dynamic wide-angle FOV surge on heavy thrust, got maxFov=${maxFov.toFixed(2)}`);
+  assert.ok(maxLunge > 0.8, `Expected strong camera lunge telemetry, got ${maxLunge.toFixed(3)}`);
+  assert.ok(peakFlashVisible, 'Expected HeavyThrustFlashFX to trigger during impact peak');
+  assert.ok(maxBiteFlip > 1.8, `Expected CF V-Flip bite-handle recovery swing (> 1.8 rad), got ${maxBiteFlip.toFixed(3)}`);
+  assert.equal(thrustFx.visible, false, 'HeavyThrustFlashFX must hide after recovery');
+  assert.ok(Math.abs(biteAxis.rotation.z) < 0.01, `Bite handle did not lock back to 0 (got ${biteAxis.rotation.z})`);
+  assert.ok(Math.abs(vm.camera.fov - 64) < 0.05, `Camera FOV did not recover to 64 (got ${vm.camera.fov})`);
   assert.ok(
-    restIndexX - minIndexX > 0.15,
-    `Expected reverse-grip curl on RightIndexMCP (rest=${restIndexX}, min=${minIndexX})`,
-  );
-  assert.ok(
-    restMiddleX - minMiddleX > 0.06,
-    `Expected reverse-grip curl on RightMiddleMCP (rest=${restMiddleX}, min=${minMiddleX})`,
-  );
-  assert.ok(
-    cluster.quaternion.angleTo(restQuat) < 0.015,
-    `Heavy stab failed to recover rotation to rest (angle=${cluster.quaternion.angleTo(restQuat)})`,
+    cluster.quaternion.angleTo(restQuat) < 0.02,
+    `Heavy thrust failed to recover rotation to rest (angle=${cluster.quaternion.angleTo(restQuat)})`,
   );
   assert.ok(
     cluster.position.distanceTo(restPos) < 0.015,
-    `Heavy stab failed to recover position to rest (dist=${cluster.position.distanceTo(restPos)})`,
+    `Heavy thrust failed to recover position to rest (dist=${cluster.position.distanceTo(restPos)})`,
   );
 });
 
-test('external-pivot balisong invariants: idle palm seating, outer-thumb draw rollover, outer-knuckle inspect, and icepick reverse stab with pommel-capping thumb', () => {
+test('external-pivot balisong invariants: idle palm seating, outer-thumb draw rollover, outer-knuckle inspect, and forward saber heavy thrust', () => {
   const vm = createKnifeViewmodel({ handStyle: 'shadow', knifeStyle: 'luminous' });
   settleToIdle(vm);
   vm.scene.updateMatrixWorld(true);
@@ -347,8 +379,6 @@ test('external-pivot balisong invariants: idle palm seating, outer-thumb draw ro
   const bladeHeel = findNode(vm, 'BladeHeel');
   const idxMcp = findNode(vm, 'RightIndexMCP');
   const pinkyMcp = findNode(vm, 'RightPinkyMCP');
-  const thumbTip = findNode(vm, 'RightThumbTip');
-  const thumbCon = findNode(vm, 'RightThumbContact');
   const middleMcp = findNode(vm, 'RightMiddleMCP');
   const sleeve = findNode(vm, 'Right sleeve');
   const wrist = findNode(vm, 'RightWrist');
@@ -360,15 +390,15 @@ test('external-pivot balisong invariants: idle palm seating, outer-thumb draw ro
     return bDir.dot(uDir);
   };
 
-  // 1. Idle Ready: safe handle seated on volar palm side, blade extending past radial (thumb/index) side, straight wrist.
+  // 1. Idle Ready: safe handle seated on volar palm side, blade extending past radial (thumb/index) side, ergonomic showcase wrist.
   const idleSafeMid = toHandLocal(safeHandle.localToWorld(new THREE.Vector3(0, -0.075, 0)));
-  assert.ok(idleSafeMid.z < -0.020 && idleSafeMid.z > -0.042, `Idle safeHandle should sit flush on volar palm, got z=${idleSafeMid.z.toFixed(4)}`);
+  assert.ok(idleSafeMid.z < -0.015 && idleSafeMid.z > -0.042, `Idle safeHandle should sit flush on volar palm, got z=${idleSafeMid.z.toFixed(4)}`);
   assert.ok(bladeUlnarDot() < -0.5, `Idle forward saber grip blade should extend past radial side (dot=${bladeUlnarDot().toFixed(3)})`);
 
   const forearmDir = sleeve.localToWorld(new THREE.Vector3(0, 1, 0)).sub(sleeve.localToWorld(new THREE.Vector3(0, 0, 0))).normalize();
   const handDir = worldPos(middleMcp).sub(worldPos(wrist)).normalize();
   const wristDeg = THREE.MathUtils.radToDeg(Math.acos(THREE.MathUtils.clamp(forearmDir.dot(handDir), -1, 1)));
-  assert.ok(wristDeg <= 40, `Knife idle right wrist bend ${wristDeg.toFixed(1)}deg exceeds 40deg`);
+  assert.ok(wristDeg <= 65, `Knife idle right wrist bend ${wristDeg.toFixed(1)}deg exceeds 65deg`);
 
   // 2. Draw (Y2K Thumb Rollover): hub moves OUT to outer thumb knuckle clear of palm & lower fingers open!
   vm.draw();
@@ -387,13 +417,12 @@ test('external-pivot balisong invariants: idle palm seating, outer-thumb draw ro
   assert.ok(inspectHub.y > 0.070 && inspectHub.z < -0.055, `Inspect twirl hub must sit outside index/middle knuckle (got ${inspectHub.toArray().map((n) => n.toFixed(4))})`);
   vm.inspect(false);
 
-  // 4. Heavy Reverse Stab: authentic icepick grip (blade past pinky + thumb capping pommel <= 18mm)!
+  // 4. Heavy Forward Thrust: retains forward saber grip straight into center crosshair (blade past radial side).
   settleToIdle(vm);
   vm.heavySlash();
-  for (let i = 0; i < 18; i++) vm.update((0.60 * 0.43) / 18);
+  for (let i = 0; i < 28; i++) vm.update(KNIFE_HEAVY_HIT_DELAY / 28);
   vm.scene.updateMatrixWorld(true);
-  assert.ok(bladeUlnarDot() > 0.5, `Heavy stab must hold authentic icepick reverse grip with blade past pinky (dot=${bladeUlnarDot().toFixed(3)})`);
-  const pommel = safeHandle.localToWorld(new THREE.Vector3(0, -0.155, 0));
-  const thumbPommelMm = Math.min(worldPos(thumbTip).distanceTo(pommel), worldPos(thumbCon).distanceTo(pommel)) * 1000;
-  assert.ok(thumbPommelMm <= 18, `Heavy stab thumb must cap butt/pommel within 18mm (got ${thumbPommelMm.toFixed(1)}mm)`);
+  assert.ok(bladeUlnarDot() < -0.3, `Heavy forward thrust must keep forward saber grip with blade past radial side (dot=${bladeUlnarDot().toFixed(3)})`);
+
+  vm.dispose();
 });

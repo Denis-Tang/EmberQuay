@@ -64,6 +64,7 @@ python scripts/compare-shots.py .cache/shots-before .cache/shots-after --diff-ou
 
 ```bash
 npm run verify:visual -- --out .cache/visual-check
+npm run verify:lan-smooth -- --out .cache/lan-smooth  # 先 npm run build，使用无 Bot 回环双端测本地相机和远端角色逐帧位移
 ```
 
 测速会分段记录每帧 GPU 时间（倒影、主画面、AO、合成、第一人称模型）。比较两个版本的每帧耗时时加上 `--uncapped`，让显卡满载、频率稳定。完整规则见 [放行门禁](../verification/regression-gates.md)。

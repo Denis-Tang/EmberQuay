@@ -307,20 +307,62 @@ async function boot({district=defaultDistrict,session=null}={}) {
     audio.unlock();
     try {renderer.domElement.requestPointerLock()?.catch(lockFailed);}catch{lockFailed();}
   };
+  function enterPlay(kind) {
+    pending=null;inputsOff();
+    if(kind==='new'&&!session)resetRound();
+    mode='playing';ui.screen(mode);
+    if(session){
+      // The menu camera is unrelated to the player's server-authoritative spawn.
+      camera.position.set(player.x,player.y+eyeHeight(player.crouch),player.z);
+      camera.rotation.set(player.pitch,player.yaw,0);
+      if(!player.alive)deathEyeY=camera.position.y;
+    }
+    syncHud();
+    if(kind==='new') {audio.spawn();ui.notice(session?'联机死斗 · 击倒任意对手得分':'个人死斗 · 击倒任意对手得分');}
+  }
+
+  // Host-safe LAN verification uses real input and render state without locking the pointer.
+  const lanProbe=session&&navigator.webdriver===true&&query.has('lanprobe')?(()=>{
+    const frames=[];
+    let active=false,turnRate=0;
+    window.__emberLanProbe={
+      enter(){
+        if(!ready||!lanSelf||!session.connected||session.room.phase!=='playing')return null;
+        active=true;turnRate=0;frames.length=0;
+        enterPlay('new');
+        return session.id;
+      },
+      hold(actions){
+        if(actions.includes('jump')&&!held('jump')&&player.alive)jumpTap=true;
+        keys.clear();
+        for(const action of actions){
+          const binding=ui.settings.bindings[action];
+          if(binding)keys.add(binding);
+        }
+        const fire=actions.includes('fire');
+        if(fire&&!trigger)fireTap=true;
+        if(!fire)emptyHeld=false;
+        trigger=fire;
+      },
+      turn(radiansPerSecond){turnRate=radiansPerSecond;},
+      frames:()=>frames.slice(),
+    };
+    return {
+      get active(){return active;},
+      look(rawDt,mouse){if(active)mouseX-=turnRate*rawDt/mouse;},
+      record(now){
+        if(!active)return;
+        frames.push({t:performance.timeOrigin+now,cam:camera.position.toArray(),
+          self:[player.x,player.y,player.z],correction:lanCorrection.length(),
+          remote:Object.fromEntries(remote.actors.filter(a=>a.model.root.visible)
+            .map(a=>[a.id,a.model.root.position.toArray()]))});
+        if(frames.length>3000)frames.shift();
+      },
+    };
+  })():null;
   document.addEventListener('pointerlockchange',()=>{
-    if(document.pointerLockElement===renderer.domElement&&pending) {
-      const kind=pending;pending=null;inputsOff();
-      if(kind==='new'&&!session)resetRound();
-      mode='playing';ui.screen(mode);
-      if(session){
-        // The menu camera is unrelated to the player's server-authoritative spawn.
-        camera.position.set(player.x,player.y+eyeHeight(player.crouch),player.z);
-        camera.rotation.set(player.pitch,player.yaw,0);
-        if(!player.alive)deathEyeY=camera.position.y;
-      }
-      syncHud();
-      if(kind==='new') {audio.spawn();ui.notice(session?'联机死斗 · 击倒任意对手得分':'个人死斗 · 击倒任意对手得分');}
-    } else if(document.pointerLockElement!==renderer.domElement)pause();
+    if(document.pointerLockElement===renderer.domElement&&pending)enterPlay(pending);
+    else if(document.pointerLockElement!==renderer.domElement){if(!lanProbe?.active)pause();}
     else if(session&&(mode==='results'||mode==='error'))document.exitPointerLock();
   });
   document.addEventListener('pointerlockerror',lockFailed);
@@ -335,11 +377,11 @@ async function boot({district=defaultDistrict,session=null}={}) {
     ui.screen('error',{message:'浏览器已释放显卡资源。请刷新页面重新开始。'});
   });
   document.addEventListener('mousemove',event=>{
-    if(mode!=='playing'||document.pointerLockElement!==renderer.domElement)return;
+    if(mode!=='playing'||(!lanProbe?.active&&document.pointerLockElement!==renderer.domElement))return;
     mouseX+=event.movementX;mouseY+=event.movementY;
   });
   document.addEventListener('mousedown',event=>{
-    if(mode!=='playing'||document.pointerLockElement!==renderer.domElement)return;
+    if(mode!=='playing'||(!lanProbe?.active&&document.pointerLockElement!==renderer.domElement))return;
     if(event.button===0){trigger=true;fireTap=true;event.preventDefault();}
     if(event.button===2){
       event.preventDefault();
@@ -361,7 +403,7 @@ async function boot({district=defaultDistrict,session=null}={}) {
     aim=sniperAim=aimMouse=trigger=fireTap=heavyTap=emptyHeld=false;
     if(session){
       lanWeapon=next;lanEquipFromScope=wasScoped;lanReload=false;
-      if(mode!=='playing'||document.pointerLockElement!==renderer.domElement)sendLanInput(false);
+      if(mode!=='playing'||(!lanProbe?.active&&document.pointerLockElement!==renderer.domElement))sendLanInput(false);
       return;
     }
     equipment.select(next,wasScoped);
@@ -371,7 +413,7 @@ async function boot({district=defaultDistrict,session=null}={}) {
   }
   function swap(){equip((session?lanWeapon:weapon)==='knife'?primary:'knife');}
   renderer.domElement.addEventListener('wheel',event=>{
-    if(mode!=='playing'||document.pointerLockElement!==renderer.domElement||!event.deltaY)return;
+    if(mode!=='playing'||(!lanProbe?.active&&document.pointerLockElement!==renderer.domElement)||!event.deltaY)return;
     event.preventDefault();
     const now=performance.now();if(now-lastWheel>170)swap();lastWheel=now;
   },{passive:false});
@@ -759,7 +801,7 @@ async function boot({district=defaultDistrict,session=null}={}) {
     const p=lanSelf;
     if(!p)return;
     if(!p.alive)respawnFor=Math.max(0,respawnFor-dt);
-    const active=mode==='playing'&&document.pointerLockElement===renderer.domElement;
+    const active=mode==='playing'&&(lanProbe?.active||document.pointerLockElement===renderer.domElement);
     const canAct=active&&player.alive&&!state?.over;
     const {players:peers,clock}=session.sampleRemote(performance.now());
     lanRenderedPeers=peers;lanView=Number.isFinite(clock)?clock:undefined;
@@ -767,6 +809,7 @@ async function boot({district=defaultDistrict,session=null}={}) {
     sprint=active&&p.sprint;
     if(canAct) {
       const mouse=.00176*ui.settings.sensitivity*(aim?(weapon==='sniper'?.30:.72):1);
+      lanProbe?.look(rawDt,mouse);
       player.yaw=(player.yaw-mouseX*mouse)%TAU;
       player.pitch=clamp(player.pitch-mouseY*mouse,-maxAng,maxAng);
       lanStepTime=Math.min(lanStepTime+rawDt,6*SUBSTEP);
@@ -878,6 +921,7 @@ async function boot({district=defaultDistrict,session=null}={}) {
     bench?.drive(rawDt);
     const started=bench?performance.now():0;
     tick(Math.min(.052,rawDt),rawDt);render();
+    lanProbe?.record(now);
     if(calibrating)render();
     bench?.record(performance.now()-started);
     requestAnimationFrame(frame);

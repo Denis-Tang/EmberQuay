@@ -9,11 +9,12 @@ const WEAPONS = ['rifle', 'sniper', 'knife'];
 const BUTTONS = ['forward', 'back', 'left', 'right', 'jump', 'crouch', 'sprint', 'fire', 'aim', 'reload'];
 
 function readInput(message) {
-  const { seq, yaw, pitch, weapon } = message;
+  const { seq, yaw, pitch, weapon, heavy } = message;
   if (!Number.isSafeInteger(seq) || seq < 0 || !Number.isFinite(yaw) || !Number.isFinite(pitch) ||
       Math.abs(pitch) > Math.PI / 2 || !WEAPONS.includes(weapon) ||
-      BUTTONS.some(button => typeof message[button] !== 'boolean')) return null;
-  return { seq, yaw: yaw % (2 * Math.PI), pitch, weapon,
+      BUTTONS.some(button => typeof message[button] !== 'boolean') ||
+      (heavy !== undefined && typeof heavy !== 'boolean')) return null;
+  return { seq, yaw: yaw % (2 * Math.PI), pitch, weapon, heavy,
     ...Object.fromEntries(BUTTONS.map(button => [button, message[button]])) };
 }
 
@@ -219,5 +220,10 @@ export function createLanRoom({ id, worlds, seconds, winScore, random, makeMatch
     }
     publishState(snapshot);
   }
-  return { id, join, disconnect, receive, summary, step };
+  function nextDue() {
+    let due = phase === 'playing' ? nextTickAt : Infinity;
+    for (const p of players.values()) if (!p.socket) due = Math.min(due, p.expiresAt);
+    return due;
+  }
+  return { id, join, disconnect, receive, summary, step, nextDue };
 }

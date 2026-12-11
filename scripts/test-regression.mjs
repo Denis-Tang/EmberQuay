@@ -8,7 +8,7 @@ const tests = [
   // replay
   'scripts/test-viewmodel-replay.mjs',
   // lan
-  'scripts/test-lan-world.mjs', 'scripts/test-lan-match.mjs', 'scripts/test-lan-room.mjs',
+  'scripts/test-lan-world.mjs', 'scripts/test-lan-match.mjs', 'scripts/test-lan-room.mjs', 'scripts/test-lan-ack.mjs',
   // art
   'scripts/test-art-catalog.mjs', 'scripts/test-art-space.mjs', 'scripts/test-art-character.mjs',
   'scripts/test-equip-motion.mjs', 'scripts/test-art-score.mjs',

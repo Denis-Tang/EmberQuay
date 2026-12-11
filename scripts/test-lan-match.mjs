@@ -60,15 +60,19 @@ test('four-player FFA starts on legal distinct spawns and only returns detached 
 
 test('verification start poses are validated, indexed and never reused for respawn', () => {
   const initialSpawns = [{x: 3, y: .4, z: 1, yaw: .2, pitch: .125}, {x: 3, y: .4, z: -4, yaw: .3, pitch: -.15}];
-  const {match, tap} = start(fixture(), {initialSpawns});
+  const {match, tap, send} = start(fixture(), {initialSpawns});
   for (const [index, id] of ['a', 'b'].entries()) {
     const p = member(match, id), expected = initialSpawns[index];
     assert.deepEqual([p.x, p.y, p.z, p.yaw, p.pitch], [expected.x, expected.y, expected.z, expected.yaw, expected.pitch]);
   }
+  send('b', {});
+  send('b', {forward: true, jump: true});
   tap('a');
   assert.equal(member(match, 'b').alive, false);
+  assert.equal(member(match, 'b').ack, 0, 'death discards later queued inputs');
   match.step(2.2);
   const b = member(match, 'b');
+  assert.equal(b.ack, 0, 'respawn preserves the last consumed sequence');
   assert.deepEqual([b.x, b.y, b.z, b.yaw, b.pitch, b.alive], [0, 0, -8, Math.PI, 0, true]);
   for (const invalid of [{x: 0, z: -4.05, yaw: 0}, {x: 20, z: 0, yaw: 0}, {x: NaN, z: 0, yaw: 0},
     {x: 0, z: 0, yaw: 0, pitch: 2}, {x: 0, z: 0, yaw: Infinity}]) {
@@ -190,6 +194,7 @@ test('rifle cadence, death accounting, and automatic respawn are server owned', 
   assert.equal(member(match, 'b').alive, false);
   const respawnFor = member(match, 'b').respawnFor;
   assert.equal(match.input('b', frame(10, {fire: true, forward: true})), true);
+  assert.equal(member(match, 'b').ack, -1, 'dead inputs are accepted without being consumed');
   match.step(respawnFor-.02);
   assert.equal(member(match, 'b').alive, false);
   match.step(.021);
@@ -374,11 +379,12 @@ test('suspended human is frozen and transparent to shots; resume preserves gear,
   assert.equal(match.resumePlayer('a'), true);
   assert.equal(match.resumePlayer('a'), false);
   match.step(.2);
-  assert.deepEqual(member(match), {...offline, connected: true});
+  assert.deepEqual(member(match), {...offline, connected: true, ack: -1});
   assert.deepEqual(shots(match), []);
   assert.equal(match.input('a', frame(0, {weapon: 'knife', yaw: .6, forward: true})), true, 'new input stream starts at seq 0');
   assert.equal(match.input('a', frame(0)), false);
   match.step(dt);
+  assert.equal(member(match).ack, 0);
   near(member(match).yaw, .6);
   assert.ok(member(match).z < offline.z);
 });

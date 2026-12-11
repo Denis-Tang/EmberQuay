@@ -4,7 +4,7 @@ import {traceLanHitboxes} from '../src/lan-hitboxes.js';
 import {BUTTONS, EPS, FIRE, HEAVY, JUMP, LAN_WEAPONS as WEAPONS, PITCH_LIMIT, RELOAD, SUBSTEP as MAX_STEP,
   beginReload, inputEdges, stepMovement} from '../src/lan-movement.js';
 
-const INPUT_TIMEOUT = .3, RESPAWN_SECONDS = 2.18;
+const INPUT_TIMEOUT = .3, MAX_INPUTS = 6, RESPAWN_SECONDS = 2.18;
 const TAU = 2 * Math.PI;
 const KNIFE_REACH = 1.85, KNIFE_CONTACT = .09, KNIFE_HEAVY_CONTACT = .23;
 const clamp = (x, lo, hi) => Math.max(lo, Math.min(hi, x));
@@ -82,7 +82,7 @@ export function createMatch(world, {players = [], botCount = 0, seconds = 300, w
     place(p, s);
     Object.assign(p, {
       hp: 100, alive: true, sprint: false, aim: false, sniperUnscopeLatch: false, weapon: p.primary,
-      reloadFor: 0, equipFor: 0, respawnFor: 0, slashFor: 0, slashHeavy: false, control: null, edges: 0,
+      reloadFor: 0, equipFor: 0, respawnFor: 0, slashFor: 0, slashHeavy: false, control: null, edges: 0, inputs: [],
       loadout: Object.fromEntries(Object.entries(WEAPONS).map(([name, w]) => [name, {ammo: w.capacity, reserve: w.spare, readyAt: 0}])),
     });
     if (p.kind === 'bot') bots.reset(p, clock);
@@ -94,7 +94,7 @@ export function createMatch(world, {players = [], botCount = 0, seconds = 300, w
     if (id == null || roster.has(id)) return false;
     const appearances = kind === 'human' ? 4 : BOT_NAMES.length;
     const look = Number.isInteger(appearance) && appearance >= 0 && appearance < appearances ? appearance : 0;
-    const p = {id, name, kind, appearance: look, connected: true, kills: 0, deaths: 0, primary: 'rifle', lastSeq: -1};
+    const p = {id, name, kind, appearance: look, connected: true, kills: 0, deaths: 0, primary: 'rifle', lastSeq: -1, ack: -1};
     if (!spawn(p, s)) return false;
     roster.set(id, p);
     return true;
@@ -118,7 +118,7 @@ export function createMatch(world, {players = [], botCount = 0, seconds = 300, w
   function suspendPlayer(id) {
     const p = roster.get(id);
     if (p?.kind !== 'human' || !p.connected) return false;
-    Object.assign(p, {connected: false, control: null, edges: 0, slashFor: 0, slashHeavy: false, reloadFor: 0,
+    Object.assign(p, {connected: false, control: null, edges: 0, inputs: [], slashFor: 0, slashHeavy: false, reloadFor: 0,
       aim: false, sniperUnscopeLatch: false, sprint: false, vx: 0, vy: 0, vz: 0});
     return true;
   }
@@ -134,13 +134,12 @@ export function createMatch(world, {players = [], botCount = 0, seconds = 300, w
         place(p, s);
       }
     }
-    p.connected = true;
-    p.lastSeq = -1;
+    Object.assign(p, {connected: true, lastSeq: -1, ack: -1, inputs: []});
     return true;
   }
 
   // Full held-state frames. For the sniper, aim is the client's latched scope state,
-  // not the raw right mouse button. Keep short press/release edges until the next tick.
+  // not the raw right mouse button. Keep short press/release edges even on queue overflow.
   function input(id, msg) {
     const p = roster.get(id);
     if (p?.kind !== 'human' || !p.connected || over || !msg || typeof msg !== 'object' || !Number.isSafeInteger(msg.seq) || msg.seq <= p.lastSeq ||
@@ -149,12 +148,14 @@ export function createMatch(world, {players = [], botCount = 0, seconds = 300, w
         (msg.heavy !== undefined && typeof msg.heavy !== 'boolean')) return false;
     p.lastSeq = msg.seq;
     if (!p.alive) return true;
-    const prev = p.control;
-    if (prev && prev.weapon !== msg.weapon) p.edges &= JUMP;
-    p.edges |= inputEdges(prev, msg);
-    const next = {weapon: msg.weapon, yaw: yawAngle(msg.yaw), pitch: clamp(msg.pitch, -PITCH_LIMIT, PITCH_LIMIT), until: clock + INPUT_TIMEOUT, heavy: Boolean(msg.heavy)};
-    for (const k of BUTTONS) next[k] = msg[k];
-    p.control = next;
+    const prev = p.inputs.at(-1)?.control ?? p.control;
+    const control = {weapon: msg.weapon, yaw: yawAngle(msg.yaw), pitch: clamp(msg.pitch, -PITCH_LIMIT, PITCH_LIMIT), heavy: Boolean(msg.heavy)};
+    for (const k of BUTTONS) control[k] = msg[k];
+    p.inputs.push({seq: msg.seq, control, edges: inputEdges(prev, control)});
+    if (p.inputs.length > MAX_INPUTS) {
+      const dropped = p.inputs.shift();
+      p.inputs[0].edges |= dropped.edges;
+    }
     return true;
   }
 
@@ -187,7 +188,7 @@ export function createMatch(world, {players = [], botCount = 0, seconds = 300, w
     victim.hp = Math.max(0, victim.hp-damage);
     if (victim.hp > 0) return;
     Object.assign(victim, {alive: false, respawnFor: RESPAWN_SECONDS, aim: false, sniperUnscopeLatch: false, sprint: false,
-      equipFor: 0, reloadFor: 0, slashFor: 0, slashHeavy: false, control: null, edges: 0});
+      equipFor: 0, reloadFor: 0, slashFor: 0, slashHeavy: false, control: null, edges: 0, inputs: []});
     victim.deaths++;
     p.kills++;
     events.push({type: 'kill', killer: p.id, victim: victim.id, head, weapon});
@@ -202,6 +203,13 @@ export function createMatch(world, {players = [], botCount = 0, seconds = 300, w
         p.respawnFor = Math.max(0, p.respawnFor-dt);
         if (p.respawnFor <= EPS) spawn(p);
         continue;
+      }
+      if (p.kind === 'human' && p.inputs.length) {
+        const {seq, control, edges} = p.inputs.shift();
+        if (p.control && p.control.weapon !== control.weapon) p.edges &= JUMP;
+        p.edges |= edges;
+        p.control = {...control, until: clock + INPUT_TIMEOUT};
+        p.ack = seq;
       }
       if (p.control && p.control.until <= clock + EPS) { p.control = null; p.edges = 0; }
       const c = p.kind === 'bot' ? bots.control(p, roster, clock, dt) : p.control, edges = p.edges;
@@ -246,8 +254,10 @@ export function createMatch(world, {players = [], botCount = 0, seconds = 300, w
     if (over || !Number.isFinite(dt) || dt <= 0) return;
     const end = clock+dt >= seconds-EPS ? seconds : clock+dt;
     while (!over && end-clock > EPS) {
-      const slice = Math.min(MAX_STEP, end-clock);
-      clock += slice;
+      // Subtracting absolute clocks can shave bits off a nominal full slice.
+      const remaining = end-clock;
+      const slice = remaining >= MAX_STEP-EPS ? MAX_STEP : remaining;
+      clock = Math.min(end, clock+slice);
       tick(slice);
     }
     if (!over) { clock = end; over = clock >= seconds; }
@@ -256,10 +266,12 @@ export function createMatch(world, {players = [], botCount = 0, seconds = 300, w
   function snapshot() {
     const players = [];
     for (const {id, name, x, y, z, yaw, pitch, hp, alive, kills, deaths, crouch, grounded, sprint,
-      weapon, primary, aim, loadout, reloadFor, equipFor, respawnFor, kind, appearance, connected} of roster.values()) {
+      weapon, primary, aim, loadout, reloadFor, equipFor, respawnFor, kind, appearance, connected,
+      vx, vy, vz, sniperUnscopeLatch: latch, ack} of roster.values()) {
       const {ammo, reserve} = loadout[weapon];
       players.push({id, name, x, y, z, yaw, pitch, hp, alive, kills, deaths, crouch, grounded, sprint,
-        weapon, primary, aim, ammo, reserve, reloadFor, equipFor, respawnFor, kind, appearance, connected});
+        weapon, primary, aim, ammo, reserve, reloadFor, equipFor, respawnFor, kind, appearance, connected,
+        vx, vy, vz, latch, ...(kind === 'human' ? {ack} : {})});
     }
     return {time: Math.max(0, seconds-clock), over, players};
   }

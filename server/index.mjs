@@ -12,7 +12,7 @@ const MAPS = ['cyber', 'harbor'];
 // directly, so its settings stay in one place. Ordinary browsers cannot send this origin.
 export const DESKTOP_ORIGIN = 'app://ember-quay';
 const ROOM_IDS = ['1', '2'];
-const PUMP_MS = 10;
+const MAX_PUMP_MS = 10;
 const RECONNECT_MS = 8_000;
 const HEARTBEAT_MS = 5_000;
 const MAX_BUFFERED = 256 * 1024;
@@ -144,10 +144,16 @@ export async function startLanServer({
   const url = new URL(`http://${host}:${address.port}`);
   authorities.add(url.host);
   if (host === DEFAULT_HOST) authorities.add(new URL(`http://localhost:${address.port}`).host);
-  const timer = setInterval(() => {
+  let closing, timer = setTimeout(pump, MAX_PUMP_MS);
+  function pump() {
     const now = performance.now();
-    for (const room of rooms.values()) room.step(now);
-  }, PUMP_MS);
+    let due = Infinity;
+    for (const room of rooms.values()) {
+      room.step(now);
+      due = Math.min(due, room.nextDue());
+    }
+    if (!closing) timer = setTimeout(pump, Math.max(0, Math.min(MAX_PUMP_MS, due - performance.now())));
+  }
   const heartbeat = setInterval(() => {
     for (const [socket, peer] of peers) {
       if (!peer.alive) socket.terminate();
@@ -157,10 +163,9 @@ export async function startLanServer({
       }
     }
   }, HEARTBEAT_MS);
-  let closing;
   function close() {
     return closing ??= new Promise((accept, reject) => {
-      clearInterval(timer);
+      clearTimeout(timer);
       clearInterval(heartbeat);
       for (const socket of peers.keys()) socket.terminate();
       wss.close();

@@ -1,0 +1,10 @@
+Ember Quay
+Copyright 2026 the Ember Quay contributors
+
+Ember Quay includes software from Three.js and ws under the MIT license.
+See public/third-party-licenses/ in the source tree or third-party-licenses/
+in the web build for the corresponding license texts.
+
+Ember Quay includes adapted MakeHuman character artwork under CC0 1.0
+Universal. See public/character-licenses/ in the source tree or
+character-licenses/ in the web build for the dedication and source credits.

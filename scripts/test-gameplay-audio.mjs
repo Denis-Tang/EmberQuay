@@ -1,0 +1,153 @@
+// Node-only synthesis/scheduling baseline. This is not PCM or gameplay-route evidence.
+// Run: node --test scripts/test-gameplay-audio.mjs
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { Scene } from 'three';
+import { createAudio } from '../src/audio.js';
+import { createBots } from '../src/bots.js';
+import { createMap, defaultSpawn } from '../src/map.js';
+import { playerFits } from '../src/player-collision.js';
+
+class ClockedAudioContext {
+  state = 'suspended';
+  currentTime = 0;
+  sampleRate = 8000;
+  nodes = [];
+  started = [];
+  destination = this.node('destination');
+
+  async resume() { this.state = 'running'; }
+  node(kind) {
+    const node = {kind, events: {}, next: null, connect(next) { this.next = next; return next; }};
+    for (const key of ['gain', 'frequency', 'Q', 'pan', 'threshold', 'knee', 'ratio', 'attack', 'release']) {
+      const events = node.events[key] = [];
+      const param = node[key] = {value: 0};
+      for (const method of ['setValueAtTime', 'linearRampToValueAtTime', 'exponentialRampToValueAtTime', 'setTargetAtTime']) {
+        param[method] = (...args) => events.push({method, args});
+      }
+    }
+    node.start = (t, offset) => this.started.push({node, t, offset});
+    node.stop = t => { node.endAt = t; };
+    this.nodes.push(node);
+    return node;
+  }
+  createDynamicsCompressor() { return this.node('compressor'); }
+  createWaveShaper() { return this.node('waveshaper'); }
+  createGain() { return this.node('gain'); }
+  createStereoPanner() { return this.node('panner'); }
+  createBufferSource() { return this.node('buffer'); }
+  createOscillator() { return this.node('oscillator'); }
+  createBiquadFilter() { return this.node('filter'); }
+  createBuffer(channels, length, rate) {
+    const data = Array.from({length: channels}, () => new Float32Array(length));
+    return {duration: length/rate, getChannelData: i => data[i]};
+  }
+}
+
+async function withAudio(check) {
+  const context = new ClockedAudioContext();
+  const previous = globalThis.AudioContext;
+  globalThis.AudioContext = function () { return context; };
+  try {
+    const audio = createAudio();
+    const at = (t, play) => {
+      assert.ok(t >= context.currentTime);
+      context.currentTime = t;
+      const start = context.started.length;
+      play(audio);
+      return context.started.slice(start).map(({node, t: onset, offset}) => {
+        const chain = [];
+        for (let n = node; n; n = n.next) chain.push(n);
+        assert.equal(chain.at(-1), context.destination);
+        assert.ok(chain.some(n => n.kind === 'compressor'));
+        assert.ok(node.endAt > onset && onset >= t);
+        if (offset !== undefined) assert.ok(offset >= 0 && offset < node.buffer.duration);
+        const envelope = chain.find(n => n.kind === 'gain').events.gain;
+        const ramp = envelope.find(e => e.method === 'linearRampToValueAtTime');
+        assert.ok(ramp?.args[0] > 0);
+        return {kind: node.kind, gain: ramp.args[0], pan: chain.find(n => n.kind === 'panner')?.pan.value ?? 0};
+      });
+    };
+    await check({audio, context, at});
+  } finally {
+    if (previous === undefined) delete globalThis.AudioContext;
+    else globalThis.AudioContext = previous;
+  }
+}
+
+test('local step synthesis reaches the destination, alternates left/right and honors mute', () => withAudio(async ({audio, context, at}) => {
+  assert.deepEqual(at(0, a => a.step()), [], 'before unlock');
+  assert.equal(await audio.unlock(), true);
+  const slow = at(1, a => a.step(.38));
+  const normal = at(1.5, a => a.step(.89));
+  const rapid = at(1.609, a => a.step(.89));
+  assert.ok(slow[0] && normal[0], 'both walking modes must schedule a voice');
+  assert.ok(slow.some(s => s.pan < 0) && normal.some(s => s.pan > 0));
+  assert.ok(normal[0].gain > slow[0].gain);
+  audio.setVolume(0);
+  assert.deepEqual(at(2, a => { a.step(); a.enemyShot(8); }), [], 'mute prevents scheduling');
+  audio.setVolume(.58);
+  context.state = 'suspended';
+  assert.deepEqual(at(3, a => a.step()), [], 'suspended AudioContext');
+  assert.equal(await audio.unlock(), true);
+  assert.ok(at(3, a => a.step()).length > 0);
+  console.log(`step: ${normal.length} normal voices; 109ms retry ${rapid.length} voices; pan ${slow[0].pan}/${normal[0].pan}; lead envelope ${slow[0].gain.toFixed(4)}/${normal[0].gain.toFixed(4)} (not PCM)`);
+}));
+
+test('enemy shot synthesis attenuates distance, preserves pan and reports rapid-fire scheduling', () => withAudio(async ({audio, at}) => {
+  assert.equal(await audio.unlock(), true);
+  const near = at(1, a => a.enemyShot(8, -.8));
+  const overlap = at(1.022, a => a.enemyShot(8, .8));
+  const retry = at(1.024, a => a.enemyShot(8, .8));
+  const right = at(1.5, a => a.enemyShot(8, .8));
+  const far = at(2, a => a.enemyShot(40, .8));
+  assert.ok(near[0] && right[0] && far[0], 'both distances and directions must schedule a voice');
+  assert.ok(near.some(s => s.pan < 0) && right.some(s => s.pan > 0));
+  const ratio = near[0].gain / far[0].gain;
+  assert.ok(ratio > 1, '8 vs 40 units, lead-envelope attenuation; final relative level uses PCM');
+  console.log(`enemyShot: ${near.length} normal voices; +22ms=${overlap.length} voices; +24ms=${retry.length} voices; pan ${near[0].pan.toFixed(3)}/${right[0].pan.toFixed(3)}; 8/40u gain ${ratio.toFixed(2)}x (${(20*Math.log10(ratio)).toFixed(2)} dB envelope, not PCM)`);
+  console.log('NOT VERIFIED here: player walk/stop audio routing, Bot gun/footstep audio routing or audibility, physical playback. Run the isolated capture for game routing and PCM.');
+}));
+
+test('local light/heavy knife audio and the LAN spatial knife cue stay separate', () => withAudio(async ({audio, at}) => {
+  assert.equal(await audio.unlock(), true);
+  const light = at(1, a => a.slash());
+  const heavy = at(2, a => a.slash(true));
+  const left = at(3, a => a.remoteSlash(2, -.7));
+  const right = at(4, a => a.remoteSlash(8, .7));
+  assert.ok(light.length > 0 && heavy.length > light.length);
+  assert.ok(left.length > 0 && right.length > 0 && left[0].pan < 0 && right[0].pan > 0);
+  assert.ok(right[0].gain < left[0].gain);
+  assert.deepEqual(at(5, a => a.remoteSlash(18, .7)), []);
+  assert.ok(at(6, a => a.inspectKnife()).length > 0);
+}));
+
+test('the Harbor fixture can exercise real nearby Bot fire and movement', () => {
+  // Build authored collision geometry without a DOM, renderer or texture painter.
+  const scene = new Scene();
+  const map = createMap(scene,{paintTexture:() => null,batchGeometry:false});
+  const yaw = Array.from({length:16},(_,i) => i*Math.PI/8).find(yaw => Array.from({length:37},(_,i) => i*.25)
+    .every(d => playerFits(map,defaultSpawn.x-d*Math.sin(yaw),0,defaultSpawn.z-d*Math.cos(yaw))));
+  assert.ok(Number.isFinite(yaw),'The real-time walking fixture needs a clear 9-unit lane');
+  const player = {id:'player',x:-1.75,y:0,z:25.05,alive:true,invulnerable:true};
+  assert.ok(playerFits(map,player.x,0,player.z));
+  assert.equal(map.blocked(-8.05,25.05,.32),false);
+  const near = a => Math.hypot(a.x-player.x,a.z-player.z)<=18;
+  const shots = [];
+  let t = 0, travel = 0;
+  const bots = createBots({scene,map,onShot:s => { if (near(s)) shots.push(t); }});
+  try {
+    bots.reset({...player,...defaultSpawn});
+    Object.assign(bots.actors[0],{x:-8.05,z:25.05,y:0,vx:0,vz:0,alive:true,hp:100,shield:0,shotIn:.52,think:0,deadFor:0,aim:1,yaw:Math.PI/2});
+    for (let tick=1;tick<=90;tick++) {
+      t = tick/60;
+      const prior = bots.actors.map(({x,z,alive,deaths}) => ({x,z,alive,deaths}));
+      bots.update(1/60,player);
+      for (const [j,a] of bots.actors.entries()) if (a.alive && prior[j].alive && a.deaths===prior[j].deaths && near(a) && near(prior[j])) {
+        travel += Math.hypot(a.x-prior[j].x,a.z-prior[j].z);
+      }
+    }
+    assert.ok(shots.length>=2 && travel>=2.5,'AI did not exercise the fixture');
+    console.log(`Harbor pure-logic fixture (1.5 s): walking yaw ${yaw}, ${shots.length} nearby AI releases, first ${shots[0].toFixed(3)} s, near travel ${travel.toFixed(2)}u; no gameplay audio claimed.`);
+  } finally { bots.dispose(); }
+});

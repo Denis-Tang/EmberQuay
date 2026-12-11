@@ -1,0 +1,508 @@
+import { loadLanLayout } from './lan-layout.js';
+import './lan.css';
+
+const SESSION_KEY = 'emberquay.lan.session';
+const NAME_KEY = 'emberquay.lan.name';
+const NAME_LIMIT = 24;
+const ROOM_IDS = ['1', '2'];
+const MAP_NAMES = { cyber: '夜汐枢纽', harbor: '余烬港' };
+const PHASE_NAMES = { empty: '可创建', lobby: '等待开局', playing: '正在进行', results: '本局结算' };
+const DISCONNECTED = '联机连接已断开。请确认房主的服务器仍在运行。';
+const validName = name => Boolean(name && [...name].length <= NAME_LIMIT && !/[\p{Cc}\p{Bidi_Control}]/u.test(name));
+const clock = seconds => {
+  const time = Math.max(0, Math.ceil(seconds));
+  return `${Math.floor(time / 60)}:${String(time % 60).padStart(2, '0')}`;
+};
+const setText = (node, text) => { if (node.textContent !== text) node.textContent = text; };
+
+function savedSession() {
+  try {
+    const saved = JSON.parse(sessionStorage.getItem(SESSION_KEY));
+    if (ROOM_IDS.includes(saved?.roomId) && typeof saved.token === 'string' && saved.token) return saved;
+  } catch { /* Storage may be disabled. */ }
+  return null;
+}
+
+function saveSession(saved) {
+  try {
+    if (saved) sessionStorage.setItem(SESSION_KEY, JSON.stringify(saved));
+    else sessionStorage.removeItem(SESSION_KEY);
+  } catch { /* The current connection does not depend on storage. */ }
+}
+
+function savedName() {
+  try { return localStorage.getItem(NAME_KEY); }
+  catch { return null; }
+}
+
+function saveName(name) {
+  try { localStorage.setItem(NAME_KEY, name); }
+  catch { /* The current connection does not depend on storage. */ }
+}
+
+export function openLanLobby(root, { district = 'cyber' } = {}) {
+  const panel = document.createElement('section');
+  panel.className = 'eq-lan';
+  panel.setAttribute('aria-labelledby', 'eq-lan-title');
+  panel.innerHTML = `
+    <div class="eq-lan-shell">
+      <header class="eq-lan-header">
+        <div><p class="eq-lan-kicker">EMBER QUAY / LAN ARENAS</p><h1 id="eq-lan-title">局域网大厅</h1></div>
+        <a class="eq-lan-back" data-testid="lan-back">返回单机</a>
+      </header>
+      <p class="eq-lan-status" role="status" data-testid="lan-status"></p>
+      <p class="eq-lan-error" role="alert" hidden></p>
+      <button class="eq-lan-retry" type="button" data-testid="lan-retry" hidden>重试连接</button>
+      <div class="eq-lan-rooms" role="group" aria-label="选择房间" data-testid="lan-rooms">
+        ${ROOM_IDS.map(id => `<button class="eq-lan-room" type="button" data-testid="lan-room-${id}" aria-pressed="false">
+          <span class="eq-lan-room-title"><strong>房间 ${id}</strong><b data-room="phase">等待服务器</b></span>
+          <span data-room="host">房主：—</span><span data-room="map">地图：—</span>
+          <span data-room="humans">真人：—</span><span data-room="bots">BOT：—</span>
+          <span data-room="time">剩余时间：—</span><span data-room="availability"></span>
+        </button>`).join('')}
+      </div>
+      <div class="eq-lan-grid">
+        <section class="eq-lan-card">
+          <h2>加入房间</h2>
+          <form class="eq-lan-form">
+            <label for="eq-lan-name">昵称</label>
+            <div class="eq-lan-fields">
+              <input id="eq-lan-name" data-testid="lan-name" placeholder="输入你的昵称" autocomplete="nickname" required>
+              <button type="submit" data-testid="lan-join">创建 / 加入</button>
+            </div>
+            <p>昵称最长 24 个字符。空房由首位加入的玩家创建；进行中可以加入有真人空位的对局，保留全部 BOT。</p>
+            <button class="eq-lan-retry" type="button" data-testid="lan-resume" hidden></button>
+          </form>
+          <div class="eq-lan-membership" hidden>
+            <p class="eq-lan-joined"></p>
+            <button type="button" data-testid="lan-leave">离开房间</button>
+          </div>
+          <label for="eq-lan-invite">邀请地址</label>
+          <input id="eq-lan-invite" data-testid="lan-invite" readonly aria-describedby="eq-lan-invite-help">
+          <p id="eq-lan-invite-help"></p>
+        </section>
+        <section class="eq-lan-card">
+          <h2>房间成员 <span class="eq-lan-count"></span></h2>
+          <p class="eq-lan-empty">加入房间后查看成员</p>
+          <ul class="eq-lan-player-list" data-testid="lan-player-list"></ul>
+          <section class="eq-lan-results" hidden>
+            <h2>本局战绩</h2>
+            <ol class="eq-lan-player-list" data-testid="lan-results"></ol>
+          </section>
+          <h2>选择地图</h2>
+          <div class="eq-lan-maps" role="group" aria-label="地图">
+            <button type="button" data-testid="lan-map-cyber" aria-pressed="false">夜汐枢纽</button>
+            <button type="button" data-testid="lan-map-harbor" aria-pressed="false">余烬港</button>
+          </div>
+          <button class="eq-lan-start" type="button" data-testid="lan-start">开始对局</button>
+        </section>
+      </div>
+    </div>`;
+  const test = name => panel.querySelector(`[data-testid="lan-${name}"]`);
+  const name = test('name'), join = test('join'), status = test('status'), retry = test('retry');
+  const invite = test('invite'), back = test('back'), list = test('player-list'), start = test('start');
+  const resumeButton = test('resume'), leave = test('leave');
+  const roomCards = ROOM_IDS.map(id => {
+    const button = test(`room-${id}`);
+    const fields = Object.fromEntries([...button.querySelectorAll('[data-room]')].map(node => [node.dataset.room, node]));
+    return { id, button, fields };
+  });
+  const mapButtons = { cyber: test('map-cyber'), harbor: test('map-harbor') };
+  const form = panel.querySelector('form'), membership = panel.querySelector('.eq-lan-membership');
+  const error = panel.querySelector('.eq-lan-error'), count = panel.querySelector('.eq-lan-count');
+  const empty = panel.querySelector('.eq-lan-empty'), joined = panel.querySelector('.eq-lan-joined');
+  const resultList = test('results'), resultSection = resultList.parentElement;
+  const here = new URL(location.href);
+  const returnUrl = new URL(here);
+  returnUrl.searchParams.delete('lan');
+  if (!returnUrl.searchParams.has('map')) returnUrl.searchParams.set('map', district);
+  back.href = returnUrl.href;
+  invite.value = new URL('/?lan=1', here).href;
+  const localOnly = ['localhost', '127.0.0.1', '[::1]'].includes(here.hostname);
+  panel.querySelector('#eq-lan-invite-help').textContent = localOnly
+    ? '当前是本机地址，队友无法使用。请用房主的局域网 IP 打开游戏，再分享这里的地址。'
+    : '点击地址选中后手动复制，发给同一局域网的朋友。两场对局共用此地址。';
+  const endpoint = new URL('/ws', here);
+  endpoint.protocol = here.protocol === 'https:' ? 'wss:' : 'ws:';
+
+  let socket, connection = 'idle', joining = null, problem = '';
+  let resume = savedSession(), id = null, roomId = null, room = null, latest = null;
+  let rooms = null, selected = resume?.roomId ?? ROOM_IDS[0], preselectedMap = district;
+  let pending = null, events = [], seq = 0, handedOff = false, left = false;
+  let layoutCheck = null, layoutProblem = '', rosterKey = '';
+  // The DOM limit counts UTF-16 units; the server limit counts Unicode code points.
+  name.maxLength = 2 * NAME_LIMIT;
+  name.value = savedName() ?? resume?.name ?? '';
+  const roomListeners = new Set(), disconnectListeners = new Set();
+  let resolve;
+  const ready = new Promise(done => { resolve = done; });
+
+  const socketOpen = () => Boolean(socket && socket.readyState === WebSocket.OPEN);
+  const selectedRoom = () => rooms?.get(selected);
+
+  // Reloading the lobby is not an explicit leave: the saved token still applies.
+  const closeForNavigation = () => socket?.close();
+
+  function send(message) {
+    if (!socketOpen()) return false;
+    try {
+      socket.send(JSON.stringify(message));
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  const session = {
+    get id() { return id; },
+    get room() { return room; },
+    get latest() { return latest; },
+    get connected() { return socketOpen(); },
+    takeEvents() {
+      const batch = events;
+      events = [];
+      return batch;
+    },
+    sendInput(fields) {
+      if (id == null || room?.phase !== 'playing' || !send({ ...fields, type: 'input', seq: seq + 1 })) return false;
+      seq++;
+      return true;
+    },
+    requestLobby() { return id != null && send({ type: 'lobby' }); },
+    leave() {
+      if (left) return;
+      left = true;
+      saveSession(null);
+      if (id != null) send({ type: 'leave' });
+      window.removeEventListener('pagehide', closeForNavigation);
+      closeForNavigation();
+      socket = null;
+      panel.remove();
+      roomListeners.clear();
+      disconnectListeners.clear();
+    },
+    onRoomChange(listener) {
+      roomListeners.add(listener);
+      return () => roomListeners.delete(listener);
+    },
+    onDisconnect(listener) {
+      disconnectListeners.add(listener);
+      return () => disconnectListeners.delete(listener);
+    },
+  };
+
+  const isHost = () => id != null && room?.hostId === id;
+  const ownLayoutReady = () => room?.players.some(player => player.id === id && player.ready === true && player.connected !== false);
+  const allLayoutsReady = () => room?.players.every(player => player.kind === 'bot' || player.connected === false || player.ready === true);
+  const canStart = () => isHost() && room.phase === 'lobby' && ownLayoutReady() && allLayoutsReady();
+  const role = player => player.kind === 'bot' ? 'BOT' : player.id === room?.hostId ? '房主' : '玩家';
+
+  function renderRoster(summary) {
+    const players = room?.players ?? [];
+    const online = players.filter(player => player.kind !== 'bot' && player.connected !== false).length;
+    const bots = room?.botCount ?? summary?.botCount ?? 0;
+    setText(count, room ? `真人 ${online}/${summary?.maxPlayers ?? 4} · BOT ${bots}` : '');
+    empty.hidden = Boolean(room);
+    const result = room?.phase === 'results' && latest?.over ? latest.players : null;
+    const key = JSON.stringify([players, room?.hostId, room?.phase, bots, result]);
+    if (rosterKey === key) return;
+    rosterKey = key;
+    const row = (label, role, detail, connected = true) => {
+      const li = document.createElement('li');
+      const caption = document.createElement('span'), badge = document.createElement('span'), info = document.createElement('span');
+      caption.textContent = label;
+      badge.className = 'eq-lan-role';
+      badge.textContent = role;
+      info.className = 'eq-lan-member-status';
+      info.textContent = detail;
+      li.dataset.connected = String(connected);
+      li.append(caption, badge, info);
+      return li;
+    };
+    const rows = players.map(player => {
+      if (player.kind === 'bot') return row(player.name, role(player), '');
+      const connected = player.connected !== false;
+      return row(player.name, role(player), [player.id === id && '你', connected ? '在线' : '掉线',
+        connected && room.phase !== 'results' && (player.ready ? '地图已确认' : '地图待确认')].filter(Boolean).join(' · '), connected);
+    });
+    if (room && bots && !players.some(player => player.kind === 'bot')) rows.push(row(`${bots} 名 AI 对手`, 'BOT', '固定编制'));
+    list.replaceChildren(...rows);
+    resultSection.hidden = !result;
+    resultList.replaceChildren(...[...(result ?? [])].sort((a, b) => b.kills - a.kills || a.deaths - b.deaths).map((player, index) =>
+      row(`${index + 1}. ${player.name}`, role(player), `${player.kills} 淘汰 · ${player.deaths} 阵亡`, player.connected !== false)));
+  }
+
+  function render() {
+    if (handedOff || left) return;
+    const open = connection === 'open', busy = connection === 'connecting' || Boolean(joining);
+    const summary = selectedRoom(), phase = room?.phase;
+    let message;
+    if (connection === 'closed') message = `${DISCONNECTED} 你可以重试连接，或返回单机。`;
+    else if (connection === 'connecting') message = '正在连接联机服务器…';
+    else if (joining) message = joining.token ? `正在恢复房间 ${joining.roomId}…` : `正在加入房间 ${joining.roomId}…`;
+    else if (id == null) message = rooms ? '选择一场对局，输入昵称后创建或加入。' : '正在获取房间列表…';
+    else if (!room) message = '已加入，正在同步房间…';
+    else if (phase === 'results') message = isHost()
+      ? '本局已结束。返回等待区后可以选图并开启下一局。' : '本局已结束，等待房主返回等待区。';
+    else if (!ownLayoutReady()) message = layoutProblem ? '当前地图尚未确认。' : '正在确认当前地图布局…';
+    else if (phase === 'playing') message = '对局正在进行，正在同步你的玩家状态…';
+    else if (!isHost()) message = '已加入，等待房主选图并开始对局。';
+    else if (!allLayoutsReady()) message = '等待在线玩家确认当前地图。';
+    else message = '房间就绪。可单人开局，也可等待朋友加入。';
+    setText(status, message);
+
+    setText(error, layoutProblem || problem);
+    error.hidden = !(layoutProblem || problem);
+    retry.hidden = connection !== 'closed';
+    for (const { id: key, button, fields } of roomCards) {
+      const entry = rooms?.get(key);
+      button.setAttribute('aria-pressed', String(selected === key));
+      button.disabled = !entry || busy || id != null;
+      button.dataset.phase = entry?.phase ?? '';
+      setText(fields.phase, PHASE_NAMES[entry?.phase] ?? '等待服务器');
+      setText(fields.host, `房主：${entry?.hostName ?? '—'}`);
+      setText(fields.map, `地图：${MAP_NAMES[entry?.phase === 'empty' && selected === key ? preselectedMap : entry?.map] ?? '—'}`);
+      setText(fields.humans, `真人：${entry ? `${entry.humans}/${entry.maxPlayers}` : '—'}`);
+      setText(fields.bots, `BOT：${entry?.botCount ?? '—'}`);
+      setText(fields.time, `剩余时间：${Number.isFinite(entry?.time) ? clock(entry.time) : '—'}`);
+      setText(fields.availability, entry && !entry.joinable ? '暂不可加入' : '');
+    }
+    form.hidden = id != null;
+    name.disabled = busy;
+    join.disabled = busy || !open || !summary?.joinable;
+    setText(join, ({ empty: '创建房间', lobby: '加入房间', playing: '加入进行中的对局', results: '加入结算区' })[summary?.phase] ?? '创建 / 加入');
+    resumeButton.hidden = !resume;
+    resumeButton.disabled = !open || busy;
+    setText(resumeButton, resume ? `恢复房间 ${resume.roomId}` : '');
+    membership.hidden = id == null;
+    setText(joined, id == null ? '' : `已加入房间 ${roomId}${resume?.name ? ` · ${resume.name}` : ''}${isHost() ? ' · 房主' : ''}`);
+    renderRoster(summary);
+    for (const [map, button] of Object.entries(mapButtons)) {
+      button.setAttribute('aria-pressed', String((room?.map ?? (summary?.phase === 'empty' ? preselectedMap : summary?.map)) === map));
+      button.disabled = !open || busy || !(id == null ? summary?.phase === 'empty' && summary.joinable : isHost() && phase === 'lobby');
+    }
+    setText(start, phase === 'results' ? '返回等待区' : '开始对局');
+    start.disabled = !open || !(canStart() || (isHost() && phase === 'results'));
+  }
+
+  function handoff() {
+    if (handedOff || left || id == null || room?.phase !== 'playing' || !ownLayoutReady() || !latest || latest.over ||
+      latest.matchId !== room.matchId || !latest.players.some(player => player?.id === id && player.connected !== false)) return;
+    handedOff = true;
+    panel.remove();
+    resolve(session);
+  }
+
+  function confirmLayout() {
+    if (handedOff || left || id == null || !['lobby', 'playing'].includes(room?.phase) || ownLayoutReady() || layoutCheck) return;
+    const { map, layoutVersion: version } = room;
+    const check = layoutCheck = {};
+    const current = () => layoutCheck === check && socketOpen() && !handedOff && !left;
+    loadLanLayout(map).then(({ layoutVersion }) => {
+      if (!current() || ownLayoutReady()) return;
+      if (!send({ type: 'layout', map, layoutVersion })) layoutProblem = '无法发送地图确认。请刷新页面后重新加入。';
+      else if (layoutVersion !== version) layoutProblem = '地图布局版本与房主不一致。请刷新页面后重新加入。';
+      render();
+    }, () => {
+      if (!current()) return;
+      layoutProblem = '无法加载当前地图布局。请刷新页面后重新加入。';
+      render();
+    });
+  }
+
+  function receiveRoom(message) {
+    if (id == null || roomId !== message.roomId || !['lobby', 'playing', 'results'].includes(message.phase) || !Array.isArray(message.players)) return;
+    if (room?.map !== message.map || room?.layoutVersion !== message.layoutVersion || room?.phase !== message.phase ||
+      (ownLayoutReady() && message.players.some(player => player.id === id && !player.ready))) {
+      layoutCheck = null;
+      layoutProblem = '';
+    }
+    room = message;
+    if (room.phase === 'lobby') {
+      // Keep the finished snapshot available to room listeners on return to lobby.
+      if (!latest?.over) latest = null;
+      events = [];
+    } else {
+      if (latest?.matchId !== room.matchId) {
+        latest = null;
+        events = [];
+      }
+      if (pending?.state.matchId === room.matchId) {
+        latest = pending.state;
+        events = pending.events;
+      }
+      pending = null;
+    }
+    confirmLayout();
+    handoff();
+    for (const listener of roomListeners) listener(room);
+    render();
+  }
+
+  function receiveState(message) {
+    if (id == null || (message.roomId != null && message.roomId !== roomId) || message.matchId == null ||
+      !Number.isFinite(message.tick) || !Array.isArray(message.players)) return;
+    const batch = Array.isArray(message.events) ? message.events : [];
+    if (!room || room.phase === 'lobby' || room.matchId !== message.matchId) {
+      if (handedOff) return;
+      // A first state may precede the room notification at the round boundary.
+      if (pending?.state.matchId !== message.matchId) pending = { state: message, events: [...batch] };
+      else if (message.tick > pending.state.tick) {
+        pending.state = message;
+        pending.events.push(...batch);
+      }
+      return;
+    }
+    if (latest?.matchId === message.matchId && message.tick <= latest.tick) return;
+    latest = message;
+    events.push(...batch);
+    handoff();
+    if (room.phase === 'results') render();
+  }
+
+  function requestJoin(request) {
+    if (!socketOpen() || joining || id != null) return;
+    problem = '';
+    if (send({ type: 'join', ...request })) joining = request;
+    else problem = '无法发送加入请求，请重试。';
+    render();
+  }
+
+  function tryResume() {
+    if (resume) requestJoin({ roomId: resume.roomId, token: resume.token });
+  }
+
+  function connect() {
+    connection = 'connecting';
+    joining = null;
+    problem = '';
+    id = roomId = room = latest = pending = layoutCheck = rooms = null;
+    layoutProblem = '';
+    events = [];
+    seq = 0;
+    let ws;
+    try { ws = new WebSocket(endpoint.href); }
+    catch {
+      connection = 'closed';
+      render();
+      return;
+    }
+    socket = ws;
+    ws.addEventListener('open', () => {
+      if (socket !== ws || left) return;
+      connection = 'open';
+      tryResume();
+      render();
+    });
+    ws.addEventListener('message', event => {
+      if (socket !== ws || left) return;
+      let message;
+      try { message = JSON.parse(event.data); }
+      catch { return; }
+      if (message?.type === 'rooms' && Array.isArray(message.rooms)) {
+        const firstList = !rooms;
+        rooms = new Map(message.rooms.filter(entry => ROOM_IDS.includes(entry?.id)).map(entry => [entry.id, entry]));
+        if (firstList && id == null && !resume && !joining && !selectedRoom()?.joinable) {
+          selected = ROOM_IDS.find(key => rooms.get(key)?.joinable) ?? selected;
+        }
+        render();
+      } else if (message?.type === 'joined' && joining && message.roomId === joining.roomId && message.id != null) {
+        id = message.id;
+        roomId = selected = message.roomId;
+        const acceptedName = typeof message.name === 'string' ? message.name : joining.name ?? resume?.name ?? name.value;
+        joining = null;
+        problem = '';
+        if (typeof message.token === 'string' && message.token) {
+          resume = { roomId, name: acceptedName, token: message.token };
+          saveSession(resume);
+        }
+        name.value = acceptedName;
+        if (validName(acceptedName)) saveName(acceptedName);
+        render();
+      } else if (message?.type === 'room') receiveRoom(message);
+      else if (message?.type === 'state') receiveState(message);
+      else if (message?.type === 'error') {
+        // A map change can reach the server while the previous confirmation is in flight.
+        if (message.code === 'layout-map' || (message.code === 'layout-version' && message.map != null && message.map !== room?.map)) return;
+        if (message.code === 'layout-version') {
+          layoutProblem = message.message;
+          render();
+          return;
+        }
+        if (id == null && joining?.token && message.code === 'resume') {
+          resume = null;
+          saveSession(null);
+        }
+        joining = null;
+        problem = typeof message.message === 'string' ? message.message : '服务器拒绝了这项操作。';
+        render();
+      }
+    });
+    ws.addEventListener('close', () => {
+      if (socket !== ws || left) return;
+      socket = null;
+      connection = 'closed';
+      joining = null;
+      if (handedOff) {
+        for (const listener of disconnectListeners) listener(DISCONNECTED);
+      } else {
+        id = roomId = room = latest = pending = layoutCheck = rooms = null;
+        layoutProblem = '';
+        events = [];
+        render();
+      }
+    });
+    render();
+  }
+
+  for (const { id: key, button } of roomCards) button.addEventListener('click', () => {
+    selected = key;
+    problem = '';
+    render();
+  });
+  name.addEventListener('change', () => {
+    const nickname = name.value.trim();
+    if (validName(nickname)) saveName(nickname);
+  });
+  form.addEventListener('submit', event => {
+    event.preventDefault();
+    const summary = selectedRoom();
+    if (!summary?.joinable) return;
+    const nickname = name.value.trim();
+    if (!validName(nickname)) {
+      problem = `请输入 1–${NAME_LIMIT} 个字符的昵称，不可包含控制字符或文字方向控制符。`;
+      render();
+      return;
+    }
+    requestJoin({ roomId: summary.id, name: nickname, ...(summary.phase === 'empty' ? { map: preselectedMap } : {}) });
+  });
+  for (const [map, button] of Object.entries(mapButtons)) {
+    button.addEventListener('click', () => {
+      if (id == null && selectedRoom()?.phase === 'empty') {
+        preselectedMap = map;
+        render();
+      } else if (isHost() && room.phase === 'lobby' && room.map !== map) send({ type: 'map', map });
+    });
+  }
+  start.addEventListener('click', () => {
+    if (isHost() && room.phase === 'results') session.requestLobby();
+    else if (canStart()) send({ type: 'start' });
+  });
+  retry.addEventListener('click', () => { if (connection === 'closed') connect(); });
+  resumeButton.addEventListener('click', tryResume);
+  leave.addEventListener('click', () => {
+    session.leave();
+    location.reload();
+  });
+  invite.addEventListener('click', () => invite.select());
+  back.addEventListener('click', event => {
+    if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+    event.preventDefault();
+    session.leave();
+    location.assign(back.href);
+  });
+  root.append(panel);
+  window.addEventListener('pagehide', closeForNavigation);
+  connect();
+  return ready;
+}

@@ -1,0 +1,12 @@
+node_modules/
+dist/
+.cache/
+.worktrees/
+*.log
+.env
+.env.*
+.npmrc
+
+# Capture results may include device, network and input metadata.
+/verification/*
+!/verification/*.md

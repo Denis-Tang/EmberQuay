@@ -1,0 +1,37 @@
+{
+  "name": "ember-quay",
+  "version": "1.0.0",
+  "license": "Apache-2.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite --host 127.0.0.1 --port 4173 --strictPort",
+    "dev:armory": "vite --host 127.0.0.1 --port 4175 --strictPort",
+    "build": "vite build",
+    "preview": "vite preview --host 127.0.0.1 --port 4173 --strictPort",
+    "lan": "node server/index.mjs",
+    "test:lan": "node --test scripts/test-lan-world.mjs scripts/test-lan-match.mjs scripts/test-lan-room.mjs",
+    "verify:lan": "node scripts/verify-lan.mjs",
+    "verify:lan-world": "node scripts/verify-lan-world.mjs",
+    "verify": "node scripts/verify.mjs",
+    "verify:cyber": "node scripts/verify-cyber.mjs",
+    "verify:loadout": "node scripts/verify-loadout.mjs",
+    "test:poses": "node --test scripts/test-player-collision.mjs scripts/test-knife-pose.mjs scripts/test-viewmodels.mjs",
+    "test:replay": "node --test scripts/test-viewmodel-replay.mjs",
+    "test:regression": "npm run test:poses && npm run test:replay && npm run test:lan && npm run test:art && node --test scripts/test-gameplay-audio.mjs scripts/test-crosshair.mjs scripts/test-high-quality-composite.mjs scripts/test-effects-pools.mjs scripts/test-reflection-pass.mjs scripts/test-2k-load.mjs && node scripts/verify-gameplay-feel.mjs --fixtures-only",
+    "verify:crosshair": "node scripts/verify-gameplay-feel.mjs --crosshair-only",
+    "verify:2k": "node scripts/verify-2k.mjs",
+    "check:2k-load": "node scripts/check-2k-load.mjs",
+    "test:art": "node --test scripts/test-art-catalog.mjs scripts/test-art-space.mjs scripts/test-art-character.mjs scripts/test-equip-motion.mjs scripts/test-art-score.mjs",
+    "art:capture": "node scripts/capture-art-audit.mjs",
+    "art:score": "node scripts/score-art-audit.mjs"
+  },
+  "dependencies": {
+    "three": "0.187.0",
+    "ws": "8.23.2"
+  },
+  "devDependencies": {
+    "playwright-core": "1.65.2",
+    "vite": "7.3.8"
+  }
+}

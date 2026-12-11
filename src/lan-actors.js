@@ -1,0 +1,102 @@
+import { Color, MathUtils } from 'three';
+import { createBotModelKit } from './bot-model.js';
+
+const { damp, clamp } = MathUtils;
+const turn = (from, to) => Math.atan2(Math.sin(to-from),Math.cos(to-from));
+const BOT_UNIFORMS = 6;
+// Human uniforms use four fabric dyes; AI keeps the six original workwear cuts.
+const humanDyes = [0x3c8aa8, 0xad5349, 0x7b5bad, 0xc29b48].map(hex => new Color(hex));
+const luma = (r,g,b) => .2126*r+.7152*g+.0722*b;
+function uniform({kind,appearance}) {
+  const bot = kind === 'bot';
+  const count = bot ? BOT_UNIFORMS : humanDyes.length;
+  const index = Number.isInteger(appearance) && appearance >= 0 && appearance < count ? appearance : 0;
+  return bot ? index : BOT_UNIFORMS + index;
+}
+
+function dyeUniform(root,dye) {
+  const light = luma(dye.r,dye.g,dye.b);
+  root.traverse(obj => {
+    if (!obj.isSkinnedMesh) return;
+    const colors = obj.geometry.getAttribute('color');
+    for (let i=0;i<colors.count;i++) {
+      const r=colors.getX(i),g=colors.getY(i),b=colors.getZ(i);
+      const shade = luma(r,g,b)/light;
+      // Tint the rig's cloth only; preserve seams, shading and non-cloth meshes.
+      colors.setXYZ(i, r*.2+dye.r*shade*.8, g*.2+dye.g*shade*.8, b*.2+dye.b*shade*.8);
+    }
+    colors.needsUpdate = true;
+  });
+}
+
+export function createLanActors(scene) {
+  const kit = createBotModelKit();
+  const byId = new Map(), models = new Map();
+  let actors = [];
+
+  function add(peer,style) {
+    let model = models.get(style)?.pop();
+    if (!model) {
+      const human = style >= BOT_UNIFORMS, index = human ? style - BOT_UNIFORMS : style;
+      model = kit.create(index,{remote:true});
+      if (human) dyeUniform(model.root,humanDyes[index]);
+    }
+    scene.add(model.root);
+    const actor = { ...peer, model, style, flash:0, slash:0, stride:0, clock:0, fall:0, gait:0 };
+    byId.set(peer.id,actor);
+    reset(actor,peer);
+    return actor;
+  }
+
+  function remove(id,actor) {
+    scene.remove(actor.model.root);
+    if (!models.has(actor.style)) models.set(actor.style,[]);
+    models.get(actor.style).push(actor.model);
+    byId.delete(id);
+  }
+
+  function reset(a,peer) {
+    Object.assign(a,{x:peer.x,y:peer.y,z:peer.z,yaw:peer.yaw,flash:0,slash:0,gait:0,fall:0});
+    a.model.collapse(null,0);
+    a.model.pose();
+  }
+
+  function update(peers,self,dt) {
+    const next = [], visible = new Set();
+    for (const p of peers) {
+      if (p.id===self || p.connected===false) continue;
+      visible.add(p.id);
+      const style = uniform(p), existing = byId.get(p.id);
+      if (existing && existing.style !== style) remove(p.id,existing);
+      const a = byId.get(p.id) ?? add(p,style);
+      const movedLife = p.deaths!==a.deaths || p.alive!==a.alive;
+      if (movedLife || Math.hypot(p.x-a.x,p.y-a.y,p.z-a.z)>3) reset(a,p);
+      const x = damp(a.x,p.x,24,dt), y = damp(a.y,p.y,25,dt), z = damp(a.z,p.z,24,dt);
+      const distance = Math.hypot(x-a.x,z-a.z);
+      const targetGait = p.grounded && p.alive ? clamp(distance/Math.max(dt*5.35,1e-6),0,1) : 0;
+      a.x=x;a.y=y;a.z=z;a.yaw+=turn(a.yaw,p.yaw)*(1-Math.exp(-dt*22));
+      a.hp=p.hp;a.alive=p.alive;a.deaths=p.deaths;
+      a.gait=damp(a.gait,targetGait,12,dt);a.stride+=distance*3.55;a.clock+=dt;
+      a.flash=Math.max(0,a.flash-dt);a.slash=Math.max(0,a.slash-dt);
+      a.model.root.position.set(x,y,z);
+      a.model.root.rotation.y=a.yaw+Math.PI;
+      a.model.root.scale.y=1-(p.crouch??0)*.34;
+      a.model.root.visible=p.alive || a.fall<.85;
+      if (!p.alive) {
+        a.fall+=dt;
+        a.model.collapse(null,MathUtils.smoothstep(a.fall,0,.42)*1.36);
+      } else {
+        a.model.pose({ gait:a.gait,stride:a.stride,aim:p.aim?1:0,pitch:p.pitch,flashTime:a.flash,idle:a.clock,
+          weapon:p.weapon,slash:a.slash>0?Math.sin(a.slash/.19*Math.PI):0,motion:true,dt });
+      }
+      next.push(a);
+    }
+    for (const [id,a] of byId) if (!visible.has(id)) remove(id,a);
+    actors=next;
+  }
+
+  return { update, get actors(){return actors;}, shot(id,weapon){
+    const a=byId.get(id);
+    if(a){if(weapon==='knife')a.slash=.19;else a.flash=.065;}
+  } };
+}

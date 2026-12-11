@@ -1,0 +1,103 @@
+import assert from 'node:assert/strict';
+import * as THREE from 'three';
+import { createEffects } from '../src/effects.js';
+
+const make = (options) => {
+  const scene = new THREE.Scene();
+  const effects = createEffects(scene, options);
+  const group = scene.children[0];
+  const meshes = group.children.filter((child) => child.isInstancedMesh);
+  const mist = group.children.filter((child) => child.isPoints);
+  assert.equal(meshes.length, 5);
+  assert.equal(mist.length, 16);
+  return { effects, group, meshes, mist };
+};
+
+const optimized = make();
+const reference = make({ reference: true });
+const origin = new THREE.Vector3(0, 1, 0);
+const target = new THREE.Vector3(0, 1, 10);
+const normal = new THREE.Vector3(0, 1, 0);
+let checks = 0;
+
+function verify(label, expected) {
+  assert.deepEqual(optimized.group.children.map((c) => c.type), reference.group.children.map((c) => c.type), label);
+  for (let i = 0; i < 5; i++) {
+    const a = optimized.meshes[i], b = reference.meshes[i];
+    assert.equal(a.count, b.count, label);
+    assert.equal(a.geometry.type, b.geometry.type, label);
+    for (const key of ['type', 'opacity', 'transparent', 'depthWrite', 'blending', 'side', 'polygonOffset', 'polygonOffsetFactor', 'metalness', 'roughness']) {
+      assert.equal(a.material[key], b.material[key], `${label}: material ${key}`);
+    }
+    assert.equal(a.material.color.getHex(), b.material.color.getHex(), label);
+    assert.deepEqual(a.instanceMatrix.array, b.instanceMatrix.array, `${label}: matrices`);
+    assert.deepEqual(a.instanceColor?.array, b.instanceColor?.array, `${label}: colors`);
+    let drawable = 0;
+    for (let j = 0; j < a.count; j++) {
+      const m = a.instanceMatrix.array, k = j * 16;
+      if (m[k] || m[k + 1] || m[k + 2] || m[k + 4] || m[k + 5] || m[k + 6] || m[k + 8] || m[k + 9] || m[k + 10]) drawable++;
+    }
+    assert.equal(a.visible, drawable > 0, `${label}: pool ${i} visibility`);
+    assert.equal(b.visible, true, `${label}: reference pool ${i}`);
+    if (expected) assert.equal(drawable, expected[i], `${label}: pool ${i} drawable count`);
+  }
+  for (let i = 0; i < 16; i++) {
+    const a = optimized.mist[i], b = reference.mist[i];
+    assert.equal(a.visible, b.visible, label);
+    assert.deepEqual(a.position.toArray(), b.position.toArray(), label);
+    assert.equal(a.material.opacity, b.material.opacity, label);
+    assert.equal(a.material.size, b.material.size, label);
+  }
+  checks++;
+}
+
+// Give each implementation the same random sequence without changing the caller's RNG.
+function run(method, ...args) {
+  const random = Math.random;
+  try {
+    for (const instance of [optimized, reference]) {
+      let seed = 123456789;
+      Math.random = () => ((seed = (1664525 * seed + 1013904223) >>> 0) / 2 ** 32);
+      instance.effects[method](...args);
+    }
+  } finally {
+    Math.random = random;
+  }
+}
+
+verify('initial', [0, 0, 0, 0, 0]);
+run('tracer', origin, target);
+run('impact', origin, normal);
+run('casing', origin, normal);
+run('impact', origin, normal, true);
+verify('spawn', [1, 7, 8, 1, 1]);
+assert.equal(optimized.mist.filter((m) => m.visible).length, 1);
+run('update', 0.1);
+verify('active update', [0, 7, 8, 1, 1]);
+run('update', 2);
+verify('expired', [0, 0, 0, 0, 1]);
+assert.equal(optimized.mist.filter((m) => m.visible).length, 0);
+
+// Overflow all rings, including a zero-length tracer overwriting a live slot.
+for (let i = 0; i < 40; i++) run('tracer', origin, target);
+for (let i = 0; i < 50; i++) run('casing', origin, normal);
+for (let i = 0; i < 35; i++) run('impact', origin, normal);
+for (let i = 0; i < 20; i++) run('impact', origin, normal, true);
+verify('ring overflow', [32, 128, 160, 48, 30]);
+assert.equal(optimized.mist.filter((m) => m.visible).length, 16);
+run('tracer', origin, origin);
+verify('degenerate overwrite', [31, 128, 160, 48, 30]);
+run('update', 2);
+verify('overflow expired', [0, 0, 0, 0, 30]);
+run('reset');
+verify('reset', [0, 0, 0, 0, 0]);
+assert.equal(optimized.mist.filter((m) => m.visible).length, 0);
+run('tracer', origin, origin);
+verify('degenerate empty', [0, 0, 0, 0, 0]);
+run('impact', origin, normal);
+run('casing', origin, normal);
+run('tracer', origin, target, true);
+verify('reuse after reset', [1, 7, 8, 1, 1]);
+run('reset');
+verify('second reset', [0, 0, 0, 0, 0]);
+console.log(`effects pools: ${checks} states verified`);

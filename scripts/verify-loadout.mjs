@@ -1,0 +1,88 @@
+import assert from 'node:assert/strict';
+import {existsSync} from 'node:fs';
+import {mkdir,writeFile} from 'node:fs/promises';
+import {createServer} from 'vite';
+import {chromium} from './isolated-browser.mjs';
+const exe=[process.env.BROWSER_PATH,'C:/Program Files/Google/Chrome/Application/chrome.exe','C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe'].find(p=>p&&existsSync(p));
+const server=await createServer({cacheDir:'node_modules/.vite-loadout-check',logLevel:'error',mode:'development',server:{host:'127.0.0.1',port:0,watch:null}});await server.listen();
+let browser;
+const evidence=process.argv.find(arg=>arg.startsWith('--out='))?.slice('--out='.length);
+const output=evidence??(process.argv.includes('--capture')?'verification/night-tide':null);
+const scopeTrace={};
+try{
+  if(output)await mkdir(output,{recursive:true});
+  browser=await chromium.launch({executablePath:exe});
+  const trace=[];
+  for(const map of ['cyber','harbor']){
+    const page=await browser.newPage({viewport:{width:1600,height:900}}),errors=[];
+    await page.addInitScript(()=>{let seed=191;Math.random=()=>((seed=(Math.imul(seed,1664525)+1013904223)>>>0)/4294967296);});
+    const url=server.resolvedUrls.local[0];await page.route('**/*',r=>new URL(r.request().url()).origin===new URL(url).origin?r.continue():(errors.push(r.request().url()),r.abort()));
+    page.on('pageerror',e=>errors.push(String(e)));page.on('console',m=>{if(m.type()==='error')errors.push(m.text());});
+    await page.goto(`${url}?verify&stepped&map=${map}`);
+    await page.waitForFunction(()=>window.__ember?.snapshot().ready);
+    const snap=n=>page.evaluate(n=>{__ember.step(n);return __ember.snapshot();},n);
+    const waitPlay=()=>page.waitForFunction(()=>__ember.snapshot().mode==='playing'&&!!document.pointerLockElement);
+    const photo=async(name,dom=false)=>{if(!output||(!evidence&&map!=='cyber'))return;const path=`${output}/${evidence?`${map}-`:''}${name}.jpg`;if(dom)await page.screenshot({path,quality:92});else {const jpeg=await page.evaluate(()=>{__ember.step(0);return document.querySelector('.game-canvas').toDataURL('image/jpeg',.92).split(',')[1];});await writeFile(path,Buffer.from(jpeg,'base64'));}};
+    const pack=async()=>{await page.keyboard.press('KeyB');await page.waitForFunction(()=>__ember.snapshot().mode==='backpack'&&!document.pointerLockElement);};
+    const select=async key=>{await page.keyboard.press(key);await waitPlay();return snap(75);};
+    const tap=async()=>{await page.mouse.down();const s=await snap(1);await page.mouse.up();return s;};
+    await page.getByTestId('start').click();await waitPlay();await page.evaluate(()=>__ember.freeze(true));const results=[];
+    let s=await snap(80);assert.equal(s.weapon,'rifle');await photo('loadout-rifle');
+    await page.mouse.down({button:'right'});assert.ok((await snap(72)).fov<49);
+    await page.mouse.up({button:'right'});assert.ok((await snap(72)).fov>64);
+    s=await tap();assert.equal(s.ammo,29);
+    await pack();assert.ok(await page.getByTestId('backpack').isVisible());await photo('loadout-bag',true);const paused=await snap(120);assert.equal(paused.time,s.time);assert.equal(paused.ammo,29);
+    if(map==='cyber'){await page.getByTestId('backpack-sniper').click();await waitPlay();s=await snap(75);}else s=await select('Digit2');assert.deepEqual([s.weapon,s.ammo,s.reserve],['sniper',5,20]);await photo('loadout-sniper');
+    if(map==='cyber')assert.ok(await page.evaluate(()=>__ember.place(.9,22,0,-.065)&&__ember.target(.9,15,0,0,0)));
+    const stages=[];
+    await page.evaluate(()=>{
+      window.scopeInput=[];
+      for(const type of ['mousedown','mouseup','contextmenu'])window.addEventListener(type,event=>{
+        if(event.button===2)scopeInput.push({type,seq:__ember.snapshot().seq,trusted:event.isTrusted,canceled:event.defaultPrevented});
+      });
+    });
+    const scopeState=async(action,state,active,ammo)=>{
+      const visible=await page.getByTestId('sniper-scope').isVisible();
+      stages.push({action,seq:state.seq,scoped:state.scoped,visible,fov:state.fov,ammo:state.ammo});
+      assert.equal(state.mode,'playing');assert.equal(state.scoped,active,action);assert.equal(visible,active,action);
+      assert.ok(active?state.fov<19:state.fov>64,`${action}: ${state.fov}`);assert.equal(state.ammo,ammo,action);
+    };
+    await page.mouse.down({button:'right'});await scopeState('right down held 600ms',await snap(72),true,5);
+    await page.mouse.up({button:'right'});await scopeState('right up then 600ms',await snap(72),true,5);await photo('loadout-scope',true);
+    await page.mouse.down();s=await snap(241);await page.mouse.up();await scopeState('scoped left held 2s',s,true,4);
+    if(map==='cyber')assert.equal(s.kills,1,'scoped shot must register on the target');results.push(s.ammo);
+    await page.mouse.down({button:'right'});await scopeState('second right down',await snap(72),false,4);
+    await page.mouse.up({button:'right'});await scopeState('second right up',await snap(72),false,4);
+    await scopeState('unscoped left tap',await tap(),false,3);await scopeState('cooldown left tap',await tap(),false,3);
+    await page.mouse.down({button:'right'});await page.mouse.up({button:'right'});await scopeState('right tap before reload',await snap(72),true,3);
+    await page.keyboard.press('KeyR');s=await snap(30);assert.ok(s.reloadFor>1);await scopeState('during reload',s,true,3);
+    await pack();s=await select('Digit1');assert.deepEqual([s.weapon,s.ammo,s.reserve,s.reloadFor],['rifle',29,120,0]);results.push(s.ammo);
+    await pack();s=await select('Digit2');assert.deepEqual([s.ammo,s.reserve],[3,20]);await scopeState('back to sniper from rifle',s,false,3);
+    await page.keyboard.press('KeyR');s=await snap(245);assert.deepEqual([s.ammo,s.reserve],[5,18]);results.push(s.reserve);
+    await page.mouse.down({button:'right'});await page.mouse.up({button:'right'});await scopeState('right tap before knife',await snap(72),true,5);
+    await page.keyboard.press('Digit3');s=await snap(56);assert.equal(s.weapon,'knife');await page.keyboard.press('Digit1');s=await snap(75);assert.deepEqual([s.weapon,s.ammo,s.reserve],['sniper',5,18]);await scopeState('back to sniper from knife',s,false,5);
+    await pack();s=await select(map==='cyber'?'KeyB':'Escape');assert.equal(s.weapon,'sniper');
+    const input=await page.evaluate(()=>window.scopeInput);
+    assert.deepEqual(input.filter(e=>e.type!=='contextmenu').map(e=>e.type),Array.from({length:4},()=>['mousedown','mouseup']).flat());
+    assert.ok(input.every(e=>e.trusted&&((e.type==='mouseup')||e.canceled)));
+    scopeTrace[map]={input,stages};
+    if(map==='cyber'){
+      // Isolate the glow via its public A/B control without changing pose or simulation time.
+      const counts=await page.evaluate(async()=>{
+        const {createViewmodel}=await import('/src/viewmodel.js');const T=await import('/node_modules/three/build/three.module.js');
+        const renderer=new T.WebGLRenderer(),w=960,h=540,rt=new T.WebGLRenderTarget(w,h);renderer.setRenderTarget(rt);
+        const counts={};for(const kind of ['rifle','sniper']){
+          const v=createViewmodel(kind,{weaponStyle:'luminous'});v.resize(w/h);
+          for(let i=0;i<84;i++)v.update(1/120);
+          const capture=enabled=>{v.artGlow(enabled);renderer.render(v.scene,v.camera);const p=new Uint8Array(w*h*4);renderer.readRenderTargetPixels(rt,0,0,w,h,p);return p;};
+          const a=capture(true),b=capture(false),again=capture(true);let changed=0;
+          for(let i=0;i<a.length;i+=4){if(Math.max(...[0,1,2].map(j=>Math.abs(a[i+j]-again[i+j])))>1)throw Error('inlay replay unstable');if(Math.max(...[0,1,2].map(j=>Math.abs(a[i+j]-b[i+j])))>5)changed++;}
+          counts[kind]=changed;
+        }rt.dispose();renderer.dispose();return counts;
+      });assert.ok(counts.rifle>45&&counts.sniper>45,JSON.stringify(counts));console.log('Glow on/off at the same 700ms pose, 960×540:',counts);
+    }
+    assert.deepEqual(errors,[]);trace.push(results);await page.close();console.log(`PASS ${map}: rifle hold ADS, sniper scope toggle, scoped/unscoped single-shot, cooldown, reload, weapon switches and independent ammo`);
+  }
+  assert.deepEqual(...trace);
+  if(evidence)await writeFile(`${evidence}/scope.json`,JSON.stringify(scopeTrace,null,2)+'\n');
+}finally{await browser?.close();await server.close();}

@@ -1,0 +1,77 @@
+export const BINDING_LABELS = Object.freeze({
+  forward: '向前', back: '向后', left: '向左', right: '向右',
+  sprint: '疾跑', crouch: '蹲下', jump: '跳跃', reload: '换弹', scores: '查看战绩',
+  rifle: '切换主武器', knife: '切换近战武器', lastWeapon: '切回上一件武器', backpack: '打开 / 关闭背包',
+  inspect: '检视 / 连续转刀',
+});
+
+export const DEFAULT_BINDINGS = Object.freeze({
+  forward: 'KeyW', back: 'KeyS', left: 'KeyA', right: 'KeyD',
+  sprint: 'ShiftLeft', crouch: 'KeyC', jump: 'Space', reload: 'KeyR', scores: 'Tab',
+  rifle: 'Digit1', knife: 'Digit3', lastWeapon: 'KeyQ', backpack: 'KeyB',
+  inspect: 'KeyF',
+});
+
+const specialKeys = new Map(Object.entries({
+  Escape: 'Esc', Tab: 'Tab', Space: 'Space', Enter: 'Enter', Backspace: 'Backspace',
+  ShiftLeft: '左 Shift', ShiftRight: '右 Shift', ControlLeft: '左 Ctrl', ControlRight: '右 Ctrl',
+  ArrowUp: '↑', ArrowDown: '↓', ArrowLeft: '←', ArrowRight: '→',
+  Insert: 'Insert', Delete: 'Delete', Home: 'Home', End: 'End', PageUp: 'Page Up', PageDown: 'Page Down',
+  Minus: '-', Equal: '=', BracketLeft: '[', BracketRight: ']', Backslash: '\\',
+  Semicolon: ';', Quote: "'", Backquote: '`', Comma: ',', Period: '.', Slash: '/',
+  IntlBackslash: 'Intl \\', NumpadAdd: '小键盘 +', NumpadSubtract: '小键盘 −',
+  NumpadMultiply: '小键盘 ×', NumpadDivide: '小键盘 ÷', NumpadDecimal: '小键盘 .', NumpadEnter: '小键盘 Enter',
+}));
+
+export function isBindingCode(code, action) {
+  return typeof code === 'string' && code !== 'Escape'
+    && !(action === 'backpack' && (code === 'Digit1' || code === 'Digit2'))
+    && (specialKeys.has(code) || /^(Key[A-Z]|Digit[0-9]|Numpad[0-9])$/.test(code));
+}
+
+export function keyLabel(code) {
+  if (specialKeys.has(code)) return specialKeys.get(code);
+  if (/^Numpad[0-9]$/.test(code)) return `小键盘 ${code.slice(-1)}`;
+  return code?.replace(/^(Key|Digit)/, '') ?? '';
+}
+
+const SETTINGS_KEY = 'ember-quay.settings';
+const numberSetting = (value, fallback, low, high) => Number.isFinite(value)
+  ? Math.max(low, Math.min(high, value)) : fallback;
+
+export function loadSettings() {
+  let saved;
+  try { saved = JSON.parse(localStorage.getItem(SETTINGS_KEY)); } catch { /* Storage may be unavailable. */ }
+  const bindings = Object.fromEntries(Object.entries(DEFAULT_BINDINGS).map(([action, fallback]) => {
+    const code = saved?.bindings?.[action];
+    return [action, isBindingCode(code, action) ? code : fallback];
+  }));
+  // Older settings may already use C for another action; keep those bindings intact.
+  if (!saved?.bindings?.crouch && Object.entries(bindings).some(([action, code]) => action !== 'crouch' && code === bindings.crouch)) {
+    bindings.crouch = ['ControlLeft', 'ControlRight', 'KeyV'].find((code) => !Object.values(bindings).includes(code)) ?? bindings.crouch;
+  }
+  // Adding the backpack must not reset an older layout if B is already in use.
+  if (!isBindingCode(saved?.bindings?.backpack, 'backpack')) {
+    const used = new Set(Object.entries(bindings).filter(([action]) => action !== 'backpack').map(([, code]) => code));
+    if (used.has(bindings.backpack)) {
+      bindings.backpack = [...'IVXACDEFGHJKLMNOPQRSTUWYZ'].map((letter) => `Key${letter}`).find((code) => !used.has(code));
+    }
+  }
+  // Adding inspect must not reset an older layout if F is already in use.
+  if (!isBindingCode(saved?.bindings?.inspect, 'inspect')) {
+    const used = new Set(Object.entries(bindings).filter(([action]) => action !== 'inspect').map(([, code]) => code));
+    if (used.has(bindings.inspect)) {
+      bindings.inspect = [...'GVHTYNUJIOPXKMZACDEBLQRSW'].map((letter) => `Key${letter}`).find((code) => !used.has(code)) ?? bindings.inspect;
+    }
+  }
+  return {
+    quality: ['high', 'balanced', 'fast'].includes(saved?.quality) ? saved.quality : 'high',
+    volume: numberSetting(saved?.volume, 0.65, 0, 1),
+    sensitivity: numberSetting(saved?.sensitivity, 1, 0.3, 2.5),
+    bindings: new Set(Object.values(bindings)).size === Object.keys(bindings).length ? bindings : { ...DEFAULT_BINDINGS },
+  };
+}
+
+export function saveSettings(settings) {
+  try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings)); } catch { /* Keep using session settings. */ }
+}

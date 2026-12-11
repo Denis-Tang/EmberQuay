@@ -44,14 +44,16 @@ export function createSnapshotBuffer({tickMs = 1000/LEGACY_TICK_RATE, delayMs = 
   }
 
   function sample(now) {
-    if (!snapshots.length) return {players: [], clock: undefined};
+    // `mode` reports buffer health: interp; oldest (render time precedes the buffer); extrap (at most one
+    // tick past the newest snapshot); starved (extrapolation exhausted, remote actors hold still).
+    if (!snapshots.length) return {players: [], clock: undefined, mode: 'starved'};
     // Limit slew by frame time as well as call count to keep render time advancing.
     const slew = Math.min(1, Math.max(0, now-(lastSampleAt ?? now))*.12);
     offset += Math.max(-slew, Math.min(slew, offsets[0].value-offset));
     lastSampleAt = now;
     const tick = (now-offset-delayMs)/tickMs;
     const oldest = snapshots[0];
-    if (tick <= oldest.tick) return {players: oldest.players, clock: oldest.clock};
+    if (tick <= oldest.tick) return {players: oldest.players, clock: oldest.clock, mode: 'oldest'};
 
     for (let i = 1; i < snapshots.length; i++) {
       const newer = snapshots[i];
@@ -67,12 +69,12 @@ export function createSnapshotBuffer({tickMs = 1000/LEGACY_TICK_RATE, delayMs = 
         return {...p, x: mix(q.x, p.x, t), y: mix(q.y, p.y, t), z: mix(q.z, p.z, t),
           pitch: mix(q.pitch, p.pitch, t), crouch: mix(q.crouch, p.crouch, t), yaw: q.yaw+turn*t};
       });
-      return {players, clock};
+      return {players, clock, mode: 'interp'};
     }
 
     const newest = snapshots.at(-1), dt = Math.min(tick-newest.tick, 1)*tickMs/1000;
     return {players: newest.players.map(p => ({...p, x: p.x+(p.vx??0)*dt, y: p.y+(p.vy??0)*dt, z: p.z+(p.vz??0)*dt})),
-      clock: newest.clock === undefined ? undefined : newest.clock+dt};
+      clock: newest.clock === undefined ? undefined : newest.clock+dt, mode: tick-newest.tick > 1 ? 'starved' : 'extrap'};
   }
 
   return {push, sample};

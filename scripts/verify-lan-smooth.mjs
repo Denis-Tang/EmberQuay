@@ -9,6 +9,7 @@ import { parseArgs } from 'node:util';
 import { startLanServer } from '../server/index.mjs';
 import { createMatch } from '../server/match.mjs';
 import { LAN_INTERPOLATION_DELAY_MS as remoteDelayMs } from '../src/lan-interp.js';
+import { random } from '../src/world-kit.js';
 import { formatTiming, intervals as timingIntervals, timingDistribution } from './lan-timing-metrics.mjs';
 
 const { values } = parseArgs({ options: { out: { type: 'string' }, seconds: { type: 'string', default: '8' } } });
@@ -28,9 +29,13 @@ if (!executablePath) throw new Error('No Chromium executable found');
 const viewport = { width: 800, height: 450 };
 const quality = 'fast';
 const botCount = 6;
-const noHoldThreshold = { A: .97, B: .95 };
-const ackP95LimitMs = 20;
+const randomSeed = 42;
+const initialSpawns = [{ x: 14, z: 24.8, yaw: -Math.PI / 2 }, { x: 12, z: 24.8, yaw: -Math.PI / 2 }];
+// At 144 Hz the 60 Hz input accumulator sends every 2 or 3 frames. The room can
+// wait up to 3 / 144 s (20.83 ms) for the other seat, leaving ~4.17 ms for processing.
+const ackP95LimitMs = 25;
 const stepEpsilonMeters = 1e-5;
+const stallShareLimit = .01;
 const warmupMs = 2000;
 const phases = [
   { ms: 1500, actions: ['forward'], turn: 0 },
@@ -76,6 +81,39 @@ function movement(windows, position, life) {
   };
 }
 
+// A stall is a frame pair where motion was due but the view did not move. `due` must come from the
+// simulation itself, not velocity: a blocked actor keeps its velocity while collision pins it in place.
+function stalls(frames, life, stalled, due = () => true) {
+  let expectedMovingFrames = 0, stalledFrames = 0, run = 0, longestStallFrames = 0;
+  let longestStall = null;
+  for (let i = 1; i < frames.length; i++) {
+    const previous = frames[i - 1], current = frames[i];
+    const lifeNow = life(current);
+    if (lifeNow == null || life(previous) !== lifeNow || !due(current)) {
+      run = 0;
+      continue;
+    }
+    expectedMovingFrames++;
+    if (!stalled(previous, current)) {
+      run = 0;
+      continue;
+    }
+    stalledFrames++;
+    if (++run > longestStallFrames) {
+      longestStallFrames = run;
+      longestStall = { from: frames[i - run].t, through: current.t };
+    }
+  }
+  return { expectedMovingFrames, stalledFrames, longestStallFrames, longestStall,
+    stallShare: expectedMovingFrames ? stalledFrames / expectedMovingFrames : null };
+}
+const heldStill = position => (previous, current) => {
+  const before = position(previous), after = position(current);
+  return !before || !after || Math.hypot(after[0] - before[0], after[2] - before[2]) <= stepEpsilonMeters;
+};
+// Remote actors stop only when the interpolation buffer runs dry; that is the network failure mode.
+const starved = (previous, current) => current.remoteMode === 'starved' || current.remoteMode === 'oldest';
+
 const framesBetween = (frames, start, end) => frames.filter(f => f.t >= start && f.t < end);
 const fps = frames => frames.length > 1 ? 1000 * (frames.length - 1) / (frames.at(-1).t - frames[0].t) : 0;
 const percent = value => `${(value * 100).toFixed(2)}%`;
@@ -84,8 +122,8 @@ const pointerLockAttempts = { A: 0, B: 0 };
 const errors = [];
 const queueDepths = [], stepTimes = [];
 let queuePlayerId, readQueue, queueAfter;
-// Use the first authored spawn when the host's spawn candidates tie.
-const server = await startLanServer({ host: '127.0.0.1', port: 0, staticRoot, botCount, random: () => 0,
+const server = await startLanServer({ host: '127.0.0.1', port: 0, staticRoot, botCount, random: random(randomSeed),
+  matchOptions: () => ({ initialSpawns }),
   seconds: seconds + 60, makeMatch(world, options) {
     const match = createMatch(world, options);
     readQueue = match.inputQueueStats;
@@ -286,6 +324,9 @@ try {
   const windows = movementWindows(intervals, end);
   const aMove = windows.map(window => framesBetween(aFrames, window.start, window.end));
   const bMove = windows.map(window => framesBetween(bFrames, window.start + remoteDelayMs, window.end + remoteDelayMs));
+  const aMeasured = framesBetween(aFrames, start, end);
+  const bMeasured = framesBetween(bFrames, start + remoteDelayMs, end + remoteDelayMs);
+  const remotePosition = f => f.remote[ids[0]], remoteLife = f => f.remoteLife[ids[0]];
   const corrections = aMove.flat().filter(f => f.life !== null).map(f => f.correction);
   const samples = queueDepths.length;
   if (!samples) throw new Error('No room steps sampled for A');
@@ -299,20 +340,24 @@ try {
   };
   const metrics = {
     A: {
-      fps: fps(framesBetween(aFrames, start, end)),
+      fps: fps(aMeasured),
       ...movement(aMove, f => f.cam, f => f.life),
+      // Due: the predicted 60 Hz step moved. A wall-pinned prediction has a zero step and is not a stall.
+      ...stalls(aMeasured, f => f.life, heldStill(f => f.cam), f => f.predictedStep > stepEpsilonMeters),
       maxCorrectionMeters: corrections.reduce((max, correction) => Math.max(max, correction), 0),
       framesAbove5cm: corrections.filter(correction => correction > .05).length,
     },
-    B: { fps: fps(framesBetween(bFrames, start + remoteDelayMs, end + remoteDelayMs)),
-      ...movement(bMove, f => f.remote[ids[0]], f => f.remoteLife[ids[0]]) },
+    B: { fps: fps(bMeasured),
+      ...movement(bMove, remotePosition, remoteLife),
+      ...stalls(bMeasured, remoteLife, starved),
+      extrapolatedShare: bMeasured.filter(f => f.remoteMode === 'extrap').length / Math.max(1, bMeasured.length) },
   };
   const passed = !errors.length && !pointerLockAttempts.A && !pointerLockAttempts.B &&
-    metrics.A.noHoldShare >= noHoldThreshold.A && metrics.B.noHoldShare >= noHoldThreshold.B &&
+    Object.values(metrics).every(m => m.stallShare !== null && m.stallShare <= stallShareLimit) &&
     timing.A.inputToAckMs.samples > 0 && timing.A.inputToAckMs.p95 <= ackP95LimitMs;
   const report = {
-    passed, viewport, quality, botCount, warmupMs, intervals, durationMs: end - start, remoteDelayMs,
-    stepEpsilonMeters, noHoldThreshold, ackP95LimitMs, pointerLockAttempts, metrics, queue, timing, arrivalFile, screenshots, errors,
+    passed, viewport, quality, botCount, randomSeed, initialSpawns, warmupMs, intervals, durationMs: end - start, remoteDelayMs,
+    stepEpsilonMeters, stallShareLimit, ackP95LimitMs, pointerLockAttempts, metrics, queue, timing, arrivalFile, screenshots, errors,
   };
   await writeFile(join(out, 'report.json'), JSON.stringify(report, null, 2) + '\n');
   for (const label of ['A', 'B']) {
@@ -322,6 +367,10 @@ try {
       `mean step ${(100 * m.meanStepMeters).toFixed(3)} cm, CV ${m.stepCV?.toFixed(3) ?? 'n/a'}, ` +
       `max step ${(100 * m.maxStepMeters).toFixed(2)} cm, longest hold ${m.longestHoldFrames} frames, ` +
       `${m.excludedDeathPairs} death/respawn pairs excluded`);
+    console.log(`${label} ${label === 'A' ? 'stalls' : 'buffer starvation'}: ${m.stallShare === null ? 'n/a' : percent(m.stallShare)} ` +
+      `(${m.stalledFrames}/${m.expectedMovingFrames} ${label === 'A' ? 'frames with a moving predicted step' : 'live frames'}), ` +
+      `longest ${m.longestStallFrames} frames` +
+      (label === 'B' ? `, extrapolated ${percent(m.extrapolatedShare)}` : ''));
   }
   console.log(`A correction: max ${(100 * metrics.A.maxCorrectionMeters).toFixed(3)} cm, ` +
     `${metrics.A.framesAbove5cm} frames > 5 cm`);
@@ -333,7 +382,7 @@ try {
   for (const label of ['A', 'B']) console.log(`${label} downlink payload: ${(timing[label].downlinkBytesPerSecond / 1024).toFixed(1)} KiB/s`);
   console.log(`Pointer-lock attempts: A=${pointerLockAttempts.A}, B=${pointerLockAttempts.B}`);
   if (errors.length) console.error(errors.join('\n'));
-  console.log(`${passed ? 'PASS' : 'FAIL'} (A ≥ 97%, B ≥ 95%, A ack p95 ≤ ${ackP95LimitMs} ms) — ${join(out, 'report.json')}`);
+  console.log(`${passed ? 'PASS' : 'FAIL'} (A/B stalls ≤ ${percent(stallShareLimit)}, A ack p95 ≤ ${ackP95LimitMs} ms) — ${join(out, 'report.json')}`);
   if (!passed) process.exitCode = 1;
 } catch (error) {
   console.error(`Pointer-lock attempts before failure: A=${pointerLockAttempts.A}, B=${pointerLockAttempts.B}`);

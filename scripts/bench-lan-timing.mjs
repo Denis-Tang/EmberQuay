@@ -6,11 +6,13 @@ import WebSocket from 'ws';
 import { startLanServer } from '../server/index.mjs';
 import { createMatch } from '../server/match.mjs';
 import { BUTTONS, SUBSTEP } from '../src/lan-movement.js';
+import { random as seededRandom } from '../src/world-kit.js';
 import { formatTiming, intervals, timingDistribution } from './lan-timing-metrics.mjs';
 
 const firePeriodSteps = Math.round(.7 / SUBSTEP);
 const frameMs = 1000 / 144;
 const tickMs = 1000 * SUBSTEP;
+const botSeed = 42;
 
 if (isMainThread) {
   const { values } = parseArgs({ options: { seconds: { type: 'string', default: '6' } } });
@@ -50,12 +52,18 @@ if (isMainThread) {
 }
 
 async function bench(seconds, name, phases) {
+  // Solo and aligned seats can step as soon as the current input batch arrives, with 3 ms for loopback processing.
+  // Offset seats can wait a full 144 Hz send interval (3 frames, 20.83 ms, rounded to 21 ms).
+  const latencyP95LimitMs = phases.every(phase => phase === 0) ? 3 : 21;
   const stepTimes = [], peers = [];
   const idle = Object.fromEntries(BUTTONS.map(button => [button, false]));
-  const server = await startLanServer({ host: '127.0.0.1', port: 0, botCount: 6, random: () => 0,
-    // Use the two north perimeter spawns so the timing run can keep both render loops active.
+  let roomEpoch;
+  const server = await startLanServer({ host: '127.0.0.1', port: 0, botCount: 6, random: seededRandom(botSeed),
+    // Keep both stationary seats near the northwest perimeter so BOT combat does not interrupt the input clock.
     seconds: 60, winScore: 1000, makeMatch(world, options) {
-      const match = createMatch(world, { ...options, initialSpawns: world.spawnPoints.slice(6, 8) });
+      const first = world.spawnPoints[6];
+      const match = createMatch(world, { ...options, initialSpawns: [first, { ...first, x: first.x + 1.5 }] });
+      roomEpoch = performance.now(); // The room starts its tick cadence immediately after makeMatch returns.
       return { ...match, step(dt) { stepTimes.push(performance.now()); match.step(dt); } };
     },
   });
@@ -101,19 +109,22 @@ async function bench(seconds, name, phases) {
 
     for (const seat of phases.keys()) await connect(`Timing ${seat + 1}`);
     const [a] = peers;
+    worker = new Worker(new URL(import.meta.url), { workerData: { seconds, phases } });
+    await once(worker, 'message', { signal: AbortSignal.timeout(1000) });
     a.send({ type: 'start' });
     await Promise.all(peers.map(async p => {
       while (!p.frame) await once(p.socket, 'message', { signal: startup });
       assert.equal(p.frame.players.filter(player => player.kind === 'bot').length, 6);
     }));
-    worker = new Worker(new URL(import.meta.url), { workerData: { seconds, phases } });
-    await once(worker, 'message', { signal: AbortSignal.timeout(1000) });
     // Finish entering play before measuring regular inputs from the render loops.
     for (const p of peers) p.send({ ...idle, type: 'input', seq: 0, active: true, weapon: 'rifle', yaw: 0, pitch: 1 });
     await Promise.all(peers.map(async p => {
       while (p.lastAck < 0) await once(p.socket, 'message', { signal: AbortSignal.timeout(250) });
     }));
-    const start = performance.now();
+    // Start in the next room window while both neutral inputs are still recent (100 ms).
+    // The 2 ms offset plus 144 Hz quantization puts unshifted inputs inside their early-step window.
+    const startTick = Math.ceil((performance.now() - roomEpoch) / tickMs);
+    const start = roomEpoch + startTick * tickMs + 2;
     const end = start + seconds * 1000;
     worker.on('message', inputs => {
       for (const { seat, seq, fire } of inputs) {
@@ -148,12 +159,12 @@ async function bench(seconds, name, phases) {
       console.log(`${label} input → ack: ${formatTiming(ack)}`);
       console.log(`${label} fire → own shot: ${formatTiming(shot)} (${p.shots.length}/${p.eligibleShots} alive presses)`);
       console.log(`${label} state payload: ${(p.bytes / ((p.states.at(-1)[1] - p.states[0][1]) / 1000) / 1024).toFixed(1)} KiB/s`);
-      if (ack.samples < seconds * 30 || ack.p95 > 12) failures.push(`${label} ack sample count or p95 > 12 ms`);
-      if (shot.samples < 2 || shot.samples !== p.eligibleShots || shot.p95 > 12) failures.push(`${label} shot coverage or p95 > 12 ms`);
+      if (ack.samples < seconds * 30 || ack.p95 > latencyP95LimitMs) failures.push(`${label} ack sample count or p95 > ${latencyP95LimitMs} ms`);
+      if (shot.samples < 2 || shot.samples !== p.eligibleShots || shot.p95 > latencyP95LimitMs) failures.push(`${label} shot coverage or p95 > ${latencyP95LimitMs} ms`);
       assert.ok(Math.abs(p.sent.size - seconds / SUBSTEP) <= 1, `${label} sent ${p.sent.size} inputs`);
       assert.ok(!p.error, p.error);
     }
-    console.log(failures.length ? `FAIL: ${failures.join(', ')}` : 'PASS (60 Hz ±1%, ack and shot p95 ≤ 12 ms)');
+    console.log(failures.length ? `FAIL: ${failures.join(', ')}` : `PASS (60 Hz ±1%, ack and shot p95 ≤ ${latencyP95LimitMs} ms)`);
     if (failures.length) process.exitCode = 1;
   } finally {
     await worker?.terminate();

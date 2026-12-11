@@ -210,7 +210,7 @@ function lanGame(server, predictor) {
     lanNames: new Map(), lanCorrection: new Vector3(), lanStepTime: 0, lanWeapon: 'rifle', weapon: 'rifle', mode: 'playing',
     ui: {setCrosshair: noop, settings: {sensitivity: 1}}, audio: {step: noop}, equipment: {reset: noop, update: noop},
     remote: {update: noop}, fx: {update: noop}, poseCamera: noop, lanEvents: noop, tickHud: noop, config: {tick: 2},
-    seq: 1, confirmedUntil: 0, lanFrame: null, lanSelf: null, lanPeers: [], lanRenderedPeers: [], lanView: undefined,
+    seq: 1, confirmedUntil: 0, lanFrame: null, lanSelf: null, lanPeers: [], lanRenderedPeers: [], lanView: undefined, lanSampleMode: undefined, lanPoseStep: 0,
     primary: 'rifle', grounded: true, duration: 60, moveX: 0, moveZ: 0, aim: false, sprint: false, avatarClock: 0,
     killStreak: 0, ammo: 0, reserve: 0, reloadFor: 0, equipFor: 0, respawnFor: 0,
     aiming: 0, eyeMotion: 0, stepDist: 0, sniperChargeUntil: 0, sniperAim: false, lanEquipFromScope: false,
@@ -365,7 +365,7 @@ test('interpolation uses the short yaw arc and switches staged, life and warp tr
 
 test('snapshot buffer discards stale ticks, caps extrapolation and resets for a new match', () => {
   const buffer = createSnapshotBuffer({tickMs: 40, delayMs: 0, capacity: 2});
-  assert.deepEqual(buffer.sample(0), {players: [], clock: undefined});
+  assert.deepEqual(buffer.sample(0), {players: [], clock: undefined, mode: 'starved'});
   buffer.push(state(4, [moving(10)]), 160);
   buffer.push(state(5, [moving(11)]), 200);
   buffer.push(state(6, [moving(12, {vy: 2, vz: -3})]), 240);
@@ -373,11 +373,13 @@ test('snapshot buffer discards stale ticks, caps extrapolation and resets for a 
   buffer.push(state(6, [moving(99)]), 260);
   assert.equal(buffer.sample(160).players[0].x, 11);
   near(buffer.sample(260).players[0].x, 12.1);
+  assert.equal(buffer.sample(260).mode, 'extrap');
   const [held] = buffer.sample(280).players;
   near(held.x, 12.2);
   near(held.y, .08);
   near(held.z, -.12);
   assert.deepEqual(buffer.sample(1000).players, [held]);
+  assert.equal(buffer.sample(1000).mode, 'starved');
   buffer.push(state(0, [moving(-10)], 'b'), 1001);
   assert.equal(buffer.sample(1001).players[0].x, -10);
   near(buffer.sample(1021).players[0].x, -9.9);

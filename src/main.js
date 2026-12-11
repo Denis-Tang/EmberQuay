@@ -180,6 +180,7 @@ async function boot({district=defaultDistrict,session=null}={}) {
   const remote=session?createLanActors(scene):null;
   const rows=bots?[player,...bots.actors].map(a=>({name:a.name,isPlayer:a===player,kills:0,deaths:0})):[];
   // LAN queues weapon input here; the shared HUD/equipment state uses server snapshots.
+  let lanSampleMode, lanPoseStep=0;
   let lanWeapon='rifle', lanFrame=null, lanSelf=null, lanPeers=[], lanRenderedPeers=[], lanStepTime=0, lanView, lanReload=false, lanEquipFromScope=false;
   const lanCorrection=new T.Vector3();
   const lanNames=new Map();
@@ -358,6 +359,7 @@ async function boot({district=defaultDistrict,session=null}={}) {
       record(now){
         if(!active)return;
         frames.push({t:performance.timeOrigin+now,cam:camera.position.toArray(),
+          predictedStep:lanPoseStep,remoteMode:lanSampleMode,
           life:player.alive&&!lanSelf?.staged?lanSelf?.deaths:null,correction:lanCorrection.length(),
           remoteLife:Object.fromEntries(remote.actors.filter(a=>a.kind==='human').map(a=>[a.id,a.alive?a.deaths:null])),
           remote:Object.fromEntries(remote.actors.filter(a=>a.model.root.visible)
@@ -810,8 +812,8 @@ async function boot({district=defaultDistrict,session=null}={}) {
     if(!p.alive)respawnFor=Math.max(0,respawnFor-dt);
     const active=mode==='playing'&&(lanProbe?.active||document.pointerLockElement===renderer.domElement);
     const canAct=active&&player.alive&&!state?.over;
-    const {players:peers,clock}=session.sampleRemote(performance.now());
-    lanRenderedPeers=peers;lanView=Number.isFinite(clock)?clock:undefined;
+    const {players:peers,clock,mode:sampleMode}=session.sampleRemote(performance.now());
+    lanRenderedPeers=peers;lanSampleMode=sampleMode;lanPoseStep=0;lanView=Number.isFinite(clock)?clock:undefined;
     aim=active&&player.alive&&weapon===lanWeapon&&canAim();
     sprint=active&&p.sprint;
     if(canAct) {
@@ -830,7 +832,7 @@ async function boot({district=defaultDistrict,session=null}={}) {
       const pose=predictor.sample(canAct?lanStepTime/SUBSTEP:1);
       lanCorrection.multiplyScalar(Math.exp(-rawDt/.08));
       player.x=pose.x+lanCorrection.x;player.y=pose.y+lanCorrection.y;player.z=pose.z+lanCorrection.z;player.crouch=pose.crouch;
-      grounded=pose.grounded;moveX=pose.vx;moveZ=pose.vz;
+      grounded=pose.grounded;moveX=pose.vx;moveZ=pose.vz;lanPoseStep=pose.step;
     }
     if(canAct){
       const speed=Math.hypot(moveX,moveZ),gait=grounded?clamp(speed/5.35,0,1):0;

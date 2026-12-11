@@ -74,7 +74,9 @@ export function createLanPredictor(world) {
   function sample(alpha) {
     return {x: mix(before.x, state.x, alpha), y: mix(before.y, state.y, alpha),
       z: mix(before.z, state.z, alpha), crouch: mix(before.crouch, state.crouch, alpha),
-      vx: state.vx, vy: state.vy, vz: state.vz, grounded: state.grounded};
+      vx: state.vx, vy: state.vy, vz: state.vz, grounded: state.grounded,
+      // Horizontal travel of the latest simulated step; zero while collision holds the actor.
+      step: Math.hypot(state.x-before.x, state.z-before.z)};
   }
 
   return {reset, advance, reconcile, sample};

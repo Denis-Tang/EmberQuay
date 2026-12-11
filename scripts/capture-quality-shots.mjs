@@ -1,0 +1,64 @@
+// Headless, fixed-step screenshots of authored camera shots for before/after image comparison.
+// Same safety contract as bench-gpu.mjs: no window, no OS input, pointer lock fails the run.
+//
+//   node scripts/capture-quality-shots.mjs --out DIR [--quality high] [--size 1920x1080] [--maps cyber,harbor]
+// Then: python scripts/compare-shots.py BASE_DIR CANDIDATE_DIR
+import { existsSync } from 'node:fs';
+import { mkdir, writeFile } from 'node:fs/promises';
+import { parseArgs } from 'node:util';
+import { createRequire } from 'node:module';
+import { createServer } from 'vite';
+
+const { chromium } = createRequire(import.meta.url)('playwright-core');
+const { values: opt } = parseArgs({ options: {
+  out: { type: 'string' }, quality: { type: 'string', default: 'high' },
+  size: { type: 'string', default: '1920x1080' }, maps: { type: 'string', default: 'cyber,harbor' },
+} });
+if (!opt.out) throw new Error('--out is required');
+if (existsSync(opt.out)) throw new Error(`refusing to overwrite existing evidence: ${opt.out}`);
+const [width, height] = opt.size.split('x').map(Number);
+const executablePath = [process.env.BROWSER_PATH, 'C:/Program Files/Google/Chrome/Application/chrome.exe',
+  'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe'].find(p => p && existsSync(p));
+// [shot, show first-person weapon]
+const views = [['vista', false], ['facade', false], ['quay', false], ['lane', true]];
+
+const server = await createServer({ cacheDir: 'node_modules/.vite-shots', mode: 'development', logLevel: 'error',
+  server: { host: '127.0.0.1', port: 0, watch: null, hmr: false } });
+await server.listen();
+const url = new URL(server.resolvedUrls.local[0]).origin;
+let browser;
+const index = { quality: opt.quality, width, height, shots: [] };
+try {
+  browser = await chromium.launch({ executablePath, headless: true });
+  await mkdir(opt.out, { recursive: true });
+  for (const map of opt.maps.split(',')) {
+    const context = await browser.newContext({ viewport: { width, height }, deviceScaleFactor: 1, reducedMotion: 'reduce' });
+    await context.addInitScript(quality => {
+      let a = 0x7151de; Math.random = () => { a = (Math.imul(a, 1664525) + 1013904223) >>> 0; return a / 4294967296; };
+      window.__pointerLockAttempts = 0;
+      Element.prototype.requestPointerLock = function () { window.__pointerLockAttempts++; return Promise.reject(new Error('forbidden')); };
+      try { localStorage.setItem('ember-quay.settings', JSON.stringify({ quality })); } catch {}
+    }, opt.quality);
+    await context.route('**/*', r => new URL(r.request().url()).origin === url ? r.continue() : r.abort());
+    const page = await context.newPage();
+    const errors = [];
+    page.on('pageerror', e => errors.push(e.message));
+    await page.goto(`${url}/?map=${map}&verify&stepped`, { waitUntil: 'domcontentloaded' });
+    await page.waitForFunction(() => window.__ember?.snapshot().ready, undefined, { timeout: 60000 });
+    await page.addStyleTag({ content: '#app > :not(canvas){visibility:hidden!important}' });
+    for (const [name, weapon] of views) {
+      const snap = await page.evaluate(([n, w]) => { __ember.inspect(n, w); __ember.step(24); return __ember.snapshot(); }, [name, weapon]);
+      const file = `${map}-${name}.png`;
+      await page.locator('canvas.game-canvas').screenshot({ path: `${opt.out}/${file}`, animations: 'disabled' });
+      index.shots.push({ map, name, file, quality: snap.quality, viewport: snap.viewport, stats: snap.stats });
+      console.log(`${file} ${snap.quality} ${snap.viewport.join('x')} calls ${snap.stats.calls} tris ${snap.stats.triangles}`);
+    }
+    if (await page.evaluate(() => window.__pointerLockAttempts)) throw new Error('pointer lock requested');
+    if (errors.length) throw new Error(errors.join(' | '));
+    await context.close();
+  }
+  await writeFile(`${opt.out}/shots.json`, JSON.stringify(index, null, 2) + '\n');
+} finally {
+  await browser?.close();
+  await server.close();
+}

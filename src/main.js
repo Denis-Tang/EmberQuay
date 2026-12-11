@@ -783,7 +783,7 @@ async function boot({district=defaultDistrict,session=null}={}) {
     bench?.record(performance.now()-started);
     requestAnimationFrame(frame);
   }
-  // Bench phases: 'menu' idles on the start screen, 'play' runs a scripted invulnerable
+  // Bench phases: 'menu' idles on the start screen, 'warm' and 'play' run a scripted invulnerable
   // walk-turn-fire loop against the six seeded bots, 'pause' holds the pause screen.
   function gpuName(){
     const gl=renderer.getContext(),ext=gl.getExtension('WEBGL_debug_renderer_info');
@@ -792,7 +792,7 @@ async function boot({district=defaultDistrict,session=null}={}) {
   const bench=benchMode?{
     phase:null,clock:0,frames:[],phases:[],
     drive(rawDt){
-      if(this.phase!=='play'||mode!=='playing')return;
+      if((this.phase!=='play'&&this.phase!=='warm')||mode!=='playing')return;
       this.clock+=rawDt;
       keys.add(ui.settings.bindings.forward);
       mouseX+=900*rawDt;
@@ -808,7 +808,7 @@ async function boot({district=defaultDistrict,session=null}={}) {
       const now=performance.now();
       if(this.phases.length)this.phases.at(-1).end=now;
       this.phase=name;this.clock=0;inputsOff();
-      if(name==='play'){if(mode!=='playing'){resetRound();mode='playing';ui.screen('playing');}}
+      if(name==='play'||name==='warm'){if(mode!=='playing'){resetRound();mode='playing';ui.screen('playing');}}
       else if(name==='pause'){if(mode==='playing')pause();}
       this.phases.push({name,start:now,end:null});
     },

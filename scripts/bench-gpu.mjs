@@ -50,10 +50,9 @@ function summarize(raw) {
       (bySection[s.name] ??= []).push(s.ms);
     }
     const perFrame = [...byFrame.values()];
-    // Shadow cost: the first section of a frame carries the shadow map when one was due.
-    const first = new Map();
-    for (const s of gpu) if (!first.has(s.frame)) first.set(s.frame, s);
-    const lead = [...first.values()];
+    // Shadow cost: three.js draws a due shadow map inside the main world pass (the mirror
+    // pass disables shadow updates), so compare 'world' on frames with and without one.
+    const lead = gpu.filter(s => s.name === 'world');
     const due = lead.filter(s => s.shadow).map(s => s.ms), idle = lead.filter(s => !s.shadow).map(s => s.ms);
     const shadowDelta = due.length && idle.length ? mean(due) - mean(idle) : null;
     const fps = frames.length / wall;

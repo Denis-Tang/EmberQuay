@@ -5,9 +5,12 @@ import {BUTTONS, EPS, FIRE, HEAVY, JUMP, LAN_WEAPONS as WEAPONS, PITCH_LIMIT, RE
   beginReload, inputEdges, stepMovement} from '../src/lan-movement.js';
 
 const INPUT_TIMEOUT = .3, MAX_INPUTS = 6, RESPAWN_SECONDS = 2.18;
+const HISTORY_SECONDS = .3, MAX_REWIND = .25, HISTORY_SIZE = Math.ceil(HISTORY_SECONDS/MAX_STEP)+1;
 const TAU = 2 * Math.PI;
 const KNIFE_REACH = 1.85, KNIFE_CONTACT = .09, KNIFE_HEAVY_CONTACT = .23;
 const clamp = (x, lo, hi) => Math.max(lo, Math.min(hi, x));
+const mix = (a, b, t) => a + (b-a)*t;
+const historySlice = time => Math.floor((time+EPS)/MAX_STEP);
 function yawAngle(yaw) {
   const angle = yaw % TAU;
   return angle > Math.PI ? angle - TAU : angle < -Math.PI ? angle + TAU : angle;
@@ -81,7 +84,7 @@ export function createMatch(world, {players = [], botCount = 0, seconds = 300, w
     if (!s) return false;
     place(p, s);
     Object.assign(p, {
-      hp: 100, alive: true, sprint: false, aim: false, sniperUnscopeLatch: false, weapon: p.primary,
+      hp: 100, alive: true, historyStart: clock, sprint: false, aim: false, sniperUnscopeLatch: false, weapon: p.primary,
       reloadFor: 0, equipFor: 0, respawnFor: 0, slashFor: 0, slashHeavy: false, control: null, edges: 0, inputs: [],
       loadout: Object.fromEntries(Object.entries(WEAPONS).map(([name, w]) => [name, {ammo: w.capacity, reserve: w.spare, readyAt: 0}])),
     });
@@ -94,8 +97,10 @@ export function createMatch(world, {players = [], botCount = 0, seconds = 300, w
     if (id == null || roster.has(id)) return false;
     const appearances = kind === 'human' ? 4 : BOT_NAMES.length;
     const look = Number.isInteger(appearance) && appearance >= 0 && appearance < appearances ? appearance : 0;
-    const p = {id, name, kind, appearance: look, connected: true, kills: 0, deaths: 0, primary: 'rifle', lastSeq: -1, ack: -1};
+    const p = {id, name, kind, appearance: look, connected: true, kills: 0, deaths: 0, primary: 'rifle', lastSeq: -1, ack: -1,
+      history: new Array(HISTORY_SIZE)};
     if (!spawn(p, s)) return false;
+    recordPose(p);
     roster.set(id, p);
     return true;
   }
@@ -120,6 +125,7 @@ export function createMatch(world, {players = [], botCount = 0, seconds = 300, w
     if (p?.kind !== 'human' || !p.connected) return false;
     Object.assign(p, {connected: false, control: null, edges: 0, inputs: [], slashFor: 0, slashHeavy: false, reloadFor: 0,
       aim: false, sniperUnscopeLatch: false, sprint: false, vx: 0, vy: 0, vz: 0});
+    recordPose(p);
     return true;
   }
 
@@ -134,7 +140,8 @@ export function createMatch(world, {players = [], botCount = 0, seconds = 300, w
         place(p, s);
       }
     }
-    Object.assign(p, {connected: true, lastSeq: -1, ack: -1, inputs: []});
+    Object.assign(p, {connected: true, rejoinedAt: clock, lastSeq: -1, ack: -1, inputs: []});
+    recordPose(p);
     return true;
   }
 
@@ -150,6 +157,7 @@ export function createMatch(world, {players = [], botCount = 0, seconds = 300, w
     if (!p.alive) return true;
     const prev = p.inputs.at(-1)?.control ?? p.control;
     const control = {weapon: msg.weapon, yaw: yawAngle(msg.yaw), pitch: clamp(msg.pitch, -PITCH_LIMIT, PITCH_LIMIT), heavy: Boolean(msg.heavy)};
+    if (Number.isFinite(msg.view)) control.view = msg.view;
     for (const k of BUTTONS) control[k] = msg[k];
     p.inputs.push({seq: msg.seq, control, edges: inputEdges(prev, control)});
     if (p.inputs.length > MAX_INPUTS) {
@@ -159,21 +167,63 @@ export function createMatch(world, {players = [], botCount = 0, seconds = 300, w
     return true;
   }
 
-  function trace(p, o, d, max) {
+  function recordPose(p) {
+    // Partial steps in the same 60 Hz interval refresh its slot.
+    const slice = historySlice(clock);
+    const pose = p.history[slice%HISTORY_SIZE] ??= {id: p.id};
+    pose.clock = clock;
+    pose.x = p.x;
+    pose.y = p.y;
+    pose.z = p.z;
+    pose.yaw = p.yaw;
+    pose.pitch = p.pitch;
+    pose.crouch = p.crouch;
+    pose.alive = p.alive;
+    pose.connected = p.connected;
+    pose.rejoinedAt = p.rejoinedAt;
+  }
+
+  function rewindTargets(shooter, at) {
+    const poses = [], latest = historySlice(clock);
+    for (const p of roster.values()) {
+      // Current eligibility also excludes actors killed by an earlier attack in this slice.
+      if (p === shooter || !p.connected || !p.alive || at < p.historyStart) continue;
+      let newer = p, end = clock;
+      const first = Math.max(latest-HISTORY_SIZE+1, historySlice(p.historyStart));
+      for (let slice = latest; slice >= first; slice--) {
+        const older = p.history[slice%HISTORY_SIZE];
+        if (!older || older.clock < p.historyStart || historySlice(older.clock) !== slice) continue;
+        if (older.clock > at) { newer = older; end = older.clock; continue; }
+        if (!older.alive || !older.connected) break;
+        if (older.rejoinedAt !== newer.rejoinedAt) { poses.push(older); break; }
+        const t = (at-older.clock)/(end-older.clock);
+        poses.push({id: p.id, connected: true, alive: true,
+          x: mix(older.x, newer.x, t), y: mix(older.y, newer.y, t), z: mix(older.z, newer.z, t),
+          yaw: older.yaw+yawAngle(newer.yaw-older.yaw)*t, pitch: mix(older.pitch, newer.pitch, t),
+          crouch: mix(older.crouch, newer.crouch, t)});
+        break;
+      }
+    }
+    return poses;
+  }
+
+  function trace(p, o, d, max, peers = roster.values()) {
     const wall = world.impact(o, d, max);
     const distance = wall?.distance ?? max;
-    const hit = traceLanHitboxes(roster.values(), p.id, o, d, distance);
-    return hit ? {...hit, d, wall: null} : {d, distance, victim: null, head: false, wall};
+    const hit = traceLanHitboxes(peers, p.id, o, d, distance);
+    return hit ? {...hit, victim: roster.get(hit.victim.id), d, wall: null} : {d, distance, victim: null, head: false, wall};
   }
 
   function shot(p) {
     const weapon = p.weapon, knife = weapon === 'knife', heavy = knife && Boolean(p.slashHeavy);
     if (knife) p.slashHeavy = false;
     const o = {x: p.x, y: p.y+eyeHeight(p.crouch), z: p.z};
-    let result = trace(p, o, direction(p.yaw, p.pitch, 0, knife ? -.12 : 0), knife ? KNIFE_REACH : 98);
+    const view = p.kind === 'human' ? p.control?.view : undefined;
+    const peers = view !== undefined && view < clock ? rewindTargets(p, Math.max(view, clock-MAX_REWIND)) : undefined;
+    let result = trace(p, o, direction(p.yaw, p.pitch, 0, knife ? -.12 : 0), knife ? KNIFE_REACH : 98, peers);
     if (knife && !result.victim) {
       for (const side of [-.18, .18, -.34, .34]) {
-        const swing = trace(p, o, direction(p.yaw, p.pitch, side, -.12), KNIFE_REACH);
+        const swing = trace(p, o, direction(p.yaw, p.pitch, side, -.12), KNIFE_REACH, peers);
         if (swing.victim) { result = swing; break; }
       }
     }
@@ -259,6 +309,7 @@ export function createMatch(world, {players = [], botCount = 0, seconds = 300, w
       const slice = remaining >= MAX_STEP-EPS ? MAX_STEP : remaining;
       clock = Math.min(end, clock+slice);
       tick(slice);
+      for (const p of roster.values()) if (p.connected) recordPose(p);
     }
     if (!over) { clock = end; over = clock >= seconds; }
   }
@@ -273,7 +324,8 @@ export function createMatch(world, {players = [], botCount = 0, seconds = 300, w
         weapon, primary, aim, ammo, reserve, reloadFor, equipFor, respawnFor, kind, appearance, connected,
         vx, vy, vz, latch, ...(kind === 'human' ? {ack} : {})});
     }
-    return {time: Math.max(0, seconds-clock), over, players};
+    // LAN frames serialize clock explicitly. Keep the existing replay digest input stable.
+    return Object.defineProperty({time: Math.max(0, seconds-clock), over, players}, 'clock', {value: clock});
   }
 
   return {step, input, snapshot, addPlayer, suspendPlayer, resumePlayer,

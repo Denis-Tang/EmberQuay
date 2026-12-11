@@ -16,6 +16,11 @@ export const LAN_WEAPONS = {
 };
 const clamp = (x, lo, hi) => Math.max(lo, Math.min(hi, x));
 
+export function yawAngle(yaw) {
+  const tau = 2*Math.PI, angle = yaw % tau;
+  return angle > Math.PI ? angle-tau : angle < -Math.PI ? angle+tau : angle;
+}
+
 /** Rising edges of `next` relative to the previously applied control `prev`. */
 export function inputEdges(prev, next) {
   let edges = 0;
@@ -28,7 +33,10 @@ export function inputEdges(prev, next) {
 
 export function beginReload(p) {
   const w = LAN_WEAPONS[p.weapon], mag = p.loadout[p.weapon];
-  if (!p.equipFor && !p.reloadFor && mag && mag.ammo < w.capacity && mag.reserve > 0) p.reloadFor = w.reload;
+  if (!p.equipFor && !p.reloadFor && mag && mag.ammo < w.capacity && mag.reserve > 0) {
+    p.reloadFor = w.reload;
+    p.burst = 0;
+  }
 }
 
 /** Horizontal steering, aim/sprint flags, jump impulse and the collision step. */
@@ -60,14 +68,15 @@ export function moveActor(world, p, dt, c, edges) {
 export function stepMovement(world, p, dt, c, edges) {
   p.equipFor = p.equipFor > dt+EPS ? p.equipFor-dt : 0;
   if (c) {
-    p.yaw = c.yaw;
+    p.yaw = yawAngle(c.yaw);
     p.pitch = clamp(c.pitch, -PITCH_LIMIT, PITCH_LIMIT);
     if (p.weapon !== c.weapon) {
       p.weapon = c.weapon;
       if (p.weapon !== 'knife') p.primary = p.weapon;
       p.equipFor = LAN_WEAPONS[p.weapon].draw;
       p.reloadFor = p.slashFor = 0;
-      p.slashHeavy = false;
+      p.slash = null;
+      p.burst = 0;
       p.sniperUnscopeLatch = false;
     }
   }

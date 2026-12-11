@@ -1,0 +1,160 @@
+import assert from 'node:assert/strict';
+import {test} from 'node:test';
+import {PerspectiveCamera, Vector3} from 'three';
+import {createMatch} from '../server/match.mjs';
+import {BUTTONS, SUBSTEP} from '../src/lan-movement.js';
+import {createLanPredictor} from '../src/lan-predict.js';
+import {collisionWorld} from '../src/world-kit.js';
+
+const bounds = {minX: -250, maxX: 250, minZ: -250, maxZ: 250};
+const spawn = {x: 0, z: 0, yaw: 0};
+const world = {bounds, blocks: [], spawnPoints: [spawn], ...collisionWorld([], bounds)};
+const id = 'g2-player';
+const idle = Object.fromEntries(BUTTONS.map(key => [key, false]));
+const input = (seq, flags) => ({...idle, seq, active: true, weapon: 'rifle', yaw: 0, pitch: 0, ...flags});
+const matchFor = () => createMatch(world, {players: [{id, name: 'G2'}], initialSpawns: [spawn], botCount: 0});
+const snapshot = match => match.snapshot().players[0];
+const near = (a, b, label) => assert.ok(Math.abs(a-b) < 1e-9, `${label}: ${a} vs ${b}`);
+
+test('G2a: server and prediction agree every substep across the scripted loadout', () => {
+  const match = matchFor(), predictor = createLanPredictor(world);
+  predictor.reset(snapshot(match));
+  assert.equal(typeof predictor.weaponState, 'function', 'client has no predicted weapon state');
+  const shots = [], swings = [], dry = [], reloads = new Set();
+  for (let seq = 1; seq <= 650; seq++) {
+    const weapon = seq < 305 || seq >= 590 ? 'rifle' : seq < 505 ? 'sniper' : 'knife';
+    const c = input(seq, {
+      weapon, yaw: Math.sin(seq/31)*.2, pitch: Math.cos(seq/25)*.14,
+      fire: seq < 180 || [252, 260, 264, 345, 371, 416, 538, 630].includes(seq),
+      forward: seq < 80, sprint: seq < 40, jump: seq === 21,
+      aim: (seq >= 44 && seq < 90) || (seq >= 338 && seq < 362) || (seq >= 405 && seq < 425),
+      reload: [265, 432].includes(seq), heavy: seq === 572,
+    });
+    const step = predictor.advance(c, seq);
+    assert.ok(match.input(id, c));
+    match.step(SUBSTEP);
+    const actual = match.drainEvents().filter(e => e.type === 'shot');
+    const expected = step?.contact;
+    assert.equal(actual.length, Number(Boolean(expected)), `attack at step ${seq}`);
+    if (expected) {
+      const [e] = actual;
+      assert.deepEqual([e.seq, e.shotIndex, e.weapon, Boolean(e.heavy)],
+        [expected.seq, expected.shotIndex, expected.weapon, expected.heavy]);
+      assert.deepEqual([e.pressSeq, e.pressShot], [expected.pressSeq, expected.pressShot]);
+      const observed = new Vector3().fromArray(e.to).sub(new Vector3().fromArray(e.from)).normalize();
+      for (const axis of ['x', 'y', 'z']) near(observed[axis], expected.direction[axis], `${seq} ${axis}`);
+      if (e.weapon === 'knife') assert.ok(e.seq < seq, 'knife confirmation identifies the swing, not the contact input');
+      else assert.equal(e.seq, seq);
+      shots.push(e);
+    }
+    if (step?.fired?.weapon === 'knife') swings.push([seq, step.fired.heavy]);
+    if (step?.empty) dry.push(seq);
+    const local = predictor.weaponState(), self = snapshot(match);
+    const {ammo, reserve} = local.loadout[local.weapon];
+    assert.deepEqual([local.weapon, local.primary, local.aim, ammo, reserve],
+      [self.weapon, self.primary, self.aim, self.ammo, self.reserve], `weapon state at ${seq}`);
+    for (const [i, kind] of ['rifle', 'sniper', 'knife'].entries()) {
+      const mag = local.loadout[kind];
+      assert.deepEqual([mag.ammo, mag.reserve], self.arms.mags[i].slice(0, 2));
+      near(mag.cooldown, self.arms.mags[i][2], `${seq} ${kind} cooldown`);
+    }
+    for (const timer of ['reloadFor', 'equipFor']) near(local[timer], self[timer], `${seq} ${timer}`);
+    if (local.reloadFor) reloads.add(weapon);
+    // Adopt real snapshots throughout the run, including mid-draw, mid-burst and mid-swing.
+    if (seq % 3 === 0) assert.equal(predictor.reconcile(self).snap, false);
+  }
+  assert.ok(shots.filter(e => e.weapon === 'rifle').length >= 33);
+  assert.deepEqual(shots.filter(e => e.weapon === 'sniper').map(e => e.seq), [345, 416]);
+  assert.deepEqual(swings, [[538, false], [572, true]]);
+  assert.ok(dry.length);
+  assert.deepEqual([...reloads], ['rifle', 'sniper']);
+
+  const held = matchFor();
+  assert.ok(held.input(id, input(1, {fire: true})));
+  held.step(.22);
+  assert.deepEqual(held.drainEvents().filter(e => e.type === 'shot').map(e => [e.seq, e.shotIndex, e.pressSeq, e.pressShot]),
+    [[1, 0, 1, 0], [1, 1, 1, 1], [1, 2, 1, 2]], 'reused held input has distinct shot identities');
+});
+
+test('G2b: local fire presents on the input frame and only server hits get confirmed', async () => {
+  const match = matchFor(), predictor = createLanPredictor(world);
+  predictor.reset(snapshot(match));
+  assert.ok(predictor.advance(input(1, {fire: true}), 1)?.fired, 'no presentation request on the input frame');
+  const {lanInputDue} = await import('../src/lan-predict.js');
+  const {createLanShotPresentation} = await import('../src/weapon-presentation.js');
+  for (const delay of [0, 33, 100, null]) {
+    let now = 0;
+    const recorded = [], live = matchFor(), client = createLanPredictor(world);
+    const presentation = createLanShotPresentation({
+      predicted: () => recorded.push(['shot', now]), fallback: () => recorded.push(['fallback', now]),
+      hit: () => recorded.push(['hit', now]), wall: () => recorded.push(['wall', now]),
+    });
+    client.reset(snapshot(live));
+    const fire = input(1, {fire: true});
+    const balance = 1/144;
+    assert.equal(lanInputDue(balance, false), false);
+    assert.equal(lanInputDue(balance, true), true);
+    assert.equal(lanInputDue(balance-SUBSTEP, true), false);
+    presentation.predict(client.advance(fire, 1).fired);
+    assert.deepEqual(recorded, [['shot', 0]]);
+    assert.equal(client.weaponState().loadout.rifle.ammo, 29);
+    // A snapshot which still has the input pending replays it without effects.
+    assert.equal(client.reconcile(snapshot(live)).snap, false);
+    assert.deepEqual(recorded, [['shot', 0]]);
+    assert.equal(client.weaponState().loadout.rifle.ammo, 29);
+    const accepted = delay !== null;
+    live.input(id, input(1, {fire: accepted})); live.step(SUBSTEP);
+    client.reconcile(snapshot(live));
+    assert.equal(client.weaponState().loadout.rifle.ammo, accepted ? 29 : 30);
+    if (accepted) {
+      now = delay;
+      const e = {...live.drainEvents().find(event => event.type === 'shot'), hit: 'target'};
+      // A held-input step can resolve with an earlier/later seq than the predicted
+      // step. Its press and ordinal still describe the same round.
+      const shifted = {...e, seq: 2};
+      presentation.confirm(shifted);
+      presentation.confirm(shifted);
+      assert.deepEqual(recorded, [['shot', 0], ['hit', delay]]);
+      const missed = {...e, shotIndex: 1, pressShot: 1, protected: true};
+      presentation.confirm(missed);
+      presentation.confirm(missed);
+      assert.deepEqual(recorded, [['shot', 0], ['hit', delay], ['fallback', delay]]);
+      const unpredictedHit = {...e, seq: 5, pressSeq: 5};
+      presentation.confirm(unpredictedHit);
+      presentation.confirm(unpredictedHit);
+      assert.deepEqual(recorded, [['shot', 0], ['hit', delay], ['fallback', delay], ['fallback', delay], ['hit', delay]]);
+    } else assert.deepEqual(recorded, [['shot', 0]]);
+  }
+});
+
+test('G2c: shared tracer projects the viewmodel muzzle and only sniper spawns a trail', async () => {
+  let effects;
+  try { effects = await import('../src/weapon-presentation.js'); }
+  catch (error) { if (error.code !== 'ERR_MODULE_NOT_FOUND') throw error; }
+  assert.ok(effects?.emitLocalTracer, 'single-player and LAN have no shared muzzle projection');
+  const worldCamera = new PerspectiveCamera(65, 16/9), viewCamera = new PerspectiveCamera(47, 16/9);
+  worldCamera.rotation.set(.21, -1.25, .001, 'YXZ');
+  worldCamera.position.set(13, 2, -4);
+  worldCamera.updateMatrixWorld();
+  const nozzle = new Vector3(.26, -.18, -.8), end = new Vector3(50, 4, -8);
+  const model = {camera: viewCamera, muzzle: out => out.copy(nozzle)};
+  const sources = [], trails = [];
+  const fx = {tracer: from => sources.push(from.clone()), spawnSniperTrail: from => trails.push(from.clone())};
+  for (const weapon of ['rifle', 'sniper']) {
+    effects.emitLocalTracer({weapon, model, camera: worldCamera, direction: worldCamera.getWorldDirection(new Vector3()),
+      start: new Vector3(), end, fx});
+    const projected = sources.at(-1).clone().project(worldCamera), expected = nozzle.clone().project(viewCamera);
+    near(projected.x, expected.x, 'muzzle NDC x');
+    near(projected.y, expected.y, 'muzzle NDC y');
+    assert.equal(trails.length, Number(weapon === 'sniper'));
+  }
+  assert.deepEqual(sources[0], sources[1]);
+  const direction = worldCamera.getWorldDirection(new Vector3());
+  effects.emitLocalTracer({weapon: 'sniper', scoped: true, model, camera: worldCamera, direction,
+    start: new Vector3(), end, fx});
+  const scopedStart = worldCamera.position.clone().addScaledVector(direction, .55)
+    .add(new Vector3(.095, 0, 0).applyQuaternion(worldCamera.quaternion))
+    .add(new Vector3(0, -.075, 0).applyQuaternion(worldCamera.quaternion));
+  near(sources.at(-1).distanceTo(scopedStart), 0, 'scoped sniper start');
+  assert.equal(trails.length, 2);
+});

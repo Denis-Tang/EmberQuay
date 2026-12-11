@@ -5,7 +5,7 @@ import { Script } from 'node:vm';
 import { Vector3 } from 'three';
 import { loadLanWorld } from '../server/lan-world.mjs';
 import { BUTTONS, JUMP, SUBSTEP, inputEdges, stepMovement } from '../src/lan-movement.js';
-import { createLanPredictor } from '../src/lan-predict.js';
+import { createLanPredictor, lanInputDue } from '../src/lan-predict.js';
 import { createSnapshotBuffer } from '../src/lan-interp.js';
 
 const tickMs = 1000/30, frames = 10/SUBSTEP, inputDelay = 4, lostSeq = 24;
@@ -196,7 +196,7 @@ test('an empty server queue can correct prediction even when all inputs eventual
 
 // Run the game loop's LAN functions with a reference server and no renderer.
 const main = readFileSync(new URL('../src/main.js', import.meta.url), 'utf8');
-const lanLoop = new Script('"use strict";\n'+['inputsOff', 'sendLanInput', 'applyLanState', 'lanSimulation']
+const lanLoop = new Script('"use strict";\n'+['inputsOff', 'cameraLook', 'decayRecoil', 'sendLanInput', 'syncLanWeapon', 'applyLanState', 'lanSimulation']
   .map(name => main.match(new RegExp(`^  function ${name}\\([^]*?^  }`, 'm'))[0]).join('\n'));
 
 function lanGame(server, predictor) {
@@ -205,14 +205,15 @@ function lanGame(server, predictor) {
   const session = {id: 'self', room: {matchId: 'test'}, latest: server.snapshot(0), connected: true,
     sampleRemote: () => ({players: []}), sendInput(control) { server.enqueue({...control, seq: ++seq}); return seq; }};
   const game = {session, predictor, player, keys, renderer: {domElement}, document: {pointerLockElement: domElement},
-    performance, SUBSTEP, TAU: 2*Math.PI, maxAng: 1.5, clamp: (x, a, b) => Math.min(b, Math.max(a, x)),
+    performance, SUBSTEP, lanInputDue, TAU: 2*Math.PI, maxAng: 1.5, clamp: (x, a, b) => Math.min(b, Math.max(a, x)),
     damp: (a, b, rate, dt) => b+(a-b)*Math.exp(-rate*dt), held: key => keys.has(key), aimIntent: () => false, canAim: () => false,
     lanNames: new Map(), lanCorrection: new Vector3(), lanStepTime: 0, lanWeapon: 'rifle', weapon: 'rifle', mode: 'playing',
     ui: {setCrosshair: noop, settings: {sensitivity: 1}}, audio: {step: noop}, equipment: {reset: noop, update: noop},
     remote: {update: noop}, fx: {update: noop}, poseCamera: noop, lanEvents: noop, tickHud: noop, config: {tick: 2},
     seq: 1, confirmedUntil: 0, lanFrame: null, lanSelf: null, lanPeers: [], lanRenderedPeers: [], lanView: undefined, lanSampleMode: undefined, lanPoseStep: 0,
     primary: 'rifle', grounded: true, duration: 60, moveX: 0, moveZ: 0, aim: false, sprint: false, avatarClock: 0,
-    killStreak: 0, ammo: 0, reserve: 0, reloadFor: 0, equipFor: 0, respawnFor: 0,
+    killStreak: 0, ammo: 0, reserve: 0, reloadFor: 0, equipFor: 0, respawnFor: 0, hudClock: 0, elapsed: 0,
+    xKick: 0, yKick: 0, aimWobble: 0, burst: 0, lanPendingShots: [],
     aiming: 0, eyeMotion: 0, stepDist: 0, sniperChargeUntil: 0, sniperAim: false, lanEquipFromScope: false,
     trigger: false, fireTap: false, aimMouse: false, heavyTap: false, jumpTap: false, emptyHeld: false, lanReload: false,
     mouseX: 0, mouseY: 0, lanProbe: null};

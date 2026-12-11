@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {createMatch} from '../server/match.mjs';
 import {SUBSTEP} from '../src/lan-movement.js';
+import {shotDirection} from '../src/lan-weapon.js';
 import {BODY_RADIUS, eyeHeight, playerFits} from '../src/player-collision.js';
 import {collisionWorld} from '../src/world-kit.js';
 
@@ -152,7 +153,7 @@ test('expired input clears move, auto-fire and aim without resetting view; dupli
   assert.equal(shots(match).length, 1);
 });
 
-test('server ray aligns with camera yaw and pitch, and reports only the nearest legal target', () => {
+test('server spread stays within the camera aim cone and reports the nearest legal target', () => {
   const world = fixture([], [{x: 0, z: 0}, {x: 8, z: 0}, {x: 4, z: 0}, {x: -3, z: 4}]);
   const {match, tap, ready} = start(world, {players: roster('a', 'b', 'c', 'd')});
   ready('a', 'b', 'c', 'd');
@@ -163,8 +164,10 @@ test('server ray aligns with camera yaw and pitch, and reports only the nearest 
   assert.deepEqual([hit.shooter, hit.weapon, hit.hit, hit.head, hit.wall], ['a', 'rifle', target.id, false, null]);
   assert.deepEqual(hit.from, [0, eyeHeight(), 0]);
   assert.ok(hit.to[0] > 3.7 && hit.to[0] < 4);
-  near(hit.to[1], eyeHeight()+hit.to[0]*Math.tan(pitch));
-  near(hit.to[2], 0);
+  const delta = hit.to.map((v, i) => v-hit.from[i]), length = Math.hypot(...delta);
+  const center = shotDirection(yaw, pitch);
+  const spread = Math.hypot(delta[0]/length-center.x, delta[1]/length-center.y, delta[2]/length-center.z);
+  assert.ok(spread > 0 && spread <= Math.SQRT2*(.003+.00048), `unexpected first-round spread: ${spread}`);
   assert.equal(member(match, target.id).hp, 63);
   assert.equal(match.snapshot().players.find(p => p.x === 8).hp, 100);
 });
@@ -198,6 +201,7 @@ function strafeShot({weapon = 'rifle', age = .067, viewAge, blocks = []} = {}) {
   const poses = [];
   for (let i = 0; i < 42; i++) {
     send('b', {right: true});
+    if (weapon === 'sniper' && i >= 34) send('a', {weapon, aim: true});
     match.step(SUBSTEP);
     const {clock, players: [, {x, vx}]} = match.snapshot();
     poses.push({clock, x, vx});
@@ -207,14 +211,15 @@ function strafeShot({weapon = 'rifle', age = .067, viewAge, blocks = []} = {}) {
   const a = poses[after-1], b = poses[after];
   const x = a.x+(b.x-a.x)*(at-a.clock)/(b.clock-a.clock);
   near(poses.at(-1).vx, 5.35, .0001);
-  send('a', {weapon, yaw: Math.atan2(-x, 8), fire: true, view: viewAge === undefined ? undefined : at+age-viewAge});
+  send('a', {weapon, aim: weapon === 'sniper', yaw: Math.atan2(-x, 8), fire: true,
+    view: viewAge === undefined ? undefined : at+age-viewAge});
   send('a', {weapon});
   match.step(SUBSTEP);
   const [shot, ...extra] = shots(match);
   assert.deepEqual(extra, []);
-  assert.deepEqual([shot.weapon, member(match).ack], [weapon, 18]);
+  assert.deepEqual([shot.weapon, member(match).ack], [weapon, weapon === 'sniper' ? 26 : 18]);
   if (shot.hit) {
-    near(Math.hypot(shot.to[0], shot.to[2]), Math.hypot(x, 8)-Math.sqrt(.139**2-.006**2));
+    near(Math.hypot(shot.to[0]-x, shot.to[1]-eyeHeight()+.006, shot.to[2]+8), .139);
     assert.equal(member(match, 'b').hp, 0);
   }
   return shot;

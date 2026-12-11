@@ -1,11 +1,18 @@
 import { SUBSTEP, inputEdges, stepMovement } from './lan-movement.js';
+import { stepLanWeapon, unpackLanWeapons } from './lan-weapon.js';
 
 const HISTORY_LIMIT = Math.round(2/SUBSTEP);
 const mix = (a, b, t) => a + (b-a)*t;
 
+export function lanInputDue(accumulated, weaponEdge) {
+  // A press can borrow the next fixed step. The negative balance delays the
+  // following send, preserving the 60 Hz cadence without delaying this frame.
+  return accumulated >= SUBSTEP || (weaponEdge && accumulated >= 0);
+}
+
 export function createLanPredictor(world) {
   const history = [], before = {x: 0, y: 0, z: 0, crouch: 0};
-  let authoritative, previousControl;
+  let authoritative, previousControl, predictWeapons;
   let state = {...before, alive: false, grounded: false};
 
   function rememberPose() {
@@ -14,13 +21,15 @@ export function createLanPredictor(world) {
 
   function adopt(self, keepSegment = false) {
     const {x, y, z, vx, vy, vz, yaw, pitch, crouch, grounded, sprint, aim, latch,
-      weapon, primary, ammo, reserve, reloadFor, equipFor, alive} = self;
+      weapon, primary, ammo, reserve, reloadFor, equipFor, alive, id, arms, ack} = self;
     if (keepSegment) {
       before.x += x-state.x; before.y += y-state.y; before.z += z-state.z;
       before.crouch = Math.max(0, Math.min(1, before.crouch+crouch-state.crouch));
     }
-    state = {x, y, z, vx, vy, vz, yaw, pitch, crouch, grounded, sprint, aim, sniperUnscopeLatch: latch,
-      weapon, primary, loadout: {[weapon]: {ammo, reserve}}, reloadFor, equipFor, alive};
+    predictWeapons = Boolean(arms);
+    const weapons = arms ? unpackLanWeapons(arms, ack) : {loadout: {[weapon]: {ammo, reserve}}};
+    state = {id, x, y, z, vx, vy, vz, yaw, pitch, crouch, grounded, sprint, aim, sniperUnscopeLatch: latch,
+      weapon, primary, ...weapons, reloadFor, equipFor, alive};
     if (!keepSegment) rememberPose();
   }
 
@@ -29,6 +38,12 @@ export function createLanPredictor(world) {
     adopt(authoritative);
     history.length = 0;
     previousControl = undefined;
+  }
+
+  function step(control, edges, seq) {
+    rememberPose();
+    stepMovement(world, state, SUBSTEP, control, edges);
+    if (predictWeapons) return stepLanWeapon(state, SUBSTEP, control, edges, seq);
   }
 
   function advance(control, seq) {
@@ -41,10 +56,10 @@ export function createLanPredictor(world) {
       return;
     }
     const edges = inputEdges(previousControl, next);
-    rememberPose();
-    stepMovement(world, state, SUBSTEP, next, edges);
+    const action = step(next, edges, seq);
     history.push({seq, control: next, edges});
     previousControl = next;
+    return action;
   }
 
   function reconcile(self) {
@@ -62,10 +77,7 @@ export function createLanPredictor(world) {
       }
       authoritative = {...self};
       adopt(authoritative, keepSegment);
-      for (const {control, edges} of history) {
-        rememberPose();
-        stepMovement(world, state, SUBSTEP, control, edges);
-      }
+      for (const {control, edges, seq} of history) step(control, edges, seq);
     }
     const dx = state.x-x, dy = state.y-y, dz = state.z-z;
     return {dx, dy, dz, snap: Math.hypot(dx, dy, dz) > 2};
@@ -79,5 +91,5 @@ export function createLanPredictor(world) {
       step: Math.hypot(state.x-before.x, state.z-before.z)};
   }
 
-  return {reset, advance, reconcile, sample};
+  return {reset, advance, reconcile, sample, weaponState: () => state};
 }

@@ -37,6 +37,7 @@ const ackP95LimitMs = 25;
 const stepEpsilonMeters = 1e-5;
 const stallShareLimit = .01;
 const warmupMs = 2000;
+const openingFire = { ms: 400, actions: ['fire'], turn: 0 };
 const phases = [
   { ms: 1500, actions: ['forward'], turn: 0 },
   { ms: 2500, actions: ['forward', 'right'], turn: -1.65 },
@@ -207,11 +208,11 @@ async function joinRoom(page, label, phase) {
 }
 
 async function drive(page) {
-  return page.evaluate(async ({ phases, durationMs }) => {
+  return page.evaluate(async ({ openingFire, phases, durationMs }) => {
     const intervals = [];
     const start = performance.now();
     for (let i = 0, elapsed = 0; elapsed < durationMs; i++) {
-      const { actions, turn, ms } = phases[i % phases.length];
+      const { actions, turn, ms } = i === 0 ? openingFire : phases[(i - 1) % phases.length];
       const length = Math.min(ms, durationMs - elapsed);
       window.__emberLanProbe.turn(turn);
       window.__emberLanProbe.hold(actions);
@@ -220,7 +221,7 @@ async function drive(page) {
       await new Promise(resolve => setTimeout(resolve, Math.max(0, start + elapsed - performance.now())));
     }
     return { intervals, end: performance.timeOrigin + performance.now() };
-  }, { phases, durationMs: seconds * 1000 });
+  }, { openingFire, phases, durationMs: seconds * 1000 });
 }
 
 function startFrameCapture(page) {
@@ -240,7 +241,7 @@ function startFrameCapture(page) {
 function movementWindows(intervals, end) {
   const windows = [];
   for (const [i, phase] of intervals.entries()) {
-    if (!phase.actions.length) continue;
+    if (!phase.actions.some(action => action !== 'fire')) continue;
     const next = intervals[i + 1]?.from ?? end;
     const last = windows.at(-1);
     if (last?.end === phase.from) last.end = next;
@@ -265,6 +266,34 @@ function networkMetrics({ sent, incoming }, start, end) {
     sentInputs: inputs.size + acknowledgements.length,
     downlinkBytesPerSecond: included.reduce((sum, packet) => sum + packet.bytes, 0) * 1000 / (end - start),
   };
+}
+
+function fireMetrics(frames) {
+  const press = frames.findIndex(frame => frame.fire);
+  const release = frames.findIndex((frame, i) => i > press && !frame.fire);
+  const fromPress = press < 0 ? [] : frames.slice(press);
+  const held = release < 0 ? fromPress : frames.slice(press, release);
+  const predicted = fromPress.reduce((sum, frame) => sum + frame.predictedShots, 0);
+  const modelFires = fromPress.reduce((sum, frame) => sum + frame.modelFires, 0);
+  const first = held.findIndex(frame => frame.predictedShots > 0);
+  const firstModelFire = held.findIndex(frame => frame.modelFires > 0);
+  const muzzles = fromPress.flatMap(frame => frame.muzzles);
+  const rounds = fromPress.flatMap((frame, index) => frame.rounds.map(round => [index, ...round]));
+  const roundKey = ([, , seq, shotIndex, pressSeq, pressShot]) => pressSeq === undefined ?
+    `${seq}:${shotIndex}` : `rifle:${pressSeq}:${pressShot}`;
+  const confirmed = rounds.filter(([, phase]) => phase === 'confirmed');
+  const fallback = rounds.filter(([, phase]) => phase === 'fallback').length;
+  const shown = new Set(rounds.filter(([, phase]) => phase !== 'confirmed').map(roundKey));
+  // A server-first round can legitimately fall back. Every confirmed round still
+  // needs exactly one animation, and the initial press must present locally.
+  const oncePerRound = shown.size === predicted + fallback && modelFires === shown.size &&
+    confirmed.length > 0 && confirmed.every(round => shown.has(roundKey(round)));
+  const inMuzzleRegion = ([x, y]) => x > viewport.width / 2 && y > viewport.height / 2 &&
+    x < viewport.width && y < viewport.height && Math.hypot(x - viewport.width / 2, y - viewport.height / 2) > 20;
+  return { pressed: press >= 0, predicted, modelFires, fallback, confirmed: confirmed.length, oncePerRound,
+    first, firstModelFire, muzzles, rounds,
+    passed: first === 0 && firstModelFire === 0 && oncePerRound &&
+      muzzles.length > 0 && muzzles.every(inMuzzleRegion) };
 }
 
 try {
@@ -326,6 +355,7 @@ try {
   const bMove = windows.map(window => framesBetween(bFrames, window.start + remoteDelayMs, window.end + remoteDelayMs));
   const aMeasured = framesBetween(aFrames, start, end);
   const bMeasured = framesBetween(bFrames, start + remoteDelayMs, end + remoteDelayMs);
+  const fire = fireMetrics(aFrames);
   const remotePosition = f => f.remote[ids[0]], remoteLife = f => f.remoteLife[ids[0]];
   const corrections = aMove.flat().filter(f => f.life !== null).map(f => f.correction);
   const samples = queueDepths.length;
@@ -352,12 +382,12 @@ try {
       ...stalls(bMeasured, remoteLife, starved),
       extrapolatedShare: bMeasured.filter(f => f.remoteMode === 'extrap').length / Math.max(1, bMeasured.length) },
   };
-  const passed = !errors.length && !pointerLockAttempts.A && !pointerLockAttempts.B &&
+  const passed = fire.passed && !errors.length && !pointerLockAttempts.A && !pointerLockAttempts.B &&
     Object.values(metrics).every(m => m.stallShare !== null && m.stallShare <= stallShareLimit) &&
     timing.A.inputToAckMs.samples > 0 && timing.A.inputToAckMs.p95 <= ackP95LimitMs;
   const report = {
     passed, viewport, quality, botCount, randomSeed, initialSpawns, warmupMs, intervals, durationMs: end - start, remoteDelayMs,
-    stepEpsilonMeters, stallShareLimit, ackP95LimitMs, pointerLockAttempts, metrics, queue, timing, arrivalFile, screenshots, errors,
+    stepEpsilonMeters, stallShareLimit, ackP95LimitMs, pointerLockAttempts, metrics, queue, timing, fire, arrivalFile, screenshots, errors,
   };
   await writeFile(join(out, 'report.json'), JSON.stringify(report, null, 2) + '\n');
   for (const label of ['A', 'B']) {
@@ -380,9 +410,13 @@ try {
   console.log(`A state arrival intervals: ${formatTiming(timing.A.stateArrivalMs)}`);
   console.log(`A input → ack: ${formatTiming(timing.A.inputToAckMs)} / ${timing.A.sentInputs} sent`);
   for (const label of ['A', 'B']) console.log(`${label} downlink payload: ${(timing[label].downlinkBytesPerSecond / 1024).toFixed(1)} KiB/s`);
+  console.log(`A fire: ${fire.pressed ? 'press seen' : 'no press'}, ${fire.predicted} predicted, ${fire.fallback} fallback, ` +
+    `${fire.confirmed} confirmed, ${fire.modelFires} model.fire calls (${fire.oncePerRound ? 'once per round' : 'round mismatch'}), ` +
+    `first prediction / model.fire delay ${fire.first} / ${fire.firstModelFire} frames, ` +
+    `muzzle pixels ${fire.muzzles.map(point => point.map(n => n.toFixed(1)).join(',')).join(' / ') || 'none'}`);
   console.log(`Pointer-lock attempts: A=${pointerLockAttempts.A}, B=${pointerLockAttempts.B}`);
   if (errors.length) console.error(errors.join('\n'));
-  console.log(`${passed ? 'PASS' : 'FAIL'} (A/B stalls ≤ ${percent(stallShareLimit)}, A ack p95 ≤ ${ackP95LimitMs} ms) — ${join(out, 'report.json')}`);
+  console.log(`${passed ? 'PASS' : 'FAIL'} (same-frame fire and muzzle projection, A/B stalls ≤ ${percent(stallShareLimit)}, A ack p95 ≤ ${ackP95LimitMs} ms) — ${join(out, 'report.json')}`);
   if (!passed) process.exitCode = 1;
 } catch (error) {
   console.error(`Pointer-lock attempts before failure: A=${pointerLockAttempts.A}, B=${pointerLockAttempts.B}`);

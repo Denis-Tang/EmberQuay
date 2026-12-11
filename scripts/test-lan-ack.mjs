@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {createMatch} from '../server/match.mjs';
+import {createLanRoom} from '../server/lan-room.mjs';
 import {BUTTONS, SUBSTEP, inputEdges, stepMovement} from '../src/lan-movement.js';
 import {BODY_RADIUS, playerFits} from '../src/player-collision.js';
 import {collisionWorld} from '../src/world-kit.js';
@@ -99,6 +100,31 @@ test('two inputs arriving before a tick apply in order, with one ack per slice',
   assert.ok(player().z > z);
   match.step(SUBSTEP);
   assert.equal(player().ack, 1);
+});
+
+test('LAN state serializes the match clock and input forwards only finite numeric views', () => {
+  const {world} = start();
+  world.layoutVersion = 'fixture';
+  const states = [], inputs = [];
+  const room = createLanRoom({id: 'test', worlds: new Map([['cyber', world]]), seconds: 10, botCount: 0,
+    send() {}, changed() {}, unicast(_socket, data) {
+      const state = JSON.parse(data);
+      if (state.type === 'state') states.push(state);
+    }, makeMatch(world, options) {
+      const match = createMatch(world, options);
+      return {...match, input(id, msg) { inputs.push(msg); return match.input(id, msg); }};
+    }});
+  const player = room.join({}, {name: 'A'});
+  room.receive(player, {type: 'layout', map: 'cyber', layoutVersion: world.layoutVersion});
+  room.receive(player, {type: 'start'});
+  for (const [seq, view] of [0, .125, '0.125', null, NaN, Infinity, undefined].entries()) {
+    room.receive(player, {type: 'input', seq, ...buttons, weapon: 'rifle', yaw: 0, pitch: 0, view});
+  }
+  assert.deepEqual(inputs.map(p => [p.seq, Object.hasOwn(p, 'view'), p.view]), [
+    [0, true, 0], [1, true, .125], ...Array.from({length: 5}, (_, i) => [i+2, false, undefined]),
+  ]);
+  room.step(room.nextDue());
+  assert.deepEqual(states.map(p => p.clock), [0, 2*SUBSTEP]);
 });
 
 test('queue overflow keeps a dropped jump edge on the oldest remaining input', () => {

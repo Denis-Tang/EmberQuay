@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {createMatch} from '../server/match.mjs';
+import {SUBSTEP} from '../src/lan-movement.js';
 import {BODY_RADIUS, eyeHeight, playerFits} from '../src/player-collision.js';
 import {collisionWorld} from '../src/world-kit.js';
 
@@ -179,6 +180,112 @@ test('walls win an obstructed ray and crouch lowers the target without changing 
   tap('a', {pitch: Math.atan2(-.60, 8)});
   assert.equal(shots(match)[0].head, true);
   assert.equal(member(match, 'b').alive, false);
+});
+
+function strafeShot({weapon = 'rifle', age = .067, viewAge, blocks = []} = {}) {
+  const initialSpawns = [spawns[0], {x: -4, z: -8, yaw: 0}];
+  const {match, send, hold} = start(fixture(blocks), {initialSpawns});
+  assert.equal(match.snapshot().clock, 0);
+  hold('a', {weapon}, 18);
+  const poses = [];
+  for (let i = 0; i < 42; i++) {
+    send('b', {right: true});
+    match.step(SUBSTEP);
+    const {clock, players: [, {x, vx}]} = match.snapshot();
+    poses.push({clock, x, vx});
+  }
+  const at = match.snapshot().clock+SUBSTEP-age;
+  const after = poses.findIndex(p => p.clock > at);
+  const a = poses[after-1], b = poses[after];
+  const x = a.x+(b.x-a.x)*(at-a.clock)/(b.clock-a.clock);
+  near(poses.at(-1).vx, 5.35, .0001);
+  send('a', {weapon, yaw: Math.atan2(-x, 8), fire: true, view: viewAge === undefined ? undefined : at+age-viewAge});
+  send('a', {weapon});
+  match.step(SUBSTEP);
+  const [shot, ...extra] = shots(match);
+  assert.deepEqual(extra, []);
+  assert.deepEqual([shot.weapon, member(match).ack], [weapon, 18]);
+  if (shot.hit) {
+    near(Math.hypot(shot.to[0], shot.to[2]), Math.hypot(x, 8)-Math.sqrt(.139**2-.006**2));
+    assert.equal(member(match, 'b').hp, 0);
+  }
+  return shot;
+}
+
+test('rifle and sniper use the queued 67 ms view to hit an interpolated full-speed strafe', () => {
+  for (const weapon of ['rifle', 'sniper']) {
+    assert.equal(strafeShot({weapon}).hit, null);
+    const {hit, head} = strafeShot({weapon, viewAge: .067});
+    assert.deepEqual([hit, head], ['b', true]);
+  }
+  const covered = strafeShot({viewAge: .067, blocks: [wall]});
+  assert.equal(covered.hit, null);
+  assert.ok(covered.wall);
+});
+
+test('a view older than 250 ms is clamped even when the older pose is in history', () => {
+  assert.equal(strafeShot({age: .25, viewAge: .29}).hit, 'b');
+  assert.equal(strafeShot({age: .29, viewAge: .29}).hit, null);
+});
+
+test('rewind skips a same-slice kill and cannot hit a respawn at its old position', () => {
+  const initialSpawns = [...spawns, {x: 1, z: 0, yaw: 0}];
+  const respawn = {x: 8, z: 8, yaw: 0};
+  const {match, send} = start(fixture([], [...spawns, respawn]), {players: roster('a', 'b', 'c'), initialSpawns});
+  match.step(.15);
+  const view = match.snapshot().clock;
+  send('a', {fire: true, view});
+  send('c', {fire: true, yaw: Math.atan2(1, 8), view});
+  match.step(SUBSTEP);
+  const events = match.drainEvents();
+  assert.deepEqual(events.filter(e => e.type === 'shot').map(e => e.hit), ['b', null]);
+  assert.equal(events.filter(e => e.type === 'kill').length, 1);
+  send('a', {});
+  send('c', {});
+  match.step(2.2);
+  const b = member(match, 'b');
+  assert.deepEqual([b.x, b.z, b.hp, b.deaths], [8, 8, 100, 1]);
+
+  const deadView = match.snapshot().clock-.067;
+  const newYaw = Math.atan2(1-b.x, -b.z);
+  send('a', {fire: true, view});
+  send('c', {fire: true, yaw: newYaw, view: deadView});
+  match.step(SUBSTEP);
+  assert.deepEqual(shots(match).map(e => e.hit), [null, null]);
+  assert.equal(member(match, 'b').hp, 100);
+});
+
+test('rewind uses historical connectivity across a reconnect', () => {
+  const initialSpawns = [...spawns, {x: 1, z: 0, yaw: 0}];
+  const {match, send} = start(fixture(), {players: roster('a', 'b', 'c'), initialSpawns});
+  match.step(.1);
+  const online = match.snapshot().clock-.03;
+  assert.equal(match.suspendPlayer('b'), true);
+  match.step(.08);
+  const offline = match.snapshot().clock-.03;
+  assert.equal(match.resumePlayer('b'), true);
+  send('a', {fire: true, view: offline});
+  send('c', {fire: true, yaw: Math.atan2(1, 8), view: online});
+  match.step(SUBSTEP);
+  assert.deepEqual(shots(match).map(e => e.hit), [null, 'b']);
+});
+
+test('knife contact uses the applied view at contact time', () => {
+  for (const rewind of [false, true]) {
+    const initialSpawns = [spawns[0], {x: 0, z: -1.47, yaw: 0}];
+    const {match, hold, send} = start(fixture(), {initialSpawns});
+    const knife = {weapon: 'knife', pitch: -.16};
+    hold('a', knife, 15);
+    hold('b', {forward: true}, 2);
+    send('a', {...knife, fire: true, view: 10});
+    match.step(SUBSTEP);
+    assert.deepEqual(shots(match), []);
+    send('a', {...knife, view: rewind ? match.snapshot().clock+6*SUBSTEP-.067 : undefined});
+    match.step(6*SUBSTEP);
+    const [slash] = shots(match);
+    assert.deepEqual([slash.weapon, slash.hit], ['knife', rewind ? 'b' : null]);
+    assert.equal(member(match, 'b').hp, rewind ? 45 : 100);
+  }
 });
 
 test('rifle cadence, death accounting, and automatic respawn are server owned', () => {

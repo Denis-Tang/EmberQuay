@@ -9,12 +9,13 @@ const WEAPONS = ['rifle', 'sniper', 'knife'];
 const BUTTONS = ['forward', 'back', 'left', 'right', 'jump', 'crouch', 'sprint', 'fire', 'aim', 'reload'];
 
 function readInput(message) {
-  const { seq, yaw, pitch, weapon, heavy } = message;
+  const { seq, yaw, pitch, weapon, heavy, view } = message;
   if (!Number.isSafeInteger(seq) || seq < 0 || !Number.isFinite(yaw) || !Number.isFinite(pitch) ||
       Math.abs(pitch) > Math.PI / 2 || !WEAPONS.includes(weapon) ||
       BUTTONS.some(button => typeof message[button] !== 'boolean') ||
       (heavy !== undefined && typeof heavy !== 'boolean')) return null;
   return { seq, yaw: yaw % (2 * Math.PI), pitch, weapon, heavy,
+    ...(Number.isFinite(view) ? { view } : {}),
     ...Object.fromEntries(BUTTONS.map(button => [button, message[button]])) };
 }
 
@@ -118,7 +119,7 @@ export function createLanRoom({ id, worlds, seconds, winScore, random, makeMatch
     return p;
   }
   const playerData = ({ id, name, appearance }) => ({ id, name, appearance });
-  const frame = ({ time, over, players }, events = []) => ({ type: 'state', roomId: id, matchId, tick, time, over, players, events });
+  const frame = ({ time, clock, over, players }, events = []) => ({ type: 'state', roomId: id, matchId, tick, time, clock, over, players, events });
   function confirmLayout(p, message) {
     if (phase === 'results') return;
     if (message.map !== map) return error(p.socket, '地图已切换，请确认当前地图。', 'layout-map');

@@ -43,16 +43,20 @@ export function createHighQualityComposite(scene, camera, ao, { reference = fals
       shaded?.setSize(width, height);
       ao.setSize(Math.max(1, Math.round(width * aoScale)), Math.max(1, Math.round(height * aoScale)));
     },
-    render(renderer) {
+    render(renderer, probe) {
+      probe?.begin('world');
       renderer.setRenderTarget(hdr);
       renderer.render(scene, camera);
+      probe?.end(); probe?.begin('ao');
       ao.render(renderer, shaded, hdr);
+      probe?.end(); probe?.begin('composite');
       renderer.autoClear = false;
       if (output) output.render(renderer, null, shaded);
       else {
         renderer.setRenderTarget(null);
         composite.render(renderer);
       }
+      probe?.end();
     },
   };
 }

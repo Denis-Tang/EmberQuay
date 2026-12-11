@@ -39,6 +39,8 @@ async function boot({district=defaultDistrict,session=null}={}) {
   const bootRoom=session?.room;
   const verifyMode=!session&&import.meta.env.DEV&&query.has('verify');
   const renderReference=verifyMode&&query.has('render-reference');
+  // Headless GPU benchmark: scripted input, never requests pointer lock or reads OS input.
+  const benchMode=!session&&import.meta.env.DEV&&query.has('bench');
   const cyber=district==='cyber', districtName=cyber?'夜汐枢纽':'余烬港';
   bootDistrict=district;
   const audio=createAudio();
@@ -72,6 +74,7 @@ async function boot({district=defaultDistrict,session=null}={}) {
     ui.screen('error',{message:'无法初始化 WebGL 2。请用新版 Chrome 或 Edge，并开启浏览器的图形加速。'});
     return;
   }
+  const probe=benchMode?(await import('./perf-probe.js')).createGpuProbe(renderer.getContext()):null;
   renderer.domElement.className='game-canvas';
   renderer.domElement.setAttribute('aria-label',`${districtName} 3D 游戏画面`);
   root.prepend(renderer.domElement);
@@ -735,13 +738,19 @@ async function boot({district=defaultDistrict,session=null}={}) {
     if(camera.fov!==fov){camera.fov=fov;camera.updateProjectionMatrix();}
   }
   function render() {
+    // Shadow maps are drawn inside the first renderer.render() of a frame that needs them.
+    probe?.frame(bench.phase?{phase:bench.phase,shadow:sun.shadow.needsUpdate}:null);
     renderer.info.autoReset=false;renderer.info.reset();
     renderer.autoClear=true;
+    probe?.begin('reflection');
     streetMirror?.update(renderer,camera,quality,elapsed,mirrorEnabled,renderReference);
-    if(quality==='high')highComposite.render(renderer);
-    else renderer.render(scene,camera);
+    probe?.end();
+    if(quality==='high')highComposite.render(renderer,probe);
+    else {probe?.begin('world');renderer.render(scene,camera);probe?.end();}
     if((mode==='playing'&&!inspection&&!scoped())||inspection?.weapon){
+      probe?.begin('viewmodel');
       renderer.autoClear=false;renderer.clearDepth();renderer.render(view().scene,view().camera);
+      probe?.end();
     }
     stats={calls:renderer.info.render.calls,triangles:renderer.info.render.triangles};
   }
@@ -768,8 +777,48 @@ async function boot({district=defaultDistrict,session=null}={}) {
   function frame(now) {
     if(mode==='error'||stepped)return;
     const rawDt=Math.max(1e-4,(now-then)*.001);then=now;
-    tick(Math.min(.052,rawDt),rawDt);render();requestAnimationFrame(frame);
+    bench?.drive(rawDt);
+    const started=bench?performance.now():0;
+    tick(Math.min(.052,rawDt),rawDt);render();
+    bench?.record(performance.now()-started);
+    requestAnimationFrame(frame);
   }
+  // Bench phases: 'menu' idles on the start screen, 'play' runs a scripted invulnerable
+  // walk-turn-fire loop against the six seeded bots, 'pause' holds the pause screen.
+  function gpuName(){
+    const gl=renderer.getContext(),ext=gl.getExtension('WEBGL_debug_renderer_info');
+    return ext?gl.getParameter(ext.UNMASKED_RENDERER_WEBGL):gl.getParameter(gl.RENDERER);
+  }
+  const bench=benchMode?{
+    phase:null,clock:0,frames:[],phases:[],
+    drive(rawDt){
+      if(this.phase!=='play'||mode!=='playing')return;
+      this.clock+=rawDt;
+      keys.add(ui.settings.bindings.forward);
+      mouseX+=900*rawDt;
+      trigger=this.clock%3<1;
+      shield=99;reserve=120;
+      if(ammo===0&&!reloadFor)beginReload();
+    },
+    record(cpuMs){
+      if(this.phase)this.frames.push({phase:this.phase,cpuMs,calls:stats.calls,triangles:stats.triangles});
+      probe.poll();
+    },
+    start(name){
+      const now=performance.now();
+      if(this.phases.length)this.phases.at(-1).end=now;
+      this.phase=name;this.clock=0;inputsOff();
+      if(name==='play'){if(mode!=='playing'){resetRound();mode='playing';ui.screen('playing');}}
+      else if(name==='pause'){if(mode==='playing')pause();}
+      this.phases.push({name,start:now,end:null});
+    },
+    collect(){
+      if(this.phases.length)this.phases.at(-1).end=performance.now();
+      this.phase=null;
+      return {gpu:probe.drain(),frames:this.frames.splice(0),phases:this.phases.splice(0),
+        gpuName:gpuName(),timerQuery:probe.supported,quality,viewport:[renderer.domElement.width,renderer.domElement.height]};
+    },
+  }:null;
   window.addEventListener('beforeunload',()=>{if(document.pointerLockElement)document.exitPointerLock();},{once:true});
   if(verifyMode) {
     function placePlayer(x,z,yaw=0,pitch=0) {
@@ -819,6 +868,7 @@ async function boot({district=defaultDistrict,session=null}={}) {
       window.__ember.art=createArtProbe({scene,camera,renderer,map,getView:()=>view(),getActors:()=>bots.actors,render});
     }
   }
+  if(bench)window.__emberBench={start:name=>bench.start(name),collect:()=>bench.collect(),quality:value=>changeQuality(value),ready:()=>ready};
   if(session){
     if(session.room.phase==='lobby'){returnToLan();return;}
     session.onRoomChange(room=>{

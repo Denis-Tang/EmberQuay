@@ -81,7 +81,9 @@ async function refuseUpgrade(url, path, options, status) {
 
 function http(url, pathname, options = {}) {
   return new Promise((resolve, reject) => {
-    const req = request(new URL(url), { ...options, path: pathname }, async res => {
+    // One connection per probe: Node 19+ pools keep-alive sockets by default, and a
+    // pooled socket closed by server.close() yields ECONNRESET instead of a fresh refusal.
+    const req = request(new URL(url), { agent: false, ...options, path: pathname }, async res => {
       try {
         const chunks = [];
         for await (const chunk of res) chunks.push(chunk);

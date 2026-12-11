@@ -1,6 +1,6 @@
 {
   "name": "ember-quay",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "description": "余烬港 · Ember Quay — 浏览器与 Windows 桌面上的第一人称射击游戏，支持单机 AI 与局域网联机。",
   "author": "Ember Quay contributors",
   "license": "Apache-2.0",

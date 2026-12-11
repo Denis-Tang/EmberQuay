@@ -1,6 +1,6 @@
 {
   "name": "ember-quay",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "余烬港 · Ember Quay — 浏览器与 Windows 桌面上的第一人称射击游戏，支持单机 AI 与局域网联机。",
   "author": "Ember Quay contributors",
   "license": "Apache-2.0",
@@ -29,6 +29,7 @@
     "bench:gpu": "node scripts/bench-gpu.mjs",
     "bench:compare": "node scripts/compare-bench.mjs",
     "shots": "node scripts/capture-quality-shots.mjs",
+    "verify:visual": "node scripts/verify-visual.mjs",
     "verify:crosshair": "node scripts/verify-gameplay-feel.mjs --crosshair-only",
     "verify:2k": "node scripts/verify-2k.mjs",
     "check:2k-load": "node scripts/check-2k-load.mjs",

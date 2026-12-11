@@ -86,6 +86,9 @@
   font: inherit;
 }
 .eq-lan input[readonly] { width: 100%; font-family: var(--eq-mono, monospace); }
+.eq-lan-invite-row { display: flex; gap: 8px; }
+.eq-lan-invite-row input { flex: 1; min-width: 0; }
+.eq-lan-invite-row button { flex: none; }
 .eq-lan button { background: #37271d; font-weight: 650; cursor: pointer; }
 .eq-lan button:not(:disabled):hover { border-color: var(--eq-amber, #f4ad68); }
 .eq-lan button:disabled { cursor: default; }

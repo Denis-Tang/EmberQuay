@@ -1,11 +1,11 @@
-// Headless visual verification gate for branch "12月11".
+// Headless visual check: armory poses, sniper trail, characters and kill badges.
 // Strictly follows AGENTS.md host browser safety rules (identical to capture-quality-shots.mjs):
 //   1. Headless Chromium only (no visible window, no focus steal).
 //   2. Zero OS mouse/keyboard input; drives pages strictly via deterministic DOM/JS APIs.
 //   3. Replaces Element.prototype.requestPointerLock before load; any lock attempt fails the run.
 //
 // Usage:
-//   node scripts/verify-1211-visual.mjs --out .cache/visual-check [--mode base|full]
+//   npm run verify:visual -- --out .cache/visual-check [--mode base|full]
 import { existsSync } from 'node:fs';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { parseArgs } from 'node:util';
@@ -31,7 +31,7 @@ const executablePath = [
 if (!executablePath) throw new Error('No Chromium executable found');
 
 const server = await createServer({
-  cacheDir: 'node_modules/.vite-1211',
+  cacheDir: 'node_modules/.vite-visual',
   mode: 'development',
   logLevel: 'error',
   server: { host: '127.0.0.1', port: 0, watch: null, hmr: false },

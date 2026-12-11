@@ -60,6 +60,12 @@ npm run shots -- --out .cache/shots-after --quality high
 python scripts/compare-shots.py .cache/shots-before .cache/shots-after --diff-out .cache/shots-diff
 ```
 
+美术和动作改动另有一组无窗口截图（军械库握持与重刺、狙击弹道、人物比例、击杀徽章），结果写在 `report.json`：
+
+```bash
+npm run verify:visual -- --out .cache/visual-check
+```
+
 测速会分段记录每帧 GPU 时间（倒影、主画面、AO、合成、第一人称模型）。比较两个版本的每帧耗时时加上 `--uncapped`，让显卡满载、频率稳定。完整规则见 [放行门禁](../verification/regression-gates.md)。
 
 ### 浏览器端验收

@@ -79,7 +79,10 @@ export function openLanLobby(root, { district = 'cyber' } = {}) {
             <button type="button" data-testid="lan-leave">离开房间</button>
           </div>
           <label for="eq-lan-invite">邀请地址</label>
-          <input id="eq-lan-invite" data-testid="lan-invite" readonly aria-describedby="eq-lan-invite-help">
+          <div class="eq-lan-invite-row">
+            <input id="eq-lan-invite" data-testid="lan-invite" readonly aria-describedby="eq-lan-invite-help">
+            <button type="button" data-testid="lan-copy-invite">复制</button>
+          </div>
           <p id="eq-lan-invite-help"></p>
         </section>
         <section class="eq-lan-card">
@@ -126,7 +129,7 @@ export function openLanLobby(root, { district = 'cyber' } = {}) {
   const localOnly = ['localhost', '127.0.0.1', '[::1]'].includes(origin.hostname);
   panel.querySelector('#eq-lan-invite-help').textContent = localOnly
     ? '当前是本机地址，队友无法使用。请用房主的局域网 IP 打开游戏，再分享这里的地址。'
-    : '点击地址选中后手动复制，发给同一局域网的朋友。两场对局共用此地址。';
+    : '点「复制」后发给同一局域网的朋友，对方用 Chrome 或 Edge 打开就能加入。两场对局共用此地址。';
   const endpoint = new URL('/ws', origin);
   endpoint.protocol = origin.protocol === 'https:' ? 'wss:' : 'ws:';
 
@@ -503,6 +506,15 @@ export function openLanLobby(root, { district = 'cyber' } = {}) {
     location.reload();
   });
   invite.addEventListener('click', () => invite.select());
+  const copyInvite = test('copy-invite');
+  copyInvite.addEventListener('click', async () => {
+    invite.select();
+    let copied = false;
+    try { await navigator.clipboard.writeText(invite.value); copied = true; } catch {}
+    if (!copied) try { copied = document.execCommand('copy'); } catch {}
+    copyInvite.textContent = copied ? '已复制' : '请按 Ctrl+C';
+    setTimeout(() => { copyInvite.textContent = '复制'; }, 1800);
+  });
   back.addEventListener('click', event => {
     if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
     event.preventDefault();

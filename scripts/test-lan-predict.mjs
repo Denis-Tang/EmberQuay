@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
+import { Script } from 'node:vm';
+import { Vector3 } from 'three';
 import { loadLanWorld } from '../server/lan-world.mjs';
 import { BUTTONS, JUMP, SUBSTEP, inputEdges, stepMovement } from '../src/lan-movement.js';
 import { createLanPredictor } from '../src/lan-predict.js';
@@ -191,19 +194,78 @@ test('an empty server queue can correct prediction even when all inputs eventual
   near(distance(predictor.reconcile(server.snapshot(2).players[0])), 0);
 });
 
-test('a successful neutral frame releases predicted input edges while paused', async () => {
+// Run the game loop's LAN functions with a reference server and no renderer.
+const main = readFileSync(new URL('../src/main.js', import.meta.url), 'utf8');
+const lanLoop = new Script('"use strict";\n'+['inputsOff', 'sendLanInput', 'applyLanState', 'lanSimulation']
+  .map(name => main.match(new RegExp(`^  function ${name}\\([^]*?^  }`, 'm'))[0]).join('\n'));
+
+function lanGame(server, predictor) {
+  const noop = () => {}, player = {}, keys = new Set(), domElement = {};
+  let seq = 0;
+  const session = {id: 'self', room: {matchId: 'test'}, latest: server.snapshot(0),
+    sampleRemote: () => ({players: []}), sendInput(control) { server.enqueue({...control, seq: ++seq}); return seq; }};
+  const game = {session, predictor, player, keys, renderer: {domElement}, document: {pointerLockElement: domElement},
+    performance, SUBSTEP, TAU: 2*Math.PI, maxAng: 1.5, clamp: (x, a, b) => Math.min(b, Math.max(a, x)),
+    damp: (a, b, rate, dt) => b+(a-b)*Math.exp(-rate*dt), held: key => keys.has(key), aimIntent: () => false, canAim: () => false,
+    lanNames: new Map(), lanCorrection: new Vector3(), lanStepTime: 0, lanWeapon: 'rifle', weapon: 'rifle', mode: 'playing',
+    ui: {setCrosshair: noop, settings: {sensitivity: 1}}, audio: {step: noop}, equipment: {reset: noop, update: noop},
+    remote: {update: noop}, fx: {update: noop}, poseCamera: noop, lanEvents: noop, tickHud: noop, config: {tick: 2},
+    seq: 1, confirmedUntil: 0, lanFrame: null, lanSelf: null, lanPeers: [], lanRenderedPeers: [], lanView: undefined,
+    primary: 'rifle', grounded: true, duration: 60, moveX: 0, moveZ: 0, aim: false, sprint: false, avatarClock: 0,
+    killStreak: 0, ammo: 0, reserve: 0, reloadFor: 0, equipFor: 0, respawnFor: 0,
+    aiming: 0, eyeMotion: 0, stepDist: 0, sniperChargeUntil: 0, sniperAim: false, lanEquipFromScope: false,
+    trigger: false, fireTap: false, aimMouse: false, heavyTap: false, jumpTap: false, emptyHeld: false, lanReload: false,
+    mouseX: 0, mouseY: 0};
+  lanLoop.runInNewContext(game);
+  return game;
+}
+
+test('a sent neutral pause frame predicts and reconciles within 1 mm when movement resumes two slices later', async () => {
   const world = await loadLanWorld('cyber');
   const server = referenceServer(world, world.spawnPoints[3]), predictor = createLanPredictor(world);
-  const [self] = server.snapshot(0).players;
-  predictor.reset(self);
-  const heldJump = {...idle, weapon: 'rifle', yaw: self.yaw, pitch: 0, jump: true};
-  predictor.advance(heldJump, 1);
-  for (let seq = 2; seq <= 60; seq++) predictor.advance(heldJump, seq);
-  assert.ok(predictor.sample(1).grounded);
-  predictor.release();
-  assert.ok(predictor.sample(1).grounded);
-  predictor.advance(heldJump, 61);
-  assert.ok(predictor.sample(1).vy > 0);
+  const corrections = [];
+  const game = lanGame(server, {...predictor, reconcile(self) {
+    const correction = predictor.reconcile(self);
+    corrections.push(distance(correction));
+    return correction;
+  }});
+  game.applyLanState(game.session.latest);
+  game.keys.add('forward');
+  // Start with a two-frame lead so the paused slice can drain the existing queue.
+  game.sendLanInput(true);
+  game.sendLanInput(true);
+  for (let slice = 0; slice < 10; slice++) {
+    if (slice === 4) { game.mode = 'pause'; game.inputsOff(); }
+    if (slice === 6) { game.mode = 'playing'; game.keys.add('forward'); }
+    if (game.mode === 'playing') game.sendLanInput(true);
+    server.step(slice);
+    game.applyLanState(server.snapshot(slice));
+  }
+  assert.equal(server.holds, 0);
+  assert.equal(corrections.length, 10);
+  assert.ok(corrections.every(error => error < .001), `corrections in meters: ${corrections}`);
+});
+
+test('old snapshots keep the local pose authoritative and extrapolate missing velocities as zero', () => {
+  const sent = [], legacy = ({ack, vx, vy, vz, ...pose}) => pose;
+  const peer = legacy(moving(4));
+  const snapshot = (tick, x) => ({...state(tick, [
+    legacy(moving(x, {id: 'self', grounded: true, weapon: 'rifle'})), peer,
+  ], 'test'), time: 60});
+  const fail = () => assert.fail('legacy snapshots must bypass prediction');
+  const game = lanGame({snapshot: () => snapshot(0, 1), enqueue: input => sent.push(input)},
+    {reset: fail, advance: fail, reconcile: fail, sample: fail});
+  const buffer = createSnapshotBuffer({delayTicks: 0});
+  for (const x of [1, 1.2, 1.5]) {
+    const tick = sent.length;
+    game.session.latest = snapshot(tick, x);
+    buffer.push(game.session.latest, tick*tickMs);
+    game.lanSimulation(SUBSTEP, 2*SUBSTEP);
+    assert.deepEqual([game.player.x, game.player.y, game.player.z], [x, 0, 0]);
+    assert.ok([game.player.crouch, game.moveX, game.moveZ].every(Number.isFinite));
+  }
+  assert.deepEqual(sent.map(control => control.seq), [1, 2, 3, 4, 5, 6]);
+  assert.deepEqual(buffer.sample(5*tickMs).players.find(p => p.id === 'peer'), peer);
 });
 
 const moving = (x, fields) => ({id: 'peer', x, y: 0, z: 0, vx: 5, vy: 0, vz: 0, yaw: 0,
@@ -228,6 +290,21 @@ test('144 Hz playback stays smooth for five seconds of jittered 30 Hz snapshots'
   }
 });
 
+test('144 Hz playback recovers within half a second of a one-second host stall', () => {
+  const buffer = createSnapshotBuffer(), arrival = tick => 100+tick*tickMs+(tick >= 30 ? 1000 : 0);
+  let tick = 0, previous;
+  for (let frame = 0; frame < 3.6*144; frame++) {
+    const now = 500+frame*1000/144;
+    while (arrival(tick) <= now) {
+      buffer.push(state(tick, [moving(tick*tickMs*.005)]), arrival(tick));
+      tick++;
+    }
+    const [{x}] = buffer.sample(now).players;
+    if (now >= arrival(30)+500) assert.ok(x > previous, `held frame at ${now} ms`);
+    previous = x;
+  }
+});
+
 test('clock slews when the least-delayed arrival expires', () => {
   const buffer = createSnapshotBuffer({tickMs: 40});
   let tick = 1, lastX;
@@ -244,17 +321,25 @@ test('clock slews when the least-delayed arrival expires', () => {
   }
 });
 
-test('interpolation uses the short yaw arc and newer roster without sweeping discontinuities', () => {
+test('interpolation uses the short yaw arc and switches life transitions and warps at the newer tick', () => {
   const buffer = createSnapshotBuffer({tickMs: 40, delayTicks: 0});
-  buffer.push(state(0, [moving(0, {yaw: Math.PI-.1, hp: 100}), moving(1, {id: 'left'}),
-    moving(1, {id: 'respawn', alive: false}), moving(1, {id: 'died'}), moving(1, {id: 'warp'})]), 0);
-  buffer.push(state(1, [moving(2, {yaw: -Math.PI+.1, y: 1, z: 1, pitch: .4, crouch: .8, hp: 60}),
-    moving(5, {id: 'joined'}), moving(2, {id: 'respawn', alive: true}),
-    moving(2, {id: 'died', deaths: 1}), moving(30, {id: 'warp'})]), 40);
+  const respawn = moving(1, {id: 'respawn', alive: false}), died = moving(1, {id: 'died'}),
+    missedDeath = moving(1, {id: 'missed-death'}), warp = moving(1, {id: 'warp'}), joined = moving(5, {id: 'joined'});
+  const changed = [{...respawn, x: 2, alive: true}, {...died, x: 2, alive: false},
+    {...missedDeath, x: 2, deaths: 1}, {...warp, x: 30}];
+  buffer.push({...state(0, [moving(0, {yaw: Math.PI-.1, hp: 100}), moving(1, {id: 'left'}),
+    respawn, died, missedDeath, warp]), clock: 1}, 0);
+  buffer.push({...state(1, [moving(2, {yaw: -Math.PI+.1, y: 1, z: 1, pitch: .4, crouch: .8, hp: 60}),
+    joined, ...changed]), clock: 1.04}, 40);
   const [peer, ...rest] = buffer.sample(20).players;
   near(peer.yaw, Math.PI);
   assert.deepEqual([peer.x, peer.y, peer.z, peer.pitch, peer.crouch, peer.hp], [1, .5, .5, .2, .4, 60]);
-  assert.deepEqual(rest.map(p => [p.id, p.x]), [['joined', 5], ['respawn', 2], ['died', 2], ['warp', 30]]);
+  assert.deepEqual(rest, [joined, respawn, died, missedDeath, warp]);
+  const lastOld = buffer.sample(39.999), firstNew = buffer.sample(40);
+  assert.ok(lastOld.clock < 1.04);
+  assert.deepEqual(lastOld.players.slice(2), [respawn, died, missedDeath, warp]);
+  assert.equal(firstNew.clock, 1.04);
+  assert.deepEqual(firstNew.players.slice(2), changed);
 });
 
 test('snapshot buffer discards stale ticks, caps extrapolation and resets for a new match', () => {

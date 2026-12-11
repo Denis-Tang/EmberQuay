@@ -21,7 +21,11 @@ export function createSnapshotBuffer({tickMs = 1000/30, delayTicks = 2.5, capaci
     if (snapshots.length > capacity) snapshots.shift();
 
     const arrivalOffset = receivedAt-tick*tickMs;
-    offset ??= arrivalOffset;
+    // A host stall can shift the wall clock without advancing simulation ticks.
+    if (offset === undefined || Math.abs(arrivalOffset-offset) > 3*tickMs) {
+      offsets.length = 0;
+      offset = arrivalOffset;
+    }
     // A newer minimum expires later, so older estimates above it can be dropped.
     while (offsets.length && offsets[0].receivedAt < receivedAt-OFFSET_WINDOW_MS) offsets.shift();
     while (offsets.length && offsets.at(-1).value >= arrivalOffset) offsets.pop();
@@ -46,7 +50,8 @@ export function createSnapshotBuffer({tickMs = 1000/30, delayTicks = 2.5, capaci
         ? undefined : mix(older.clock, newer.clock, t);
       const players = newer.players.map(p => {
         const q = older.byId.get(p.id);
-        if (!q || p.alive !== q.alive || p.deaths !== q.deaths || Math.hypot(p.x-q.x, p.y-q.y, p.z-q.z) > 3) return p;
+        if (!q) return p;
+        if (p.alive !== q.alive || p.deaths !== q.deaths || Math.hypot(p.x-q.x, p.y-q.y, p.z-q.z) > 3) return t === 1 ? p : q;
         const turn = Math.atan2(Math.sin(p.yaw-q.yaw), Math.cos(p.yaw-q.yaw));
         return {...p, x: mix(q.x, p.x, t), y: mix(q.y, p.y, t), z: mix(q.z, p.z, t),
           pitch: mix(q.pitch, p.pitch, t), crouch: mix(q.crouch, p.crouch, t), yaw: q.yaw+turn*t};
@@ -55,7 +60,7 @@ export function createSnapshotBuffer({tickMs = 1000/30, delayTicks = 2.5, capaci
     }
 
     const newest = snapshots.at(-1), dt = Math.min(tick-newest.tick, 1)*tickMs/1000;
-    return {players: newest.players.map(p => ({...p, x: p.x+p.vx*dt, y: p.y+p.vy*dt, z: p.z+p.vz*dt})),
+    return {players: newest.players.map(p => ({...p, x: p.x+(p.vx??0)*dt, y: p.y+(p.vy??0)*dt, z: p.z+(p.vz??0)*dt})),
       clock: newest.clock === undefined ? undefined : newest.clock+dt};
   }
 

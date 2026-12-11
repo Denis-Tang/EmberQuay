@@ -5,7 +5,7 @@ import {BUTTONS, EPS, FIRE, HEAVY, JUMP, LAN_WEAPONS as WEAPONS, PITCH_LIMIT, RE
   beginReload, inputEdges, stepMovement} from '../src/lan-movement.js';
 
 const INPUT_TIMEOUT = .3, MAX_INPUTS = 6, RESPAWN_SECONDS = 2.18;
-const HISTORY_SECONDS = .3, MAX_REWIND = .25, HISTORY_SIZE = Math.ceil(HISTORY_SECONDS/MAX_STEP)+1;
+const HISTORY_SECONDS = .3, MAX_REWIND = .2, HISTORY_SIZE = Math.ceil(HISTORY_SECONDS/MAX_STEP)+1;
 const TAU = 2 * Math.PI;
 const KNIFE_REACH = 1.85, KNIFE_CONTACT = .09, KNIFE_HEAVY_CONTACT = .23;
 const clamp = (x, lo, hi) => Math.max(lo, Math.min(hi, x));
@@ -161,8 +161,8 @@ export function createMatch(world, {players = [], botCount = 0, seconds = 300, w
     for (const k of BUTTONS) control[k] = msg[k];
     p.inputs.push({seq: msg.seq, control, edges: inputEdges(prev, control)});
     if (p.inputs.length > MAX_INPUTS) {
-      const dropped = p.inputs.shift();
-      p.inputs[0].edges |= dropped.edges;
+      const dropped = p.inputs.shift(), next = p.inputs[0];
+      next.edges |= dropped.control.weapon === next.control.weapon ? dropped.edges : dropped.edges & JUMP;
     }
     return true;
   }
@@ -194,8 +194,7 @@ export function createMatch(world, {players = [], botCount = 0, seconds = 300, w
         const older = p.history[slice%HISTORY_SIZE];
         if (!older || older.clock < p.historyStart || historySlice(older.clock) !== slice) continue;
         if (older.clock > at) { newer = older; end = older.clock; continue; }
-        if (!older.alive || !older.connected) break;
-        if (older.rejoinedAt !== newer.rejoinedAt) { poses.push(older); break; }
+        if (!older.alive || !older.connected || older.rejoinedAt !== p.rejoinedAt) break;
         const t = (at-older.clock)/(end-older.clock);
         poses.push({id: p.id, connected: true, alive: true,
           x: mix(older.x, newer.x, t), y: mix(older.y, newer.y, t), z: mix(older.z, newer.z, t),
@@ -218,7 +217,8 @@ export function createMatch(world, {players = [], botCount = 0, seconds = 300, w
     const weapon = p.weapon, knife = weapon === 'knife', heavy = knife && Boolean(p.slashHeavy);
     if (knife) p.slashHeavy = false;
     const o = {x: p.x, y: p.y+eyeHeight(p.crouch), z: p.z};
-    const view = p.kind === 'human' ? p.control?.view : undefined;
+    const control = p.kind === 'human' ? p.control : null;
+    const view = control?.view === undefined ? undefined : control.view+(clock-control.appliedAt);
     const peers = view !== undefined && view < clock ? rewindTargets(p, Math.max(view, clock-MAX_REWIND)) : undefined;
     let result = trace(p, o, direction(p.yaw, p.pitch, 0, knife ? -.12 : 0), knife ? KNIFE_REACH : 98, peers);
     if (knife && !result.victim) {
@@ -258,7 +258,7 @@ export function createMatch(world, {players = [], botCount = 0, seconds = 300, w
         const {seq, control, edges} = p.inputs.shift();
         if (p.control && p.control.weapon !== control.weapon) p.edges &= JUMP;
         p.edges |= edges;
-        p.control = {...control, until: clock + INPUT_TIMEOUT};
+        p.control = {...control, appliedAt: clock, until: clock + INPUT_TIMEOUT};
         p.ack = seq;
       }
       if (p.control && p.control.until <= clock + EPS) { p.control = null; p.edges = 0; }

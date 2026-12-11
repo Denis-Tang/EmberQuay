@@ -690,11 +690,11 @@ async function boot({district=defaultDistrict,session=null}={}) {
       jump:canAct&&jumpTap,crouch:canAct&&held('crouch'),sprint:canAct&&held('sprint'),fire:canAct&&(trigger||fireTap),
       heavy:canAct&&lanWeapon==='knife'&&heavyTap,
       aim:canAct&&aimIntent(lanWeapon),yaw:player.yaw,pitch:player.pitch,
-      reload:canAct&&lanReload,weapon:lanWeapon};
-    const sent=session.sendInput({...control,view:lanView});
+      reload:canAct&&lanReload,weapon:lanWeapon,view:lanView};
+    const sent=session.sendInput(control);
     if(sent){
       fireTap=heavyTap=jumpTap=lanReload=false;
-      if(canAct)predictor.advance(control,sent);else predictor.release();
+      if(lanSelf?.alive&&lanSelf.ack!==undefined)predictor.advance(control,sent);
     }
   }
 
@@ -713,13 +713,14 @@ async function boot({district=defaultDistrict,session=null}={}) {
     primary=self.primary??(self.weapon==='knife'?primary:self.weapon);
     // A stalled/background tab can receive the respawn without ever rendering the dead frame.
     if(!old||(self.alive&&(!old.alive||old.deaths!==self.deaths))) {
-      predictor.reset(self);lanCorrection.set(0,0,0);lanStepTime=0;
+      if(self.ack!==undefined)predictor.reset(self);
+      lanCorrection.set(0,0,0);lanStepTime=0;
       Object.assign(player,{x:self.x,y:self.y,z:self.z,crouch:self.crouch,yaw:self.yaw,pitch:self.pitch});
       lanWeapon=self.weapon;sniperAim=lanEquipFromScope=false;aiming=eyeMotion=stepDist=sniperChargeUntil=0;
       killStreak=0;ui.resetKillBadge?.();
       equipment.reset(weapon);
       if(old&&mode==='playing'){inputsOff();audio.spawn();ui.notice('已重生');}
-    }else{
+    }else if(self.ack!==undefined){
       const {dx,dy,dz,snap}=predictor.reconcile(self);
       if(snap||!self.alive)lanCorrection.set(0,0,0);
       else{lanCorrection.x-=dx;lanCorrection.y-=dy;lanCorrection.z-=dz;}
@@ -815,10 +816,16 @@ async function boot({district=defaultDistrict,session=null}={}) {
       lanStepTime=Math.min(lanStepTime+rawDt,6*SUBSTEP);
       while(lanStepTime>=SUBSTEP){lanStepTime-=SUBSTEP;sendLanInput(true);}
     }else lanStepTime=0;
-    const pose=predictor.sample(canAct?lanStepTime/SUBSTEP:1);
-    lanCorrection.multiplyScalar(Math.exp(-rawDt/.08));
-    player.x=pose.x+lanCorrection.x;player.y=pose.y+lanCorrection.y;player.z=pose.z+lanCorrection.z;player.crouch=pose.crouch;
-    grounded=pose.grounded;moveX=pose.vx;moveZ=pose.vz;
+    if(p.ack===undefined){
+      const snap=!p.alive||!dt||Math.hypot(player.x-p.x,player.y-p.y,player.z-p.z)>2;
+      moveX=damp(moveX,snap?0:(p.x-player.x)/dt,18,dt);moveZ=damp(moveZ,snap?0:(p.z-player.z)/dt,18,dt);
+      player.x=p.x;player.y=p.y;player.z=p.z;player.crouch=p.crouch;grounded=p.grounded;
+    }else{
+      const pose=predictor.sample(canAct?lanStepTime/SUBSTEP:1);
+      lanCorrection.multiplyScalar(Math.exp(-rawDt/.08));
+      player.x=pose.x+lanCorrection.x;player.y=pose.y+lanCorrection.y;player.z=pose.z+lanCorrection.z;player.crouch=pose.crouch;
+      grounded=pose.grounded;moveX=pose.vx;moveZ=pose.vz;
+    }
     if(canAct){
       const speed=Math.hypot(moveX,moveZ),gait=grounded?clamp(speed/5.35,0,1):0;
       avatarClock+=dt*gait*(sprint?8.1:6.4);eyeMotion=damp(eyeMotion,gait,11,dt);

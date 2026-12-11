@@ -77,5 +77,5 @@ export function createLanPredictor(world) {
       vx: state.vx, vy: state.vy, vz: state.vz, grounded: state.grounded};
   }
 
-  return {reset, advance, reconcile, sample, release: () => { previousControl = undefined; }};
+  return {reset, advance, reconcile, sample};
 }

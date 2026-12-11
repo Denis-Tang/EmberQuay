@@ -149,7 +149,10 @@ for (const [id, spawnIndex] of [['cyber', 3], ['harbor', 2]]) {
     server.step(0);
     const [stepped] = server.snapshot(1).players, mid = predictor.sample(.5);
     for (const key of ['x', 'y', 'z', 'crouch']) near(mid[key], (self[key]+stepped[key])/2, key);
+    for (const key of ['vx', 'vy', 'vz']) near(mid[key], stepped[key], key);
     assert.equal(mid.grounded, stepped.grounded);
+    near(distance(predictor.reconcile(stepped)), 0);
+    assert.deepEqual(predictor.sample(.5), mid, 'ack preserves the partially rendered step');
 
     const dead = {...self, alive: false, hp: 0, deaths: 1};
     predictor.reconcile(dead);
@@ -188,6 +191,21 @@ test('an empty server queue can correct prediction even when all inputs eventual
   near(distance(predictor.reconcile(server.snapshot(2).players[0])), 0);
 });
 
+test('a successful neutral frame releases predicted input edges while paused', async () => {
+  const world = await loadLanWorld('cyber');
+  const server = referenceServer(world, world.spawnPoints[3]), predictor = createLanPredictor(world);
+  const [self] = server.snapshot(0).players;
+  predictor.reset(self);
+  const heldJump = {...idle, weapon: 'rifle', yaw: self.yaw, pitch: 0, jump: true};
+  predictor.advance(heldJump, 1);
+  for (let seq = 2; seq <= 60; seq++) predictor.advance(heldJump, seq);
+  assert.ok(predictor.sample(1).grounded);
+  predictor.release();
+  assert.ok(predictor.sample(1).grounded);
+  predictor.advance(heldJump, 61);
+  assert.ok(predictor.sample(1).vy > 0);
+});
+
 const moving = (x, fields) => ({id: 'peer', x, y: 0, z: 0, vx: 5, vy: 0, vz: 0, yaw: 0,
   pitch: 0, crouch: 0, alive: true, deaths: 0, ...fields});
 const state = (tick, players, matchId = 'a') => ({tick, matchId, players});
@@ -201,7 +219,7 @@ test('144 Hz playback stays smooth for five seconds of jittered 30 Hz snapshots'
       buffer.push(state(tick, [moving(5*tick*tickMs/1000)]), receivedAt);
       receivedAt = 100+(++tick)*tickMs+24*rng()-12;
     }
-    points.push(buffer.sample(now)[0].x);
+    points.push(buffer.sample(now).players[0].x);
   }
   const mean = (points.at(-1)-points[0])/(points.length-1);
   for (let i = 1; i < points.length; i++) {
@@ -219,7 +237,7 @@ test('clock slews when the least-delayed arrival expires', () => {
       buffer.push(state(tick, [moving(tick*.2)]), tick*40+28);
       tick++;
     }
-    const [{x}] = buffer.sample(now);
+    const [{x}] = buffer.sample(now).players;
     if (now === 1900 || now === 2400) near(x, (now-100-(now === 2400 ? 28 : 0))*.005);
     if (lastX !== undefined) assert.ok(Math.abs(x-lastX-.05) <= .005000001);
     lastX = x;
@@ -233,7 +251,7 @@ test('interpolation uses the short yaw arc and newer roster without sweeping dis
   buffer.push(state(1, [moving(2, {yaw: -Math.PI+.1, y: 1, z: 1, pitch: .4, crouch: .8, hp: 60}),
     moving(5, {id: 'joined'}), moving(2, {id: 'respawn', alive: true}),
     moving(2, {id: 'died', deaths: 1}), moving(30, {id: 'warp'})]), 40);
-  const [peer, ...rest] = buffer.sample(20);
+  const [peer, ...rest] = buffer.sample(20).players;
   near(peer.yaw, Math.PI);
   assert.deepEqual([peer.x, peer.y, peer.z, peer.pitch, peer.crouch, peer.hp], [1, .5, .5, .2, .4, 60]);
   assert.deepEqual(rest.map(p => [p.id, p.x]), [['joined', 5], ['respawn', 2], ['died', 2], ['warp', 30]]);
@@ -241,20 +259,38 @@ test('interpolation uses the short yaw arc and newer roster without sweeping dis
 
 test('snapshot buffer discards stale ticks, caps extrapolation and resets for a new match', () => {
   const buffer = createSnapshotBuffer({tickMs: 40, delayTicks: 0, capacity: 2});
-  assert.deepEqual(buffer.sample(0), []);
+  assert.deepEqual(buffer.sample(0), {players: [], clock: undefined});
   buffer.push(state(4, [moving(10)]), 160);
   buffer.push(state(5, [moving(11)]), 200);
   buffer.push(state(6, [moving(12, {vy: 2, vz: -3})]), 240);
   buffer.push(state(5, [moving(99)]), 250);
   buffer.push(state(6, [moving(99)]), 260);
-  assert.equal(buffer.sample(160)[0].x, 11);
-  near(buffer.sample(260)[0].x, 12.1);
-  const [held] = buffer.sample(280);
+  assert.equal(buffer.sample(160).players[0].x, 11);
+  near(buffer.sample(260).players[0].x, 12.1);
+  const [held] = buffer.sample(280).players;
   near(held.x, 12.2);
   near(held.y, .08);
   near(held.z, -.12);
-  assert.deepEqual(buffer.sample(1000), [held]);
+  assert.deepEqual(buffer.sample(1000).players, [held]);
   buffer.push(state(0, [moving(-10)], 'b'), 1001);
-  assert.equal(buffer.sample(1001)[0].x, -10);
-  near(buffer.sample(1021)[0].x, -9.9);
+  assert.equal(buffer.sample(1001).players[0].x, -10);
+  near(buffer.sample(1021).players[0].x, -9.9);
+});
+
+test('view clock follows the delayed pose, including clamping and bounded extrapolation', () => {
+  const buffer = createSnapshotBuffer({tickMs: 40, delayTicks: 2});
+  const push = (tick, clock) => buffer.push({...state(tick, [moving(tick*.2)]), clock}, 100+tick*40);
+  push(0, 12);
+  push(2, 12.08);
+  near(buffer.sample(150).clock, 12);
+  const middle = buffer.sample(220);
+  near(middle.clock, 12.04);
+  near(middle.players[0].x, .2);
+  near(buffer.sample(280).clock, 12.1);
+  near(buffer.sample(400).clock, 12.12);
+  buffer.push(state(0, [moving(0)], 'b'), 500);
+  assert.equal(buffer.sample(500).clock, undefined);
+  buffer.push({...state(1, [moving(.2)], 'b'), clock: 1.04}, 540);
+  assert.equal(buffer.sample(600).clock, undefined);
+  near(buffer.sample(620).clock, 1.04);
 });

@@ -12,12 +12,16 @@ export function createLanPredictor(world) {
     before.x = state.x; before.y = state.y; before.z = state.z; before.crouch = state.crouch;
   }
 
-  function adopt(self) {
+  function adopt(self, keepSegment = false) {
     const {x, y, z, vx, vy, vz, yaw, pitch, crouch, grounded, sprint, aim, latch,
       weapon, primary, ammo, reserve, reloadFor, equipFor, alive} = self;
+    if (keepSegment) {
+      before.x += x-state.x; before.y += y-state.y; before.z += z-state.z;
+      before.crouch = Math.max(0, Math.min(1, before.crouch+crouch-state.crouch));
+    }
     state = {x, y, z, vx, vy, vz, yaw, pitch, crouch, grounded, sprint, aim, sniperUnscopeLatch: latch,
       weapon, primary, loadout: {[weapon]: {ammo, reserve}}, reloadFor, equipFor, alive};
-    rememberPose();
+    if (!keepSegment) rememberPose();
   }
 
   function reset(self) {
@@ -49,12 +53,15 @@ export function createLanPredictor(world) {
     else {
       let consumed = 0;
       while (consumed < history.length && history[consumed].seq <= self.ack) consumed++;
+      // A frame can render partway through the last step even after its ack arrives.
+      const keepSegment = consumed > 0 && consumed === history.length && history.at(-1).seq === self.ack &&
+        Math.hypot(self.x-x, self.y-y, self.z-z) <= 2;
       if (consumed) {
         history.copyWithin(0, consumed);
         history.length -= consumed;
       }
       authoritative = {...self};
-      adopt(authoritative);
+      adopt(authoritative, keepSegment);
       for (const {control, edges} of history) {
         rememberPose();
         stepMovement(world, state, SUBSTEP, control, edges);
@@ -66,8 +73,9 @@ export function createLanPredictor(world) {
 
   function sample(alpha) {
     return {x: mix(before.x, state.x, alpha), y: mix(before.y, state.y, alpha),
-      z: mix(before.z, state.z, alpha), crouch: mix(before.crouch, state.crouch, alpha), grounded: state.grounded};
+      z: mix(before.z, state.z, alpha), crouch: mix(before.crouch, state.crouch, alpha),
+      vx: state.vx, vy: state.vy, vz: state.vz, grounded: state.grounded};
   }
 
-  return {reset, advance, reconcile, sample};
+  return {reset, advance, reconcile, sample, release: () => { previousControl = undefined; }};
 }

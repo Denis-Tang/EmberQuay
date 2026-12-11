@@ -5,9 +5,10 @@ import {traceLanHitboxes} from '../src/lan-hitboxes.js';
 import {BUTTONS, EPS, FIRE, HEAVY, JUMP, LAN_WEAPONS as WEAPONS, PITCH_LIMIT, RELOAD, SUBSTEP as MAX_STEP,
   beginReload, inputEdges, stepMovement} from '../src/lan-movement.js';
 
-const INPUT_TIMEOUT = .3, MAX_INPUTS = 6, RESPAWN_SECONDS = 2.18;
+const INPUT_TIMEOUT = .3, MAX_INPUTS = 6, RESPAWN_SECONDS = 2.18; // Timeout is measured in simulation seconds.
 const FIRST_SPAWN_SHIELD = 1.25, RESPAWN_SHIELD = 1.55;
-const DEEP_INPUT_DEPTH = 3, DEEP_INPUT_SLICES = 30;
+// At 60 Hz a sustained second queued frame adds a full 16.7 ms.
+const DEEP_INPUT_DEPTH = 2, DEEP_INPUT_SLICES = 6;
 const HISTORY_SECONDS = .3, MAX_REWIND = .2, HISTORY_SIZE = Math.ceil(HISTORY_SECONDS/MAX_STEP)+1;
 const TAU = 2 * Math.PI;
 const KNIFE_REACH = 1.85, KNIFE_CONTACT = .09, KNIFE_HEAVY_CONTACT = .23;
@@ -207,6 +208,11 @@ export function createMatch(world, {players = [], botCount = 0, seconds = 300, w
     if (p?.kind === 'human') return {depth: p.inputs.length, overflowDrops: p.overflowDrops, merges: p.inputMerges};
   }
 
+  function liveInputDepth(id) {
+    const p = roster.get(id);
+    if (p?.kind === 'human' && p.connected && p.alive && !p.staged) return p.inputs.length;
+  }
+
   function recordPose(p) {
     // Partial steps in the same 60 Hz interval refresh its slot.
     const slice = historySlice(clock);
@@ -392,7 +398,7 @@ export function createMatch(world, {players = [], botCount = 0, seconds = 300, w
     return Object.defineProperty({time: Math.max(0, seconds-clock), over, players}, 'clock', {value: clock});
   }
 
-  return {step, input, inputQueueStats, snapshot, addPlayer, suspendPlayer, resumePlayer,
+  return {step, input, inputQueueStats, liveInputDepth, snapshot, addPlayer, suspendPlayer, resumePlayer,
     remove: id => roster.get(id)?.kind === 'human' && roster.delete(id), drainEvents() {
     const batch = events;
     events = [];

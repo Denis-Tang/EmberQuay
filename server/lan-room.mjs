@@ -1,10 +1,12 @@
 import { randomUUID } from 'node:crypto';
+import { SUBSTEP } from '../src/lan-movement.js';
 
 const MAX_PLAYERS = 4;
 const MAX_NAME = 24;
-const TICK_RATE = 30;
+export const TICK_RATE = 1 / SUBSTEP;
 const TICK_MS = 1000 / TICK_RATE;
-const MAX_CATCH_UP_STEPS = 4;
+const MAX_CATCH_UP_STEPS = 8; // About 133 ms of simulation, as at 30 Hz.
+const INPUT_ACTIVE_MS = 100;
 const WEAPONS = ['rifle', 'sniper', 'knife'];
 const BUTTONS = ['forward', 'back', 'left', 'right', 'jump', 'crouch', 'sprint', 'fire', 'aim', 'reload'];
 
@@ -20,7 +22,7 @@ function readInput(message) {
 }
 
 export function createLanRoom({ id, worlds, seconds, winScore, random, makeMatch, matchOptions, botCount, reconnectMs,
-  unicast, send, changed }) {
+  unicast, send, changed, now = () => performance.now() }) {
   const players = new Map();
   let phase = 'lobby', map = 'cyber', hostId = null, matchId = null, match = null, finalState = null;
   let tick = 0, nextTickAt = 0, time = null;
@@ -31,7 +33,7 @@ export function createLanRoom({ id, worlds, seconds, winScore, random, makeMatch
     for (const p of players.values()) if (p.socket && filter(p)) unicast(p.socket, data);
   }
   function roomChanged() {
-    broadcast({ type: 'room', roomId: id, phase, hostId, map, matchId, botCount,
+    broadcast({ type: 'room', roomId: id, phase, hostId, map, matchId, botCount, tickRate: TICK_RATE,
       layoutVersion: worlds.get(map).layoutVersion,
       players: [...players.values()].map(p => ({ id: p.id, name: p.name, appearance: p.appearance,
         connected: Boolean(p.socket), ready: p.ready, kind: 'human' })) });
@@ -73,7 +75,7 @@ export function createLanRoom({ id, worlds, seconds, winScore, random, makeMatch
     p.ready = false;
     if (leave) drop(p);
     else {
-      p.expiresAt = performance.now() + reconnectMs;
+      p.expiresAt = now() + reconnectMs;
       if (phase === 'playing' && p.admitted) match.suspendPlayer(p.id);
     }
     finishMembershipChange();
@@ -89,7 +91,7 @@ export function createLanRoom({ id, worlds, seconds, winScore, random, makeMatch
     return candidate;
   }
   function join(socket, message) {
-    expire(performance.now());
+    expire(now());
     let p;
     if (message.token !== undefined) {
       if (typeof message.token === 'string' && message.token.length === 36) {
@@ -112,6 +114,7 @@ export function createLanRoom({ id, worlds, seconds, winScore, random, makeMatch
     p.socket = socket;
     p.ready = false;
     p.lastSeq = -1;
+    p.lastInputAt = -Infinity;
     hostId ??= p.id;
     send(socket, { type: 'joined', id: p.id, token: p.token, name: p.name, roomId: id });
     roomChanged();
@@ -119,7 +122,8 @@ export function createLanRoom({ id, worlds, seconds, winScore, random, makeMatch
     return p;
   }
   const playerData = ({ id, name, appearance }) => ({ id, name, appearance });
-  const frame = ({ time, clock, over, players }, events = []) => ({ type: 'state', roomId: id, matchId, tick, time, clock, over, players, events });
+  const frame = ({ time, clock, over, players }, events = []) => ({ type: 'state', roomId: id, matchId,
+    tick, tickRate: TICK_RATE, time, clock, over, players, events });
   function confirmLayout(p, message) {
     if (phase === 'results') return;
     if (message.map !== map) return error(p.socket, '地图已切换，请确认当前地图。', 'layout-map');
@@ -168,10 +172,11 @@ export function createLanRoom({ id, worlds, seconds, winScore, random, makeMatch
     for (const p of players.values()) {
       p.admitted = Boolean(p.socket);
       p.lastSeq = -1;
+      p.lastInputAt = -Infinity;
     }
     phase = 'playing';
     matchId = randomUUID();
-    nextTickAt = performance.now() + TICK_MS;
+    nextTickAt = now() + TICK_MS;
     const snapshot = match.snapshot();
     time = snapshot.time;
     roomChanged();
@@ -181,11 +186,12 @@ export function createLanRoom({ id, worlds, seconds, winScore, random, makeMatch
     const socket = p.socket;
     if (message.type === 'layout') return confirmLayout(p, message);
     if (message.type === 'input') {
-      if (phase !== 'playing' || !p.ready || !p.admitted) return;
+      if (!socket || phase !== 'playing' || !p.ready || !p.admitted) return;
       const input = readInput(message);
       if (!input) return error(socket, '无效的游戏输入。');
       if (input.seq > p.lastSeq) {
         p.lastSeq = input.seq;
+        p.lastInputAt = now();
         match.input(p.id, input);
       }
       return;
@@ -205,24 +211,41 @@ export function createLanRoom({ id, worlds, seconds, winScore, random, makeMatch
     }
     roomChanged();
   }
-  function step(now) {
-    expire(now);
-    if (phase !== 'playing' || now < nextTickAt) return;
-    const due = Math.floor((now - nextTickAt) / TICK_MS) + 1;
+  function inputsReady(at) {
+    let hasQueuedInput = false;
+    for (const p of players.values()) {
+      if (!p.socket || !p.admitted || at - p.lastInputAt >= INPUT_ACTIVE_MS) continue;
+      const depth = match.liveInputDepth(p.id);
+      if (depth === undefined) continue;
+      if (depth === 0) return false;
+      hasQueuedInput = true;
+    }
+    return hasQueuedInput;
+  }
+  function step(at) {
+    expire(at);
+    if (phase !== 'playing') return;
+    let due = 1;
+    if (at < nextTickAt) {
+      // An early step spends the next scheduled tick. The deadline stays on the same cadence.
+      if (at < nextTickAt - TICK_MS || !inputsReady(at)) return;
+    } else {
+      due = Math.floor((at - nextTickAt) / TICK_MS) + 1;
+      // Keep the next deadline strictly in the future at floating-point tick boundaries.
+      if (nextTickAt + due * TICK_MS <= at) due++;
+    }
     // Discard excess wall-clock debt after a stall, not simulation ticks.
     nextTickAt += due * TICK_MS;
     const count = Math.min(due, MAX_CATCH_UP_STEPS);
-    let snapshot;
-    for (let i = 0; i < count; i++) {
-      match.step(1 / TICK_RATE);
+    for (let i = 0; i < count && phase === 'playing'; i++) {
+      match.step(SUBSTEP);
       tick++;
-      snapshot = match.snapshot();
-      if (snapshot.over) break;
+      publishState(match.snapshot());
     }
-    publishState(snapshot);
   }
-  function nextDue() {
+  function nextDue(at = now()) {
     let due = phase === 'playing' ? nextTickAt : Infinity;
+    if (at < due && phase === 'playing' && inputsReady(at)) due -= TICK_MS;
     for (const p of players.values()) if (!p.socket) due = Math.min(due, p.expiresAt);
     return due;
   }

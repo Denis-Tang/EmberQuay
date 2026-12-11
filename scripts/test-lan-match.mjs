@@ -15,7 +15,7 @@ const buttons = {forward: false, back: false, left: false, right: false, jump: f
 const frame = (seq, intent) => ({seq, ...buttons, active: true, weapon: 'rifle', yaw: 0, pitch: 0, ...intent});
 const member = (match, id = 'a') => match.snapshot().players.find(p => p.id === id);
 const near = (actual, expected, tolerance = 1e-6) => assert.ok(Math.abs(actual-expected) <= tolerance, `${actual} ≉ ${expected}`);
-const dt = 1/30;
+const dt = 2 * SUBSTEP; // Several rules here deliberately exercise a batch of two simulation slices.
 const shots = match => match.drainEvents().filter(e => e.type === 'shot');
 
 function start(world = fixture(), options) {

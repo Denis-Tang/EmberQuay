@@ -202,7 +202,7 @@ const lanLoop = new Script('"use strict";\n'+['inputsOff', 'sendLanInput', 'appl
 function lanGame(server, predictor) {
   const noop = () => {}, player = {}, keys = new Set(), domElement = {};
   let seq = 0;
-  const session = {id: 'self', room: {matchId: 'test'}, latest: server.snapshot(0),
+  const session = {id: 'self', room: {matchId: 'test'}, latest: server.snapshot(0), connected: true,
     sampleRemote: () => ({players: []}), sendInput(control) { server.enqueue({...control, seq: ++seq}); return seq; }};
   const game = {session, predictor, player, keys, renderer: {domElement}, document: {pointerLockElement: domElement},
     performance, SUBSTEP, TAU: 2*Math.PI, maxAng: 1.5, clamp: (x, a, b) => Math.min(b, Math.max(a, x)),
@@ -219,6 +219,27 @@ function lanGame(server, predictor) {
   lanLoop.runInNewContext(game);
   return game;
 }
+
+test('LAN render frames accumulate input at 60 Hz and cap a stalled frame at six substeps', async () => {
+  const world = await loadLanWorld('cyber');
+  const server = referenceServer(world, world.spawnPoints[3]), predictor = createLanPredictor(world);
+  let alpha;
+  const game = lanGame(server, {...predictor, sample(fraction) {
+    alpha = fraction;
+    return predictor.sample(fraction);
+  }});
+  game.lanSimulation(SUBSTEP, .75*SUBSTEP);
+  assert.equal(server.depth, 0);
+  near(alpha, .75);
+  game.lanSimulation(SUBSTEP, .5*SUBSTEP);
+  assert.equal(server.depth, 1);
+  near(alpha, .25);
+  server.step(0);
+  game.lanSimulation(SUBSTEP, 10*SUBSTEP);
+  assert.equal(server.depth, 6);
+  assert.equal(server.overflows, 0);
+  near(alpha, 0);
+});
 
 test('a sent neutral pause frame predicts and reconciles within 1 mm when movement resumes two slices later', async () => {
   const world = await loadLanWorld('cyber');
@@ -255,9 +276,8 @@ test('old snapshots keep the local pose authoritative and extrapolate missing ve
   const fail = () => assert.fail('legacy snapshots must bypass prediction');
   const game = lanGame({snapshot: () => snapshot(0, 1), enqueue: input => sent.push(input)},
     {reset: fail, advance: fail, reconcile: fail, sample: fail});
-  const buffer = createSnapshotBuffer({delayTicks: 0});
-  for (const x of [1, 1.2, 1.5]) {
-    const tick = sent.length;
+  const buffer = createSnapshotBuffer({delayMs: 0});
+  for (const [tick, x] of [1, 1.2, 1.5].entries()) {
     game.session.latest = snapshot(tick, x);
     buffer.push(game.session.latest, tick*tickMs);
     game.lanSimulation(SUBSTEP, 2*SUBSTEP);
@@ -306,7 +326,7 @@ test('144 Hz playback recovers within half a second of a one-second host stall',
 });
 
 test('clock slews when the least-delayed arrival expires', () => {
-  const buffer = createSnapshotBuffer({tickMs: 40});
+  const buffer = createSnapshotBuffer({tickMs: 40, delayMs: 100});
   let tick = 1, lastX;
   buffer.push(state(0, [moving(0)]), 0);
   for (let now = 100; now <= 2400; now += 10) {
@@ -322,7 +342,7 @@ test('clock slews when the least-delayed arrival expires', () => {
 });
 
 test('interpolation uses the short yaw arc and switches staged, life and warp transitions at the newer tick', () => {
-  const buffer = createSnapshotBuffer({tickMs: 40, delayTicks: 0});
+  const buffer = createSnapshotBuffer({tickMs: 40, delayMs: 0});
   const respawn = moving(1, {id: 'respawn', alive: false}), died = moving(1, {id: 'died'}),
     missedDeath = moving(1, {id: 'missed-death'}), warp = moving(1, {id: 'warp'}), joined = moving(5, {id: 'joined'}),
     staged = moving(1, {id: 'staged', staged: true});
@@ -344,7 +364,7 @@ test('interpolation uses the short yaw arc and switches staged, life and warp tr
 });
 
 test('snapshot buffer discards stale ticks, caps extrapolation and resets for a new match', () => {
-  const buffer = createSnapshotBuffer({tickMs: 40, delayTicks: 0, capacity: 2});
+  const buffer = createSnapshotBuffer({tickMs: 40, delayMs: 0, capacity: 2});
   assert.deepEqual(buffer.sample(0), {players: [], clock: undefined});
   buffer.push(state(4, [moving(10)]), 160);
   buffer.push(state(5, [moving(11)]), 200);
@@ -364,7 +384,7 @@ test('snapshot buffer discards stale ticks, caps extrapolation and resets for a 
 });
 
 test('view clock follows the delayed pose, including clamping and bounded extrapolation', () => {
-  const buffer = createSnapshotBuffer({tickMs: 40, delayTicks: 2});
+  const buffer = createSnapshotBuffer({tickMs: 40, delayMs: 80});
   const push = (tick, clock) => buffer.push({...state(tick, [moving(tick*.2)]), clock}, 100+tick*40);
   push(0, 12);
   push(2, 12.08);

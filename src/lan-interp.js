@@ -1,8 +1,19 @@
 const OFFSET_WINDOW_MS = 2000;
+const OFFSET_RESET_MS = 100;
+// A 30 s Chromium trace with six BOT had 22.30 ms p95 arrival gaps.
+// At 144 Hz, 50 ms was the shortest tested delay below 1% extrapolation with at least 99% moving samples.
+export const LAN_INTERPOLATION_DELAY_MS = 50;
+const LEGACY_TICK_RATE = 30;
+const LEGACY_DELAY_MS = 67;
 const mix = (a, b, t) => a + (b-a)*t;
 
-export function createSnapshotBuffer({tickMs = 1000/30, delayTicks = 2.5, capacity = 16} = {}) {
-  if (!Number.isFinite(tickMs) || tickMs <= 0 || !Number.isFinite(delayTicks) || delayTicks < 0 ||
+export function lanInterpolationOptions(tickRate) {
+  const rate = Number.isFinite(tickRate) && tickRate > 0 ? tickRate : LEGACY_TICK_RATE;
+  return {tickMs: 1000/rate, delayMs: rate === LEGACY_TICK_RATE ? LEGACY_DELAY_MS : LAN_INTERPOLATION_DELAY_MS};
+}
+
+export function createSnapshotBuffer({tickMs = 1000/LEGACY_TICK_RATE, delayMs = LEGACY_DELAY_MS, capacity = 16} = {}) {
+  if (!Number.isFinite(tickMs) || tickMs <= 0 || !Number.isFinite(delayMs) || delayMs < 0 ||
       !Number.isSafeInteger(capacity) || capacity < 1) throw new RangeError('Invalid snapshot buffer options');
 
   const snapshots = [], offsets = [];
@@ -22,7 +33,7 @@ export function createSnapshotBuffer({tickMs = 1000/30, delayTicks = 2.5, capaci
 
     const arrivalOffset = receivedAt-tick*tickMs;
     // A host stall can shift the wall clock without advancing simulation ticks.
-    if (offset === undefined || Math.abs(arrivalOffset-offset) > 3*tickMs) {
+    if (offset === undefined || Math.abs(arrivalOffset-offset) > OFFSET_RESET_MS) {
       offsets.length = 0;
       offset = arrivalOffset;
     }
@@ -38,7 +49,7 @@ export function createSnapshotBuffer({tickMs = 1000/30, delayTicks = 2.5, capaci
     const slew = Math.min(1, Math.max(0, now-(lastSampleAt ?? now))*.12);
     offset += Math.max(-slew, Math.min(slew, offsets[0].value-offset));
     lastSampleAt = now;
-    const tick = (now-offset)/tickMs-delayTicks;
+    const tick = (now-offset-delayMs)/tickMs;
     const oldest = snapshots[0];
     if (tick <= oldest.tick) return {players: oldest.players, clock: oldest.clock};
 

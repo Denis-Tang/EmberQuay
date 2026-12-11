@@ -12,10 +12,13 @@ const MAPS = ['cyber', 'harbor'];
 // directly, so its settings stay in one place. Ordinary browsers cannot send this origin.
 export const DESKTOP_ORIGIN = 'app://ember-quay';
 const ROOM_IDS = ['1', '2'];
-const MAX_PUMP_MS = 10;
+// Wake early on Windows, where even a short timeout can take a 15.6 ms timer quantum.
+const TIMER_LEAD_MS = process.platform === 'win32' ? 10 : 0;
+const MIN_TIMER_MS = 2;
 const RECONNECT_MS = 8_000;
 const HEARTBEAT_MS = 5_000;
-const MAX_BUFFERED = 256 * 1024;
+// Scene startup can stall a browser's receive loop while snapshots continue at 60 Hz.
+const MAX_BUFFERED = 1024 * 1024;
 const DEFAULT_HOST = '127.0.0.1';
 const DEFAULT_PORT = 4173;
 
@@ -24,6 +27,25 @@ export function isLanHost(host) {
   const [a, b] = host.split('.').map(Number);
   return a === 127 || a === 10 || (a === 172 && b >= 16 && b <= 31) ||
     (a === 192 && b === 168) || (a === 169 && b === 254);
+}
+
+export function createLanPump(rooms, now = () => performance.now()) {
+  let running = false;
+  return () => {
+    if (running) return;
+    running = true;
+    try {
+      const at = now();
+      let due = Infinity;
+      for (const room of rooms.values()) {
+        if (at >= room.nextDue(at)) room.step(at);
+        due = Math.min(due, room.nextDue(at));
+      }
+      return due;
+    } finally {
+      running = false;
+    }
+  };
 }
 
 export async function startLanServer({
@@ -60,6 +82,30 @@ export async function startLanServer({
   const error = (socket, message) => send(socket, { type: 'error', message });
   const rooms = new Map(ROOM_IDS.map(id => [id, createLanRoom({ id, worlds, seconds, winScore, random,
     makeMatch, matchOptions, botCount, reconnectMs, unicast, send, changed: broadcastRooms })]));
+  const pumpRooms = createLanPump(rooms);
+  let closing, timer, timerWakeAt;
+  function pump() {
+    if (closing) return;
+    const due = pumpRooms();
+    if (due === undefined) return;
+    if (due === Infinity) {
+      clearTimeout(timer);
+      timer = undefined;
+      return;
+    }
+    const now = performance.now();
+    const delay = Math.min(2 ** 31 - 1, Math.max(MIN_TIMER_MS, due - TIMER_LEAD_MS - now));
+    const wakeAt = now + delay;
+    // An input can advance the deadline while the earlier fallback is still pending.
+    if (timer && timerWakeAt <= wakeAt) return;
+    clearTimeout(timer);
+    timerWakeAt = wakeAt;
+    timer = setTimeout(() => {
+      timer = undefined;
+      pump();
+    }, delay);
+  }
+
   const directory = () => JSON.stringify({ type: 'rooms', rooms: [...rooms.values()].map(room => room.summary()) });
   let lastDirectory = directory();
   function broadcastRooms() {
@@ -113,11 +159,15 @@ export async function startLanServer({
     socket.on('error', () => socket.terminate());
     socket.on('pong', () => { peer.alive = true; });
     socket.on('message', (data, binary) => {
-      if (socket.readyState === WebSocket.OPEN) receive(socket, peer, data, binary);
+      if (socket.readyState === WebSocket.OPEN) {
+        receive(socket, peer, data, binary);
+        pump();
+      }
     });
     socket.on('close', () => {
       peers.delete(socket);
       disconnect(peer, false);
+      pump();
     });
     unicast(socket, lastDirectory);
   });
@@ -144,16 +194,6 @@ export async function startLanServer({
   const url = new URL(`http://${host}:${address.port}`);
   authorities.add(url.host);
   if (host === DEFAULT_HOST) authorities.add(new URL(`http://localhost:${address.port}`).host);
-  let closing, timer = setTimeout(pump, MAX_PUMP_MS);
-  function pump() {
-    const now = performance.now();
-    let due = Infinity;
-    for (const room of rooms.values()) {
-      room.step(now);
-      due = Math.min(due, room.nextDue());
-    }
-    if (!closing) timer = setTimeout(pump, Math.max(0, Math.min(MAX_PUMP_MS, due - performance.now())));
-  }
   const heartbeat = setInterval(() => {
     for (const [socket, peer] of peers) {
       if (!peer.alive) socket.terminate();
@@ -164,14 +204,16 @@ export async function startLanServer({
     }
   }, HEARTBEAT_MS);
   function close() {
-    return closing ??= new Promise((accept, reject) => {
-      clearTimeout(timer);
-      clearInterval(heartbeat);
-      for (const socket of peers.keys()) socket.terminate();
-      wss.close();
+    if (closing) return closing;
+    closing = new Promise((accept, reject) => {
       server.close(err => err ? reject(err) : accept());
-      server.closeAllConnections();
     });
+    clearTimeout(timer);
+    clearInterval(heartbeat);
+    for (const socket of peers.keys()) socket.terminate();
+    wss.close();
+    server.closeAllConnections();
+    return closing;
   }
   return { address, url: url.origin, close };
 }

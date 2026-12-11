@@ -324,36 +324,42 @@ async function boot({district=defaultDistrict,session=null}={}) {
   // Host-safe LAN verification uses real input and render state without locking the pointer.
   const lanProbe=session&&navigator.webdriver===true&&query.has('lanprobe')?(()=>{
     const frames=[];
-    let active=false,turnRate=0;
+    let active=false,turnRate=0,heldActions=[];
+    function applyActions(actions){
+      if(actions.includes('jump')&&!held('jump')&&player.alive)jumpTap=true;
+      keys.clear();
+      for(const action of actions){
+        const binding=ui.settings.bindings[action];
+        if(binding)keys.add(binding);
+      }
+      const fire=actions.includes('fire');
+      if(fire&&!trigger)fireTap=true;
+      if(!fire)emptyHeld=false;
+      trigger=fire;
+    }
     window.__emberLanProbe={
       enter(){
         if(!ready||!lanSelf||!session.connected||session.room.phase!=='playing')return null;
-        active=true;turnRate=0;frames.length=0;
+        active=true;turnRate=0;frames.length=0;heldActions=[];
         enterPlay('new');
         return session.id;
       },
       hold(actions){
-        if(actions.includes('jump')&&!held('jump')&&player.alive)jumpTap=true;
-        keys.clear();
-        for(const action of actions){
-          const binding=ui.settings.bindings[action];
-          if(binding)keys.add(binding);
-        }
-        const fire=actions.includes('fire');
-        if(fire&&!trigger)fireTap=true;
-        if(!fire)emptyHeld=false;
-        trigger=fire;
+        heldActions=actions;
+        applyActions(actions);
       },
       turn(radiansPerSecond){turnRate=radiansPerSecond;},
       frames:()=>frames.slice(),
     };
     return {
       get active(){return active;},
+      resumeHold(){if(active)applyActions(heldActions);},
       look(rawDt,mouse){if(active)mouseX-=turnRate*rawDt/mouse;},
       record(now){
         if(!active)return;
         frames.push({t:performance.timeOrigin+now,cam:camera.position.toArray(),
-          self:[player.x,player.y,player.z],correction:lanCorrection.length(),
+          life:player.alive&&!lanSelf?.staged?lanSelf?.deaths:null,correction:lanCorrection.length(),
+          remoteLife:Object.fromEntries(remote.actors.filter(a=>a.kind==='human').map(a=>[a.id,a.alive?a.deaths:null])),
           remote:Object.fromEntries(remote.actors.filter(a=>a.model.root.visible)
             .map(a=>[a.id,a.model.root.position.toArray()]))});
         if(frames.length>3000)frames.shift();
@@ -719,7 +725,7 @@ async function boot({district=defaultDistrict,session=null}={}) {
       lanWeapon=self.weapon;sniperAim=lanEquipFromScope=false;aiming=eyeMotion=stepDist=sniperChargeUntil=0;
       killStreak=0;ui.resetKillBadge?.();
       equipment.reset(weapon);
-      if(old&&mode==='playing'){inputsOff();audio.spawn();ui.notice('已重生');}
+      if(old&&mode==='playing'){inputsOff();lanProbe?.resumeHold();audio.spawn();ui.notice('已重生');}
     }else if(self.ack!==undefined){
       const {dx,dy,dz,snap}=predictor.reconcile(self);
       if(snap||!self.alive)lanCorrection.set(0,0,0);

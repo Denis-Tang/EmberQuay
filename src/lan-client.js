@@ -1,5 +1,5 @@
 import { loadLanLayout } from './lan-layout.js';
-import { createSnapshotBuffer } from './lan-interp.js';
+import { createSnapshotBuffer, lanInterpolationOptions } from './lan-interp.js';
 import { desktopServer } from './lan-endpoint.js';
 import './lan.css';
 
@@ -138,7 +138,7 @@ export function openLanLobby(root, { district = 'cyber' } = {}) {
   let resume = savedSession(), id = null, roomId = null, room = null, latest = null;
   let rooms = null, selected = resume?.roomId ?? ROOM_IDS[0], preselectedMap = district;
   let pending = null, events = [], seq = 0, handedOff = false, left = false;
-  let snapshots = createSnapshotBuffer({ delayTicks: 2 });
+  let snapshots = createSnapshotBuffer();
   let layoutCheck = null, layoutProblem = '', rosterKey = '';
   // The DOM limit counts UTF-16 units; the server limit counts Unicode code points.
   name.maxLength = 2 * NAME_LIMIT;
@@ -362,7 +362,8 @@ export function openLanLobby(root, { district = 'cyber' } = {}) {
       if (handedOff) return;
       // A first state may precede the room notification at the round boundary.
       if (pending?.state.matchId !== message.matchId) {
-        pending = { state: message, events: [...batch], snapshots: createSnapshotBuffer({ delayTicks: 2 }) };
+        pending = { state: message, events: [...batch],
+          snapshots: createSnapshotBuffer(lanInterpolationOptions(message.tickRate)) };
       } else {
         if (message.tick <= pending.state.tick) return;
         pending.state = message;
@@ -372,6 +373,9 @@ export function openLanLobby(root, { district = 'cyber' } = {}) {
       return;
     }
     if (latest?.matchId === message.matchId && message.tick <= latest.tick) return;
+    if (latest?.matchId !== message.matchId) {
+      snapshots = createSnapshotBuffer(lanInterpolationOptions(message.tickRate ?? room.tickRate));
+    }
     latest = message;
     snapshots.push(message, receivedAt);
     events.push(...batch);

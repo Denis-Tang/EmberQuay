@@ -231,7 +231,7 @@ test('four-player lifecycle, host authority, reconnection, expiry and reliable r
   const lobby = await a.wait('room');
   assert.equal(owner.name, '房主');
   const members = lobby.players.map(({ id, name, connected, ready }) => ({ id, name, connected, ready }));
-  assert.deepEqual({ ...lobby, players: members }, { type: 'room', roomId: '1', botCount: 0, phase: 'lobby', hostId: owner.id, map: 'cyber',
+  assert.deepEqual({ ...lobby, players: members }, { type: 'room', roomId: '1', botCount: 0, tickRate: 60, phase: 'lobby', hostId: owner.id, map: 'cyber',
     players: [{ id: owner.id, name: '房主', connected: true, ready: false }], matchId: null, layoutVersion: lobby.layoutVersion });
   assert.ok(lobby.layoutVersion);
   a.send({ type: 'start' });
@@ -557,13 +557,13 @@ test('an unconfirmed reconnect receives the final scoreboard but not live gamepl
   assert.ok(playerIn(result, identity.id));
 });
 
-test('a stalled pump catches up with bounded 30 Hz steps and one snapshot per batch', { timeout: 10000 }, async t => {
+test('a stalled pump catches up with 60 Hz steps and publishes all intermediate states', { timeout: 10000 }, async t => {
   const stall = new Int32Array(new SharedArrayBuffer(4));
   let calls = 0;
   const { url } = await serve(t, { seconds: 0.4, botCount: 0, makeMatch(world, options) {
     const match = createMatch(world, options);
     return { ...match, step(dt) {
-      assert.equal(dt, 1 / 30);
+      assert.equal(dt, 1 / 60);
       if (++calls === 1) Atomics.wait(stall, 0, 0, 190);
       match.step(dt);
     } };
@@ -581,10 +581,9 @@ test('a stalled pump catches up with bounded 30 Hz steps and one snapshot per ba
     gaps.push(next.tick - state.tick);
     state = next;
   }
-  assert.equal(state.tick, 12);
-  assert.equal(calls, 12);
-  assert.ok(gaps.some(gap => gap > 1), `no batched catch-up: ${gaps}`);
-  assert.ok(gaps.every(gap => gap >= 1 && gap <= 4), `invalid catch-up batch sizes: ${gaps}`);
+  assert.equal(state.tick, 24);
+  assert.equal(calls, 24);
+  assert.deepEqual(gaps, Array(24).fill(1));
 });
 
 test('a WebSocket knife stab produces a heavy shot and rejects non-boolean heavy input', { timeout: 5000 }, async t => {

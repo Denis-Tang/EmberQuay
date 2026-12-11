@@ -15,7 +15,10 @@ export function createUpdater({ log, feed = null, enabled = true, onChange = () 
     error: m => log.error(`[update] ${m}`), debug: () => {} };
   autoUpdater.autoDownload = true;
   autoUpdater.autoInstallOnAppQuit = true;
-  if (feed) autoUpdater.setFeedURL({ provider: 'generic', url: feed });
+  if (feed) {
+    autoUpdater.setFeedURL({ provider: 'generic', url: feed });
+    autoUpdater.forceDevUpdateConfig = true; // An explicit test feed also works in an unpackaged checkout.
+  }
 
   autoUpdater.on('checking-for-update', () => set({ state: 'checking' }));
   autoUpdater.on('update-not-available', info => set({ state: 'current', version: info?.version }));
@@ -27,7 +30,10 @@ export function createUpdater({ log, feed = null, enabled = true, onChange = () 
   let timer = null;
   async function check() {
     if (state.state === 'checking' || state.state === 'downloading' || state.state === 'ready') return state;
-    try { await autoUpdater.checkForUpdates(); }
+    try {
+      // Resolves null without any event when electron-updater skips the check (e.g. unpackaged app).
+      if (!(await autoUpdater.checkForUpdates())) set({ state: 'error', message: 'update check skipped' });
+    }
     catch (err) { set({ state: 'error', message: String(err?.message ?? err).split('\n')[0] }); }
     return state;
   }

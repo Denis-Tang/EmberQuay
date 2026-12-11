@@ -78,7 +78,8 @@ export async function runSmoke({ args, log, lan, updater, windowOptions, pointer
       // Update path: check the feed, wait for the download, then install silently without relaunching.
       await updater.check();
       const deadline = Date.now() + 180_000;
-      while (!updater.ready() && Date.now() < deadline && updater.status().state !== 'error') await delay(500);
+      // Stop waiting as soon as the feed answers: an error, or "already the latest version".
+      while (!updater.ready() && Date.now() < deadline && !['error', 'current'].includes(updater.status().state)) await delay(500);
       const status = updater.status();
       check('update downloaded', updater.ready(), status);
       report.finishedAt = new Date().toISOString();

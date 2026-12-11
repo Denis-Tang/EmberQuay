@@ -223,9 +223,24 @@ test('rifle and sniper use the queued 67 ms view to hit an interpolated full-spe
   assert.ok(covered.wall);
 });
 
-test('a view older than 250 ms is clamped even when the older pose is in history', () => {
-  assert.equal(strafeShot({age: .25, viewAge: .29}).hit, 'b');
-  assert.equal(strafeShot({age: .29, viewAge: .29}).hit, null);
+test('a held firing control advances its view even without a new input', () => {
+  const initialSpawns = [spawns[0], {x: -4, z: -8, yaw: 0}];
+  const {match, send} = start(fixture(), {initialSpawns});
+  send('b', {right: true});
+  match.step(.2);
+  send('b', {right: true});
+  match.step(.2);
+  const {clock: targetAt} = match.snapshot(), {x} = member(match, 'b');
+  match.step(2*SUBSTEP);
+  send('a', {yaw: Math.atan2(-x, 8), fire: true, view: targetAt-6*SUBSTEP});
+  match.step(7*SUBSTEP);
+  assert.deepEqual(shots(match).map(e => e.hit), [null, 'b']);
+  assert.equal(member(match).ack, 0);
+});
+
+test('a view older than 200 ms is clamped even when the older pose is in history', () => {
+  assert.equal(strafeShot({age: .2, viewAge: .29}).hit, 'b');
+  assert.equal(strafeShot({age: .25, viewAge: .29}).hit, null);
 });
 
 test('rewind skips a same-slice kill and cannot hit a respawn at its old position', () => {
@@ -255,7 +270,7 @@ test('rewind skips a same-slice kill and cannot hit a respawn at its old positio
   assert.equal(member(match, 'b').hp, 100);
 });
 
-test('rewind uses historical connectivity across a reconnect', () => {
+test('rewind cannot hit a target before its current connection period', () => {
   const initialSpawns = [...spawns, {x: 1, z: 0, yaw: 0}];
   const {match, send} = start(fixture(), {players: roster('a', 'b', 'c'), initialSpawns});
   match.step(.1);
@@ -267,7 +282,7 @@ test('rewind uses historical connectivity across a reconnect', () => {
   send('a', {fire: true, view: offline});
   send('c', {fire: true, yaw: Math.atan2(1, 8), view: online});
   match.step(SUBSTEP);
-  assert.deepEqual(shots(match).map(e => e.hit), [null, 'b']);
+  assert.deepEqual(shots(match).map(e => e.hit), [null, null]);
 });
 
 test('knife contact uses the applied view at contact time', () => {
@@ -280,7 +295,7 @@ test('knife contact uses the applied view at contact time', () => {
     send('a', {...knife, fire: true, view: 10});
     match.step(SUBSTEP);
     assert.deepEqual(shots(match), []);
-    send('a', {...knife, view: rewind ? match.snapshot().clock+6*SUBSTEP-.067 : undefined});
+    send('a', {...knife, view: rewind ? match.snapshot().clock+SUBSTEP-.067 : undefined});
     match.step(6*SUBSTEP);
     const [slash] = shots(match);
     assert.deepEqual([slash.weapon, slash.hit], ['knife', rewind ? 'b' : null]);

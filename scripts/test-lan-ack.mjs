@@ -127,15 +127,17 @@ test('LAN state serializes the match clock and input forwards only finite numeri
   assert.deepEqual(states.map(p => p.clock), [0, 2*SUBSTEP]);
 });
 
-test('queue overflow keeps a dropped jump edge on the oldest remaining input', () => {
+test('queue overflow carries jump across weapons but cannot turn a sniper tap into rifle fire', () => {
   const {match, player, send} = start();
-  send(0, {jump: true});
+  send(0, {weapon: 'sniper', fire: true, jump: true});
   for (let seq = 1; seq < 8; seq++) send(seq);
   match.step(SUBSTEP);
   assert.equal(player().ack, 2);
   assert.ok(player().vy > 0 && !player().grounded);
   match.step(5*SUBSTEP);
   assert.equal(player().ack, 7);
+  assert.equal(player().ammo, 30);
+  assert.ok(!match.drainEvents().some(event => event.type === 'shot'));
 });
 
 test('a 30 Hz client holds its frame through both slices without reapplying its edges', () => {

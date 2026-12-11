@@ -1,9 +1,13 @@
 {
   "name": "ember-quay",
-  "version": "1.0.0",
+  "version": "1.1.0",
+  "description": "余烬港 · Ember Quay — 浏览器与 Windows 桌面上的第一人称射击游戏，支持单机 AI 与局域网联机。",
+  "author": "Ember Quay contributors",
   "license": "Apache-2.0",
+  "homepage": "https://github.com/Denis-Tang/EmberQuay",
   "private": true,
   "type": "module",
+  "main": "desktop/main.mjs",
   "engines": {
     "node": ">=22"
   },
@@ -30,14 +34,80 @@
     "check:2k-load": "node scripts/check-2k-load.mjs",
     "test:art": "node --test scripts/test-art-catalog.mjs scripts/test-art-space.mjs scripts/test-art-character.mjs scripts/test-equip-motion.mjs scripts/test-art-score.mjs",
     "art:capture": "node scripts/capture-art-audit.mjs",
-    "art:score": "node scripts/score-art-audit.mjs"
+    "art:score": "node scripts/score-art-audit.mjs",
+    "desktop": "vite build && electron .",
+    "desktop:smoke": "vite build && electron . --smoke --out .cache/desktop-smoke",
+    "dist:win": "vite build && electron-builder --win --publish never",
+    "test:desktop": "node --test scripts/test-desktop.mjs",
+    "icon": "node scripts/make-icon.mjs"
   },
   "dependencies": {
+    "electron-updater": "6.8.11",
     "three": "0.187.0",
     "ws": "8.23.2"
   },
   "devDependencies": {
+    "electron": "45.5.0",
+    "electron-builder": "26.18.0",
     "playwright-core": "1.65.2",
     "vite": "7.3.8"
+  },
+  "build": {
+    "appId": "io.github.denis-tang.emberquay",
+    "productName": "Ember Quay",
+    "executableName": "EmberQuay",
+    "electronDist": "node_modules/electron/dist",
+    "copyright": "Copyright 2026 the Ember Quay contributors",
+    "directories": {
+      "output": "release",
+      "buildResources": "build"
+    },
+    "files": [
+      "desktop/**",
+      "server/**",
+      "src/**",
+      "!src/**/*.css",
+      "package.json",
+      "LICENSE",
+      "NOTICE"
+    ],
+    "extraResources": [
+      {
+        "from": "dist",
+        "to": "web"
+      }
+    ],
+    "asar": true,
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "build/icon.ico",
+      "verifyUpdateCodeSignature": false,
+      "artifactName": "EmberQuay-Setup-${version}.${ext}"
+    },
+    "nsis": {
+      "oneClick": true,
+      "perMachine": false,
+      "createDesktopShortcut": "always",
+      "createStartMenuShortcut": true,
+      "shortcutName": "余烬港 Ember Quay",
+      "uninstallDisplayName": "余烬港 Ember Quay",
+      "deleteAppDataOnUninstall": false,
+      "runAfterFinish": true
+    },
+    "publish": [
+      {
+        "provider": "github",
+        "owner": "Denis-Tang",
+        "repo": "EmberQuay",
+        "releaseType": "release"
+      }
+    ]
   }
 }

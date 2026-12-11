@@ -1,0 +1,172 @@
+// Ember Quay desktop shell (Electron main process).
+//
+// - One instance per Windows user: a second launch focuses the running window.
+// - The game is served from app://ember-quay/ so settings in localStorage survive updates.
+// - LAN rooms are hosted in-process with the same server the browser launcher uses.
+// - Updates come from GitHub Releases and install silently on quit (or from the menu).
+// - `--smoke --out DIR` runs a hidden self-test in a throwaway profile (see smoke.mjs).
+import { app, BrowserWindow, Menu, dialog, ipcMain, net, protocol, session } from 'electron';
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { createLanHost } from './lan-host.mjs';
+import { createLogger } from './log.mjs';
+import { APP_ORIGIN, parseDesktopArgs, parseInvite, resolveWebPath } from './paths.mjs';
+import { createUpdater } from './updater.mjs';
+
+const here = dirname(fileURLToPath(import.meta.url));
+const args = parseDesktopArgs(process.argv);
+
+// 1. Pick the profile directory first: the single-instance lock is keyed on userData, so a
+//    smoke test in its own directory never collides with (or focuses) the player's instance.
+if (args.userData) app.setPath('userData', args.userData);
+else if (args.smoke || args.smokeUpdate) app.setPath('userData', mkdtempSync(join(tmpdir(), 'ember-quay-smoke-')));
+const log = createLogger(join(app.getPath('userData'), 'logs'));
+
+protocol.registerSchemesAsPrivileged([{ scheme: 'app',
+  privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true, stream: true } }]);
+
+if (!app.requestSingleInstanceLock()) {
+  log.info('another instance holds the lock; handing over and exiting');
+  app.exit(args.smokeSecond ? 3 : 0);
+} else {
+  start().catch(err => {
+    log.error('startup failed', err);
+    if (!args.hidden) dialog.showErrorBox('余烬港无法启动', `${err.message}\n\n日志：${log.file}`);
+    app.exit(1);
+  });
+}
+
+async function start() {
+  const webRoot = app.isPackaged ? join(process.resourcesPath, 'web') : join(here, '..', 'dist');
+  log.info(`Ember Quay ${app.getVersion()} (Electron ${process.versions.electron}, Chrome ${process.versions.chrome}) web=${webRoot}`);
+  const lan = createLanHost({ webRoot, log });
+  let mainWindow = null;
+  const broadcast = (channel, value) => { for (const w of BrowserWindow.getAllWindows()) w.webContents.send(channel, value); };
+  const updater = createUpdater({ log, feed: args.updateFeed,
+    enabled: (app.isPackaged || Boolean(args.updateFeed)) && !args.smoke && !args.smokeSecond,
+    onChange: state => broadcast('update:changed', state) });
+
+  app.on('second-instance', () => {
+    if (!mainWindow || args.hidden) return;
+    if (mainWindow.isMinimized()) mainWindow.restore();
+    mainWindow.show();
+    mainWindow.focus();
+  });
+
+  await app.whenReady();
+  Menu.setApplicationMenu(null);
+
+  protocol.handle('app', request => {
+    const url = new URL(request.url);
+    // Node's URL reports origin "null" for custom schemes, so compare protocol and host.
+    const file = url.protocol === 'app:' && url.host === 'ember-quay' ? resolveWebPath(webRoot, url.pathname) : null;
+    if (!file) return new Response('Not found', { status: 404 });
+    return net.fetch(pathToFileURL(file).href).catch(() => new Response('Not found', { status: 404 }));
+  });
+
+  // Only the permissions a first-person game needs; smoke runs also refuse pointer lock.
+  const pointerLockRequests = { count: 0 };
+  session.defaultSession.setPermissionRequestHandler((contents, permission, callback) => {
+    if (permission === 'pointerLock') pointerLockRequests.count++;
+    callback(!args.hidden && (permission === 'pointerLock' || permission === 'fullscreen'));
+  });
+
+  app.on('web-contents-created', (_event, contents) => {
+    contents.on('will-navigate', (event, url) => { if (!url.startsWith(`${APP_ORIGIN}/`)) event.preventDefault(); });
+    contents.setWindowOpenHandler(({ url }) => url.startsWith(`${APP_ORIGIN}/armory.html`)
+      ? { action: 'allow', overrideBrowserWindowOptions: windowOptions({ width: 1280, height: 800 }) }
+      : { action: 'deny' });
+    contents.on('render-process-gone', (_e, details) => log.error('renderer gone', details));
+    contents.on('unresponsive', () => log.warn('renderer unresponsive'));
+    contents.on('console-message', (_e, ...rest) => {
+      const [level, message, line, source] = typeof rest[0] === 'object' ? [rest[0].level, rest[0].message, rest[0].lineNumber, rest[0].sourceId] : rest;
+      if (level === 'error' || level === 'warning' || level >= 2) log.warn(`[page] ${message} (${source}:${line})`);
+    });
+  });
+
+  function windowOptions(extra = {}) {
+    return { minWidth: 1024, minHeight: 600, show: false, backgroundColor: '#0b1018', autoHideMenuBar: true,
+      title: '余烬港 · Ember Quay',
+      webPreferences: { preload: join(here, 'preload.cjs'), contextIsolation: true, sandbox: true, nodeIntegration: false,
+        spellcheck: false, backgroundThrottling: !args.hidden },
+      ...extra };
+  }
+
+  ipcMain.handle('app:info', () => ({ version: app.getVersion(), packaged: app.isPackaged, logFile: log.file }));
+  ipcMain.handle('lan:interfaces', () => lan.interfaces());
+  ipcMain.handle('lan:status', () => lan.status());
+  ipcMain.handle('lan:parse-invite', (_e, text) => parseInvite(text));
+  ipcMain.handle('lan:host', async (_e, address) => {
+    const status = await lan.start(address);
+    broadcast('lan:changed', status);
+    return status;
+  });
+  ipcMain.handle('lan:stop', async () => {
+    const status = await lan.stop();
+    broadcast('lan:changed', status);
+    return status;
+  });
+  ipcMain.handle('update:status', () => updater.status());
+  ipcMain.handle('update:check', () => updater.check());
+  ipcMain.handle('update:install', () => {
+    if (lan.status().hosting) return { ok: false, reason: '先关闭你开的房间，再安装更新。' };
+    // The installer force-closes EmberQuay.exe; write settings (localStorage) to disk first.
+    session.defaultSession.flushStorageData();
+    return { ok: updater.install() };
+  });
+
+  // Close the LAN room (and its friends' connections) cleanly before the process exits.
+  let quitting = false;
+  app.on('before-quit', event => {
+    session.defaultSession.flushStorageData();
+    if (quitting || !lan.status().hosting) return;
+    event.preventDefault();
+    quitting = true;
+    lan.stop().catch(err => log.error('closing room failed', err)).finally(() => app.quit());
+  });
+  app.on('window-all-closed', () => app.quit());
+
+  if (args.smoke || args.smokeUpdate) {
+    const { runSmoke } = await import('./smoke.mjs');
+    const code = await runSmoke({ args, log, lan, updater, windowOptions, pointerLockRequests, webRoot });
+    await lan.stop().catch(() => {});
+    session.defaultSession.flushStorageData();
+    app.exit(code);
+    return;
+  }
+  if (args.smokeSecond) { app.exit(0); return; } // Reached only if the lock was free: report "no conflict".
+
+  mainWindow = new BrowserWindow(windowOptions(restoreBounds()));
+  mainWindow.once('ready-to-show', () => mainWindow.show());
+  mainWindow.webContents.on('before-input-event', (event, input) => {
+    if (input.type === 'keyDown' && input.key === 'F11') {
+      mainWindow.setFullScreen(!mainWindow.isFullScreen());
+      event.preventDefault();
+    }
+  });
+  mainWindow.on('close', event => {
+    saveBounds(mainWindow);
+    if (quitting || !lan.status().hosting) return;
+    const choice = dialog.showMessageBoxSync(mainWindow, { type: 'question', buttons: ['关闭房间并退出', '取消'],
+      defaultId: 1, cancelId: 1, title: '房间仍在运行', message: '你开的局域网房间还在运行。',
+      detail: '退出后，房间里的朋友会断开连接。' });
+    if (choice !== 0) event.preventDefault();
+  });
+  await mainWindow.loadURL(`${APP_ORIGIN}/`);
+  updater.schedule();
+}
+
+function boundsFile() { return join(app.getPath('userData'), 'window.json'); }
+function restoreBounds() {
+  try {
+    const saved = JSON.parse(readFileSync(boundsFile(), 'utf8'));
+    if ([saved.width, saved.height].every(Number.isFinite)) return { width: saved.width, height: saved.height, x: saved.x, y: saved.y };
+  } catch { /* First launch or unreadable: use defaults. */ }
+  return { width: 1600, height: 900 };
+}
+function saveBounds(win) {
+  if (win.isFullScreen() || win.isMinimized()) return;
+  try { writeFileSync(boundsFile(), JSON.stringify(win.getNormalBounds())); } catch { /* Not essential. */ }
+}

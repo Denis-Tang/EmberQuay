@@ -8,6 +8,9 @@ import { serveLanHttp } from './lan-http.mjs';
 import { createLanRoom } from './lan-room.mjs';
 
 const MAPS = ['cyber', 'harbor'];
+// The Windows desktop build serves its pages from this origin and connects to a host's /ws
+// directly, so its settings stay in one place. Ordinary browsers cannot send this origin.
+export const DESKTOP_ORIGIN = 'app://ember-quay';
 const ROOM_IDS = ['1', '2'];
 const PUMP_MS = 10;
 const RECONNECT_MS = 8_000;
@@ -123,7 +126,8 @@ export async function startLanServer({
     const authority = req.headers.host;
     let rejection;
     if (req.url !== '/ws') rejection = '404 Not Found';
-    else if (!authorities.has(authority) || req.headers.origin !== `http://${authority}`) rejection = '403 Forbidden';
+    else if (!authorities.has(authority) ||
+      (req.headers.origin !== `http://${authority}` && req.headers.origin !== DESKTOP_ORIGIN)) rejection = '403 Forbidden';
     else if (peers.size >= 16) rejection = '503 Service Unavailable';
     if (rejection) return socket.end(`HTTP/1.1 ${rejection}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`);
     wss.handleUpgrade(req, socket, head, client => wss.emit('connection', client));

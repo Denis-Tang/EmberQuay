@@ -2,6 +2,7 @@ node_modules/
 dist/
 .cache/
 .worktrees/
+release/
 *.log
 .env
 .env.*

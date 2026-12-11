@@ -196,6 +196,13 @@ test('HTTP serves static files and read-only health; upgrades require bound host
   await refuseUpgrade(url, '/ws', { origin: 'http://other.example' }, 403);
   await refuseUpgrade(url, '/ws', {}, 403);
   await refuseUpgrade(url, '/ws', { origin: 'http://other.example', headers: { Host: 'other.example' } }, 403);
+  // The desktop app's own origin may join; look-alike origins may not.
+  await refuseUpgrade(url, '/ws', { origin: 'app://ember-quay.evil' }, 403);
+  await refuseUpgrade(url, '/ws', { origin: 'http://ember-quay' }, 403);
+  const desktop = new WebSocket(endpoint(url), { origin: 'app://ember-quay' });
+  desktop.on('error', () => {});
+  await once(desktop, 'open', { signal: AbortSignal.timeout(3000) });
+  desktop.terminate();
   const guest = await client(url);
   const oversized = once(guest.socket, 'close');
   guest.socket.send('x'.repeat(4097));

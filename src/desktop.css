@@ -1,0 +1,39 @@
+/* Desktop-only dialog and notices; inherits each map's palette from .eq-ui tokens.
+   .eq-ui passes clicks through to the game (pointer-events: none), so opt back in here. */
+.eq-desktop-dialog, .eq-desktop-notice { pointer-events: auto; }
+.eq-desktop-dialog {
+  width: min(560px, calc(100vw - 48px)); padding: 28px 30px 24px; color: var(--eq-paper);
+  font: 15px/1.55 var(--eq-body); border-radius: 4px;
+}
+.eq-desktop-dialog::backdrop { background: #05080cb8; }
+.eq-desktop-dialog h2 { margin: 0 0 14px; font: 600 24px/1.2 var(--eq-display); letter-spacing: .02em; }
+.eq-desktop-dialog h3 { margin: 0 0 4px; font-size: 16px; }
+.eq-desktop-dialog section { padding: 16px 0; border-top: 1px solid var(--eq-stroke); }
+.eq-desktop-dialog p { margin: 0 0 10px; color: var(--eq-muted); font-size: 14px; }
+.eq-desktop-dialog code { font: 13px var(--eq-mono); color: var(--eq-paper); user-select: all; }
+.eq-desktop-nics { display: grid; gap: 6px; margin-bottom: 12px; }
+.eq-desktop-nics label { display: flex; gap: 10px; align-items: center; padding: 6px 10px; border: 1px solid var(--eq-stroke); cursor: pointer; }
+.eq-desktop-nics label span { flex: 1; }
+.eq-desktop-nics small { display: block; color: var(--eq-muted); font-size: 12px; }
+.eq-desktop-dialog input[data-desktop="invite"] {
+  width: 100%; box-sizing: border-box; margin-bottom: 10px; padding: 9px 11px; color: var(--eq-paper);
+  background: #0007; border: 1px solid var(--eq-stroke); font: 14px var(--eq-mono);
+}
+.eq-desktop-dialog button, .eq-desktop-notice button {
+  padding: 8px 16px; color: var(--eq-paper); background: #ffffff12; border: 1px solid var(--eq-stroke);
+  font: 600 14px var(--eq-body); cursor: pointer;
+}
+.eq-desktop-dialog button:hover, .eq-desktop-notice button:hover { background: #ffffff24; }
+.eq-desktop-dialog button:disabled { opacity: .45; cursor: default; }
+.eq-desktop-dialog .eq-desktop-primary { color: var(--eq-ink); background: var(--eq-amber); border-color: transparent; }
+.eq-ui[data-district="cyber"] .eq-desktop-dialog .eq-desktop-primary { background: #73f5f1; }
+.eq-desktop-close { position: absolute; top: 10px; right: 12px; }
+.eq-desktop-close button { padding: 2px 10px; font-size: 20px; background: transparent; border: 0; }
+.eq-desktop-error { min-height: 1.5em; margin: 6px 0 0 !important; color: var(--eq-danger) !important; }
+.eq-desktop-notice {
+  position: fixed; left: 50%; bottom: calc(18px + env(safe-area-inset-bottom, 0px)); transform: translateX(-50%);
+  z-index: 40; display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; max-width: calc(100vw - 48px);
+  padding: 10px 16px; font-size: 14px;
+}
+.eq-desktop-notice span { color: var(--eq-paper); }
+.eq-desktop-notice code { font: 13px var(--eq-mono); user-select: all; }

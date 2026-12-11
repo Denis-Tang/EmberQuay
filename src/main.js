@@ -59,6 +59,7 @@ async function boot({district=defaultDistrict,session=null}={}) {
     onStyles:next=>applyStyles(next),
   });
   audio.setVolume(ui.settings.volume);
+  if(window.emberDesktop)import('./desktop-bridge.js').then(m=>m.installDesktopBridge(window.emberDesktop,{district})).catch(console.error);
   document.title=cyber?'夜汐枢纽 · Night Tide':'余烬港 · Ember Quay';
   ui.screen('start',{message:`正在绘制${districtName}…`});
   await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
@@ -938,6 +939,8 @@ async function boot({district=defaultDistrict,session=null}={}) {
   placed(shots.vista,true);
   render();
   ready=true;
+  // DOM-visible readiness for the desktop smoke test and other external drivers.
+  document.documentElement.dataset.emberReady='1';
   if(session?.latest?.over){lanEvents();finish();}
   else ui.screen('start',session?{message:'已同步进行中的对局。点击「进入对局」后才会锁定鼠标。'}:{});
   then=performance.now();

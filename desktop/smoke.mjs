@@ -1,0 +1,160 @@
+// Hidden self-test for the packaged app (or `electron . --smoke` in a checkout).
+// Never shows or focuses a window, uses a throwaway profile, refuses pointer lock,
+// and exits with 0 only if every check passed. Output: DIR/smoke.json + screenshots.
+import { app, BrowserWindow } from 'electron';
+import { spawn } from 'node:child_process';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { APP_ORIGIN } from './paths.mjs';
+
+const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
+
+async function waitFor(contents, expression, timeoutMs, label) {
+  const deadline = Date.now() + timeoutMs;
+  for (;;) {
+    const value = await contents.executeJavaScript(expression).catch(() => null);
+    if (value) return value;
+    if (Date.now() > deadline) {
+      const state = await contents.executeJavaScript(`new Promise(done => {
+        const t = setTimeout(() => done({ raf: false }), 1500);
+        requestAnimationFrame(() => { clearTimeout(t); done({ raf: true }); });
+      }).then(r => ({ ...r, url: location.href, screen: document.querySelector('.eq-ui')?.dataset.screen ?? null,
+        canvas: Boolean(document.querySelector('canvas')), hidden: document.hidden, visibility: document.visibilityState,
+        scripts: [...document.scripts].map(s => s.src || 'inline'), html: document.documentElement.outerHTML.slice(0, 400) }))
+        .then(async r => ({ ...r, fetched: await Promise.all(r.scripts.filter(s => s !== 'inline').map(src => fetch(src)
+          .then(res => src + ' ' + res.status + ' ' + res.headers.get('content-type')).catch(e => src + ' ' + e.message))) }))`).catch(err => ({ error: err.message }));
+      throw new Error(`timed out waiting for ${label}: ${JSON.stringify(state)}`);
+    }
+    await delay(250);
+  }
+}
+
+/** Mean and spread of the captured pixels: a black or single-colour frame means nothing rendered. */
+function imageStats(image) {
+  const { width, height } = image.getSize();
+  const bitmap = image.toBitmap();
+  let sum = 0, sumSq = 0, n = 0;
+  for (let i = 0; i < bitmap.length; i += 4 * 97) {
+    const lum = (bitmap[i] + bitmap[i + 1] + bitmap[i + 2]) / 3;
+    sum += lum; sumSq += lum * lum; n++;
+  }
+  const mean = sum / n;
+  return { width, height, mean: Math.round(mean), spread: Math.round(Math.sqrt(sumSq / n - mean * mean)) };
+}
+
+function secondInstanceExitCode(userData) {
+  // A second launch against the same profile must lose the lock and exit with code 3.
+  const argv = [...(app.isPackaged ? [] : [app.getAppPath()]), '--smoke-second', '--smoke-user-data', userData];
+  return new Promise(resolve => {
+    const child = spawn(process.execPath, argv, { stdio: 'ignore', windowsHide: true });
+    const timer = setTimeout(() => { child.kill(); resolve('timeout'); }, 20_000);
+    child.on('exit', code => { clearTimeout(timer); resolve(code); });
+  });
+}
+
+export async function runSmoke({ args, log, lan, updater, windowOptions, pointerLockRequests }) {
+  const out = args.out ?? join(app.getPath('userData'), 'smoke');
+  mkdirSync(out, { recursive: true });
+  const report = { version: app.getVersion(), electron: process.versions.electron, chrome: process.versions.chrome,
+    packaged: app.isPackaged, userData: app.getPath('userData'), log: log.file, startedAt: new Date().toISOString(),
+    checks: [], pageErrors: [] };
+  const check = (name, ok, detail = {}) => {
+    report.checks.push({ name, ok: Boolean(ok), ...detail });
+    log.info(`[smoke] ${ok ? 'PASS' : 'FAIL'} ${name} ${JSON.stringify(detail)}`);
+  };
+  // Offscreen rendering: the page draws into memory and no on-screen window ever exists.
+  // (A plain hidden window answered DOM queries correctly but captured stale frames.)
+  const options = windowOptions({ width: 1280, height: 720, show: false, focusable: false, skipTaskbar: true });
+  options.webPreferences = { ...options.webPreferences, offscreen: true };
+  const win = new BrowserWindow(options);
+  win.webContents.setFrameRate(30);
+  win.webContents.on('console-message', (_e, ...rest) => {
+    const detail = typeof rest[0] === 'object' ? rest[0] : { level: rest[0], message: rest[1] };
+    if (detail.level === 'error' || detail.level === 3) report.pageErrors.push(detail.message);
+  });
+
+  try {
+    if (args.smokeUpdate) {
+      // Update path: check the feed, wait for the download, then install silently without relaunching.
+      await updater.check();
+      const deadline = Date.now() + 180_000;
+      while (!updater.ready() && Date.now() < deadline && updater.status().state !== 'error') await delay(500);
+      const status = updater.status();
+      check('update downloaded', updater.ready(), status);
+      report.finishedAt = new Date().toISOString();
+      writeFileSync(join(out, 'smoke.json'), JSON.stringify(report, null, 2));
+      if (!updater.ready()) return 1;
+      updater.install({ relaunch: false });
+      return 0;
+    }
+
+    for (const map of ['cyber', 'harbor']) {
+      const started = Date.now();
+      await win.loadURL(`${APP_ORIGIN}/?map=${map}`);
+      await waitFor(win.webContents, `document.documentElement.dataset.emberReady === '1'`, 90_000, `${map} ready`);
+      await delay(1500);
+      const image = await win.webContents.capturePage();
+      writeFileSync(join(out, `menu-${map}.png`), image.toPNG());
+      const stats = imageStats(image);
+      check(`${map} renders the menu scene`, stats.spread > 12 && stats.width > 0, { ...stats, ms: Date.now() - started });
+    }
+    const gpu = await win.webContents.executeJavaScript(`(() => { const gl = document.createElement('canvas').getContext('webgl2');
+      const ext = gl && gl.getExtension('WEBGL_debug_renderer_info'); return gl ? (ext ? gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER)) : null; })()`);
+    report.gpu = gpu;
+    check('hardware WebGL 2', gpu && !/SwiftShader|llvmpipe|Basic Render|WARP/i.test(gpu), { gpu });
+    // The desktop LAN dialog replaces the browser's /?lan=1 link on the start screen.
+    await win.loadURL(`${APP_ORIGIN}/?map=cyber`);
+    await waitFor(win.webContents, `document.documentElement.dataset.emberReady === '1' && Boolean(document.querySelector('[data-testid="lan-entry"]'))`, 90_000, 'menu for LAN dialog');
+    await win.webContents.executeJavaScript(`document.querySelector('[data-testid="lan-entry"]').click()`);
+    const dialogOpen = await waitFor(win.webContents, `document.querySelector('.eq-desktop-dialog')?.open ? document.querySelectorAll('.eq-desktop-nics label, .eq-desktop-nics p').length : 0`,
+      10_000, 'LAN dialog').catch(() => 0);
+    await delay(300);
+    writeFileSync(join(out, 'lan-dialog.png'), (await win.webContents.capturePage()).toPNG());
+    const dialogBox = await win.webContents.executeJavaScript(`(() => { const d = document.querySelector('.eq-desktop-dialog');
+      const r = d.getBoundingClientRect(), cs = getComputedStyle(d), hit = document.elementFromPoint(r.x + r.width / 2, r.y + 40);
+      return { x: Math.round(r.x), y: Math.round(r.y), w: Math.round(r.width), h: Math.round(r.height), display: cs.display,
+        visibility: cs.visibility, opacity: cs.opacity, hitInside: Boolean(hit && d.contains(hit)), hit: hit && (hit.tagName + '.' + hit.className),
+        modal: d.matches(':modal'), pointerEvents: cs.pointerEvents, position: cs.position, zIndex: cs.zIndex,
+        parent: (() => { const p = getComputedStyle(d.parentElement); return { pe: p.pointerEvents, transform: p.transform, filter: p.filter, contain: p.contain, opacity: p.opacity, visibility: p.visibility }; })() }; })()`);
+    check('desktop LAN dialog opens from the start screen', dialogOpen > 0 && dialogBox.hitInside && dialogBox.w > 200, { rows: dialogOpen, ...dialogBox });
+    // With a fixed --smoke-user-data profile, a run after an update reads the previous run's version:
+    // that is the evidence that localStorage settings survive updates.
+    const stored = await win.webContents.executeJavaScript(`(() => { const previous = localStorage.getItem('ember-quay.smoke-version');
+      localStorage.setItem('ember-quay.smoke-version', ${JSON.stringify(app.getVersion())}); return { origin: location.origin, previous }; })()`);
+    report.previousRunVersion = stored.previous;
+    check('pages load from the stable app origin', stored.origin === APP_ORIGIN, stored);
+
+    // Loopback is always "trustworthy", so also prove a private-IPv4 ws:// is not blocked as mixed
+    // content. A blocked socket throws SecurityError synchronously; nothing listens at this address.
+    const mixed = await win.webContents.executeJavaScript(`(() => { try { const s = new WebSocket('ws://10.255.255.1:9/ws'); s.close(); return 'allowed'; }
+      catch (e) { return e.name; } })()`);
+    check('private-network ws:// allowed from app://', mixed === 'allowed', { result: mixed });
+
+    // LAN: host a loopback room in-process and connect the app page to it like a desktop guest.
+    const room = await lan.start('127.0.0.1', 0);
+    await win.loadURL(`${APP_ORIGIN}/?lan=1&server=${encodeURIComponent(room.url)}`);
+    const lobby = await waitFor(win.webContents,
+      `(() => { const p = document.querySelector('[data-testid="lan-rooms"]')?.closest('section');
+        return p && p.dataset.connection === 'open' && p.dataset.rooms === 'ready' ? document.querySelector('[data-testid="lan-invite"]').value : null; })()`,
+      30_000, 'LAN lobby connected').catch(err => { check('LAN lobby connects', false, { error: err.message }); return null; });
+    if (lobby) {
+      writeFileSync(join(out, 'lan-lobby.png'), (await win.webContents.capturePage()).toPNG());
+      check('LAN lobby connects from app:// to the hosted room', lobby === `${room.url}/?lan=1`, { invite: lobby });
+    }
+    const health = await fetch(`${room.url}/healthz`).then(r => r.json()).catch(err => ({ error: err.message }));
+    check('hosted room answers /healthz', health?.ok === true, health);
+    await lan.stop();
+
+    check('second launch defers to the running instance', (await secondInstanceExitCode(app.getPath('userData'))) === 3);
+    check('no pointer-lock request', pointerLockRequests.count === 0, { requests: pointerLockRequests.count });
+    check('no page errors', report.pageErrors.length === 0, { errors: report.pageErrors.slice(0, 5) });
+  } catch (err) {
+    check('smoke run completed', false, { error: err.message });
+  } finally {
+    win.destroy();
+  }
+  report.finishedAt = new Date().toISOString();
+  report.ok = report.checks.every(c => c.ok);
+  writeFileSync(join(out, 'smoke.json'), JSON.stringify(report, null, 2));
+  return report.ok ? 0 : 1;
+}

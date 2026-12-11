@@ -1,4 +1,5 @@
 import { loadLanLayout } from './lan-layout.js';
+import { desktopServer } from './lan-endpoint.js';
 import './lan.css';
 
 const SESSION_KEY = 'emberquay.lan.session';
@@ -113,17 +114,21 @@ export function openLanLobby(root, { district = 'cyber' } = {}) {
   const empty = panel.querySelector('.eq-lan-empty'), joined = panel.querySelector('.eq-lan-joined');
   const resultList = test('results'), resultSection = resultList.parentElement;
   const here = new URL(location.href);
+  // The desktop app keeps its own app:// page and names the host with ?server=http://IPv4:port.
+  const server = desktopServer(here);
+  const origin = server ?? here;
   const returnUrl = new URL(here);
   returnUrl.searchParams.delete('lan');
+  returnUrl.searchParams.delete('server');
   if (!returnUrl.searchParams.has('map')) returnUrl.searchParams.set('map', district);
   back.href = returnUrl.href;
-  invite.value = new URL('/?lan=1', here).href;
-  const localOnly = ['localhost', '127.0.0.1', '[::1]'].includes(here.hostname);
+  invite.value = new URL('/?lan=1', origin).href;
+  const localOnly = ['localhost', '127.0.0.1', '[::1]'].includes(origin.hostname);
   panel.querySelector('#eq-lan-invite-help').textContent = localOnly
     ? '当前是本机地址，队友无法使用。请用房主的局域网 IP 打开游戏，再分享这里的地址。'
     : '点击地址选中后手动复制，发给同一局域网的朋友。两场对局共用此地址。';
-  const endpoint = new URL('/ws', here);
-  endpoint.protocol = here.protocol === 'https:' ? 'wss:' : 'ws:';
+  const endpoint = new URL('/ws', origin);
+  endpoint.protocol = origin.protocol === 'https:' ? 'wss:' : 'ws:';
 
   let socket, connection = 'idle', joining = null, problem = '';
   let resume = savedSession(), id = null, roomId = null, room = null, latest = null;
@@ -233,6 +238,9 @@ export function openLanLobby(root, { district = 'cyber' } = {}) {
   }
 
   function render() {
+    // Observable by external drivers (desktop smoke test): socket state and whether the room list arrived.
+    panel.dataset.connection = connection;
+    panel.dataset.rooms = rooms ? 'ready' : 'pending';
     if (handedOff || left) return;
     const open = connection === 'open', busy = connection === 'connecting' || Boolean(joining);
     const summary = selectedRoom(), phase = room?.phase;
@@ -506,3 +514,4 @@ export function openLanLobby(root, { district = 'cyber' } = {}) {
   connect();
   return ready;
 }
+

@@ -1,0 +1,51 @@
+// Updates from GitHub Releases (configured in electron-builder's `publish`), or from a local
+// HTTP feed passed with --update-feed for testing. New versions download in the background and
+// install when the game quits, or immediately from the menu, never during a match or while hosting.
+import updaterPkg from 'electron-updater';
+
+const { autoUpdater } = updaterPkg;
+const CHECK_EVERY_MS = 4 * 60 * 60 * 1000;
+
+export function createUpdater({ log, feed = null, enabled = true, onChange = () => {} }) {
+  let state = { state: enabled ? 'idle' : 'disabled' };
+  const set = next => { state = next; onChange(state); };
+  if (!enabled) return { status: () => state, check: async () => state, install: () => false, ready: () => false };
+
+  autoUpdater.logger = { info: m => log.info(`[update] ${m}`), warn: m => log.warn(`[update] ${m}`),
+    error: m => log.error(`[update] ${m}`), debug: () => {} };
+  autoUpdater.autoDownload = true;
+  autoUpdater.autoInstallOnAppQuit = true;
+  if (feed) autoUpdater.setFeedURL({ provider: 'generic', url: feed });
+
+  autoUpdater.on('checking-for-update', () => set({ state: 'checking' }));
+  autoUpdater.on('update-not-available', info => set({ state: 'current', version: info?.version }));
+  autoUpdater.on('update-available', info => set({ state: 'downloading', version: info.version, percent: 0 }));
+  autoUpdater.on('download-progress', p => set({ ...state, state: 'downloading', percent: Math.round(p.percent) }));
+  autoUpdater.on('update-downloaded', info => set({ state: 'ready', version: info.version }));
+  autoUpdater.on('error', err => set({ state: 'error', message: String(err?.message ?? err).split('\n')[0] }));
+
+  let timer = null;
+  async function check() {
+    if (state.state === 'checking' || state.state === 'downloading' || state.state === 'ready') return state;
+    try { await autoUpdater.checkForUpdates(); }
+    catch (err) { set({ state: 'error', message: String(err?.message ?? err).split('\n')[0] }); }
+    return state;
+  }
+  return {
+    status: () => state,
+    check,
+    /** Begin periodic checks; failures (offline, rate limits) only show as a quiet status. */
+    schedule(delayMs = 15_000) {
+      setTimeout(check, delayMs);
+      timer ??= setInterval(check, CHECK_EVERY_MS);
+    },
+    ready: () => state.state === 'ready',
+    /** Silent NSIS install, then relaunch (or exit, for the update smoke test). */
+    install({ relaunch = true } = {}) {
+      if (state.state !== 'ready') return false;
+      clearInterval(timer);
+      autoUpdater.quitAndInstall(true, relaunch);
+      return true;
+    },
+  };
+}

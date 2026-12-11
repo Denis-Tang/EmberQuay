@@ -5,6 +5,7 @@ import {BUTTONS, EPS, FIRE, HEAVY, JUMP, LAN_WEAPONS as WEAPONS, PITCH_LIMIT, RE
   beginReload, inputEdges, stepMovement} from '../src/lan-movement.js';
 
 const INPUT_TIMEOUT = .3, MAX_INPUTS = 6, RESPAWN_SECONDS = 2.18;
+const DEEP_INPUT_DEPTH = 3, DEEP_INPUT_SLICES = 30;
 const HISTORY_SECONDS = .3, MAX_REWIND = .2, HISTORY_SIZE = Math.ceil(HISTORY_SECONDS/MAX_STEP)+1;
 const TAU = 2 * Math.PI;
 const KNIFE_REACH = 1.85, KNIFE_CONTACT = .09, KNIFE_HEAVY_CONTACT = .23;
@@ -14,6 +15,11 @@ const historySlice = time => Math.floor((time+EPS)/MAX_STEP);
 function yawAngle(yaw) {
   const angle = yaw % TAU;
   return angle > Math.PI ? angle - TAU : angle < -Math.PI ? angle + TAU : angle;
+}
+
+function mergeOldestInput(inputs) {
+  const skipped = inputs.shift(), next = inputs[0];
+  next.edges |= skipped.control.weapon === next.control.weapon ? skipped.edges : skipped.edges & JUMP;
 }
 
 // Matches the first-person YXZ camera: forward is -Z at yaw/pitch zero.
@@ -86,6 +92,7 @@ export function createMatch(world, {players = [], botCount = 0, seconds = 300, w
     Object.assign(p, {
       hp: 100, alive: true, historyStart: clock, sprint: false, aim: false, sniperUnscopeLatch: false, weapon: p.primary,
       reloadFor: 0, equipFor: 0, respawnFor: 0, slashFor: 0, slashHeavy: false, control: null, edges: 0, inputs: [],
+      deepInputSlices: 0,
       loadout: Object.fromEntries(Object.entries(WEAPONS).map(([name, w]) => [name, {ammo: w.capacity, reserve: w.spare, readyAt: 0}])),
     });
     if (p.kind === 'bot') bots.reset(p, clock);
@@ -98,7 +105,7 @@ export function createMatch(world, {players = [], botCount = 0, seconds = 300, w
     const appearances = kind === 'human' ? 4 : BOT_NAMES.length;
     const look = Number.isInteger(appearance) && appearance >= 0 && appearance < appearances ? appearance : 0;
     const p = {id, name, kind, appearance: look, connected: true, kills: 0, deaths: 0, primary: 'rifle', lastSeq: -1, ack: -1,
-      history: new Array(HISTORY_SIZE)};
+      overflowDrops: 0, inputMerges: 0, history: new Array(HISTORY_SIZE)};
     if (!spawn(p, s)) return false;
     recordPose(p);
     roster.set(id, p);
@@ -123,7 +130,7 @@ export function createMatch(world, {players = [], botCount = 0, seconds = 300, w
   function suspendPlayer(id) {
     const p = roster.get(id);
     if (p?.kind !== 'human' || !p.connected) return false;
-    Object.assign(p, {connected: false, control: null, edges: 0, inputs: [], slashFor: 0, slashHeavy: false, reloadFor: 0,
+    Object.assign(p, {connected: false, control: null, edges: 0, inputs: [], deepInputSlices: 0, slashFor: 0, slashHeavy: false, reloadFor: 0,
       aim: false, sniperUnscopeLatch: false, sprint: false, vx: 0, vy: 0, vz: 0});
     recordPose(p);
     return true;
@@ -161,10 +168,15 @@ export function createMatch(world, {players = [], botCount = 0, seconds = 300, w
     for (const k of BUTTONS) control[k] = msg[k];
     p.inputs.push({seq: msg.seq, control, edges: inputEdges(prev, control)});
     if (p.inputs.length > MAX_INPUTS) {
-      const dropped = p.inputs.shift(), next = p.inputs[0];
-      next.edges |= dropped.control.weapon === next.control.weapon ? dropped.edges : dropped.edges & JUMP;
+      mergeOldestInput(p.inputs);
+      p.overflowDrops++;
     }
     return true;
+  }
+
+  function inputQueueStats(id) {
+    const p = roster.get(id);
+    if (p?.kind === 'human') return {depth: p.inputs.length, overflowDrops: p.overflowDrops, merges: p.inputMerges};
   }
 
   function recordPose(p) {
@@ -254,12 +266,20 @@ export function createMatch(world, {players = [], botCount = 0, seconds = 300, w
         if (p.respawnFor <= EPS) spawn(p);
         continue;
       }
-      if (p.kind === 'human' && p.inputs.length) {
-        const {seq, control, edges} = p.inputs.shift();
-        if (p.control && p.control.weapon !== control.weapon) p.edges &= JUMP;
-        p.edges |= edges;
-        p.control = {...control, appliedAt: clock, until: clock + INPUT_TIMEOUT};
-        p.ack = seq;
+      if (p.kind === 'human') {
+        p.deepInputSlices = p.inputs.length >= DEEP_INPUT_DEPTH ? p.deepInputSlices + 1 : 0;
+        if (p.deepInputSlices === DEEP_INPUT_SLICES) {
+          mergeOldestInput(p.inputs);
+          p.deepInputSlices = 0;
+          p.inputMerges++;
+        }
+        if (p.inputs.length) {
+          const {seq, control, edges} = p.inputs.shift();
+          if (p.control && p.control.weapon !== control.weapon) p.edges &= JUMP;
+          p.edges |= edges;
+          p.control = {...control, appliedAt: clock, until: clock + INPUT_TIMEOUT};
+          p.ack = seq;
+        }
       }
       if (p.control && p.control.until <= clock + EPS) { p.control = null; p.edges = 0; }
       const c = p.kind === 'bot' ? bots.control(p, roster, clock, dt) : p.control, edges = p.edges;
@@ -328,7 +348,7 @@ export function createMatch(world, {players = [], botCount = 0, seconds = 300, w
     return Object.defineProperty({time: Math.max(0, seconds-clock), over, players}, 'clock', {value: clock});
   }
 
-  return {step, input, snapshot, addPlayer, suspendPlayer, resumePlayer,
+  return {step, input, inputQueueStats, snapshot, addPlayer, suspendPlayer, resumePlayer,
     remove: id => roster.get(id)?.kind === 'human' && roster.delete(id), drainEvents() {
     const batch = events;
     events = [];

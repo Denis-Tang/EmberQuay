@@ -140,6 +140,74 @@ test('queue overflow carries jump across weapons but cannot turn a sniper tap in
   assert.ok(!match.drainEvents().some(event => event.type === 'shot'));
 });
 
+test('a queue filled by a 200 ms stall drains to depth two under steady 60 Hz input', () => {
+  const {match, player, send} = start();
+  const stalled = Math.round(.2 / SUBSTEP);
+  for (let seq = 0; seq < stalled; seq++) send(seq);
+  assert.deepEqual(match.inputQueueStats('a'), {depth: 6, overflowDrops: 6, merges: 0});
+
+  for (let slice = 1; slice <= 120; slice++) {
+    send(stalled + slice - 1);
+    const before = player().ack;
+    match.step(SUBSTEP);
+    assert.equal(match.inputQueueStats('a').merges, Math.floor(slice / 30), `slice ${slice}`);
+    if (slice > 1) assert.equal(player().ack - before, slice % 30 === 0 ? 2 : 1);
+  }
+  send(stalled + 120);
+  assert.deepEqual(match.inputQueueStats('a'), {depth: 2, overflowDrops: 7, merges: 4});
+});
+
+test('a steady depth-two queue matches one-at-a-time input exactly', () => {
+  const single = start(), queued = start();
+  const intents = Array.from({length: 121}, (_, i) => ({yaw: i / 60, forward: true,
+    crouch: i >= 90, jump: i === 15, fire: i % 12 === 2, reload: i === 60}));
+  queued.send(0, intents[0]);
+  for (let seq = 0; seq < 120; seq++) {
+    single.send(seq, intents[seq]);
+    queued.send(seq + 1, intents[seq + 1]);
+    single.match.step(SUBSTEP);
+    queued.match.step(SUBSTEP);
+    assert.deepEqual(queued.match.snapshot(), single.match.snapshot());
+    assert.deepEqual(queued.match.drainEvents(), single.match.drainEvents());
+  }
+  assert.deepEqual(queued.match.inputQueueStats('a'), {depth: 1, overflowDrops: 0, merges: 0});
+});
+
+test('a shallow slice breaks the consecutive deep-queue count', () => {
+  const {match, send} = start();
+  send(0);
+  send(1);
+  for (let seq = 2; seq <= 30; seq++) {
+    send(seq);
+    match.step(SUBSTEP);
+  }
+  match.step(SUBSTEP); // Depth two before consuming.
+  send(31);
+  send(32);
+  match.step(SUBSTEP);
+  assert.deepEqual(match.inputQueueStats('a'), {depth: 2, overflowDrops: 0, merges: 0});
+});
+
+test('a latency merge applies the later control and carries jump and weapon-matched fire', () => {
+  for (const weapon of ['rifle', 'sniper']) {
+    const {match, player, send} = start();
+    send(0);
+    send(1);
+    for (let seq = 2; seq <= 30; seq++) {
+      send(seq, seq === 29 ? {weapon, jump: true, fire: true} : {yaw: .4});
+      match.step(SUBSTEP);
+    }
+    assert.equal(player().ack, 28);
+    send(31, {yaw: -.2});
+    match.step(SUBSTEP);
+    assert.deepEqual(match.inputQueueStats('a'), {depth: 1, overflowDrops: 0, merges: 1});
+    assert.deepEqual([player().ack, player().yaw, player().weapon, player().ammo],
+      [30, .4, 'rifle', weapon === 'rifle' ? 29 : 30]);
+    assert.ok(player().vy > 0 && !player().grounded);
+    assert.equal(match.drainEvents().filter(event => event.type === 'shot').length, weapon === 'rifle' ? 1 : 0);
+  }
+});
+
 test('a 30 Hz client holds its frame through both slices without reapplying its edges', () => {
   const legacy = start(), doubled = start();
   for (let tick = 0; tick < 42; tick++) {

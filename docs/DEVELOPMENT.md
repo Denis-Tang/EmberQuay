@@ -1,0 +1,93 @@
+# 开发指南
+
+这份文档写给想修改 Ember Quay 代码的人。只想玩游戏，请看 [README](../README.md)。
+
+## 环境
+
+- Node.js 22 或更新版本（`package.json` 的 `engines` 字段写的是 `>=22`）
+- 桌面版 Chrome 或 Edge（用于在浏览器里运行游戏，以及跑无窗口测速）
+- 可选：Python 3 + Pillow + NumPy，用于截图对比和美术审查脚本
+
+```bash
+npm ci            # 安装依赖（只需一次）
+npm run dev       # 在 http://127.0.0.1:4173/ 运行游戏，改代码后刷新即可
+npm run build     # 生成 dist/
+npm run preview   # 在本机预览 dist/
+```
+
+不要直接双击打开 `index.html`：游戏需要通过本地服务器加载。
+
+## 代码结构
+
+| 位置 | 内容 |
+|---|---|
+| `src/main.js` | 入口：渲染循环、视角与操控、枪械数值、对局规则 |
+| `src/render-budget.js` | 画质档位、渲染分辨率、空闲降帧、自动选档（纯函数，可在 Node 中测试） |
+| `src/map.js` | 余烬港地图 |
+| `src/cyber-map.js`、`src/cyber-*.js` | 夜汐枢纽地图：布局、建筑、道具、霓虹、湿地倒影 |
+| `src/world-kit.js`、`src/facades.js`、`src/props.js`、`src/landscape.js` | 程序建模工具、建筑立面、道具、天空与海湾 |
+| `src/bots.js`、`src/bot-model.js`、`src/characters/` | AI 寻路与交战、角色模型与动作 |
+| `src/viewmodel*.js`、`src/knife-viewmodel.js`、`src/scope-designs.js` | 第一人称枪、刀与瞄具 |
+| `src/audio.js`、`src/effects.js`、`src/weapon-fx.js` | 合成音效与游戏内特效 |
+| `src/controls.js`、`src/ui.js`、`src/style.css` | 设置、键位、菜单、HUD、战绩与雷达 |
+| `src/lan-client.js`、`src/lan-actors.js` | 联机大厅、网络状态、远端玩家 |
+| `server/` | 局域网服务：HTTP/WebSocket、房间、服务器权威的对局逻辑 |
+| `desktop/` | Windows 桌面程序（Electron）：单实例、自动更新、内置开房 |
+| `scripts/` | 测试、测速、截图、验收脚本 |
+| `verification/` | 验收标准与放行门禁 |
+
+单机和联机使用同一套地图与碰撞数据。联机时，伤害、比分和重生由服务器判定。
+
+## 测试
+
+```bash
+npm run test:regression   # 主回归：碰撞、射击判定、联机规则、固定步进重放、渲染预算等
+```
+
+所有测试都会跑完再汇总结果，任何一项失败，退出码都不为 0。改动玩法或渲染前后都要跑。
+
+### 渲染改动：测速与截图对比
+
+这两个工具在本机用无窗口浏览器运行，不弹窗口，不锁定鼠标：
+
+```bash
+npm run bench:gpu -- --out .cache/bench-before        # 改动前
+npm run bench:gpu -- --out .cache/bench-after         # 改动后
+npm run bench:compare -- .cache/bench-before/bench.json .cache/bench-after/bench.json
+
+npm run shots -- --out .cache/shots-before --quality high
+npm run shots -- --out .cache/shots-after --quality high
+python scripts/compare-shots.py .cache/shots-before .cache/shots-after --diff-out .cache/shots-diff
+```
+
+测速会分段记录每帧 GPU 时间（倒影、主画面、AO、合成、第一人称模型）。比较两个版本的每帧耗时时加上 `--uncapped`，让显卡满载、频率稳定。完整规则见 [放行门禁](../verification/regression-gates.md)。
+
+### 浏览器端验收
+
+`npm run verify`、`verify:cyber`、`verify:loadout`、`verify:lan` 等脚本会真实操作游戏，包括锁定鼠标。所以它们只能在与日常桌面隔离的 CI 或虚拟机里运行，需要先设置 `EMBER_ISOLATED_BROWSER=1`。详见 [AGENTS.md](../AGENTS.md) 和 [功能索引](../.agents/skills/verify-ember-quay/features/browser.md)。
+
+## 局域网服务
+
+```bash
+node scripts/start-lan.mjs --host 192.168.1.23 --port 4174   # 构建并在指定网卡开房
+node scripts/start-lan.mjs --host 127.0.0.1 --port 0         # 只监听本机，端口由系统分配（适合自动化）
+npm run test:lan                                             # 联机规则与真实 WebSocket 回环测试
+```
+
+服务提供 `GET /healthz` 健康检查。跨设备验收要求见 [联机验收契约](../verification/lan-acceptance.md)。
+
+## 桌面程序
+
+见 [desktop/README.md](../desktop/README.md)：本地运行、打包、冒烟测试和发布流程。
+
+## 美术审查
+
+[评审方案](../verification/cs2-art-audit.md) · [评分输入格式](../verification/art-audit-input-format.md)
+
+```bash
+npm run test:art
+npm run art:capture -- --out verification/my-site-a --shard site --quality high
+npm run art:score -- --out verification/my-score.json
+```
+
+每次使用新的输出目录。`art:score` 退出码为 `2`，表示证据不足。

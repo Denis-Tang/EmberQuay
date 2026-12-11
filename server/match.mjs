@@ -1,16 +1,11 @@
-import {BODY_RADIUS, bodyHeight, eyeHeight, playerFits, stepPlayer} from '../src/player-collision.js';
+import {BODY_RADIUS, bodyHeight, eyeHeight, playerFits} from '../src/player-collision.js';
 import {BOT_NAMES, createLanBots} from './lan-bots.mjs';
 import {traceLanHitboxes} from '../src/lan-hitboxes.js';
+import {BUTTONS, EPS, FIRE, HEAVY, JUMP, LAN_WEAPONS as WEAPONS, PITCH_LIMIT, RELOAD, SUBSTEP as MAX_STEP,
+  beginReload, inputEdges, stepMovement} from '../src/lan-movement.js';
 
-const BUTTONS = ['forward', 'back', 'left', 'right', 'jump', 'crouch', 'sprint', 'fire', 'aim', 'reload'];
-const JUMP = 1, FIRE = 2, RELOAD = 4, HEAVY = 8;
-const INPUT_TIMEOUT = .3, RESPAWN_SECONDS = 2.18, MAX_STEP = 1/60;
-const PITCH_LIMIT = 86 * Math.PI / 180, TAU = 2 * Math.PI, EPS = 1e-8;
-const WEAPONS = {
-  rifle: {capacity: 30, spare: 120, reload: 1.2, draw: .34, cadence: 60/680},
-  sniper: {capacity: 5, spare: 20, reload: 2, draw: .56, cadence: .94},
-  knife: {capacity: 0, spare: 0, reload: 0, draw: .42, cadence: .42, heavyCadence: .72},
-};
+const INPUT_TIMEOUT = .3, RESPAWN_SECONDS = 2.18;
+const TAU = 2 * Math.PI;
 const KNIFE_REACH = 1.85, KNIFE_CONTACT = .09, KNIFE_HEAVY_CONTACT = .23;
 const clamp = (x, lo, hi) => Math.max(lo, Math.min(hi, x));
 function yawAngle(yaw) {
@@ -23,26 +18,6 @@ function direction(yaw, pitch, x = 0, y = 0) {
   const sy = Math.sin(yaw), cy = Math.cos(yaw), sp = Math.sin(pitch), cp = Math.cos(pitch);
   const vertical = y*cp + sp, depth = y*sp - cp, len = Math.hypot(x, y, 1);
   return {x: (x*cy + depth*sy)/len, y: vertical/len, z: (depth*cy - x*sy)/len};
-}
-
-function move(world, p, dt, c, edges) {
-  let ahead = Number(c?.forward ?? false) - Number(c?.back ?? false);
-  let across = Number(c?.right ?? false) - Number(c?.left ?? false);
-  const n = Math.hypot(ahead, across);
-  if (n > 1) { ahead /= n; across /= n; }
-  const crouch = c?.crouch ?? false, low = crouch || p.crouch > 0;
-  if (p.sniperUnscopeLatch && (!c || !c.aim || p.weapon !== 'sniper')) p.sniperUnscopeLatch = false;
-  const allowAim = Boolean(c?.aim && !(p.weapon === 'sniper' && p.sniperUnscopeLatch));
-  p.aim = Boolean(allowAim && !p.equipFor && (p.weapon === 'sniper' || (p.weapon === 'rifle' && !p.reloadFor)));
-  p.sprint = Boolean(c?.sprint && ahead > 0 && !low && !p.aim && !p.reloadFor && !c.fire && !c.heavy && !(edges & (FIRE | HEAVY)));
-  const speed = (low ? (p.aim ? 1.76 : 2.32) : p.sprint ? 7.05 : p.aim ? 3.0 : 5.35) * (p.weapon === 'knife' ? 1.12 : 1);
-  const s = Math.sin(p.yaw), cos = Math.cos(p.yaw);
-  const response = n ? (p.grounded ? (crouch ? 22 : 17) : 4.4) : 22;
-  const blend = 1 - Math.exp(-response*dt);
-  p.vx += ((across*cos - ahead*s)*speed - p.vx)*blend;
-  p.vz += ((-across*s - ahead*cos)*speed - p.vz)*blend;
-  if ((edges & JUMP) && p.grounded) { p.vy = 5.51; p.grounded = false; }
-  stepPlayer(world, p, dt, crouch);
 }
 
 export function createMatch(world, {players = [], botCount = 0, seconds = 300, winScore = 30, random = Math.random, initialSpawns = []} = {}) {
@@ -176,19 +151,11 @@ export function createMatch(world, {players = [], botCount = 0, seconds = 300, w
     if (!p.alive) return true;
     const prev = p.control;
     if (prev && prev.weapon !== msg.weapon) p.edges &= JUMP;
-    if (msg.jump && !prev?.jump) p.edges |= JUMP;
-    if (msg.fire && !prev?.fire) p.edges |= FIRE;
-    if (msg.heavy && !prev?.heavy) p.edges |= HEAVY;
-    if (msg.reload && !prev?.reload) p.edges |= RELOAD;
+    p.edges |= inputEdges(prev, msg);
     const next = {weapon: msg.weapon, yaw: yawAngle(msg.yaw), pitch: clamp(msg.pitch, -PITCH_LIMIT, PITCH_LIMIT), until: clock + INPUT_TIMEOUT, heavy: Boolean(msg.heavy)};
     for (const k of BUTTONS) next[k] = msg[k];
     p.control = next;
     return true;
-  }
-
-  function beginReload(p) {
-    const w = WEAPONS[p.weapon], mag = p.loadout[p.weapon];
-    if (!p.equipFor && !p.reloadFor && mag.ammo < w.capacity && mag.reserve > 0) p.reloadFor = w.reload;
   }
 
   function trace(p, o, d, max) {
@@ -239,29 +206,8 @@ export function createMatch(world, {players = [], botCount = 0, seconds = 300, w
       if (p.control && p.control.until <= clock + EPS) { p.control = null; p.edges = 0; }
       const c = p.kind === 'bot' ? bots.control(p, roster, clock, dt) : p.control, edges = p.edges;
       p.edges = 0;
-      p.equipFor = p.equipFor > dt+EPS ? p.equipFor-dt : 0;
-      if (c) {
-        p.yaw = c.yaw;
-        p.pitch = clamp(c.pitch, -PITCH_LIMIT, PITCH_LIMIT);
-        if (p.weapon !== c.weapon) {
-          p.weapon = c.weapon;
-          if (p.weapon !== 'knife') p.primary = p.weapon;
-          p.equipFor = WEAPONS[p.weapon].draw;
-          p.reloadFor = p.slashFor = 0;
-          p.slashHeavy = false;
-          p.sniperUnscopeLatch = false;
-        }
-      }
+      stepMovement(world, p, dt, c, edges);
       const w = WEAPONS[p.weapon], mag = p.loadout[p.weapon];
-      if (p.reloadFor > 0) {
-        p.reloadFor = p.reloadFor > dt+EPS ? p.reloadFor-dt : 0;
-        if (!p.reloadFor) {
-          const amount = Math.min(w.capacity-mag.ammo, mag.reserve);
-          mag.ammo += amount; mag.reserve -= amount;
-        }
-      }
-      if (edges & RELOAD) beginReload(p);
-      move(world, p, dt, c, edges);
       if (p.slashFor > 0) {
         p.slashFor = p.slashFor > dt+EPS ? p.slashFor-dt : 0;
         if (!p.slashFor) attacks.push(p);

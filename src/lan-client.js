@@ -1,4 +1,5 @@
 import { loadLanLayout } from './lan-layout.js';
+import { LAN_INPUT_PROTOCOL } from './lan-movement.js';
 import { createSnapshotBuffer, lanInterpolationOptions } from './lan-interp.js';
 import { desktopServer } from './lan-endpoint.js';
 import './lan.css';
@@ -388,7 +389,7 @@ export function openLanLobby(root, { district = 'cyber' } = {}) {
   function requestJoin(request) {
     if (!socketOpen() || joining || id != null) return;
     problem = '';
-    if (send({ type: 'join', ...request })) joining = request;
+    if (send({ type: 'join', protocol: LAN_INPUT_PROTOCOL, ...request })) joining = request;
     else problem = '无法发送加入请求，请重试。';
     render();
   }

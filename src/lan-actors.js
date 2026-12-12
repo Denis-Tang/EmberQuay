@@ -1,4 +1,4 @@
-import { Color, MathUtils } from 'three';
+import { Color, Group, MathUtils } from 'three';
 import { createBotModelKit } from './bot-model.js';
 
 const { damp, clamp } = MathUtils;
@@ -29,18 +29,44 @@ function dyeUniform(root,dye) {
   });
 }
 
-export function createLanActors(scene) {
-  const kit = createBotModelKit();
+export function createLanActors(scene, kit = createBotModelKit()) {
   const byId = new Map(), models = new Map();
+  const pool = new Group();
+  pool.visible = false;
+  pool.raycast = () => false; // Three's recursive raycaster ignores visibility.
   let actors = [];
 
-  function add(peer,style) {
-    let model = models.get(style)?.pop();
-    if (!model) {
-      const human = style >= BOT_UNIFORMS, index = human ? style - BOT_UNIFORMS : style;
-      model = kit.create(index,{remote:true});
-      if (human) dyeUniform(model.root,humanDyes[index]);
+  function createModel(style) {
+    const human = style >= BOT_UNIFORMS, index = human ? style - BOT_UNIFORMS : style;
+    const model = kit.create(index,{remote:true});
+    if (human) dyeUniform(model.root,humanDyes[index]);
+    return model;
+  }
+
+  function park(style,model) {
+    model.root.visible = false;
+    pool.add(model.root);
+    if (!models.has(style)) models.set(style,[]);
+    models.get(style).push(model);
+  }
+
+  // Once at boot, before warmScene. Bots are fixed for the match. Reserve every other
+  // human seat too, including staged and future joins. Only update creates actors.
+  // Detach the returned group after warming; scene.add takes individual roots out of it.
+  function prime(peers,self) {
+    const freeSeats = new Set(humanDyes.map((_,i) => BOT_UNIFORMS + i));
+    for (const peer of peers) {
+      const style = uniform(peer);
+      freeSeats.delete(style);
+      if (peer.id !== self) park(style,createModel(style));
     }
+    for (const style of freeSeats) park(style,createModel(style));
+    scene.add(pool);
+    return pool;
+  }
+
+  function add(peer,style) {
+    const model = models.get(style)?.pop() ?? createModel(style);
     scene.add(model.root);
     const actor = { ...peer, model, style, flash:0, slash:0, stride:0, clock:0, fall:0, gait:0, crouch:0 };
     byId.set(peer.id,actor);
@@ -49,9 +75,7 @@ export function createLanActors(scene) {
   }
 
   function remove(id,actor) {
-    scene.remove(actor.model.root);
-    if (!models.has(actor.style)) models.set(actor.style,[]);
-    models.get(actor.style).push(actor.model);
+    park(actor.style,actor.model);
     byId.delete(id);
   }
 
@@ -63,12 +87,16 @@ export function createLanActors(scene) {
   }
 
   function update(peers,self,dt,shots=[]) {
-    const next = [], visible = new Set();
+    // Release a vacated seat before its replacement can request the same uniform.
+    const next = [], visible = new Map();
     for (const p of peers) {
       if (p.id===self || p.connected===false || p.staged) continue;
-      visible.add(p.id);
-      const style = uniform(p), existing = byId.get(p.id);
-      if (existing && existing.style !== style) remove(p.id,existing);
+      visible.set(p.id,uniform(p));
+    }
+    for (const [id,a] of byId) if (visible.get(id)!==a.style) remove(id,a);
+    for (const p of peers) {
+      const style = visible.get(p.id);
+      if (style === undefined) continue;
       const a = byId.get(p.id) ?? add(p,style);
       const movedLife = p.deaths!==a.deaths || p.alive!==a.alive;
       if (movedLife || Math.hypot(p.x-a.x,p.y-a.y,p.z-a.z)>3) reset(a,p);
@@ -95,11 +123,10 @@ export function createLanActors(scene) {
       }
       next.push(a);
     }
-    for (const [id,a] of byId) if (!visible.has(id)) remove(id,a);
     actors=next;
   }
 
-  return { update, flashMeshes:kit.flashMeshes, get actors(){return actors;}, muzzle(id,out){
+  return { prime, update, flashMeshes:kit.flashMeshes, get actors(){return actors;}, muzzle(id,out){
     const actor=byId.get(id);
     if(actor?.alive && actor.model.root.visible) return actor.model.visualMuzzle.getWorldPosition(out);
   } };

@@ -1211,9 +1211,28 @@ export function createUI(root, { district = 'cyber', lan = false, onLobby, onSta
     if (text) noticeTimeout = window.setTimeout(() => { callout.hidden = true; }, 2200);
   }
 
+  // The first HUD frame costs Chromium a one-time layout (~47 ms) and, for the first radar
+  // paint, GPU-process raster pipeline setup (~110-136 ms), both measured on match entry.
+  // Showing the HUD nearly transparent and painting the radar once during loading moves both
+  // there; entering the match resets radarTime, so the real radar repaints on its first update.
+  async function warmHud(radarState, frames = 3) {
+    if (!hud.hidden) return;
+    hud.classList.add('is-warming');
+    hud.hidden = false;
+    try {
+      if (radarState) paintRadar(radarState);
+      for (let i = 0; i < frames; i++) await new Promise((resolve) => requestAnimationFrame(resolve));
+    } finally {
+      // Leave the canvas as blank as before the warmup; only the raster pipelines persist.
+      if (radarState) radarContext?.clearRect(0, 0, radar.width, radar.height);
+      hud.hidden = !matchScreen(current);
+      hud.classList.remove('is-warming');
+    }
+  }
+
   screen('start');
   return {
-    screen, update, setCrosshair, backpack, impact, hurt, killfeed, notice,
+    screen, update, warmHud, setCrosshair, backpack, impact, hurt, killfeed, notice,
     showKillBadge, resetKillBadge, syncStylesFromStorage, settings, styles, setAutoQuality,
   };
 }

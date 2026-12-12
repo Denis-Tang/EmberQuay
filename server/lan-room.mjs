@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { SUBSTEP } from '../src/lan-movement.js';
+import { LAN_INPUT_PROTOCOL, SUBSTEP } from '../src/lan-movement.js';
 
 const MAX_PLAYERS = 4;
 const MAX_NAME = 24;
@@ -28,9 +28,9 @@ export function createLanRoom({ id, worlds, seconds, winScore, random, makeMatch
   let tick = 0, nextTickAt = 0, time = null;
 
   const error = (socket, message, code) => send(socket, { type: 'error', message, code });
-  function broadcast(message, filter = () => true) {
+  function broadcast(message, filter = () => true, droppable = false) {
     const data = JSON.stringify(message);
-    for (const p of players.values()) if (p.socket && filter(p)) unicast(p.socket, data);
+    for (const p of players.values()) if (p.socket && filter(p)) unicast(p.socket, data, droppable);
   }
   function roomChanged() {
     broadcast({ type: 'room', roomId: id, phase, hostId, map, matchId, botCount, tickRate: TICK_RATE,
@@ -91,6 +91,10 @@ export function createLanRoom({ id, worlds, seconds, winScore, random, makeMatch
     return candidate;
   }
   function join(socket, message) {
+    if (message.protocol !== LAN_INPUT_PROTOCOL) {
+      error(socket, '房主与本机版本不一致，请更新到相同版本后重新加入。', 'protocol');
+      return;
+    }
     expire(now());
     let p;
     if (message.token !== undefined) {
@@ -149,7 +153,8 @@ export function createLanRoom({ id, worlds, seconds, winScore, random, makeMatch
     time = snapshot.time;
     if (state.over) finalState = state;
     // Everyone in this room can see settlement, but live frames require layout confirmation.
-    broadcast(state, p => state.over || (p.ready && p.admitted));
+    // Live frames may be skipped for a reader that is behind; the final frame may not.
+    broadcast(state, p => state.over || (p.ready && p.admitted), !state.over);
     if (state.over) {
       phase = 'results';
       roomChanged();

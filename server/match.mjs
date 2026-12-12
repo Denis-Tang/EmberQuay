@@ -2,7 +2,7 @@ import {BODY_RADIUS, bodyHeight, eyeHeight, playerFits} from '../src/player-coll
 import {BOT_NAMES, canSee, chest, createLanBots} from './lan-bots.mjs';
 import {BOT_SPAWN_SHIELD, SHOT_RANGE, botDamage} from '../src/bot-gunner.js';
 import {traceLanHitboxes} from '../src/lan-hitboxes.js';
-import {BUTTONS, EPS, JUMP, LAN_WEAPONS as WEAPONS, PITCH_LIMIT, SUBSTEP as MAX_STEP,
+import {BUTTONS, EPS, FIRE, HEAVY, JUMP, LAN_WEAPONS as WEAPONS, PITCH_LIMIT, SUBSTEP as MAX_STEP,
   inputEdges, stepMovement, yawAngle} from '../src/lan-movement.js';
 import {newLanLoadout, packLanWeapons, shotDirection, stepLanWeapon} from '../src/lan-weapon.js';
 
@@ -18,7 +18,19 @@ const historySlice = time => Math.floor((time+EPS)/MAX_STEP);
 
 function mergeOldestInput(inputs) {
   const skipped = inputs.shift(), next = inputs[0];
-  next.edges |= skipped.control.weapon === next.control.weapon ? skipped.edges : skipped.edges & JUMP;
+  if (skipped.control.weapon !== next.control.weapon) {
+    next.edges |= skipped.edges & JUMP;
+    return;
+  }
+  // Keep the source of each edge through repeated merges. The later frame still owns the ACK and pose.
+  if (skipped.edges & FIRE) {
+    const {yaw, pitch, fireEdge} = skipped.control;
+    next.control.fireEdge = fireEdge ?? {seq: skipped.seq, yaw, pitch};
+    // A second press during cooldown owns the subsequent held rounds.
+    if (next.edges & FIRE) next.control.fireEdge.repress = next.seq;
+  }
+  if (skipped.edges & HEAVY) next.control.heavySeq = skipped.control.heavySeq ?? skipped.seq;
+  next.edges |= skipped.edges;
 }
 
 export function createMatch(world, {players = [], botCount = 0, seconds = 300, winScore = 30, random = Math.random, initialSpawns = []} = {}) {
@@ -140,7 +152,7 @@ export function createMatch(world, {players = [], botCount = 0, seconds = 300, w
   function resumePlayer(id) {
     const p = roster.get(id);
     if (p?.kind !== 'human' || p.connected) return false;
-    Object.assign(p, {connected: true, staged: true, firstEntry: false, initialSpawn: undefined,
+    Object.assign(p, {connected: true, staged: true,
       rejoinedAt: clock, lastSeq: -1, ack: -1, shotSeq: -1, shotIndex: 0, inputs: []});
     recordPose(p);
     return true;
@@ -321,7 +333,8 @@ export function createMatch(world, {players = [], botCount = 0, seconds = 300, w
       p.edges = 0;
       stepMovement(world, p, dt, c, edges);
       const action = stepLanWeapon(p, dt, c, edges, p.ack);
-      if (action?.fired?.weapon === 'knife') p.shieldUntil = clock;
+      // All attackers lose protection at fire/windup, before any hit is resolved.
+      if (action?.fired) p.shieldUntil = clock;
       if (action?.contact) attacks.push({p, attack: action.contact});
     }
     // Resolve after all movements so every shot in the tick sees the same positions.
@@ -332,10 +345,7 @@ export function createMatch(world, {players = [], botCount = 0, seconds = 300, w
         continue;
       }
       if (p.kind === 'bot') bots.shoot(p, clock, shot);
-      else {
-        if (p.weapon !== 'knife') p.shieldUntil = clock;
-        shot(p, null, attack);
-      }
+      else shot(p, null, attack);
     }
   }
 

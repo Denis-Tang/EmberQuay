@@ -2,7 +2,7 @@
 // the page never receives OS mouse/keyboard input, and any pointer-lock request fails the run.
 //
 //   node scripts/bench-gpu.mjs [--maps cyber,harbor] [--quality default|high|balanced|fast]
-//     [--size 1920x1080] [--runs 3] [--menu 6] [--warm 3] [--play 15] [--pause 5] [--shot-delay 0] [--uncapped] [--out DIR]
+//     [--size 1920x1080] [--runs 3] [--menu 6] [--warm 3] [--play 15] [--pause 5] [--shot-delay 1] [--uncapped] [--out DIR]
 //
 // Output: DIR/bench.json with raw per-frame CPU timings, per-section GPU timer samples,
 // and a summary per map/phase. Compare two runs with scripts/compare-bench.mjs.
@@ -11,7 +11,7 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import { parseArgs } from 'node:util';
 import { createRequire } from 'node:module';
 import { createServer } from 'vite';
-import { openingFrameTiming } from './lan-timing-metrics.mjs';
+import { entryFrameTiming, openingFrameTiming } from './lan-timing-metrics.mjs';
 
 const { chromium } = createRequire(import.meta.url)('playwright-core');
 const { values: opt } = parseArgs({ options: {
@@ -19,7 +19,8 @@ const { values: opt } = parseArgs({ options: {
   size: { type: 'string', default: '1920x1080' }, runs: { type: 'string', default: '3' },
   menu: { type: 'string', default: '6' }, warm: { type: 'string', default: '3' },
   play: { type: 'string', default: '15' }, pause: { type: 'string', default: '5' }, out: { type: 'string' },
-  uncapped: { type: 'boolean', default: false }, 'shot-delay': { type: 'string', default: '0' },
+  // The first shot waits 1 s so entry and first shot are timed apart; a player's entry click does not fire.
+  uncapped: { type: 'boolean', default: false }, 'shot-delay': { type: 'string', default: '1' },
 } });
 const [width, height] = opt.size.split('x').map(Number);
 const maps = opt.maps.split(',');
@@ -129,15 +130,23 @@ try {
       if (!raw.timerQuery) throw new Error('EXT_disjoint_timer_query_webgl2 unavailable; GPU time cannot be measured');
       if (/SwiftShader|llvmpipe|WARP|Basic Render/i.test(raw.gpuName)) throw new Error(`software renderer: ${raw.gpuName}`);
       const summary = summarize(raw);
-      const firstShot = openingFrameTiming(raw.frames.filter(frame => frame.phase === (seconds.warm ? 'warm' : 'play')));
+      // Entry and every later frame in the match: warm and play run back to back without leaving it.
+      const match = raw.frames.filter(frame => frame.phase === 'warm' || frame.phase === 'play');
+      const firstShot = openingFrameTiming(match);
+      const entry = entryFrameTiming(match, { blockingMs: raw.phases.find(phase => phase.blockingMs?.length)?.blockingMs });
       report.results[map].push({ gpuName: raw.gpuName, quality: raw.quality, viewport: raw.viewport,
-        disjointFrames: raw.gpu.disjointFrames, summary, firstShot, raw });
+        disjointFrames: raw.gpu.disjointFrames, summary, firstShot, entry, raw });
       console.log(`${map} #${i + 1} ${raw.quality} ${raw.viewport.join('x')} ` + Object.entries(summary).map(([k, s]) =>
         `${k}: ${s.fps}fps gpu ${s.gpuMsPerFrameMean}ms/f ${s.gpuMsPerSecond}ms/s cpu ${s.cpuMsP50}ms`).join(' | '));
       if (seconds.warm || seconds.play) {
         console.log(`first shot: ${firstShot.firstShotMs?.toFixed(2) ?? 'n/a'} ms, steady p50 ` +
           `${firstShot.steadyP50Ms?.toFixed(2) ?? 'n/a'} ms, scene boot ${raw.loadMs.toFixed(1)} ms ` +
           `(menu ${raw.menuMs.toFixed(1)} ms)`);
+        console.log(`match entry: ${entry.entryMs?.toFixed(2) ?? 'n/a'} ms, max entry stall ${entry.maxMs?.toFixed(2) ?? 'n/a'} ms ` +
+          `(entry call blocked ${entry.blockingMs?.map(ms => ms.toFixed(2)).join(', ') || 'n/a'} ms), ` +
+          `limit ${entry.limitMs?.toFixed(2) ?? 'n/a'} ms, new programs in match ${entry.newPrograms} — ` +
+          `${entry.passed && firstShot.passed ? 'PASS' : 'FAIL'} (entry and first shot within 2.5x steady intervals, no new programs)`);
+        if (!entry.passed || !firstShot.passed) process.exitCode = 1;
       }
     }
   }

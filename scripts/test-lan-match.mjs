@@ -63,6 +63,45 @@ test('four-player FFA starts on legal distinct spawns and only returns detached 
   assert.deepEqual(match.drainEvents(), []);
 });
 
+test('protected players trading body hits lose both shields before resolution in either roster order', () => {
+  function trade(ids) {
+    const {match, send} = start(fixture(), {players: roster(...ids),
+      initialSpawns: ids.map(id => spawns[id === 'a' ? 0 : 1])});
+    send('a', {fire: true, pitch: -.06});
+    send('b', {fire: true, yaw: Math.PI, pitch: -.06});
+    assert.ok(match.snapshot().players.every(p => p.shield > 0));
+    match.step(SUBSTEP);
+    const events = shots(match);
+    return ['a', 'b'].map(id => {
+      const {hp, shield, ammo} = member(match, id);
+      const {hit, protected: blocked} = events.find(e => e.shooter === id);
+      return [hp, shield, ammo, hit, Boolean(blocked)];
+    });
+  }
+  const ab = trade(['a', 'b']), ba = trade(['b', 'a']);
+  assert.deepEqual(ab, ba);
+  assert.deepEqual(ab, [[63, 0, 29, 'b', false], [63, 0, 29, 'a', false]]);
+});
+
+test('reconnect before first activation still selects a spawn, grants protection and announces entry once', () => {
+  const {match, send} = start(fixture(), {initialSpawns: [{x: 1, z: 0, yaw: 0}]});
+  send('a');
+  send('b', {active: false});
+  match.step(2);
+  match.drainEvents();
+  assert.ok(match.suspendPlayer('b'));
+  assert.ok(match.resumePlayer('b'));
+  send('b', {active: false});
+  match.step(SUBSTEP);
+  assert.equal(member(match, 'b').staged, true);
+  assert.deepEqual(match.drainEvents(), []);
+  send('b');
+  const b = member(match, 'b');
+  assert.deepEqual([b.x, b.z, b.shield, Boolean(b.staged)], [0, -8, 1.25, false]);
+  send('b');
+  assert.deepEqual(match.drainEvents(), [{type: 'spawn', id: 'b'}]);
+});
+
 test('verification start poses are validated, indexed and never reused for respawn', () => {
   const initialSpawns = [{x: 3, y: .4, z: 1, yaw: .2, pitch: .125}, {x: 3, y: .4, z: -4, yaw: .3, pitch: -.15}];
   const {match, tap, send, ready} = start(fixture(), {initialSpawns});

@@ -103,6 +103,100 @@ test('local step synthesis reaches the destination, alternates left/right and ho
   console.log(`step: ${normal.length} normal voices; 109ms retry ${rapid.length} voices; pan ${slow[0].pan}/${normal[0].pan}; lead envelope ${slow[0].gain.toFixed(4)}/${normal[0].gain.toFixed(4)} (not PCM)`);
 }));
 
+test('prepare builds the graph at load; the entry click only resumes it, even before a pending suspend settles', async () => {
+  // Autoplay allowed (desktop build): the context starts running, so prepare() parks it.
+  let constructed = 0, settle;
+  class AutoplayContext extends ClockedAudioContext {
+    state = 'running';
+    suspend() { return new Promise(resolve => { settle = () => { this.state = 'suspended'; resolve(); }; }); }
+  }
+  const context = new AutoplayContext();
+  const previous = globalThis.AudioContext;
+  globalThis.AudioContext = function () { constructed++; return context; };
+  try {
+    const audio = createAudio();
+    assert.equal(audio.prepare(), true);
+    assert.equal(constructed, 1);
+    assert.ok(context.nodes.some(n => n.kind === 'convolver'), 'sniper reverb is built at load');
+    const built = context.nodes.length;
+    audio.spawn();
+    audio.step();
+    assert.equal(context.started.length, 0, 'autoplay is running but suspend and the first click are still pending');
+    const unlocking = audio.unlock(); // the click lands while the suspension is still pending
+    settle();
+    assert.equal(await unlocking, true);
+    assert.equal(context.state, 'running', 'a late suspension must not silence the match');
+    assert.equal(constructed, 1, 'unlock reuses the prepared context');
+    assert.equal(context.nodes.length, built, 'unlock builds no new graph nodes');
+    const voices = context.started.length;
+    audio.step(.89);
+    assert.ok(context.started.length > voices, 'sound plays after unlock');
+  } finally {
+    if (previous === undefined) delete globalThis.AudioContext;
+    else globalThis.AudioContext = previous;
+  }
+});
+
+test('a prepared but not yet unlocked context keeps the menu silent', () => withAudio(async ({audio, context, at}) => {
+  assert.equal(audio.prepare(), true);
+  assert.equal(context.state, 'suspended');
+  assert.deepEqual(at(1, a => { a.step(); a.enemyShot(8); a.shot('rifle'); }), [], 'no voice before the entry click');
+  assert.equal(await audio.unlock(), true);
+  assert.ok(at(2, a => a.step(.89)).length > 0);
+}));
+
+test('a cue raised while the entry click is still resuming the context is scheduled, not dropped', async () => {
+  let finish;
+  class SlowResume extends ClockedAudioContext {
+    resume() { return new Promise(resolve => { finish = () => { this.state = 'running'; resolve(); }; }); }
+  }
+  const context = new SlowResume();
+  const previous = globalThis.AudioContext;
+  globalThis.AudioContext = function () { return context; };
+  try {
+    const audio = createAudio();
+    audio.prepare();
+    audio.spawn();
+    assert.equal(context.started.length, 0, 'menu: no cue before the click');
+    const unlocking = audio.unlock();
+    await Promise.resolve();
+    audio.spawn(); // pointer lock entered the match before resume() settled
+    assert.ok(context.started.length > 0, 'spawn cue scheduled on the paused clock');
+    finish();
+    assert.equal(await unlocking, true);
+    const queued = context.started.length;
+    context.state = 'suspended'; // e.g. the tab was backgrounded later: no resume pending, nothing queues
+    audio.spawn();
+    assert.equal(context.started.length, queued);
+  } finally {
+    if (previous === undefined) delete globalThis.AudioContext;
+    else globalThis.AudioContext = previous;
+  }
+});
+
+test('a graph that fails half-way is discarded and rebuilt by the next call', async () => {
+  let constructed = 0;
+  const previous = globalThis.AudioContext;
+  globalThis.AudioContext = function () {
+    constructed++;
+    const context = new ClockedAudioContext();
+    if (constructed === 1) context.createBuffer = () => { throw new Error('no buffer'); };
+    context.closed = false;
+    context.close = async () => { context.closed = true; };
+    return context;
+  };
+  try {
+    const audio = createAudio();
+    assert.equal(audio.prepare(), false);
+    assert.equal(await audio.unlock(), true, 'the click rebuilds a complete graph');
+    assert.equal(constructed, 2);
+    audio.spawn();
+  } finally {
+    if (previous === undefined) delete globalThis.AudioContext;
+    else globalThis.AudioContext = previous;
+  }
+});
+
 test('enemy shot synthesis attenuates distance, preserves pan and reports rapid-fire scheduling', () => withAudio(async ({audio, at}) => {
   assert.equal(await audio.unlock(), true);
   const near = at(1, a => a.enemyShot(8, -.8));

@@ -3,9 +3,9 @@ export function createLanShotTimeline(self, { own, hurt }) {
   const queued = [], keys = new Set();
   let retiredThrough = -Infinity;
   return {
-    receive(event) {
+    receive(event, deaths) {
       if (event.shooter === self) {
-        own(event);
+        if (event.shooterDeaths === deaths) own(event);
         return;
       }
       const key = `${event.tick}:${event.eventIndex}`;

@@ -2,10 +2,11 @@
 // Pixels and real GPU time are measured by scripts/bench-gpu.mjs and capture-quality-shots.mjs.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { ACESFilmicToneMapping, Mesh, PerspectiveCamera, Scene, SRGBColorSpace } from 'three';
+import { ACESFilmicToneMapping, DirectionalLight, Mesh, PerspectiveCamera, Scene, SRGBColorSpace, Vector4 } from 'three';
+import { precompileScene, warmCombatRendering } from '../src/render-warmup.js';
 import { GTAOPass } from 'three/addons/postprocessing/GTAOPass.js';
 import { createHighQualityComposite } from '../src/high-quality-composite.js';
-import { IDLE_FPS, QUALITY_PRESETS, drawingScale, estimateRefreshMs, pickAutoQuality, renderDue } from '../src/render-budget.js';
+import { IDLE_FPS, QUALITY_PRESETS, createSceneWarmup, drawingScale, estimateRefreshMs, pickAutoQuality, renderDue } from '../src/render-budget.js';
 
 function drawComposite({ reference = false } = {}) {
   const scene = new Scene(), camera = new PerspectiveCamera(), calls = [];
@@ -80,4 +81,130 @@ test('auto quality keeps a quarter of the display frame free', () => {
   assert.equal(pickAutoQuality({ highGpuMs: NaN, refreshMs: 16.7 }), 'high', 'no timer: keep high');
   assert.equal(estimateRefreshMs([6.9, 6.95, 7, 6.9, 6.94, 50, 6.93, 6.91, 6.92, 6.94, 6.96]), 6.94);
   assert.equal(estimateRefreshMs([16.7, 16.6]), null, 'too few samples');
+});
+
+test('queued warmups cannot compile or draw in play and catch up once on exit', async () => {
+  for (const exit of ['pause', 'results', 'start']) {
+    let mode = 'pause';
+    const calls = [], waiting = Promise.withResolvers();
+    const warm = createSceneWarmup(() => mode, () => QUALITY_PRESETS.fast, async (_, allowed) => {
+      calls.push('compile ' + mode);
+      await waiting.promise;
+      if (allowed()) calls.push('draw ' + mode);
+    });
+    warm.request();
+    await Promise.resolve();
+    const queued = warm.request();
+    mode = 'playing';
+    waiting.resolve();
+    await queued;
+    assert.deepEqual(calls, ['compile pause']);
+    mode = exit;
+    await warm.resume();
+    await warm.resume();
+    assert.deepEqual(calls, ['compile pause', 'compile ' + exit, 'draw ' + exit]);
+  }
+});
+
+test('boot waits for the latest preset and never draws a stale mix of direct and composite paths', async () => {
+  let config = QUALITY_PRESETS.fast;
+  const events = [], waiting = Promise.withResolvers();
+  const warm = createSceneWarmup(() => 'start', () => config, async (path, allowed) => {
+    events.push(['compile', path.worldDisplay, path.offscreen]);
+    await waiting.promise;
+    if (allowed()) events.push(['draw', path.worldDisplay, path.offscreen]);
+  });
+  const ready = warm.request().then(() => events.push('ready'));
+  await Promise.resolve();
+  config = QUALITY_PRESETS.ultra;
+  waiting.resolve();
+  await ready;
+  assert.deepEqual(events, [['compile', true, false], ['compile', false, true], ['draw', false, true], 'ready']);
+});
+
+test('balanced preset rechecks permission before its second compile batch', async () => {
+  let playing = false, calls = 0;
+  const renderer = { getRenderTarget: () => null, setRenderTarget() {}, compileAsync() { calls++; playing = true; } };
+  await precompileScene(renderer, {}, {}, { display: true, offscreen: true, allowed: () => !playing });
+  assert.equal(calls, 1);
+});
+
+test('a skipped offscreen batch stays pending if play ends while a viewmodel is still compiling', async () => {
+  const model = { scene: {}, camera: {} }, waiting = Promise.withResolvers(), calls = [];
+  let mode = 'pause', target = null;
+  const renderer = {
+    getRenderTarget: () => target, setRenderTarget: value => { target = value; },
+    compileAsync(object) {
+      if (object === model.scene) return waiting.promise;
+      calls.push(target ? 'offscreen' : 'display');
+    },
+  };
+  const warm = createSceneWarmup(() => mode, () => QUALITY_PRESETS.balanced, async (_, allowed) => {
+    await precompileScene(renderer, {}, {}, { display: true, offscreen: true, models: [model], allowed });
+    if (allowed()) calls.push('draw');
+  });
+  warm.request();
+  await Promise.resolve();
+  mode = 'playing';
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(calls, ['display']);
+  mode = 'pause';
+  const resumed = warm.resume();
+  waiting.resolve();
+  await resumed;
+  assert.deepEqual(calls, ['display', 'display', 'offscreen', 'draw']);
+});
+
+test('a stuck viewmodel compilation shares the world timeout', { timeout: 1000 }, async () => {
+  const calls = [], model = { scene: {}, camera: {} }, scene = {};
+  const renderer = { compileAsync(object) {
+    calls.push(object);
+    if (object === model.scene) return new Promise(() => {});
+  } };
+  await precompileScene(renderer, scene, {}, { display: true, models: [model], timeoutMs: 5 });
+  assert.equal(calls.length, 2);
+  assert.ok(calls.includes(model.scene) && calls.includes(scene));
+});
+
+for (const fail of [false, true]) test('warmup restores renderer and light state on shadow redraw ' + (fail ? 'failure' : 'success'), () => {
+  const scene = new Scene(), camera = new PerspectiveCamera(), hidden = new Mesh();
+  const lights = [new DirectionalLight(), new DirectionalLight()];
+  hidden.visible = false;
+  scene.add(hidden, ...lights);
+  for (const light of lights) light.castShadow = true;
+  lights[0].shadow.needsUpdate = true;
+  const original = {}, rect = new Vector4(2, 3, 4, 5);
+  let target = original, testEnabled = false, disposed = false, passes = 0;
+  const renderer = {
+    autoClear: false, shadowMap: { enabled: true, autoUpdate: true, needsUpdate: false },
+    getScissor: out => out.copy(rect), getScissorTest: () => testEnabled,
+    setScissor: (x, y, w, h) => x.isVector4 ? rect.copy(x) : rect.set(x, y, w, h),
+    setScissorTest: value => { testEnabled = value; },
+    getRenderTarget: () => target, setRenderTarget: value => { target = value; },
+    render() {
+      if (!this.shadowMap.needsUpdate) return;
+      passes++;
+      if (passes === 1) target.addEventListener('dispose', () => { disposed = true; });
+      assert.equal(hidden.visible, passes === 1);
+      for (const light of lights) {
+        assert.equal(light.shadow.needsUpdate, true);
+        light.shadow.needsUpdate = false;
+      }
+      this.shadowMap.needsUpdate = false;
+      if (fail && passes === 2) throw new Error('shadow redraw');
+    },
+  };
+  const warm = () => warmCombatRendering(renderer, scene, camera, [], [],
+    { display: true, hdr: true, world: true, worldDisplay: false });
+  if (fail) assert.throws(warm, /shadow redraw/);
+  else warm();
+  assert.equal(passes, 2);
+  assert.equal(target, original);
+  assert.equal(disposed, true);
+  assert.deepEqual(rect.toArray(), [2, 3, 4, 5]);
+  assert.equal(testEnabled, false);
+  assert.equal(renderer.autoClear, false);
+  assert.deepEqual(renderer.shadowMap, { enabled: true, autoUpdate: true, needsUpdate: false });
+  assert.deepEqual(lights.map(light => light.shadow.needsUpdate), [true, false]);
+  assert.ok(hidden.frustumCulled && !hidden.visible);
 });

@@ -7,6 +7,7 @@ import { startLanServer } from '../server/index.mjs';
 import { TICK_RATE } from '../server/lan-room.mjs';
 import { createMatch } from '../server/match.mjs';
 import { loadLanLayout } from '../src/lan-layout.js';
+import { LAN_INPUT_PROTOCOL } from '../src/lan-movement.js';
 
 const { values } = parseArgs({ options:{ seconds:{ type:'string', default:'300' }, map:{ type:'string', default:'cyber' }, rooms:{ type:'string', default:'1' } } });
 const seconds = Number(values.seconds);
@@ -39,7 +40,7 @@ async function peer(index, roomId, selected) {
     if (m.type==='state') p.state=m;
     if (m.type==='error') p.problem=m.message;
   });
-  client.send(JSON.stringify({type:'join',roomId, name:`Bench ${index+1}`, map:selected}));
+  client.send(JSON.stringify({type:'join', protocol:LAN_INPUT_PROTOCOL, roomId, name:`Bench ${index+1}`, map:selected}));
   for(let i=0;i<200&&!p.id&&!p.problem;i++) await wait(20);
   assert.ok(p.id,p.problem??'join timed out');
   return p;

@@ -1,7 +1,7 @@
 import * as T from 'three';
 import {worldKit,collisionWorld,random} from './world-kit.js';
 import {house,frontage,portal,chapel,bellTower,loggia,streetSign,framedArtwork} from './facades.js';
-import {fountain,crateStack,wineBarrels,cafeTable,terracottaPlanter,oliveTree,cypress,flowerSprays,streetLamp,drainGrate,streetSetts,fishingBoat,cargoCart} from './props.js';
+import {fountain,crateStack,wineBarrels,wineBarrelLayout,cafeTable,terracottaPlanter,oliveTree,cypress,flowerSprays,streetLamp,drainGrate,streetSetts,fishingBoat,cargoCart} from './props.js';
 
 const PI=Math.PI;
 const sand=0xc1af93, granite=0x9b9180, rope=0x776750, iron=0x3a3d37;
@@ -413,8 +413,8 @@ function cover(k) {
     ['vico-west',-13.97,7.85,PI*.5,56],['vico-south',-8.36,11.34,PI*.5,87],['emporio',7.52,20.8,PI*.5,54],
     ['chapel-east',22.43,-7.81,.15,32],['west-quay',-23.15,28.07,.09,53],
   ]) {
-    prop(`${id}-barrels`,()=>wineBarrels(k,x,z,{yaw,seed}));const axis=Math.abs(Math.cos(yaw))>.5;
-    bbox(x,z,axis?1.8:.95,axis?1.05:1.8,.95);
+    prop(`${id}-barrels`,()=>wineBarrels(k,x,z,{yaw,seed}));
+    for(const b of wineBarrelLayout(x,z,yaw))bbox(b.x,b.z,2*b.radius,2*b.radius,b.top);
   }
   for(const [id,x,z,scale,seed,flowers=true] of [
     ['osteria',-9.0,20.08,1,7],['via-del-faro',-9.4,24.12,.85,8],['vico-south',-4.17,9.31,.93,10],

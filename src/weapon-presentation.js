@@ -1,3 +1,5 @@
+import {lanShotIdentity} from './lan-weapon.js';
+
 const recoilPattern = [0, -.0018, .0011, .0028, .0039, .0007, -.0037, -.0029, -.0016, .0021, .0035, .0014];
 
 export function shotRecoil(x, y, {precision, aim, burst}) {
@@ -28,8 +30,8 @@ export function createLanShotPresentation({predicted, fallback, hit, wall}) {
   const historySubsteps = 120;
   const shown = new Map();
   let retiredThrough = -Infinity;
-  function key({seq, shotIndex, pressSeq, pressShot}) {
-    if (Number.isSafeInteger(pressSeq) && Number.isSafeInteger(pressShot)) return `rifle:${pressSeq}:${pressShot}`;
+  function key(shot) {
+    const [seq, shotIndex] = lanShotIdentity(shot);
     if (Number.isSafeInteger(seq) && Number.isSafeInteger(shotIndex)) return `${seq}:${shotIndex}`;
   }
   return {

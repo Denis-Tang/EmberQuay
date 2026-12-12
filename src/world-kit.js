@@ -16,6 +16,40 @@ export function random(seed) {
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(v, hi));
 const TAU = Math.PI * 2;
 const groundStart = -43, groundSize = 86;
+// Batched vertex data is written straight into typed arrays that double when full. Plain arrays
+// held every float as an 8-byte double and became ~400 MB of old-generation garbage once flushed,
+// which a 26-29 ms major GC collected shortly after the player entered a match (measured).
+// Values are rounded to float32 on write, exactly as the former Float32Array conversion did.
+class Grow {
+  constructor(Type) { this.array = new Type(1024); this.length = 0; }
+  room(count) {
+    const need = this.length + count;
+    if (need <= this.array.length) return;
+    let size = this.array.length * 2;
+    while (size < need) size *= 2;
+    const next = new this.array.constructor(size);
+    next.set(this.array.subarray(0, this.length));
+    this.array = next;
+  }
+  push(value) {
+    this.room(1);
+    this.array[this.length++] = value;
+  }
+  push3(x, y, z) {
+    this.room(3);
+    const a = this.array, l = this.length;
+    a[l] = x; a[l + 1] = y; a[l + 2] = z;
+    this.length = l + 3;
+  }
+  trimmed() { return this.array.slice(0, this.length); }
+}
+// three's setIndex(Array) picks 32-bit storage once any index reaches 65535; keep that choice.
+function indexArray(grow) {
+  const values = grow.array.subarray(0, grow.length);
+  let max = 0;
+  for (let i = 0; i < values.length; i++) if (values[i] > max) max = values[i];
+  return max >= 65535 ? values.slice() : Uint16Array.from(values);
+}
 const cube = new T.BoxGeometry(1, 1, 1);
 // One shared, flat-faced chamfer for the small dressed blocks. Long mouldings
 // and ashlar wall slabs stay square; only exposed shoulders catch a thin glint.
@@ -236,7 +270,7 @@ export function worldKit(scene,{paintTexture=paintMapTexture,batchGeometry=true}
     const cell = `${Math.floor(cx/18)}:${Math.floor(cz/18)}/${key}`;
     let out=layers.get(cell);
     if(!out){
-      out={key,p:[],n:[],c:[],i:[]};
+      out={key,p:new Grow(Float32Array),n:new Grow(Float32Array),c:new Grow(Float32Array),i:new Grow(Uint32Array)};
       if(art)out.ranges=[];
       layers.set(cell,out);
     }
@@ -257,7 +291,7 @@ export function worldKit(scene,{paintTexture=paintMapTexture,batchGeometry=true}
     for (let i=0;i<position.count;i++) {
       p.fromBufferAttribute(position,i).applyMatrix4(mat);
       n.fromBufferAttribute(normal,i).applyNormalMatrix(normalMat);
-      out.p.push(p.x,p.y,p.z);out.n.push(n.x,n.y,n.z);out.c.push(shade.r,shade.g,shade.b);
+      out.p.push3(p.x,p.y,p.z);out.n.push3(n.x,n.y,n.z);out.c.push3(shade.r,shade.g,shade.b);
       if(!geom.index)out.i.push(base+i);
     }
     if(geom.index)for (let i=0;i<geom.index.count;i++) out.i.push(base+geom.index.getX(i));
@@ -324,9 +358,10 @@ export function worldKit(scene,{paintTexture=paintMapTexture,batchGeometry=true}
       const v=p.set(b[0]-a[0],b[1]-a[1],b[2]-a[2]);
       n.set(c[0]-a[0],c[1]-a[1],c[2]-a[2]);v.cross(n).normalize();
       const off=out.p.length/3;
-      out.p.push(...a,...b,...c);out.n.push(v.x,v.y,v.z,v.x,v.y,v.z,v.x,v.y,v.z);
+      out.p.push3(a[0],a[1],a[2]);out.p.push3(b[0],b[1],b[2]);out.p.push3(c[0],c[1],c[2]);
+      out.n.push3(v.x,v.y,v.z);out.n.push3(v.x,v.y,v.z);out.n.push3(v.x,v.y,v.z);
       const rr=shade.r*k,gg=shade.g*k,bb=shade.b*k;
-      out.c.push(rr,gg,bb,rr,gg,bb,rr,gg,bb);out.i.push(off,off+1,off+2);
+      out.c.push3(rr,gg,bb);out.c.push3(rr,gg,bb);out.c.push3(rr,gg,bb);out.i.push3(off,off+1,off+2);
     }
     for(let i=1;i<hi.length-1;i++)tri(hi[0],hi[i],hi[i+1],1);
     for(let i=0;i<hi.length;i++){
@@ -368,11 +403,11 @@ export function worldKit(scene,{paintTexture=paintMapTexture,batchGeometry=true}
     const stat={batches:layers.size,triangles:0};
     for(const [,out] of layers) {
       const geom=new T.BufferGeometry();
-      geom.setAttribute('position',new T.Float32BufferAttribute(out.p,3));
-      geom.setAttribute('normal',new T.Float32BufferAttribute(out.n,3));
-      geom.setAttribute('color',new T.Float32BufferAttribute(out.c,3));
+      geom.setAttribute('position',new T.BufferAttribute(out.p.trimmed(),3));
+      geom.setAttribute('normal',new T.BufferAttribute(out.n.trimmed(),3));
+      geom.setAttribute('color',new T.BufferAttribute(out.c.trimmed(),3));
       if(out.key==='plaster')geom.setAttribute('sillUV',runoff.attribute(geom.attributes.position,geom.attributes.normal));
-      geom.setIndex(out.i);geom.computeBoundingSphere();geom.computeBoundingBox();
+      geom.setIndex(new T.BufferAttribute(indexArray(out.i),1));geom.computeBoundingSphere();geom.computeBoundingBox();
       const obj=new T.Mesh(geom,materials[out.key]||materials.stone);
       if(art)obj.userData.artAuditRanges=out.ranges;
       obj.receiveShadow=true;

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {loadLanLayout} from '../src/lan-layout.js';
 import {BODY_RADIUS, playerFits} from '../src/player-collision.js';
+import {wineBarrelLayout} from '../src/props.js';
 import {createMatch} from '../server/match.mjs';
 import {quayBarrelCenter as center, quayBarrelColliders} from './harbor-quay-fixture.mjs';
 
@@ -66,3 +67,43 @@ test('ordinary ground jump onto barrel and stand stable', () => {
   const end = path.at(-1);
   assert.ok(end.grounded && near(end.y, surface.top) && overlaps(end, surface), `did not stand on barrel: ${JSON.stringify(end)}`);
 });
+
+// Approach the exposed side of each pair, clear of nearby houses and planters.
+for (const [id, cx, cz, yaw, approach] of [
+  ['vico-west', -13.97, 7.85, Math.PI/2, 'maxX'],
+  ['vico-south', -8.36, 11.34, Math.PI/2, 'maxX'],
+  ['emporio', 7.52, 20.8, Math.PI/2, 'minX'],
+  ['chapel-east', 22.43, -7.81, .15, 'minZ'],
+  ['west-quay', -23.15, 28.07, .09, 'minZ'],
+]) {
+  const barrels = wineBarrelLayout(cx, cz, yaw);
+  assert.equal(barrels.length, 2, id);
+  for (const [i, {x, z, radius, top}] of barrels.entries()) {
+    const label = `${id} ${i ? 'small' : 'large'} barrel`;
+    const boxes = world.blocks.filter(b => b.bottom === 0 && b.minX <= x && x <= b.maxX && b.minZ <= z && z <= b.maxZ);
+    test(`${label} has a matching, reachable collision box`, () => {
+      assert.equal(boxes.length, 1);
+      const [b] = boxes;
+      assert.equal(b.top, top);
+      assert.ok(top <= .85);
+      assert.ok(near(b.minX, x-radius) && near(b.maxX, x+radius) && near(b.minZ, z-radius) && near(b.maxZ, z+radius));
+    });
+
+    test(`${label} supports a standing jump from the side`, () => {
+      assert.equal(boxes.length, 1);
+      const [b] = boxes, gap = BODY_RADIUS + .08;
+      const start = {
+        maxX: {x: b.maxX + gap, z, yaw: Math.PI/2},
+        minX: {x: b.minX - gap, z, yaw: -Math.PI/2},
+        minZ: {x, z: b.minZ - gap, yaw: Math.PI},
+      }[approach];
+      const s = scenario({...start, y: 0});
+      let p = s.tick({forward: true, jump: true});
+      assert.ok(!p.grounded && p.y > 0);
+      for (let n = 0; n < 89 && Math.hypot(p.x-x, p.z-z) > .15; n++) p = s.tick({forward: true});
+      const settled = hold(s, 60).slice(-30);
+      assert.ok(settled.every(p => p.grounded && near(p.y, top) && Math.hypot(p.x-x, p.z-z) < radius),
+        `expected stable landing at ${top}, ended at ${settled.at(-1).y}`);
+    });
+  }
+}

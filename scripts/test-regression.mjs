@@ -4,14 +4,16 @@ import { spawnSync } from 'node:child_process';
 
 const tests = [
   // poses
-  'scripts/test-player-collision.mjs', 'scripts/test-knife-pose.mjs', 'scripts/test-viewmodels.mjs',
+  'scripts/test-player-collision.mjs', 'scripts/test-harbor-quay-barrel.mjs',
+  'scripts/test-knife-pose.mjs', 'scripts/test-viewmodels.mjs',
   // replay
   'scripts/test-viewmodel-replay.mjs',
   // lan
   'scripts/test-lan-world.mjs', 'scripts/test-lan-match.mjs', 'scripts/test-lan-room.mjs', 'scripts/test-lan-ack.mjs',
   'scripts/test-lan-predict.mjs', 'scripts/test-lan-e2e.mjs', 'scripts/test-lan-fairness.mjs',
-  'scripts/test-lan-schedule.mjs', 'scripts/test-lan-interp-replay.mjs',
-  'scripts/test-lan-weapon.mjs',
+  'scripts/test-lan-schedule.mjs', 'scripts/test-lan-interp-replay.mjs', 'scripts/test-lan-actors.mjs',
+  'scripts/test-lan-smooth.mjs', 'scripts/test-lan-bots.mjs', 'scripts/test-lan-lifecycle.mjs',
+  'scripts/test-lan-weapon.mjs', 'scripts/test-lan-backpressure.mjs', 'scripts/test-frame-hitch.mjs', 'scripts/test-world-batches.mjs',
   // art
   'scripts/test-art-catalog.mjs', 'scripts/test-art-space.mjs', 'scripts/test-art-character.mjs',
   'scripts/test-equip-motion.mjs', 'scripts/test-art-score.mjs',

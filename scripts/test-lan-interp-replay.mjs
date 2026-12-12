@@ -56,6 +56,46 @@ test('servers without a tick rate use 30 Hz snapshot timestamps', () => {
   assert.deepEqual(lanInterpolationOptions(), { tickMs: 1000 / 30, delayMs: 67 });
 });
 
+test('a stalled 60 Hz host cannot rewind the render tick or view clock on recovery', () => {
+  const options = lanInterpolationOptions(60), buffer = createSnapshotBuffer(options);
+  const push = (tick, at) => buffer.push({matchId: 'a', tick, clock: tick / 60, players: []}, at);
+  for (let tick = 0; tick <= 10; tick++) push(tick, tick * options.tickMs);
+  const held = buffer.sample(280);
+  assert.equal(held.mode, 'starved');
+  assert.equal(held.tick, 11);
+  push(11, 300);
+  const resumed = buffer.sample(300);
+  assert.equal(resumed.tick, held.tick);
+  assert.ok(Math.abs(resumed.clock - held.clock) < 1e-9);
+  let previous = resumed.tick;
+  for (let tick = 12; tick <= 20; tick++) {
+    const now = 300 + (tick - 11) * options.tickMs;
+    push(tick, now);
+    const sample = buffer.sample(now);
+    assert.ok(sample.tick >= previous && sample.tick - previous <= 1.12 + 1e-9);
+    previous = sample.tick;
+  }
+  assert.ok(Math.abs(previous - 17) < 1e-9, 'returned to the 50 ms delay');
+});
+
+test('a recovered packet burst catches up at bounded speed even after buffer eviction', () => {
+  const {tickMs} = lanInterpolationOptions(60), buffer = createSnapshotBuffer(lanInterpolationOptions(60));
+  const push = (tick, at) => buffer.push({matchId: 'a', tick, clock: tick / 60, players: []}, at);
+  push(10, 10 * tickMs);
+  let previous = buffer.sample(500).tick;
+  for (let tick = 11; tick <= 30; tick++) push(tick, 500);
+  for (let tick = 31; tick <= 190; tick++) {
+    const now = tick * tickMs;
+    push(tick, now);
+    const sample = buffer.sample(now);
+    assert.ok(sample.tick >= previous && sample.tick - previous <= 1.12 + 1e-9,
+      `tick ${previous} -> ${sample.tick}`);
+    assert.ok(Math.abs(sample.clock * 60 - sample.tick) < 1e-9);
+    previous = sample.tick;
+  }
+  assert.ok(Math.abs(previous - 187) < 1e-9, 'caught up to the new offset');
+});
+
 test('remote shots follow rendered snapshots while own shots and received damage stay immediate', () => {
   const buffer = createSnapshotBuffer({ tickMs: 20, delayMs: 50 });
   const remote = (tick, eventIndex = 0, hit = null) => ({ shooter: 'bot', tick, eventIndex, hit });

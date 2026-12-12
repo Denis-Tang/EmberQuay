@@ -7,12 +7,15 @@ import { join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { createServer } from 'vite';
 import { chromium } from './isolated-browser.mjs';
+import { gateMaps } from './gate-maps.mjs';
 
 const { values } = parseArgs({ options: {
   inspect: { type: 'boolean' }, out: { type: 'string' }, root: { type: 'string', default: '.' },
   map: { type: 'string', default: 'cyber' },
 } });
-assert.ok(values.out && ['cyber', 'harbor'].includes(values.map), 'Use --out <new-dir> [--map cyber|harbor] [--root <checkout>] [--inspect]');
+const maps = gateMaps(values.map);
+assert.ok(values.out && maps.length === 1, 'Use --out <new-dir> [--map <one district>] [--root <checkout>] [--inspect]');
+values.map = maps[0];
 const out = resolve(values.out);
 await mkdir(out);
 const executablePath = [process.env.BROWSER_PATH, '/usr/bin/chromium', 'C:/Program Files/Google/Chrome/Application/chrome.exe',
@@ -37,6 +40,7 @@ try {
   });
   await page.goto(origin + '/?verify&stepped&map=' + values.map);
   await page.waitForFunction(() => window.__ember?.snapshot().ready, null, { timeout: 60000 });
+  assert.equal(await page.evaluate(()=>__ember.snapshot().district),values.map);
   const playing = () => page.waitForFunction(() => __ember.snapshot().mode === 'playing' && document.pointerLockElement);
   await page.getByTestId('start').click();
   await playing();

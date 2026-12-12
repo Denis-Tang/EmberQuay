@@ -4,12 +4,14 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { chromium } from './isolated-browser.mjs';
 import { createServer } from 'vite';
+import { gateArgs } from './isolated-gates.mjs';
+import { lane } from './isolated-sites.mjs';
 
+const {maps, values:{out:output}} = gateArgs({options:{out:{type:'string'}}});
 const executablePath = [process.env.BROWSER_PATH, 'C:/Program Files/Google/Chrome/Application/chrome.exe',
   'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe'].find(path => path && existsSync(path));
 const server = await createServer({ cacheDir: 'node_modules/.vite-death-check', logLevel: 'error',
   server: { host: '127.0.0.1', port: 0, watch: null } });
-const output = process.argv.find(arg => arg.startsWith('--out='))?.slice('--out='.length);
 const viewport = { width: 960, height: 540 };
 const report = { viewport, hz: 120, maps: {} };
 let browser;
@@ -42,7 +44,7 @@ try {
   await server.listen();
   browser = await chromium.launch({ executablePath });
   const url = server.resolvedUrls.local[0];
-  for (const map of ['cyber', 'harbor']) {
+  for (const map of maps) {
     const page = await browser.newPage({ viewport });
     const errors = [];
     page.on('pageerror', error => errors.push(String(error)));
@@ -52,6 +54,7 @@ try {
     });
     await page.goto(`${url}?verify&stepped&map=${map}`);
     await page.waitForFunction(() => window.__ember?.snapshot().ready);
+    assert.equal(await page.evaluate(()=>__ember.snapshot().district),map);
     const step = (n=1) => page.evaluate(n => { __ember.step(n); return __ember.snapshot(); }, n);
     const playing = () => page.waitForFunction(() => __ember.snapshot().mode==='playing' && !!document.pointerLockElement);
     const optic = page.getByTestId('sniper-scope');
@@ -80,8 +83,8 @@ try {
     await page.mouse.down();
     assert.equal((await step()).ammo,capacity-1);
     await page.mouse.up();
-    const positions = map==='cyber' ? [.9,22,17] : [.1,25.5,21.5];
-    assert.ok(await page.evaluate(([x,z,enemyZ]) => {
+    const positions = await lane(map);
+    assert.ok(await page.evaluate(({x,z,enemyZ}) => {
       const valid = __ember.place(x,z,0,-.01) && __ember.target(x,enemyZ);
       __ember.freeze(false);
       return valid;

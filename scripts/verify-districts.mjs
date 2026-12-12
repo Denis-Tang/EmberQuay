@@ -3,13 +3,13 @@ import assert from 'node:assert/strict';
 import {existsSync} from 'node:fs';
 import {mkdir, writeFile} from 'node:fs/promises';
 import {join} from 'node:path';
-import {parseArgs} from 'node:util';
+import {gateArgs} from './isolated-gates.mjs';
 import {createServer} from 'vite';
 import {chromium} from './isolated-browser.mjs';
 import {DISTRICT_IDS, districtInfo} from '../src/districts.js';
 import {loadLanWorld} from '../server/lan-world.mjs';
 
-const {values: {out}} = parseArgs({options: {out: {type: 'string'}}});
+const {values: {out}, maps:order} = gateArgs({options: {out: {type: 'string'}}});
 assert.ok(out, 'Use --out <new-directory>');
 await mkdir(out);
 const executablePath = [process.env.BROWSER_PATH, '/usr/bin/chromium',
@@ -44,9 +44,9 @@ try {
   };
   const step = n => page.evaluate(n => { __ember.step(n); return __ember.snapshot(); }, n);
   const capture = file => page.screenshot({path: join(out, file + '.png'), animations: 'disabled'});
-  await page.goto(origin + '/?verify&stepped', {waitUntil: 'domcontentloaded'});
-  // Start on the shipping default, then select every other map from results.
-  const order = ['cyber', ...DISTRICT_IDS.filter(id => id !== 'cyber')];
+  // Solo readiness includes the loading warm-up. LAN staging is exercised by verify-lan.
+  const first = order[0] === 'cyber' ? '' : '&map=' + order[0];
+  await page.goto(origin + '/?verify&stepped' + first, {waitUntil: 'domcontentloaded'});
   for (const [i, id] of order.entries()) {
     if (i) {
       await picker('results').locator('[data-map="' + id + '"]').click();
@@ -54,6 +54,7 @@ try {
     }
     await page.waitForFunction(() => window.__ember?.snapshot().ready || document.querySelector('.eq-ui')?.dataset.screen === 'error');
     assert.deepEqual(errors, []);
+    assert.ok(await page.evaluate(()=>window.__ember?.snapshot().ready), id+' failed to finish loading');
     await checkPicker('start', id);
     assert.equal(await page.getByTestId('lan-entry').getAttribute('href'), '/?lan=1&map=' + id);
     const world = await loadLanWorld(id);

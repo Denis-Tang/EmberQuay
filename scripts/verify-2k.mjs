@@ -4,12 +4,13 @@ import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { parseArgs } from 'node:util';
+import { gateArgs, trials2k, misses2k } from './isolated-gates.mjs';
 import { createServer } from 'vite';
 import { readUnmaskedRenderer, requireHardwareRenderer, summarize2kWindow } from './2k-evidence.mjs';
+import { lane } from './isolated-sites.mjs';
 
-const { values: { out } } = parseArgs({ options: { out: { type: 'string' } } });
-assert.ok(out, 'Usage: npm run verify:2k -- --out <new-directory>');
+const { values: { out }, maps } = gateArgs({ options: { out: { type: 'string' } } });
+assert.ok(out, 'Usage: npm run verify:2k -- --out <new-directory> [--maps a,b]');
 const executablePath = [process.env.BROWSER_PATH, 'C:/Program Files/Google/Chrome/Application/chrome.exe',
   'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe', '/usr/bin/chromium'].find(v => v && existsSync(v));
 assert.ok(executablePath, 'Set BROWSER_PATH to the isolated GPU host Chromium executable');
@@ -51,6 +52,8 @@ function installRecorder() {
 }
 
 async function sample(origin, map, reference, trial) {
+  const {x,z,pitch} = await lane(map);
+  const camera = [x,z,0,pitch];
   const context = await browser.newContext({ viewport: size, deviceScaleFactor: 1 });
   // Deliberately do not enable flags that emulate refresh or disable the frame scheduler.
   const failures = [];
@@ -70,7 +73,6 @@ async function sample(origin, map, reference, trial) {
     const gpu = requireHardwareRenderer(await page.evaluate(readUnmaskedRenderer), map);
     await page.getByTestId('start').click();
     await page.waitForFunction(() => __ember.snapshot().mode === 'playing' && document.pointerLockElement?.matches('.game-canvas'));
-    const camera = map === 'cyber' ? [.9, 22, 0, -.12] : [.1, 25.5, 0, -.10];
     const pointerX = size.width / 2, pointerY = size.height / 2;
     await page.mouse.move(pointerX, pointerY);
     await page.waitForTimeout(2400);
@@ -121,10 +123,8 @@ try {
   browser = await chromium.launch({ executablePath, headless: false });
   report.browser = browser.version();
   const origin = new URL(server.resolvedUrls.local[0]).origin;
-  for (let trial = 1; trial <= 3; trial++) for (const map of ['harbor', 'cyber']) {
-    for (const reference of trial % 2 ? [true, false] : [false, true]) await sample(origin, map, reference, trial);
-  }
-  const misses = report.frames.filter(s => !s.reference && (s.fps < 120 || s.p95Ms > 1000 / 120));
+  for (const {map,reference,trial} of trials2k(maps)) await sample(origin,map,reference,trial);
+  const misses = misses2k(report.frames);
   assert.equal(new Set(report.frames.map(s => s.gpu)).size, 1, 'baseline and candidate used different GPUs');
   assert.deepEqual(misses.map(({ map, trial, fps, p95Ms }) => ({ map, trial, fps, p95Ms })), [], '2K frame rate gate');
 } catch (error) {

@@ -3,17 +3,19 @@ import {existsSync} from 'node:fs';
 import {mkdir,writeFile} from 'node:fs/promises';
 import {createServer} from 'vite';
 import {chromium} from './isolated-browser.mjs';
+import {gateArgs} from './isolated-gates.mjs';
+import {lane} from './isolated-sites.mjs';
+const {values:{out:evidence,capture},maps}=gateArgs({options:{out:{type:'string'},capture:{type:'boolean'}}});
 const exe=[process.env.BROWSER_PATH,'C:/Program Files/Google/Chrome/Application/chrome.exe','C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe'].find(p=>p&&existsSync(p));
 const server=await createServer({cacheDir:'node_modules/.vite-loadout-check',logLevel:'error',mode:'development',server:{host:'127.0.0.1',port:0,watch:null}});await server.listen();
 let browser;
-const evidence=process.argv.find(arg=>arg.startsWith('--out='))?.slice('--out='.length);
-const output=evidence??(process.argv.includes('--capture')?'verification/night-tide':null);
+const output=evidence??(capture?'verification/night-tide':null);
 const scopeTrace={};
 try{
   if(output)await mkdir(output,{recursive:true});
   browser=await chromium.launch({executablePath:exe});
   const trace=[];
-  for(const map of ['cyber','harbor']){
+  for(const map of maps){
     const page=await browser.newPage({viewport:{width:1600,height:900}}),errors=[];
     await page.addInitScript(()=>{let seed=191;Math.random=()=>((seed=(Math.imul(seed,1664525)+1013904223)>>>0)/4294967296);});
     const url=server.resolvedUrls.local[0];await page.route('**/*',r=>new URL(r.request().url()).origin===new URL(url).origin?r.continue():(errors.push(r.request().url()),r.abort()));
@@ -22,7 +24,11 @@ try{
     await page.waitForFunction(()=>window.__ember?.snapshot().ready);
     const snap=n=>page.evaluate(n=>{__ember.step(n);return __ember.snapshot();},n);
     const waitPlay=()=>page.waitForFunction(()=>__ember.snapshot().mode==='playing'&&!!document.pointerLockElement);
-    const photo=async(name,dom=false)=>{if(!output||(!evidence&&map!=='cyber'))return;const path=`${output}/${evidence?`${map}-`:''}${name}.jpg`;if(dom)await page.screenshot({path,quality:92});else {const jpeg=await page.evaluate(()=>{__ember.step(0);return document.querySelector('.game-canvas').toDataURL('image/jpeg',.92).split(',')[1];});await writeFile(path,Buffer.from(jpeg,'base64'));}};
+    const photo=async(name,dom=false)=>{
+      if(!output)return;
+      const path=`${output}/${evidence||map!=='cyber'?`${map}-`:''}${name}.jpg`;
+      if(dom)await page.screenshot({path,quality:92});else {const jpeg=await page.evaluate(()=>{__ember.step(0);return document.querySelector('.game-canvas').toDataURL('image/jpeg',.92).split(',')[1];});await writeFile(path,Buffer.from(jpeg,'base64'));}
+    };
     const pack=async()=>{await page.keyboard.press('KeyB');await page.waitForFunction(()=>__ember.snapshot().mode==='backpack'&&!document.pointerLockElement);};
     const select=async key=>{await page.keyboard.press(key);await waitPlay();return snap(75);};
     const tap=async()=>{await page.mouse.down();const s=await snap(1);await page.mouse.up();return s;};
@@ -33,7 +39,9 @@ try{
     s=await tap();assert.equal(s.ammo,29);
     await pack();assert.ok(await page.getByTestId('backpack').isVisible());await photo('loadout-bag',true);const paused=await snap(120);assert.equal(paused.time,s.time);assert.equal(paused.ammo,29);
     if(map==='cyber'){await page.getByTestId('backpack-sniper').click();await waitPlay();s=await snap(75);}else s=await select('Digit2');assert.deepEqual([s.weapon,s.ammo,s.reserve],['sniper',5,20]);await photo('loadout-sniper');
-    if(map==='cyber')assert.ok(await page.evaluate(()=>__ember.place(.9,22,0,-.065)&&__ember.target(.9,15,0,0,0)));
+    assert.equal(s.district,map);
+    const {x,z}=await lane(map);
+    assert.ok(await page.evaluate(({x,z})=>__ember.place(x,z,0,-.065)&&__ember.target(x,z-7,0,0,0),{x,z}));
     const stages=[];
     await page.evaluate(()=>{
       window.scopeInput=[];
@@ -50,7 +58,7 @@ try{
     await page.mouse.down({button:'right'});await scopeState('right down held 600ms',await snap(72),true,5);
     await page.mouse.up({button:'right'});await scopeState('right up then 600ms',await snap(72),true,5);await photo('loadout-scope',true);
     await page.mouse.down();s=await snap(241);await page.mouse.up();await scopeState('scoped left auto-unscopes after shot',s,false,4);
-    if(map==='cyber')assert.equal(s.kills,1,'scoped shot must register on the target');results.push(s.ammo);
+    assert.equal(s.kills,1,'scoped shot must register on the target');results.push(s.ammo);
     await page.mouse.down({button:'right'});await scopeState('re-open scope after auto-unscope',await snap(72),true,4);
     await page.mouse.up({button:'right'});await scopeState('re-opened scope survives release',await snap(72),true,4);
     await page.mouse.down({button:'right'});await scopeState('manual right toggle closes scope',await snap(72),false,4);
@@ -85,6 +93,6 @@ try{
     }
     assert.deepEqual(errors,[]);trace.push(results);await page.close();console.log(`PASS ${map}: rifle hold ADS, sniper scope toggle, scoped/unscoped single-shot, cooldown, reload, weapon switches and independent ammo`);
   }
-  assert.deepEqual(...trace);
+  for(const result of trace.slice(1))assert.deepEqual(result,trace[0]);
   if(evidence)await writeFile(`${evidence}/scope.json`,JSON.stringify(scopeTrace,null,2)+'\n');
 }finally{await browser?.close();await server.close();}

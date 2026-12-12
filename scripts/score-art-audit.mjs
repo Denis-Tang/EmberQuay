@@ -2,9 +2,9 @@ import {createHash} from 'node:crypto';
 import {readFile, realpath, stat, writeFile} from 'node:fs/promises';
 import path from 'node:path';
 import {fileURLToPath, pathToFileURL} from 'node:url';
-
+import {GATE_MAPS as maps, gateMaps} from './gate-maps.mjs';
+import {gateArgs} from './isolated-gates.mjs';
 export const ENGINE = 'eq-art-audit/1';
-const maps = ['harbor', 'cyber'];
 const dimensions = ['map-detail', 'map-style', 'character-model', 'character-motion', 'weapon-animation', 'weapon-design'];
 const kinds = {
   space: dimensions[1], design: dimensions[0], instance: dimensions[0], surface: dimensions[0],
@@ -359,7 +359,7 @@ function observationsOf(doc, freezeSha256, expected) {
   }, 'observations.samples', 0);
 }
 
-export async function scoreAudit({root = defaultRoot, freezeSha256, observationsSha256, synthetic = false} = {}) {
+export async function scoreAudit({root = defaultRoot, freezeSha256, observationsSha256, synthetic = false, maps:selection} = {}) {
   const io = files(root), issues = [], rows = [], refReport = [], projectDuplicates = new Map(), refDuplicates = new Map();
   let coverage, expected, rules, ruleDoc, frozen, actualSha, observations, actualObservationsSha, reference, pools, project, referenceError, observationsError;
   const issue = (stage, error) => {
@@ -495,9 +495,20 @@ export async function scoreAudit({root = defaultRoot, freezeSha256, observations
     const measured = samples.filter(s => s.status !== 'blocked').length;
     return {expected: registry, measured, blocked: registry === null ? null : registry - measured, passed: samples.filter(s => s.status === 'pass').length};
   }
-  const scorecards = maps.map(map => {
+  // Validate the whole bundle (including cross-map duplicate evidence) before selecting cards.
+  // Library callers can still recompute historical bundles in their original ledger order.
+  const registered = unique(Array.from(coverage?.values() ?? [], u=>u.map));
+  const archived = registered.length===2 && registered.includes('cyber') && registered.includes('harbor');
+  const requested = gateMaps(selection ?? (archived ? registered : undefined));
+  const scorecards = requested.map(map => {
     const allUnits = coverage ? [...coverage.values()].filter(u => u.map === map) : [];
     const local = rows.filter(r => r.map === map);
+    const missing = !allUnits.length || !local.length || local.some(r=>!r.referenceEvidence);
+    const reason = missing ? '无基线：缺少已冻结的地图样本或有效参考池' : undefined;
+    // Keep v1's twelve empty dimension placeholders on missing input. Other maps have
+    // no registered denominators to report until their coverage ledger is supplied.
+    if (!allUnits.length && map!=='cyber' && map!=='harbor')
+      return {map, status:'blocked', reason, score:null, dimensions:[], worstRegions:[], blockedRegions:[], severeFailures:[]};
     const cards = dimensions.map(dimension => {
       const byKind = Object.entries(kinds).filter(([, d]) => d === dimension).map(([kind]) => {
         const units = allUnits.filter(u => u.kind === kind), applicable = local.filter(r => r.kind === kind);
@@ -539,7 +550,7 @@ export async function scoreAudit({root = defaultRoot, freezeSha256, observations
       return {region, ...c, score: c.blocked ? null : score(c.passed / c.expected)};
     });
     const status = cards.some(d => d.status === 'blocked') ? 'blocked' : cards.some(d => d.status === 'fail') ? 'fail' : 'pass';
-    return {map, status, score: status === 'blocked' ? null : score(average(cards.map(d => d.rate))), dimensions: cards,
+    return {map, status, reason, score: status === 'blocked' ? null : score(average(cards.map(d => d.rate))), dimensions: cards,
       worstRegions: regions.filter(r => r.score !== null).sort((a, b) => a.score - b.score).slice(0, 5),
       blockedRegions: regions.filter(r => r.blocked), severeFailures: local.filter(r => r.severity).map(r => ({region: r.region, unit: r.unit, metric: r.metric, value: r.value}))};
   });
@@ -555,22 +566,15 @@ export async function scoreAudit({root = defaultRoot, freezeSha256, observations
   return {schemaVersion: 1, engineVersion: ENGINE, freezeSha256: actualSha ?? null, observationsSha256: actualObservationsSha ?? null, purpose: frozen?.purpose ?? null,
     scope: frozen?.scope ?? null, projectRevision: project?.revision ?? null, referenceBuild: reference?.origin?.build ?? null,
     status: synthetic ? trialStatus : 'blocked', trialStatus, releaseReady: false,
-    missingProof, issues, reference: refReport, scorecards, samples: rows};
+    missingProof, issues, reference: refReport, scorecards, samples: rows.filter(row=>requested.includes(row.map))};
 }
 
 async function main(args) {
-  const opts = {}, seen = new Set();
-  for (let i = 0; i < args.length; i++) {
-    const arg = args[i];
-    if (seen.has(arg)) throw new Error(`repeated argument: ${arg}`);
-    seen.add(arg);
-    if (arg === '--synthetic') opts.synthetic = true;
-    else {
-      const name = {'--root': 'root', '--freeze-sha256': 'freezeSha256', '--observations-sha256': 'observationsSha256', '--out': 'out'}[arg];
-      if (!name || !args[i + 1] || args[i + 1].startsWith('--')) throw new Error(`unknown or incomplete argument: ${arg}`);
-      opts[name] = args[++i];
-    }
-  }
+  const {values,maps} = gateArgs({args,options:{
+    root:{type:'string'}, out:{type:'string'}, synthetic:{type:'boolean'},
+    'freeze-sha256':{type:'string'}, 'observations-sha256':{type:'string'},
+  }});
+  const opts = {...values,maps,freezeSha256:values['freeze-sha256'],observationsSha256:values['observations-sha256']};
   const report = await scoreAudit(opts), json = JSON.stringify(report, null, 2) + '\n';
   if (opts.out) await writeFile(opts.out, json, {flag: 'wx'});
   else process.stdout.write(json);

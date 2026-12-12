@@ -1,4 +1,5 @@
 import * as T from 'three';
+import {mergeVertices} from 'three/addons/utils/BufferGeometryUtils.js';
 import {rainMarks} from './weathering.js';
 import {artCatalogFor} from './art-catalog.js';
 import {paintMapTexture} from './map-texture.js';
@@ -49,7 +50,47 @@ function cutStone() {
 }
 const dressedStone=cutStone();
 const cylinders = new Map();
-const spheres = [new T.IcosahedronGeometry(1, 0), new T.IcosahedronGeometry(1, 1), new T.IcosahedronGeometry(1, 2), new T.IcosahedronGeometry(1, 3)];
+// The world uses projected coordinates. Weld the UV seams once per template,
+// keeping distinct normals at hard edges and every triangle in its original order.
+const projected = geometry => mergeVertices(geometry.deleteAttribute('uv'), 1e-7);
+const spheres = [0,1,2,3].map(level=>projected(new T.IcosahedronGeometry(1,level)));
+
+// Positions stay Float32. WebGL converts normalized integer attributes back to
+// linear floats at vertex fetch. Retain full-range color for any future HDR batch.
+function packedXYZ(values,signed) {
+  const packed=signed?new Int16Array(values.length):new Uint16Array(values.length);
+  const scale=signed?32767:65535;
+  for(let i=0;i<values.length;i++){
+    if(!signed&&(values[i]<0||values[i]>1))return new T.Float32BufferAttribute(values,3);
+    packed[i]=Math.round(values[i]*scale);
+  }
+  return new T.BufferAttribute(packed,3,true);
+}
+
+function groundContact(blocks){
+  // Splat each footprint into its own padded rectangle. Only the strongest
+  // contact shadow at each texel is needed, even where two objects overlap.
+  const size=384, step=groundSize/size, data=new Uint8Array(size*size);
+  const pixel=x=>clamp(Math.floor((x-groundStart)/step),0,size-1);
+  for(const b of blocks){
+    if(b.bottom>.16)continue;
+    const reach=b.top>2.6?1.02:.62, invReach=1/reach;
+    const x0=pixel(b.minX-reach),x1=pixel(b.maxX+reach);
+    const z0=pixel(b.minZ-reach),z1=pixel(b.maxZ+reach);
+    for(let z=z0;z<=z1;z++){
+      const wz=groundStart+(z+.5)*step, dz=Math.max(0,b.minZ-wz,wz-b.maxZ);
+      for(let x=x0;x<=x1;x++){
+        const wx=groundStart+(x+.5)*step, dx=Math.max(0,b.minX-wx,wx-b.maxX);
+        const v=Math.max(0,1-Math.hypot(dx,dz)*invReach), i=z*size+x;
+        data[i]=Math.max(data[i],Math.round(v*v*255));
+      }
+    }
+  }
+  const texture=new T.DataTexture(data,size,size,T.RedFormat);
+  texture.minFilter=T.LinearMipmapLinearFilter;texture.magFilter=T.LinearFilter;
+  texture.generateMipmaps=true;texture.anisotropy=16;texture.needsUpdate=true;
+  return texture;
+}
 
 // One 1024x1024 tile shared by all masonry, plaster, metal and timber. Its channels hold
 // multi-scale procedural signals (micro-grain, fibres, weathering stains and fissures).
@@ -189,7 +230,12 @@ function makeMaterials(ao,runoff) {
         float salt = smoothstep(.514,.653,ageField + (gq.a - .73)*.141);
         float etched = smoothstep(.435,.74,gq.a);
         diffuseColor.rgb *= (1.+salt*.19)*(.79+etched*.19);
-        qHeight += etched*.165;` : ''}
+        // Shallow mineral veins run through the porous limestone. The pale
+        // lip and darker recess also affect the surface under grazing light.
+        float vein = (1.-etched)*smoothstep(.36,.62,sq);
+        diffuseColor.rgb *= 1.+vein*(.36*etched-.16);
+        qHeight += etched*.165 - vein*.05;
+        qRoughMod -= .09*salt*etched;` : ''}
         ${name==='wood' ? `
         float scuff = smoothstep(.545,.654,mq*.59+gq.b*.29+gq.g*.12);
         diffuseColor.rgb += vec3(.064,.048,.032)*scuff;
@@ -274,7 +320,7 @@ export function worldKit(scene,{paintTexture=paintMapTexture,batchGeometry=true}
   function cylGeom(t,b,s) {
     const ratio=t/b;
     const id=`${ratio.toFixed(4)}:${s}`;
-    if(!cylinders.has(id))cylinders.set(id,new T.CylinderGeometry(ratio,1,1,s));
+    if(!cylinders.has(id))cylinders.set(id,projected(new T.CylinderGeometry(ratio,1,1,s)));
     return cylinders.get(id);
   }
   function cyl(x,y,z,t,b,h,color,key='stone',sides=12,yaw=0) {
@@ -310,7 +356,7 @@ export function worldKit(scene,{paintTexture=paintMapTexture,batchGeometry=true}
     const out=bucketAt(cx,cz,'pave'), shade=shadeAt(color), lo=[],hi=[];
     if(art){
       const count=3*(Math.max(0,outline.length-2)+2*outline.length);
-      record(out,'groundStone',count,count);
+      record(out,'groundStone',count,5*outline.length);
     }
     // Worn stones sit close to the mortar; only a few chipped shoulders open up the joint.
     const wear=.52+.19*(1+Math.sin(phase*1.7));
@@ -320,57 +366,43 @@ export function worldKit(scene,{paintTexture=paintMapTexture,batchGeometry=true}
       lo.push([x+dx*shift*.30,-.013,z+dz*shift*.30]);
       hi.push([x+dx*shift,peak+Math.sin(phase*2.7+i*2.33)*.0028,z+dz*shift]);
     }
-    function tri(a,b,c,k) {
-      const v=p.set(b[0]-a[0],b[1]-a[1],b[2]-a[2]);
-      n.set(c[0]-a[0],c[1]-a[1],c[2]-a[2]);v.cross(n).normalize();
-      const off=out.p.length/3;
-      out.p.push(...a,...b,...c);out.n.push(v.x,v.y,v.z,v.x,v.y,v.z,v.x,v.y,v.z);
-      const rr=shade.r*k,gg=shade.g*k,bb=shade.b*k;
-      out.c.push(rr,gg,bb,rr,gg,bb,rr,gg,bb);out.i.push(off,off+1,off+2);
+    // A single facet for the crown and one for each bevel. Area weighting
+    // avoids diagonal glints on very narrow triangles. The bevel darkens down
+    // into the mortar without changing geometry or requiring a decal pass.
+    function face(vertices,beveled) {
+      const off=out.p.length/3,a=vertices[0];
+      n.set(0,0,0);
+      for(let i=2;i<vertices.length;i++){
+        const b=vertices[i-1],c=vertices[i];
+        p.set(b[0]-a[0],b[1]-a[1],b[2]-a[2]);
+        dir.set(c[0]-a[0],c[1]-a[1],c[2]-a[2]);
+        n.add(p.cross(dir));
+        out.i.push(off,off+i-1,off+i);
+      }
+      n.normalize();
+      for(let i=0;i<vertices.length;i++){
+        const k=beveled&&i<2?.62:1;
+        out.p.push(...vertices[i]);out.n.push(n.x,n.y,n.z);
+        out.c.push(shade.r*k,shade.g*k,shade.b*k);
+      }
     }
-    for(let i=1;i<hi.length-1;i++)tri(hi[0],hi[i],hi[i+1],1);
+    face(hi,false);
     for(let i=0;i<hi.length;i++){
       const j=(i+1)%hi.length;
-      tri(lo[i],lo[j],hi[j],.88);tri(lo[i],hi[j],hi[i],.88);
+      face([lo[i],lo[j],hi[j],hi[i]],true);
     }
   }
   function block(minX,maxX,minZ,maxZ,top,bottom=0) {blocks.push({minX,maxX,minZ,maxZ,top,bottom});}
   function flush() {
     if(!batchGeometry)return {batches:0,triangles:0};
-    const s=384, data=new Uint8Array(s*s*4);
-    const groundBlocks=blocks.filter(b=>b.bottom<=.16).map(b=>({
-      minX:b.minX,maxX:b.maxX,minZ:b.minZ,maxZ:b.maxZ,reach:b.top>2.6?1.02:.62,invReach:1/(b.top>2.6?1.02:.62),
-    }));
-    const invS=groundSize/s;
-    for(let z=0;z<s;z++){
-      const wz=groundStart+(z+.5)*invS, row=z*s;
-      for(let x=0;x<s;x++) {
-        const wx=groundStart+(x+.5)*invS;
-        let shadow=0;
-        for(let i=0;i<groundBlocks.length;i++){
-          const b=groundBlocks[i];
-          const dx=wx<b.minX?b.minX-wx:(wx>b.maxX?wx-b.maxX:0);
-          if(dx>b.reach)continue;
-          const dz=wz<b.minZ?b.minZ-wz:(wz>b.maxZ?wz-b.maxZ:0);
-          if(dz>b.reach)continue;
-          const v=Math.max(0,1-Math.hypot(dx,dz)*b.invReach);
-          const v2=v*v;
-          if(v2>shadow)shadow=v2;
-        }
-        const idx=(row+x)*4, val=Math.round(shadow*255);
-        data[idx]=data[idx+1]=data[idx+2]=val;data[idx+3]=255;
-      }
-    }
-    const ao=new T.DataTexture(data,s,s);
-    ao.minFilter=T.LinearMipmapLinearFilter;ao.magFilter=T.LinearFilter;
-    ao.generateMipmaps=true;ao.anisotropy=16;ao.needsUpdate=true;
+    const ao=groundContact(blocks);
     const runoff=rain.bake(), materials=makeMaterials(ao,runoff);
     const stat={batches:layers.size,triangles:0};
     for(const [,out] of layers) {
       const geom=new T.BufferGeometry();
       geom.setAttribute('position',new T.Float32BufferAttribute(out.p,3));
-      geom.setAttribute('normal',new T.Float32BufferAttribute(out.n,3));
-      geom.setAttribute('color',new T.Float32BufferAttribute(out.c,3));
+      geom.setAttribute('normal',packedXYZ(out.n,true));
+      geom.setAttribute('color',packedXYZ(out.c,false));
       if(out.key==='plaster')geom.setAttribute('sillUV',runoff.attribute(geom.attributes.position,geom.attributes.normal));
       geom.setIndex(out.i);geom.computeBoundingSphere();geom.computeBoundingBox();
       const obj=new T.Mesh(geom,materials[out.key]||materials.stone);

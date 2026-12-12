@@ -1,5 +1,8 @@
 const clamp = (value, min, max) => Math.min(max, Math.max(min, value));
 const floor = 0.0001;
+// Five ascending resolutions for the badge tiers. Keep the same three voices
+// and peak envelope at every tier, so a streak never turns up the mix.
+const resolutions = [659.26, 739.99, 880, 987.77, 1108.73];
 
 /** Offline game audio. Volume is normalized 0..1; enemy distance is in scene units. */
 export function createAudio() {
@@ -328,17 +331,23 @@ export function createAudio() {
     const t = time();
     if (!Number.isFinite(t) || t - lastFeedback < 0.025) return;
     lastFeedback = t;
-    noise(t, head ? 0.145 : 0.074, 0.042, 'bandpass', head ? 3410 : 1910, 2.9, 0, 1250);
-    tone(t + 0.005, head ? 0.105 : 0.078, head ? 0.111 : 0.071, head ? 1260 : 810, head ? 790 : 505, 'sine');
-    if (head) tone(t + 0.021, 0.05, 0.075, 1790, 1670);
+    // A short dry tick and a delayed, pitched return cut through the initial
+    // transient. Only the precision cue has a second, brighter attack.
+    noise(t, head ? .13 : .092, .034, 'bandpass', head ? 3640 : 2250, 2.6, 0, 1190, .001);
+    tone(t + .008, .092, head ? .105 : .068, head ? 1480 : 850, head ? 1110 : 420, 'triangle', 0, .002);
+    if (head) tone(t + .034, .065, .082, 1880, 1760);
+    else tone(t, .085, .054, 260, 95, 'sine', 0, .002);
   }
 
-  function kill() {
+  function kill(streak = 1) {
     const t = time();
     if (!Number.isFinite(t)) return;
-    tone(t + 0.017, 0.10, 0.133, 440, 435, 'triangle', 0, 0.009);
-    tone(t + 0.069, 0.081, 0.235, 668, 659, 'sine', 0.09, 0.005);
-    tone(t + 0.098, 0.041, 0.175, 1001, 989, 'sine', -0.12, 0.011);
+    const tier = Number.isFinite(streak) ? clamp(Math.floor(streak), 1, resolutions.length) : 1;
+    const note = resolutions[tier - 1];
+    // Leave room for the hit cue, then resolve in the center of the stereo field.
+    tone(t + .036, .1, .106, 448, 440, 'triangle', 0, .003);
+    tone(t + .083, .088, .184, note * 1.015, note, 'sine', 0, .004);
+    tone(t + (tier === 1 ? .083 : .129), .048, .143, note * 1.5, note * 1.5, 'sine', 0, .005);
   }
 
   function step(speed = 1) {

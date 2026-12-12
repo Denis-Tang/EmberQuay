@@ -1,13 +1,13 @@
 import { loadLanLayout } from './lan-layout.js';
 import { createSnapshotBuffer } from './lan-interp.js';
 import { desktopServer } from './lan-endpoint.js';
+import { DISTRICT_IDS, districtInfo, isDistrict } from './districts.js';
 import './lan.css';
 
 const SESSION_KEY = 'emberquay.lan.session';
 const NAME_KEY = 'emberquay.lan.name';
 const NAME_LIMIT = 24;
 const ROOM_IDS = ['1', '2'];
-const MAP_NAMES = { cyber: '夜汐枢纽', harbor: '余烬港' };
 const PHASE_NAMES = { empty: '可创建', lobby: '等待开局', playing: '正在进行', results: '本局结算' };
 const DISCONNECTED = '联机连接已断开。请确认房主的服务器仍在运行。';
 const validName = name => Boolean(name && [...name].length <= NAME_LIMIT && !/[\p{Cc}\p{Bidi_Control}]/u.test(name));
@@ -96,8 +96,7 @@ export function openLanLobby(root, { district = 'cyber' } = {}) {
           </section>
           <h2>选择地图</h2>
           <div class="eq-lan-maps" role="group" aria-label="地图">
-            <button type="button" data-testid="lan-map-cyber" aria-pressed="false">夜汐枢纽</button>
-            <button type="button" data-testid="lan-map-harbor" aria-pressed="false">余烬港</button>
+            ${DISTRICT_IDS.map(id => `<button type="button" data-testid="lan-map-${id}" aria-pressed="false">${districtInfo(id).name}</button>`).join('')}
           </div>
           <button class="eq-lan-start" type="button" data-testid="lan-start">开始对局</button>
         </section>
@@ -112,7 +111,7 @@ export function openLanLobby(root, { district = 'cyber' } = {}) {
     const fields = Object.fromEntries([...button.querySelectorAll('[data-room]')].map(node => [node.dataset.room, node]));
     return { id, button, fields };
   });
-  const mapButtons = { cyber: test('map-cyber'), harbor: test('map-harbor') };
+  const mapButtons = DISTRICT_IDS.map(id => [id, test(`map-${id}`)]);
   const form = panel.querySelector('form'), membership = panel.querySelector('.eq-lan-membership');
   const error = panel.querySelector('.eq-lan-error'), count = panel.querySelector('.eq-lan-count');
   const empty = panel.querySelector('.eq-lan-empty'), joined = panel.querySelector('.eq-lan-joined');
@@ -124,7 +123,7 @@ export function openLanLobby(root, { district = 'cyber' } = {}) {
   const returnUrl = new URL(here);
   returnUrl.searchParams.delete('lan');
   returnUrl.searchParams.delete('server');
-  if (!returnUrl.searchParams.has('map')) returnUrl.searchParams.set('map', district);
+  if (!isDistrict(returnUrl.searchParams.get('map'))) returnUrl.searchParams.set('map', district);
   back.href = returnUrl.href;
   invite.value = new URL('/?lan=1', origin).href;
   const localOnly = ['localhost', '127.0.0.1', '[::1]'].includes(origin.hostname);
@@ -274,7 +273,8 @@ export function openLanLobby(root, { district = 'cyber' } = {}) {
       button.dataset.phase = entry?.phase ?? '';
       setText(fields.phase, PHASE_NAMES[entry?.phase] ?? '等待服务器');
       setText(fields.host, `房主：${entry?.hostName ?? '—'}`);
-      setText(fields.map, `地图：${MAP_NAMES[entry?.phase === 'empty' && selected === key ? preselectedMap : entry?.map] ?? '—'}`);
+      const map = entry?.phase === 'empty' && selected === key ? preselectedMap : entry?.map;
+      setText(fields.map, `地图：${isDistrict(map) ? districtInfo(map).name : '—'}`);
       setText(fields.humans, `真人：${entry ? `${entry.humans}/${entry.maxPlayers}` : '—'}`);
       setText(fields.bots, `BOT：${entry?.botCount ?? '—'}`);
       setText(fields.time, `剩余时间：${Number.isFinite(entry?.time) ? clock(entry.time) : '—'}`);
@@ -290,7 +290,7 @@ export function openLanLobby(root, { district = 'cyber' } = {}) {
     membership.hidden = id == null;
     setText(joined, id == null ? '' : `已加入房间 ${roomId}${resume?.name ? ` · ${resume.name}` : ''}${isHost() ? ' · 房主' : ''}`);
     renderRoster(summary);
-    for (const [map, button] of Object.entries(mapButtons)) {
+    for (const [map, button] of mapButtons) {
       button.setAttribute('aria-pressed', String((room?.map ?? (summary?.phase === 'empty' ? preselectedMap : summary?.map)) === map));
       button.disabled = !open || busy || !(id == null ? summary?.phase === 'empty' && summary.joinable : isHost() && phase === 'lobby');
     }
@@ -495,7 +495,7 @@ export function openLanLobby(root, { district = 'cyber' } = {}) {
     }
     requestJoin({ roomId: summary.id, name: nickname, ...(summary.phase === 'empty' ? { map: preselectedMap } : {}) });
   });
-  for (const [map, button] of Object.entries(mapButtons)) {
+  for (const [map, button] of mapButtons) {
     button.addEventListener('click', () => {
       if (id == null && selectedRoom()?.phase === 'empty') {
         preselectedMap = map;

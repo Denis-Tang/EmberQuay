@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data: blob:; connect-src 'none';">
+<title>手部动作对比 · 余烬港</title>
+<style><!--STYLE--></style>
+</head>
+<body>
+<svg aria-hidden="true" class="sprite" xmlns="http://www.w3.org/2000/svg">
+  <symbol id="i-prev" viewBox="0 0 24 24"><path d="M6 5v14M18 5l-9 7 9 7Z"/></symbol>
+  <symbol id="i-next" viewBox="0 0 24 24"><path d="M18 5v14M6 5l9 7-9 7Z"/></symbol>
+  <symbol id="i-play" viewBox="0 0 24 24"><path fill="currentColor" d="M6 4l13 8-13 8Z"/></symbol>
+  <symbol id="i-pause" viewBox="0 0 24 24"><path d="M8 5v14M16 5v14" stroke-width="4"/></symbol>
+  <symbol id="i-loop" viewBox="0 0 24 24"><path d="M3 11V8a3 3 0 0 1 3-3h13m-3-3 3 3-3 3M21 13v3a3 3 0 0 1-3 3H5m3-3-3 3 3 3"/></symbol>
+  <symbol id="i-fit" viewBox="0 0 24 24"><path d="M9 4H4v5m11-5h5v5M9 20H4v-5m11 5h5v-5"/><circle cx="12" cy="12" r="2"/></symbol>
+  <symbol id="i-link" viewBox="0 0 24 24"><path d="M9 8H7a4 4 0 0 0 0 8h2m6-8h2a4 4 0 0 1 0 8h-2M8 12h8"/></symbol>
+</svg>
+<main>
+  <header>
+    <div class="brand">
+      <svg viewBox="0 0 40 38" aria-hidden="true"><path fill="currentColor" d="M14 3h24l-4 7H10zm-5 10h19l-4 7H5zM4 23h23l-4 7H0z"/><path fill="#7de4d1" d="m28 24 7 11h-8l-3-5z"/></svg>
+      <div>余 烬 港<span>EMBER QUAY</span></div>
+    </div>
+    <h1>手部动作对比</h1>
+    <span class="indicator"><svg><use href="#i-link"/></svg>双画面同步 <b>120 Hz</b></span>
+  </header>
+  <section class="toolbar" aria-label="画面选择">
+    <div class="cluster"><span>道具</span>
+      <div class="options mono" role="group" aria-label="选择道具">
+        <button data-kind="rifle">EQ-17</button><button data-kind="sniper">NT-90</button>
+      </div>
+    </div>
+    <div class="cluster"><span>手套</span>
+      <div class="options" role="group" aria-label="选择手套">
+        <button data-hand="shadow"><i></i>暗影半指</button>
+        <button data-hand="tactical"><i></i>战术</button>
+        <button data-hand="luminous"><i></i>流光</button>
+      </div>
+    </div>
+    <div class="cluster camera"><span>镜头</span>
+      <div class="options" role="group" aria-label="选择放大倍率">
+        <button data-zoom="1">原视角</button><button data-zoom="2.1">双手特写</button><button data-zoom="4">4×</button>
+      </div>
+      <button id="reset" class="icon" title="复位取景" aria-label="复位取景"><svg><use href="#i-fit"/></svg></button>
+    </div>
+  </section>
+  <section class="viewer" aria-label="动作画面">
+    <div class="captions">
+      <div><em>A</em>上一版<small>左掌纵坐标 <output data-palm></output></small></div>
+      <div><em>B</em>本轮版本<small>左掌纵坐标 <output data-palm></output></small></div>
+    </div>
+    <div id="panes" class="panes">
+      <div class="plate" data-label="A　上一版"></div><div class="plate" data-label="B　本轮版本"></div>
+      <canvas id="view" aria-label="上一版与本轮版本的实时三维手部模型"></canvas>
+      <p id="status" role="status">正在载入两套模型…</p>
+    </div>
+  </section>
+  <section class="transport" aria-label="同步播放">
+    <div class="topline">
+      <div id="actions" class="options" role="group" aria-label="动作">
+        <button data-action="handoff">交接</button><button data-action="inspect">检视</button><button data-action="cancel">中断</button>
+      </div>
+      <div class="time"><output id="frame">000</output><span id="total">/ 144 帧</span><span class="bar"></span><output id="seconds">0.000 s</output></div>
+    </div>
+    <div class="track">
+      <div class="ticks"></div>
+      <div class="rail"></div><div class="progress"></div>
+      <input id="timeline" type="range" step="1" min="0" max="144" value="29" aria-label="同步时间轴">
+      <div id="cue" aria-label="关键帧"></div>
+    </div>
+    <div class="footline">
+      <div class="keys">
+        <button id="prev" class="icon" title="上一帧（←）" aria-label="上一帧"><svg><use href="#i-prev"/></svg></button>
+        <button id="play" class="icon" title="播放（空格）" aria-label="播放"><svg><use href="#i-play"/></svg></button>
+        <button id="next" class="icon" title="下一帧（→）" aria-label="下一帧"><svg><use href="#i-next"/></svg></button>
+        <button id="loop" title="循环播放" aria-pressed="true"><svg><use href="#i-loop"/></svg><span>循环</span></button>
+      </div>
+      <p id="note"></p>
+      <div class="options mono" role="group" aria-label="播放速度">
+        <button data-speed="0.25">0.25×</button><button data-speed="0.5">0.5×</button><button data-speed="1">1×</button>
+      </div>
+    </div>
+  </section>
+  <footer>
+    <span><kbd>空格</kbd> 播放 / 暂停　<kbd>←</kbd> <kbd>→</kbd> 逐帧<span class="desktop">　放大后可拖动画面同步平移</span></span>
+    <button id="info">回放说明与许可</button>
+  </footer>
+</main>
+<dialog id="help">
+  <form method="dialog"><h2>回放说明</h2><button>关闭</button></form>
+  <p>两侧使用《余烬港》各版本的 Three.js 第一人称模型、动画代码和游戏相机，采用同一组输入。时间轴按每秒 120 次模拟更新计数。播放时设备可能跳过显示帧，可用方向键逐帧复查。</p>
+  <p>交接在两款道具上的原始时长分别为 1.2 秒和 2 秒。中断在进度一半时撤销交接。双手特写使用固定裁切，4× 以左手为中心跟随，两侧共享取景范围。拖动画面可调位置，双击可复位。</p>
+  <p>左掌纵坐标按游戏原视角计算。掌心投影位于顶边时为 0%，底边为 100%。数值超出这个区间表示掌心已出画。此读数只跟踪一个点，手指是否可见和有无穿插还需看画面。</p>
+  <p>此页离线渲染，使用游戏灯光与中性背景，便于对比。这里只评审模型与动作，未运行完整地图及对局。</p>
+  <details><summary>开源许可与署名</summary><pre><!--LICENSE--></pre></details>
+</dialog>
+<script><!--BUNDLE--></script></body></html>

@@ -1,0 +1,95 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {CylinderGeometry,IcosahedronGeometry,RedFormat,Scene,Texture} from 'three';
+import {worldKit} from '../src/world-kit.js';
+import {artSceneCatalogChecks} from '../src/art-catalog.js';
+import {createMap as createHarbor} from '../src/map.js';
+import {createMap as createCyber} from '../src/cyber-map.js';
+
+test('projected templates retain every face, split normal and linear color',()=>{
+  const k=worldKit(new Scene());
+  k.cyl(0,0,0,.5,1,1,0xffffff,'metal',8);
+  k.sphere(0,0,0,1,1,1,0xffffff,'leaf',2);
+  k.groundStone(.5,.5,[[0,0],[0,1],[1,1],[1,0]],0xffffff,.01,.02,0);
+  k.flush();
+  const [column,leaf,flag]=k.world.children.map(mesh=>mesh.geometry);
+  for(const [g,source] of [[column,new CylinderGeometry(.5,1,1,8)],[leaf,new IcosahedronGeometry(1,2)]]){
+    const {position,normal,color}=g.attributes;
+    assert.ok(position.count<source.attributes.position.count);
+    assert.equal(g.index.count,source.index?.count??source.attributes.position.count);
+    for(let i=0;i<g.index.count;i++){
+      const a=g.index.getX(i),b=source.index?.getX(i)??i;
+      for(const getter of ['getX','getY','getZ']){
+        assert.ok(Math.abs(position[getter](a)-source.attributes.position[getter](b))<1e-7);
+        assert.ok(Math.abs(normal[getter](a)-source.attributes.normal[getter](b))<=.5/32767+1e-7);
+        assert.equal(color[getter](a),1);
+      }
+    }
+  }
+  // Four crown vertices and four independent bevels, with dark mortar edges.
+  assert.equal(flag.attributes.position.count,20);
+  assert.equal(flag.index.count,30);
+  assert.ok(flag.attributes.normal.getY(0)>.99);
+  assert.ok(flag.attributes.color.getX(4)<flag.attributes.color.getX(6));
+});
+
+test('single-channel contact splats match the full texel scan, including overlap and map edges',()=>{
+  const k=worldKit(new Scene());
+  k.box(0,1,0,1,1,1,0x56789a);
+  k.block(-44,-41,-42,-39,5);
+  k.block(-2,0,0,5,3);
+  k.block(-.3,1,1,2,1,.16);
+  k.block(5,11,3,4,6,1);
+  k.block(42,43,42,44,1);
+  k.flush();
+  const ao=k.world.children[0].material.userData.anisoTextures[1];
+  assert.equal(ao.format,RedFormat);
+  const size=384,step=86/size,reference=new Uint8Array(size*size);
+  for(let z=0;z<size;z++)for(let x=0;x<size;x++){
+    const px=-43+(x+.5)*step,pz=-43+(z+.5)*step;
+    let shadow=0;
+    for(const b of k.blocks){
+      if(b.bottom>.16)continue;
+      const dx=Math.max(0,px-b.maxX,b.minX-px),dz=Math.max(0,pz-b.maxZ,b.minZ-pz);
+      const v=Math.max(0,1-Math.hypot(dx,dz)*(1/(b.top>2.6?1.02:.62)));
+      shadow=Math.max(shadow,v*v);
+    }
+    reference[z*size+x]=Math.round(255*shadow);
+  }
+  assert.deepEqual(ao.image.data,reference);
+});
+
+// Count the shared worldKit batches, excluding independent sign atlases and
+// instanced lights. Buffer sizes are input data, not GPU timings or total VRAM.
+for(const [id,createMap] of [['harbor',createHarbor],['cyber',createCyber]]){
+  test(`${id}: static geometry budget and art submission ledger`, t=>{
+    const original=Object.getOwnPropertyDescriptor(globalThis,'location');
+    Object.defineProperty(globalThis,'location',{configurable:true,value:{search:'?verify&art'}});
+    t.after(()=>original?Object.defineProperty(globalThis,'location',original):Reflect.deleteProperty(globalThis,'location'));
+    const scene=new Scene();
+    createMap(scene,{paintTexture:(width,height)=>new Texture({width,height})});
+    const checks=artSceneCatalogChecks(scene);
+    assert.ok(checks.length>0);
+    for(const check of checks)assert.deepEqual(check.errors,[]);
+    let batches=0,vertices=0,triangles=0,bytes=0;
+    scene.traverse(mesh=>{
+      const name=mesh.material?.name;
+      if(!name?.startsWith('World / ')&&name!=='Night Tide / rain-polished station paving'&&name!=='Night Tide / precast panels')return;
+      const {attributes,index}=mesh.geometry;
+      batches++;
+      vertices+=attributes.position.count;
+      triangles+=index.count/3;
+      bytes+=index.array.byteLength;
+      for(const attribute of Object.values(attributes))bytes+=attribute.array.byteLength;
+      assert.ok(attributes.position.array instanceof Float32Array);
+      assert.ok(attributes.normal.normalized&&attributes.color.normalized);
+    });
+    t.diagnostic(`${batches} batches, ${triangles} triangles, ${vertices} vertices, ${bytes} bytes including indices`);
+    const harbor=id==='harbor';
+    assert.equal(batches,harbor?191:68,'every static world batch must be accounted for');
+    assert.equal(triangles,harbor?1933536:101204,'preserve the complete surface geometry');
+    assert.ok(bytes<=(harbor?96_000_000:4_500_000),'static geometry budget exceeded');
+    // Keep room for extra UVs and 32-bit indices on the larger batches.
+    assert.ok(bytes/vertices<32,`static buffers cost ${bytes/vertices} bytes per vertex`);
+  });
+}

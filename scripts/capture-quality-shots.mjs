@@ -8,6 +8,7 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import { parseArgs } from 'node:util';
 import { createRequire } from 'node:module';
 import { createServer } from 'vite';
+import { isDistrict } from '../src/districts.js';
 
 const { chromium } = createRequire(import.meta.url)('playwright-core');
 const { values: opt } = parseArgs({ options: {
@@ -15,6 +16,10 @@ const { values: opt } = parseArgs({ options: {
   size: { type: 'string', default: '1920x1080' }, maps: { type: 'string', default: 'cyber,harbor' },
 } });
 if (!opt.out) throw new Error('--out is required');
+const selectedMaps = opt.maps.split(',');
+if (!selectedMaps.every(isDistrict) || new Set(selectedMaps).size !== selectedMaps.length) {
+  throw new Error('--maps must contain distinct, registered district IDs');
+}
 if (existsSync(opt.out)) throw new Error(`refusing to overwrite existing evidence: ${opt.out}`);
 const [width, height] = opt.size.split('x').map(Number);
 const executablePath = [process.env.BROWSER_PATH, 'C:/Program Files/Google/Chrome/Application/chrome.exe',
@@ -31,7 +36,7 @@ const index = { quality: opt.quality, width, height, shots: [] };
 try {
   browser = await chromium.launch({ executablePath, headless: true });
   await mkdir(opt.out, { recursive: true });
-  for (const map of opt.maps.split(',')) {
+  for (const map of selectedMaps) {
     const context = await browser.newContext({ viewport: { width, height }, deviceScaleFactor: 1, reducedMotion: 'reduce' });
     await context.addInitScript(quality => {
       let a = 0x7151de; Math.random = () => { a = (Math.imul(a, 1664525) + 1013904223) >>> 0; return a / 4294967296; };
@@ -48,6 +53,7 @@ try {
     await page.addStyleTag({ content: '#app > :not(canvas){visibility:hidden!important}' });
     for (const [name, weapon] of views) {
       const snap = await page.evaluate(([n, w]) => { __ember.inspect(n, w); __ember.step(24); return __ember.snapshot(); }, [name, weapon]);
+      if (snap.district !== map) throw new Error(`Expected ${map}, loaded ${snap.district}`);
       const file = `${map}-${name}.png`;
       await page.locator('canvas.game-canvas').screenshot({ path: `${opt.out}/${file}`, animations: 'disabled' });
       index.shots.push({ map, name, file, quality: snap.quality, viewport: snap.viewport, stats: snap.stats });

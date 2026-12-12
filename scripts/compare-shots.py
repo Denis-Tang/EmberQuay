@@ -5,9 +5,10 @@
 Reports mean absolute difference (0-255), PSNR and luminance SSIM (8x8 windows) per shot.
 SSIM approximates perceived structural similarity, so it tolerates the small noise changes
 of a cheaper AO or reflection while still flagging missing geometry, lighting or shadows.
-Exits 1 if any shot falls below --min-ssim. Requires Pillow and NumPy.
+Requires two complete, matching capture manifests. Exits 1 on invalid evidence
+or if any shot falls below --min-ssim. Requires Pillow and NumPy.
 """
-import argparse, json, sys
+import argparse, json, re, sys
 from pathlib import Path
 import numpy as np
 from PIL import Image
@@ -30,24 +31,72 @@ def ssim(x, y, win=8):
     return float((((2 * mx * my + c1) * (2 * cov + c2)) / ((mx ** 2 + my ** 2 + c1) * (vx + vy + c2))).mean())
 
 
+def read_capture(root):
+    manifest = root / 'shots.json'
+    if manifest.is_symlink():
+        raise ValueError(f'{manifest}: expected a local manifest')
+    data = json.loads(manifest.read_text(encoding='utf-8'))
+    quality = data['quality']
+    size = data['width'], data['height']
+    if not isinstance(quality, str) or not quality or not all(type(n) is int and n >= 8 for n in size):
+        raise ValueError(f'{manifest}: invalid quality or image dimensions')
+    if not isinstance(data['shots'], list) or not data['shots']:
+        raise ValueError(f'{manifest}: empty or invalid shots list')
+    shots = {}
+    for shot in data['shots']:
+        file = shot['file']
+        # The capture script writes flat PNG names. Never follow links outside
+        # the evidence directory or use an unchecked name for --diff-out.
+        if not re.fullmatch(r'[A-Za-z0-9_-]+\.png', file) or file != f"{shot['map']}-{shot['name']}.png":
+            raise ValueError(f'{manifest}: unexpected file name {file!r}')
+        path = root / file
+        if path.is_symlink() or not path.is_file():
+            raise ValueError(f'{path}: expected a local image')
+        if file in shots:
+            raise ValueError(f'{manifest}: duplicate shot {file}')
+        # Supersampling and resolution caps can make the drawing buffer differ
+        # from the CSS-pixel screenshot. Compare each dimension separately.
+        viewport = shot['viewport']
+        if not isinstance(viewport, list) or len(viewport) != 2 or not all(type(n) is int and n > 0 for n in viewport):
+            raise ValueError(f'{path}: invalid drawing buffer dimensions')
+        if not isinstance(shot['quality'], str) or not shot['quality'] or (quality != 'auto' and shot['quality'] != quality):
+            raise ValueError(f'{path}: unexpected quality {shot["quality"]!r}')
+        shots[file] = shot['map'], shot['name'], shot['quality'], viewport
+    # capture-quality-shots.mjs permits a subset of maps, but always takes
+    # these four views. Catch a view omitted from both manifests as well.
+    for district in {shot[0] for shot in shots.values()}:
+        missing = {f'{district}-{view}.png' for view in ('vista', 'facade', 'quay', 'lane')} - shots.keys()
+        if missing:
+            raise ValueError(f'{manifest}: missing shots {sorted(missing)}')
+    return quality, size, shots
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('base'); ap.add_argument('candidate')
     ap.add_argument('--min-ssim', type=float, default=0.97)
     ap.add_argument('--diff-out')
     args = ap.parse_args()
+    if not np.isfinite(args.min_ssim):
+        ap.error('--min-ssim must be finite')
     base, cand = Path(args.base), Path(args.candidate)
-    shots = json.loads((base / 'shots.json').read_text(encoding='utf-8'))['shots']
-    present = {s['file'] for s in json.loads((cand / 'shots.json').read_text(encoding='utf-8'))['shots']}
-    shots = [s for s in shots if s['file'] in present]
+    quality, size, shots = read_capture(base)
+    other_quality, other_size, other = read_capture(cand)
+    if (quality, size) != (other_quality, other_size):
+        raise ValueError(f'capture mismatch: {quality} {size} vs {other_quality} {other_size}')
+    if shots.keys() != other.keys():
+        raise ValueError(f'unmatched shots: {sorted(shots.keys() ^ other.keys())}')
+    for file in shots:
+        if shots[file] != other[file]:
+            raise ValueError(f'{file}: camera, quality or drawing buffer mismatch')
     if args.diff_out:
         Path(args.diff_out).mkdir(parents=True, exist_ok=False)
     failed = False
     print(f"{'shot':<22}{'meanAbs':>9}{'PSNR':>8}{'SSIM':>8}")
-    for shot in shots:
-        a, b = Image.open(base / shot['file']), Image.open(cand / shot['file'])
-        if a.size != b.size:
-            print(f"{shot['file']:<22} size mismatch {a.size} vs {b.size}"); failed = True; continue
+    for file in shots:
+        a, b = Image.open(base / file), Image.open(cand / file)
+        if a.size != size or b.size != size:
+            print(f"{file:<22} expected {size}, got {a.size} vs {b.size}"); failed = True; continue
         ra, rb = np.asarray(a.convert('RGB'), dtype=np.float64), np.asarray(b.convert('RGB'), dtype=np.float64)
         diff = np.abs(ra - rb)
         mse = float((diff ** 2).mean())
@@ -55,11 +104,14 @@ def main():
         s = ssim(luminance(a), luminance(b))
         bad = s < args.min_ssim
         failed |= bad
-        print(f"{shot['file']:<22}{diff.mean():>9.3f}{psnr:>8.2f}{s:>8.4f}{'  LOW' if bad else ''}")
+        print(f"{file:<22}{diff.mean():>9.3f}{psnr:>8.2f}{s:>8.4f}{'  LOW' if bad else ''}")
         if args.diff_out:
             # Amplified difference map for eyeballing where the change landed.
-            Image.fromarray(np.clip(diff.mean(2) * 8, 0, 255).astype(np.uint8)).save(Path(args.diff_out) / shot['file'])
+            Image.fromarray(np.clip(diff.mean(2) * 8, 0, 255).astype(np.uint8)).save(Path(args.diff_out) / file)
     sys.exit(1 if failed else 0)
 
 
-main()
+try:
+    main()
+except (OSError, ValueError, KeyError, TypeError) as error:
+    sys.exit(f'cannot compare shots: {error}')

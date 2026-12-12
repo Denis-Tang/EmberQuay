@@ -6,6 +6,8 @@ import {createGpuProbe} from './perf-probe.js';
 import {createCyberSky} from './cyber-sky.js';
 import {createTransit} from './cyber-transit.js';
 import {createStreetReflection} from './cyber-reflections.js';
+import {districtInfo,loadDistrict} from './districts.js';
+import {highlands,createHighlandSky} from './highland-sky.js';
 import {createBots} from './bots.js';
 import {eyeHeight,playerFits,stepPlayer} from './player-collision.js';
 import {createEquipMotion,createViewmodel} from './viewmodel.js';
@@ -31,7 +33,7 @@ const TAU=2*Math.PI;
 const recoilPattern=[0,-.0018,.0011,.0028,.0039,.0007,-.0037,-.0029,-.0016,.0021,.0035,.0014];
 const root=document.querySelector('#app');
 const query=new URLSearchParams(location.search);
-const defaultDistrict=query.get('map')==='harbor'?'harbor':'cyber';
+const defaultDistrict=districtInfo(query.get('map')).id;
 let bootDistrict=defaultDistrict;
 const returnToLan=()=>location.reload();
 
@@ -41,7 +43,8 @@ async function boot({district=defaultDistrict,session=null}={}) {
   const renderReference=verifyMode&&query.has('render-reference');
   // Headless GPU benchmark: scripted input, never requests pointer lock or reads OS input.
   const benchMode=!session&&import.meta.env.DEV&&query.has('bench');
-  const cyber=district==='cyber', districtName=cyber?'夜汐枢纽':'余烬港';
+  const cyber=district==='cyber', harbor=district==='harbor', air=highlands[district];
+  const {name:districtName,en}=districtInfo(district);
   bootDistrict=district;
   const audio=createAudio();
   let changeQuality=()=>{};
@@ -63,7 +66,7 @@ async function boot({district=defaultDistrict,session=null}={}) {
   });
   audio.setVolume(ui.settings.volume);
   if(window.emberDesktop)import('./desktop-bridge.js').then(m=>m.installDesktopBridge(window.emberDesktop,{district})).catch(console.error);
-  document.title=cyber?'夜汐枢纽 · Night Tide':'余烬港 · Ember Quay';
+  document.title=districtName+' · '+en.toLowerCase().replace(/\b[a-z]/g,c=>c.toUpperCase());
   ui.screen('start',{message:`正在绘制${districtName}…`});
   await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
 
@@ -110,11 +113,12 @@ async function boot({district=defaultDistrict,session=null}={}) {
   }
   const scene=new T.Scene();
   scene.background=new T.Color(0xb8c5c5);
-  scene.fog=new T.FogExp2(cyber?0x53647a:0xbdc6be,cyber?.011:.0078);
+  scene.fog=air?.far?new T.Fog(air.fog,air.near,air.far)
+    :new T.FogExp2(air?.fog??(cyber?0x53647a:0xbdc6be),air?.density??(cyber?.011:.0078));
   const camera=new T.PerspectiveCamera(65,1,.045,265);
   camera.rotation.order='YXZ';
-  const sunDirection=new T.Vector3(-.52,.75,.35).normalize();
-  const sun=new T.DirectionalLight(cyber?0xbcdcff:0xffebd5,cyber?2.05:3.85);
+  const sunDirection=new T.Vector3(...(air?.direction??[-.52,.75,.35])).normalize();
+  const sun=new T.DirectionalLight(...(air?.sun??(cyber?[0xbcdcff,2.05]:[0xffebd5,3.85])));
   sun.position.copy(sunDirection).multiplyScalar(72);
   sun.castShadow=true;
   Object.assign(sun.shadow.camera,{left:-48,right:48,top:48,bottom:-48,near:8,far:154});
@@ -124,10 +128,12 @@ async function boot({district=defaultDistrict,session=null}={}) {
   sun.shadow.radius=2.28;
   sun.shadow.autoUpdate=false;
   sun.shadow.needsUpdate=true;
-  scene.add(sun,sun.target,new T.HemisphereLight(cyber?0xc1d5ff:0xc5daee,cyber?0x806888:0xb6a18d,cyber?1.4:2.04));
-  const bounce=new T.DirectionalLight(cyber?0xff95af:0xffe9cd,cyber?.85:.46);bounce.position.set(24,8,-31);scene.add(bounce);
-  const {createMap,defaultSpawn,shots}=cyber?await import('./cyber-map.js'):await import('./map.js');
-  const landscape=cyber?createTransit(scene):(await import('./landscape.js')).createLandscape(scene,{sunDirection});
+  scene.add(sun,sun.target,new T.HemisphereLight(...(air?.hemi??(cyber?[0xc1d5ff,0x806888,1.4]:[0xc5daee,0xb6a18d,2.04]))));
+  const bounce=new T.DirectionalLight(...(air?.bounce??(cyber?[0xff95af,.85]:[0xffe9cd,.46])));
+  bounce.position.set(24,8,-31);scene.add(bounce);
+  const {createMap,defaultSpawn,shots}=await loadDistrict(district);
+  const landscape=cyber?createTransit(scene):harbor?(await import('./landscape.js')).createLandscape(scene,{sunDirection})
+    :createHighlandSky(scene,district,sunDirection);
   const env=cyber?createCyberSky(scene):null;
   const map=createMap(scene);
   const predictor=session?createLanPredictor(await loadLanLayout(district)):null;
@@ -168,6 +174,7 @@ async function boot({district=defaultDistrict,session=null}={}) {
   const player={id:'player',name:'你',kills:0,deaths:0,alive:true,hp:100,x:defaultSpawn.x,y:0,z:defaultSpawn.z,yaw:defaultSpawn.yaw,pitch:0,crouch:0};
   let mode='start', pending=null, ready=false, quality='high', config=QUALITY_PRESETS.high;
   let duration=ROUND_SECONDS, seq=0, avatarClock=0, fps=0, fpsAccum=0,fpsCount=0,elapsed=0, hudClock=0,warmTime=0;
+  let displayedKills=0;
   let ammo=30, reserve=120, reloadFor=0, shotCool=0, respawnFor=0, shield=0;
   let aim=false, sprint=false, aiming=0, aimZoom=17, packFromScope=false, moveX=0, moveZ=0, dy=0, grounded=true, xKick=0, yKick=0;
   let eyeMotion=0, aimWobble=0, stepDist=0, trigger=false, fireTap=false, aimMouse=false, heavyTap=false, emptyHeld=false;
@@ -441,16 +448,17 @@ async function boot({district=defaultDistrict,session=null}={}) {
   });
   window.addEventListener('keyup',event=>{keys.delete(event.code);});
 
+  function celebrateKill(head,kind,victim) {
+    killStreak++;
+    audio.kill(killStreak);
+    ui.showKillBadge({head,weapon:kind,streak:killStreak,victim});
+  }
   function onKill({victim,killer,head}) {
     victim.deaths++;
     if(killer&&killer!==victim)killer.kills++;
     ui.killfeed({killer:killer?.name??districtName,victim:victim.name,head,local:killer===player||victim===player});
     if(victim===player){killStreak=0;ui.resetKillBadge?.();}
-    if(killer===player){
-      killStreak++;
-      audio.kill();
-      ui.showKillBadge({head,weapon:lastHitWeapon,streak:killStreak,victim:victim.name});
-    }
+    if(killer===player)celebrateKill(head,lastHitWeapon,victim.name);
   }
   function botShot({x,y,z,target,hit,damage,from,to,actor}) {
     const dist=Math.hypot(x-player.x,y-eyeHeight(player.crouch)-player.y,z-player.z);
@@ -492,6 +500,7 @@ async function boot({district=defaultDistrict,session=null}={}) {
     ui.setCrosshair(display,crosshairTone(display,onTarget,elapsed,confirmedUntil),scoped()&&!held('scores'));
   }
   function syncHud() {
+    displayedKills=player.kills;
     ui.update({hp:player.hp,weapon,primary,scoped:scoped(),equipping:equipFor>0,ammo,reserve,kills:player.kills,deaths:player.deaths,time:duration,fps,reloading:reloadFor>0,
       dead:!player.alive,respawn:respawnFor,spread:4+(aim?1:Math.hypot(moveX,moveZ)*1.10)+burst*.36+(grounded?0:6),
       crouched:player.crouch>0,
@@ -501,7 +510,8 @@ async function boot({district=defaultDistrict,session=null}={}) {
   function tickHud(dt){
     hudClock+=dt;
     const interval=scoped()&&elapsed<sniperChargeUntil ? .016 : .045;
-    if(hudClock>=interval){hudClock=0;syncHud();}
+    // Keep the score and badge on the same frame, including server snapshots.
+    if(hudClock>=interval||displayedKills!==player.kills){hudClock=0;syncHud();}
   }
   function move(dt) {
     let ahead=+held('forward')-+held('back'), across=+held('right')-+held('left');
@@ -743,9 +753,7 @@ async function boot({district=defaultDistrict,session=null}={}) {
         ui.killfeed({killer:name(e.killer),victim:name(e.victim),head:e.head,local:e.killer===session.id||e.victim===session.id});
         if(e.victim===session.id){killStreak=0;ui.resetKillBadge?.();}
         if(e.killer===session.id&&mode==='playing'){
-          killStreak++;
-          audio.kill();
-          ui.showKillBadge({head:e.head,weapon:e.weapon??weapon,streak:killStreak,victim:name(e.victim)});
+          celebrateKill(e.head,e.weapon??weapon,name(e.victim));
         }
         continue;
       }
@@ -904,7 +912,7 @@ async function boot({district=defaultDistrict,session=null}={}) {
       if(seq%config.tick===0)sun.shadow.needsUpdate=true;
     } else if(mode==='start'||mode==='results'){
       warmTime+=dt;
-      placed(mode==='start'?(cyber?shots.vista:{x:.1,z:21.14,y:2.18,yaw:-.157,pitch:.095}):shots.quay,true);
+      placed(mode==='start'?(harbor?{x:.1,z:21.14,y:2.18,yaw:-.157,pitch:.095}:shots.vista):shots.quay,true);
     }
     if(mode==='playing')syncCrosshair();
     landscape.update(elapsed);

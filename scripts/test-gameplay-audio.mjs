@@ -103,6 +103,45 @@ test('local step synthesis reaches the destination, alternates left/right and ho
   console.log(`step: ${normal.length} normal voices; 109ms retry ${rapid.length} voices; pan ${slow[0].pan}/${normal[0].pan}; lead envelope ${slow[0].gain.toFixed(4)}/${normal[0].gain.toFixed(4)} (not PCM)`);
 }));
 
+test('prepare builds the graph at load; the entry click only resumes it, even before a pending suspend settles', async () => {
+  // Autoplay allowed (desktop build): the context starts running, so prepare() parks it.
+  let constructed = 0, settle;
+  class AutoplayContext extends ClockedAudioContext {
+    state = 'running';
+    suspend() { return new Promise(resolve => { settle = () => { this.state = 'suspended'; resolve(); }; }); }
+  }
+  const context = new AutoplayContext();
+  const previous = globalThis.AudioContext;
+  globalThis.AudioContext = function () { constructed++; return context; };
+  try {
+    const audio = createAudio();
+    assert.equal(audio.prepare(), true);
+    assert.equal(constructed, 1);
+    assert.ok(context.nodes.some(n => n.kind === 'convolver'), 'sniper reverb is built at load');
+    const built = context.nodes.length;
+    const unlocking = audio.unlock(); // the click lands while the suspension is still pending
+    settle();
+    assert.equal(await unlocking, true);
+    assert.equal(context.state, 'running', 'a late suspension must not silence the match');
+    assert.equal(constructed, 1, 'unlock reuses the prepared context');
+    assert.equal(context.nodes.length, built, 'unlock builds no new graph nodes');
+    const voices = context.started.length;
+    audio.step(.89);
+    assert.ok(context.started.length > voices, 'sound plays after unlock');
+  } finally {
+    if (previous === undefined) delete globalThis.AudioContext;
+    else globalThis.AudioContext = previous;
+  }
+});
+
+test('a prepared but not yet unlocked context keeps the menu silent', () => withAudio(async ({audio, context, at}) => {
+  assert.equal(audio.prepare(), true);
+  assert.equal(context.state, 'suspended');
+  assert.deepEqual(at(1, a => { a.step(); a.enemyShot(8); a.shot('rifle'); }), [], 'no voice before the entry click');
+  assert.equal(await audio.unlock(), true);
+  assert.ok(at(2, a => a.step(.89)).length > 0);
+}));
+
 test('enemy shot synthesis attenuates distance, preserves pan and reports rapid-fire scheduling', () => withAudio(async ({audio, at}) => {
   assert.equal(await audio.unlock(), true);
   const near = at(1, a => a.enemyShot(8, -.8));

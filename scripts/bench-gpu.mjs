@@ -11,7 +11,7 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import { parseArgs } from 'node:util';
 import { createRequire } from 'node:module';
 import { createServer } from 'vite';
-import { openingFrameTiming } from './lan-timing-metrics.mjs';
+import { entryFrameTiming, openingFrameTiming } from './lan-timing-metrics.mjs';
 
 const { chromium } = createRequire(import.meta.url)('playwright-core');
 const { values: opt } = parseArgs({ options: {
@@ -130,14 +130,20 @@ try {
       if (/SwiftShader|llvmpipe|WARP|Basic Render/i.test(raw.gpuName)) throw new Error(`software renderer: ${raw.gpuName}`);
       const summary = summarize(raw);
       const firstShot = openingFrameTiming(raw.frames.filter(frame => frame.phase === (seconds.warm ? 'warm' : 'play')));
+      // Entry and every later frame in the match: warm and play run back to back without leaving it.
+      const entry = entryFrameTiming(raw.frames.filter(frame => frame.phase === 'warm' || frame.phase === 'play'));
       report.results[map].push({ gpuName: raw.gpuName, quality: raw.quality, viewport: raw.viewport,
-        disjointFrames: raw.gpu.disjointFrames, summary, firstShot, raw });
+        disjointFrames: raw.gpu.disjointFrames, summary, firstShot, entry, raw });
       console.log(`${map} #${i + 1} ${raw.quality} ${raw.viewport.join('x')} ` + Object.entries(summary).map(([k, s]) =>
         `${k}: ${s.fps}fps gpu ${s.gpuMsPerFrameMean}ms/f ${s.gpuMsPerSecond}ms/s cpu ${s.cpuMsP50}ms`).join(' | '));
       if (seconds.warm || seconds.play) {
         console.log(`first shot: ${firstShot.firstShotMs?.toFixed(2) ?? 'n/a'} ms, steady p50 ` +
           `${firstShot.steadyP50Ms?.toFixed(2) ?? 'n/a'} ms, scene boot ${raw.loadMs.toFixed(1)} ms ` +
           `(menu ${raw.menuMs.toFixed(1)} ms)`);
+        console.log(`match entry: ${entry.entryMs?.toFixed(2) ?? 'n/a'} ms, slowest in first 1 s ${entry.maxMs?.toFixed(2) ?? 'n/a'} ms, ` +
+          `limit ${entry.limitMs?.toFixed(2) ?? 'n/a'} ms, shaders linked in match ${entry.newPrograms} — ` +
+          `${entry.passed && firstShot.passed ? 'PASS' : 'FAIL'} (entry and first shot within one missed frame, no in-match shader links)`);
+        if (!entry.passed || !firstShot.passed) process.exitCode = 1;
       }
     }
   }

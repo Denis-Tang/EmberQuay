@@ -479,6 +479,8 @@ body { background: #15120f; color: var(--eq-paper); font: 15px/1.5 var(--eq-body
 
 /* In-match UI keeps central sightlines clear. */
 .eq-hud { --eq-edge: clamp(14px, 2.6vw, 44px); }
+/* Load-time warmup only (ui.warmHud): rasterized, but not visibly drawn and never interactive. */
+.eq-hud.is-warming { opacity: .004; pointer-events: none; }
 .eq-hud-shade {
   background: linear-gradient(0deg, #08050360, transparent 27%), linear-gradient(180deg, #08050340, transparent 25%);
 }

@@ -12,7 +12,7 @@ import {createEquipMotion,createViewmodel} from './viewmodel.js';
 import * as knifeModel from './knife-viewmodel.js';
 import {createAudio} from './audio.js';
 import {createEffects} from './effects.js';
-import {warmCombatRendering} from './render-warmup.js';
+import {precompileScene,warmCombatRendering} from './render-warmup.js';
 import {createUI} from './ui.js';
 import {createLanActors} from './lan-actors.js';
 import {createLanShotTimeline} from './lan-shot-timeline.js';
@@ -1181,11 +1181,17 @@ async function boot({district=defaultDistrict,session=null}={}) {
   render();
   if(measureFrames)menuMs=performance.now()-loadingStarted;
   // Present the menu while the driver links the combat shaders.
-  await Promise.all(modelList.map(model=>renderer.compileAsync(model.scene,model.camera)));
+  const hdrScene=Boolean(config.composite||config.reflection);
+  await Promise.all([...modelList.map(model=>renderer.compileAsync(model.scene,model.camera)),
+    precompileScene(renderer,scene,camera,{display:true,hdr:hdrScene})]);
+  if(mode==='error')return;
+  // Build the audio graph now; entering the match then only resumes it (see audio.prepare).
+  audio.prepare();
+  await ui.warmHud({player,enemies:remote?.actors??bots.actors,map:radar});
   if(mode==='error')return;
   warmCombatRendering(renderer,scene,camera,[...fx.warmupMeshes,...(remote??bots).flashMeshes],
-    modelList,{display:true,hdr:Boolean(config.composite||config.reflection),
-      normalMaterial:config.composite?ao.normalMaterial:null});
+    modelList,{display:true,hdr:hdrScene,
+      normalMaterial:config.composite?ao.normalMaterial:null,world:true});
   render();
   if(measureFrames)loadMs=performance.now()-loadingStarted;
   ready=true;

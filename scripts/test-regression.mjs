@@ -11,7 +11,7 @@ const tests = [
   'scripts/test-lan-world.mjs', 'scripts/test-lan-match.mjs', 'scripts/test-lan-room.mjs', 'scripts/test-lan-ack.mjs',
   'scripts/test-lan-predict.mjs', 'scripts/test-lan-e2e.mjs', 'scripts/test-lan-fairness.mjs',
   'scripts/test-lan-schedule.mjs', 'scripts/test-lan-interp-replay.mjs',
-  'scripts/test-lan-weapon.mjs',
+  'scripts/test-lan-weapon.mjs', 'scripts/test-frame-hitch.mjs',
   // art
   'scripts/test-art-catalog.mjs', 'scripts/test-art-space.mjs', 'scripts/test-art-character.mjs',
   'scripts/test-equip-motion.mjs', 'scripts/test-art-score.mjs',

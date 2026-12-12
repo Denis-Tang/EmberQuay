@@ -9,6 +9,7 @@ export function createAudio() {
   let lastHurt = -Infinity, lastFeedback = -Infinity;
   let stepSide = 1;
   let reloadSounds = [];
+  let parked = null;
 
   function createCanyonImpulse(audioCtx, seconds = 1.45) {
     const rate = audioCtx.sampleRate;
@@ -43,12 +44,18 @@ export function createAudio() {
     return buffer;
   }
 
-  async function unlock() {
+  // Opening the output device inside `new AudioContext()` blocks the main thread for tens of
+  // milliseconds (14-96 ms measured in Chrome on Windows), so the graph is built while the scene
+  // loads and the match-entry click only resumes it. A context that starts running (autoplay
+  // allowed, e.g. the desktop build) is suspended again: the menu stays silent as before.
+  function prepare() {
     const AudioContext = globalThis.AudioContext || globalThis.webkitAudioContext;
     if (!AudioContext) return false;
     try {
       if (!ctx || ctx.state === 'closed') {
         ctx = new AudioContext();
+        // unlock() awaits this, so a click that lands before the suspension settles still ends running.
+        parked = ctx.state === 'running' ? ctx.suspend().catch(() => {}) : null;
         bus = ctx.createDynamicsCompressor();
         bus.threshold.value = -20;
         bus.knee.value = 17;
@@ -105,6 +112,17 @@ export function createAudio() {
         const samples = noiseBuffer.getChannelData(0);
         for (let i = 0; i < samples.length; i++) samples[i] = Math.random() * 2 - 1;
       }
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  async function unlock() {
+    if (!prepare()) return false;
+    try {
+      if (parked) await parked;
+      parked = null;
       if (ctx.state !== 'running') await ctx.resume();
       return ctx.state === 'running';
     } catch {
@@ -445,5 +463,5 @@ export function createAudio() {
     tone(t + 0.13, 0.067, 0.29, 436, 441, 'sine', 0.14, 0.032);
   }
 
-  return { unlock, shot, enemyShot, playRemoteShot, hit, kill, step, reload, stopReload, equip, slash, remoteSlash, inspectKnife, empty, hurt, spawn, setVolume };
+  return { prepare, unlock, shot, enemyShot, playRemoteShot, hit, kill, step, reload, stopReload, equip, slash, remoteSlash, inspectKnife, empty, hurt, spawn, setVolume };
 }

@@ -22,7 +22,7 @@ const tests = [
   'scripts/test-gameplay-audio.mjs', 'scripts/test-crosshair.mjs', 'scripts/test-render-budget.mjs', 'scripts/test-high-quality-composite.mjs',
   'scripts/test-effects-pools.mjs', 'scripts/test-reflection-pass.mjs', 'scripts/test-2k-load.mjs',
   // desktop shell
-  'scripts/test-desktop.mjs',
+  'scripts/test-desktop.mjs', 'scripts/test-desktop-package-graph.mjs',
 ];
 const stages = [
   ['node --test', ['--test', ...tests]],

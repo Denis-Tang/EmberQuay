@@ -73,6 +73,13 @@
       "desktop/**",
       "server/**",
       "src/**",
+      {
+        "from": "node_modules/three/examples/jsm/utils",
+        "to": "node_modules/three/examples/jsm/utils",
+        "filter": [
+          "BufferGeometryUtils.js"
+        ]
+      },
       "!src/**/*.css",
       "package.json",
       "LICENSE",

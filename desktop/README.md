@@ -67,6 +67,7 @@ npm run dist:win         # → release/EmberQuay-Setup-<版本>.exe、.blockmap�
 
 1. 修改 `package.json` 的 `version`，在 `RELEASE_NOTES.md` 写好说明。
 2. `npm run test:regression`、`npm run dist:win`，然后对安装包跑一次 `--smoke`。
+   打包会按 electron-builder 的默认规则丢掉依赖包里的 `test`、`examples` 等目录，开发版自检发现不了。`scripts/test-desktop-package-graph.mjs`（已纳入回归）从局域网服务器和桌面主进程入口走一遍全部 import；落在这类目录里的文件必须在 `build.files` 里用带 `filter` 的 `from`/`to` 条目逐个保留。打包版的 `--smoke` 仍是最终证据。
 3. 打标签，并把三个文件上传到同名 Release（已安装的程序从「最新正式 Release」读取 `latest.yml`）：
 
 ```bash

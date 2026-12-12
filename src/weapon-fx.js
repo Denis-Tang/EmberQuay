@@ -1095,3 +1095,642 @@ export function disposeObject3D(root) {
   for (const g of geos) g.dispose();
   for (const m of mats) m.dispose();
 }
+
+// CF-inspired precision recessed guide-line luminous shader:
+// Razor-thin glowing guide track with directional light pulses racing forward toward the muzzle.
+// Exposes both `clock` and `enabled` uniforms for full artGlow test compatibility.
+export function cfGuideLineMaterial(clock, overload, {
+  colorA = 0x26d8ff,
+  colorB = 0x7ef7ff,
+  colorCore = 0xf4ffff,
+  speed = 1.65,
+  intensity = 1.55,
+} = {}) {
+  return new THREE.ShaderMaterial({
+    uniforms: {
+      clock,
+      uOverload: overload,
+      enabled: { value: 1 },
+      cA: { value: new THREE.Color(colorA) },
+      cB: { value: new THREE.Color(colorB) },
+      cCore: { value: new THREE.Color(colorCore) },
+      uSpeed: { value: speed },
+      uIntensity: { value: intensity },
+    },
+    transparent: true,
+    depthWrite: false,
+    toneMapped: false,
+    blending: THREE.AdditiveBlending,
+    side: THREE.DoubleSide,
+    vertexShader: `
+      varying vec2 vUv;
+      void main() {
+        vUv = uv;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: `
+      varying vec2 vUv;
+      uniform float clock, uOverload, enabled, uSpeed, uIntensity;
+      uniform vec3 cA, cB, cCore;
+      void main() {
+        if (enabled < 0.5) discard;
+        float u = vUv.x;
+        float v = abs(vUv.y * 2.0 - 1.0);
+
+        float coreLine = exp(-v * v * 16.0);
+        float rimGlow = (1.0 - smoothstep(0.18, 1.0, v)) * 0.34;
+
+        float spd = uSpeed * (1.0 + uOverload * 1.45);
+        float p1 = fract(u * 1.15 - clock * 0.55 * spd);
+        float head1 = exp(-pow((p1 - 0.16) * 24.0, 2.0));
+        float tail1 = exp(-pow((p1 - 0.32) * 7.5, 2.0)) * smoothstep(0.06, 0.20, p1) * 0.55;
+
+        float p2 = fract(u * 1.95 - clock * 0.85 * spd + 0.52);
+        float head2 = exp(-pow((p2 - 0.14) * 30.0, 2.0)) * 0.72;
+
+        vec3 trackCol = mix(cA, cB, smoothstep(0.0, 1.0, fract(u * 0.55)));
+        float pulse = head1 * 1.35 + tail1 + head2 + uOverload * 0.85;
+        vec3 col = mix(trackCol, cCore, clamp((head1 * 0.82 + head2 * 0.55 + uOverload * 0.45) * coreLine, 0.0, 1.0));
+
+        float alpha = (rimGlow + coreLine * (0.42 + pulse * 0.85)) * smoothstep(0.0, 0.03, u) * (1.0 - smoothstep(0.97, 1.0, u));
+        gl_FragColor = vec4(col * uIntensity * (0.85 + 0.45 * pulse), clamp(alpha, 0.0, 0.98));
+        #include <colorspace_fragment>
+      }
+    `,
+  });
+}
+
+// V3 Multi-stage dynamic coaxial conical muzzle flash system:
+// Vertex-displaced fluted petal cone + internal 3-fin volumetric cross-core +
+// fast Stage-1 bore-exit starburst crown + asymmetric compensator side jets +
+// Stage-3 bore detachment & turbulent dissolve + 10 velocity-stretched coaxial sparks +
+// anti-repeat full-auto morphological variation (zero copy-paste during spray).
+export function createConicalMuzzleFlash({
+  flashTime,
+  flashEnergy,
+  flashSeed,
+  flashInnerColor,
+  flashOuterColor,
+}) {
+  const group = new THREE.Group();
+  group.name = 'ConicalMuzzleFlash';
+  group.visible = false;
+
+  const uPetals = { value: 4.0 };
+  const uStyleMode = { value: 1.0 }; // 0=tactical, 1=luminous, 2=shadow
+  const uSprayHeat = { value: 0.0 };
+
+  const NOISE_GLSL = `
+    float hash21(vec2 p) {
+      p = fract(p * vec2(234.34, 435.345));
+      p += dot(p, p + 34.23);
+      return fract(p.x * p.y);
+    }
+    float vnoise(vec2 p) {
+      vec2 i = floor(p);
+      vec2 f = fract(p);
+      f = f * f * (3.0 - 2.0 * f);
+      float a = hash21(i);
+      float b = hash21(i + vec2(1.0, 0.0));
+      float c = hash21(i + vec2(0.0, 1.0));
+      float d = hash21(i + vec2(1.0, 1.0));
+      return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+    }
+    float fbm2(vec2 p) {
+      return vnoise(p) * 0.64 + vnoise(p * 2.13 + vec2(17.1, 9.7)) * 0.36;
+    }
+  `;
+
+  function makeConeGeometry(rBase, rTip, length = 1, radialSegs = 32, heightSegs = 14) {
+    const geo = new THREE.CylinderGeometry(rTip, rBase, length, radialSegs, heightSegs, true);
+    geo.translate(0, length * 0.5, 0);
+    geo.rotateX(-Math.PI * 0.5);
+    return geo;
+  }
+
+  function makeConeMat(layerMode, gain) {
+    return new THREE.ShaderMaterial({
+      uniforms: {
+        age: flashTime,
+        energy: flashEnergy,
+        seed: flashSeed,
+        cInner: flashInnerColor,
+        cOuter: flashOuterColor,
+        layerMode: { value: layerMode },
+        gain: { value: gain },
+        uPetals,
+        uStyleMode,
+        uSprayHeat,
+      },
+      transparent: true,
+      depthWrite: false,
+      toneMapped: false,
+      blending: THREE.AdditiveBlending,
+      side: THREE.DoubleSide,
+      vertexShader: `
+        varying vec2 vUv;
+        varying vec3 vNrm, vView;
+        varying float vLobe;
+        uniform float age, seed, layerMode, uPetals, uStyleMode;
+        void main() {
+          vUv = uv;
+          float t = uv.y;
+          float ang = uv.x * 6.2831853;
+          vec3 p = position;
+
+          float bulge = 1.0 + 0.16 * sin(clamp(t * 1.5, 0.0, 1.0) * 3.14159) * (1.0 - t);
+          float petalWave = cos(ang * uPetals + seed * 6.28318 + t * 2.4);
+          float subWave = sin(ang * (uPetals * 2.0 + 1.0) - seed * 4.7 - t * 7.2);
+          float flutter = sin(t * 19.0 - age * 44.0 + ang * 2.0 + seed * 9.0);
+          float lobeAmp = layerMode > 0.5 ? (layerMode > 1.5 ? 0.14 : 0.22) : 0.08;
+          float radialMod = bulge * (1.0 + lobeAmp * (petalWave * 0.72 + subWave * 0.28) * sin(t * 3.14159)
+                            + 0.055 * flutter * t);
+
+          float agePinch = mix(1.06, 0.54, smoothstep(0.08, 0.85, age));
+          p.xy *= radialMod * agePinch;
+          vLobe = 0.5 + 0.5 * petalWave;
+
+          vec4 mv = modelViewMatrix * vec4(p, 1.0);
+          vNrm = normalize(normalMatrix * normal);
+          vView = normalize(-mv.xyz);
+          gl_Position = projectionMatrix * mv;
+        }
+      `,
+      fragmentShader: `
+        varying vec2 vUv;
+        varying vec3 vNrm, vView;
+        varying float vLobe;
+        uniform float age, energy, seed, layerMode, gain, uPetals, uStyleMode, uSprayHeat;
+        uniform vec3 cInner, cOuter;
+        ${NOISE_GLSL}
+        void main() {
+          float t = vUv.y;
+          float ang = vUv.x * 6.2831853;
+          float facing = pow(abs(dot(normalize(vNrm), normalize(vView))), layerMode < 0.5 ? 0.85 : 1.42);
+
+          float detachStart = layerMode > 1.5 ? 0.14 : (layerMode < 0.5 ? 0.22 : 0.28);
+          float detach = smoothstep(detachStart, 0.92, age) * (layerMode > 1.5 ? 0.82 : 0.62);
+          float baseFade = smoothstep(detach, detach + 0.15, t);
+
+          vec2 nUv = vec2(vUv.x * uPetals * 1.6 + seed * 3.1, t * 5.2 - age * 6.8);
+          float turb = fbm2(nUv);
+          float fineStreaks = 0.45 + 0.55 * sin(ang * uPetals * 2.0 + seed * 7.3 + turb * 3.6 - age * 14.0);
+
+          float tipLimit = 1.0 - (1.0 - vLobe) * (layerMode > 0.5 ? 0.26 : 0.12) - (1.0 - turb) * 0.18;
+          float tipFade = pow(clamp((tipLimit - t) / max(0.16, tipLimit), 0.0, 1.0), layerMode < 0.5 ? 1.15 : 0.95);
+
+          float machFreq = uStyleMode > 0.5 && uStyleMode < 1.5 ? 22.0 : 15.0;
+          float machWave = pow(0.5 + 0.5 * sin(t * machFreq - age * 40.0 + seed * 2.0), 3.0);
+          float machGain = uStyleMode > 0.5 && uStyleMode < 1.5 ? (0.72 + 0.52 * machWave) : (0.84 + 0.28 * machWave);
+
+          float erode = smoothstep(0.36, 0.98, age) * 0.72;
+          float dissolve = smoothstep(erode, erode + 0.28, turb * 0.74 + fineStreaks * 0.38 * (1.0 - t * 0.25));
+
+          float sideEnv = layerMode > 1.5 ? (1.0 - smoothstep(0.22, 0.55, age)) : 1.0;
+
+          float alpha = baseFade * tipFade * facing * dissolve * machGain * sideEnv * energy * gain;
+          alpha *= (0.68 + 0.42 * fineStreaks);
+          if (alpha < 0.008) discard;
+
+          float heatBase = (1.0 - t * 0.92) * (layerMode < 0.5 ? 1.05 : 0.44) * (1.0 - age * 0.58);
+          float heat = clamp(heatBase + machWave * 0.16 + uSprayHeat * 0.08, 0.0, 1.0);
+          vec3 col = mix(cOuter, cInner, smoothstep(0.25, 0.96, heat));
+          float boost = (layerMode < 0.5 ? 1.65 : 1.38) * (1.0 + uSprayHeat * 0.14);
+          gl_FragColor = vec4(col * boost, clamp(alpha, 0.0, 0.96));
+          #include <colorspace_fragment>
+        }
+      `,
+    });
+  }
+
+  function makeAxialFinsGeometry(maxRadius = 0.068, length = 0.98) {
+    const positions = [];
+    const uvs = [];
+    const indices = [];
+    const segs = 12;
+    let vBase = 0;
+    for (let k = 0; k < 3; k++) {
+      const a = (k * Math.PI) / 3;
+      const ca = Math.cos(a);
+      const sa = Math.sin(a);
+      for (let i = 0; i <= segs; i++) {
+        const t = i / segs;
+        const z = -t * length;
+        const profileR = maxRadius * Math.pow(1 - t, 1.15) * (0.72 + 0.42 * Math.sin(Math.min(1, t * 1.55) * Math.PI));
+        positions.push(-ca * profileR, -sa * profileR, z, ca * profileR, sa * profileR, z);
+        uvs.push(0, t, 1, t);
+        if (i < segs) {
+          const r0 = vBase + i * 2;
+          indices.push(r0, r0 + 1, r0 + 2, r0 + 2, r0 + 1, r0 + 3);
+        }
+      }
+      vBase += (segs + 1) * 2;
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+    geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+    geo.setIndex(indices);
+    return geo;
+  }
+
+  const finMat = new THREE.ShaderMaterial({
+    uniforms: {
+      age: flashTime,
+      energy: flashEnergy,
+      seed: flashSeed,
+      cInner: flashInnerColor,
+      cOuter: flashOuterColor,
+      uStyleMode,
+      uSprayHeat,
+    },
+    transparent: true,
+    depthWrite: false,
+    toneMapped: false,
+    blending: THREE.AdditiveBlending,
+    side: THREE.DoubleSide,
+    vertexShader: `
+      varying vec2 vUv;
+      void main() {
+        vUv = uv;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: `
+      varying vec2 vUv;
+      uniform float age, energy, seed, uStyleMode, uSprayHeat;
+      uniform vec3 cInner, cOuter;
+      ${NOISE_GLSL}
+      void main() {
+        float t = vUv.y;
+        float radial = abs(vUv.x * 2.0 - 1.0);
+
+        float detach = smoothstep(0.22, 0.90, age) * 0.60;
+        float baseFade = smoothstep(detach, detach + 0.13, t);
+
+        float turb = fbm2(vec2(radial * 2.8 + seed * 4.3, t * 6.2 - age * 8.4));
+        float serratedEdge = 1.0 - smoothstep(0.14, 0.72 + 0.28 * turb, radial);
+
+        float spine = exp(-radial * radial * 12.0) * (1.0 - t * 0.68);
+        float machNode = pow(0.5 + 0.5 * sin(t * 22.0 - age * 42.0 + seed), 3.0);
+        float tipFade = pow(max(0.0, 1.0 - t), 1.05);
+
+        float erode = smoothstep(0.38, 0.96, age) * 0.68;
+        float dissolve = smoothstep(erode, erode + 0.26, turb * 0.70 + (1.0 - radial) * 0.45);
+
+        float alpha = baseFade * tipFade * (serratedEdge * 0.78 + spine * (0.85 + 0.42 * machNode)) * dissolve * energy;
+        if (alpha < 0.008) discard;
+
+        float heat = clamp((1.0 - radial * 0.95) * (1.0 - t * 0.80) * (1.0 - age * 0.52) + machNode * 0.20 + uSprayHeat * 0.08, 0.0, 1.0);
+        vec3 col = mix(cOuter, cInner, smoothstep(0.28, 0.92, heat));
+        gl_FragColor = vec4(col * 1.48, clamp(alpha * 0.92, 0.0, 0.96));
+        #include <colorspace_fragment>
+      }
+    `,
+  });
+
+  const outerCone = new THREE.Mesh(makeConeGeometry(0.062, 0.002, 1.0, 32, 14), makeConeMat(1, 1.08));
+  outerCone.renderOrder = 6;
+  group.add(outerCone);
+
+  const innerCone = new THREE.Mesh(makeConeGeometry(0.028, 0.001, 0.82, 20, 8), makeConeMat(0, 1.18));
+  innerCone.renderOrder = 7;
+  group.add(innerCone);
+
+  const axialFins = new THREE.Mesh(makeAxialFinsGeometry(0.068, 0.98), finMat);
+  axialFins.renderOrder = 7;
+  group.add(axialFins);
+
+  const sideCones = [];
+  for (const s of [-1, 1]) {
+    const sc = new THREE.Mesh(makeConeGeometry(0.020, 0.002, 0.14, 14, 4), makeConeMat(2, 0.72));
+    sc.position.set(s * 0.008, 0, -0.018);
+    sc.rotation.y = s * -0.78;
+    sc.renderOrder = 6;
+    group.add(sc);
+    sideCones.push(sc);
+  }
+
+  const crownMat = new THREE.ShaderMaterial({
+    uniforms: {
+      age: flashTime,
+      energy: flashEnergy,
+      seed: flashSeed,
+      cInner: flashInnerColor,
+      cOuter: flashOuterColor,
+      uPetals,
+      uStyleMode,
+    },
+    transparent: true,
+    depthWrite: false,
+    toneMapped: false,
+    blending: THREE.AdditiveBlending,
+    side: THREE.DoubleSide,
+    vertexShader: `varying vec2 vP; void main(){ vP = uv * 2.0 - 1.0; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
+    fragmentShader: `
+      varying vec2 vP;
+      uniform float age, energy, seed, uPetals, uStyleMode;
+      uniform vec3 cInner, cOuter;
+      void main() {
+        float r = length(vP);
+        if (r > 1.0) discard;
+        float ang = atan(vP.y, vP.x);
+
+        float crownEnv = pow(max(0.0, 1.0 - smoothstep(0.02, 0.42, age)), 1.75);
+        float rays = pow(0.5 + 0.5 * cos(ang * uPetals + seed * 6.28318), 3.6);
+        float subRays = pow(0.5 + 0.5 * cos(ang * (uPetals + 2.0) - seed * 4.1), 5.5) * 0.52;
+        float starReach = 0.20 + (rays * 0.62 + subRays * 0.30) * mix(0.60, 1.04, smoothstep(0.0, 0.12, age));
+        float star = (1.0 - smoothstep(0.03, starReach, r)) * crownEnv;
+
+        float core = exp(-r * r * 22.0) * pow(max(0.0, 1.0 - smoothstep(0.0, 0.44, age)), 1.5);
+
+        float ringR = mix(0.18, 0.62, smoothstep(0.0, 0.44, age));
+        float ringBreak = 0.45 + 0.55 * sin(ang * uPetals * 2.0 + seed * 5.0);
+        float ring = exp(-pow((r - ringR) / 0.065, 2.0)) * (1.0 - smoothstep(0.12, 0.44, age)) * ringBreak * 0.42;
+
+        float a = (star * 0.94 + core * 1.15 + ring) * energy * (1.0 - smoothstep(0.84, 1.0, r));
+        if (a < 0.008) discard;
+        vec3 col = mix(cOuter, cInner, clamp(core * 1.05 + star * 0.38, 0.0, 1.0));
+        gl_FragColor = vec4(col * 1.55, clamp(a, 0.0, 0.96));
+        #include <colorspace_fragment>
+      }
+    `,
+  });
+  const shockRing = new THREE.Mesh(new THREE.PlaneGeometry(0.24, 0.24), crownMat);
+  shockRing.position.set(0, 0, -0.020);
+  shockRing.renderOrder = 7;
+  group.add(shockRing);
+
+  const SPARK_COUNT = 10;
+  const sparkGeoCross = (() => {
+    const p1 = new THREE.PlaneGeometry(0.0115, 1.0);
+    p1.rotateX(Math.PI * 0.5);
+    const p2 = new THREE.PlaneGeometry(0.0115, 1.0);
+    p2.rotateX(Math.PI * 0.5);
+    p2.rotateZ(Math.PI * 0.5);
+    const pos1 = p1.attributes.position.array;
+    const pos2 = p2.attributes.position.array;
+    const uv1 = p1.attributes.uv.array;
+    const uv2 = p2.attributes.uv.array;
+    const idx1 = p1.index.array;
+    const idx2 = p2.index.array;
+    const pos = new Float32Array(pos1.length + pos2.length);
+    pos.set(pos1, 0);
+    pos.set(pos2, pos1.length);
+    const uv = new Float32Array(uv1.length + uv2.length);
+    uv.set(uv1, 0);
+    uv.set(uv2, uv1.length);
+    const idx = new Uint16Array(idx1.length + idx2.length);
+    idx.set(idx1, 0);
+    for (let i = 0; i < idx2.length; i++) idx[idx1.length + i] = idx2[i] + 4;
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    g.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+    g.setIndex(new THREE.BufferAttribute(idx, 1));
+    p1.dispose();
+    p2.dispose();
+    return g;
+  })();
+
+  const sparkStateAttr = new THREE.InstancedBufferAttribute(new Float32Array(SPARK_COUNT * 2), 2).setUsage(THREE.DynamicDrawUsage);
+  sparkGeoCross.setAttribute('aSpark', sparkStateAttr);
+  const sparkMat = new THREE.ShaderMaterial({
+    uniforms: { cInner: flashInnerColor, cOuter: flashOuterColor },
+    transparent: true,
+    depthWrite: false,
+    toneMapped: false,
+    blending: THREE.AdditiveBlending,
+    side: THREE.DoubleSide,
+    vertexShader: `
+      attribute vec2 aSpark;
+      varying vec2 vUv;
+      varying vec2 vSpark;
+      void main() {
+        vUv = uv;
+        vSpark = aSpark;
+        gl_Position = projectionMatrix * modelViewMatrix * instanceMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: `
+      varying vec2 vUv;
+      varying vec2 vSpark;
+      uniform vec3 cInner, cOuter;
+      void main() {
+        float lifeAlpha = vSpark.x;
+        if (lifeAlpha < 0.01) discard;
+        float across = abs(vUv.x * 2.0 - 1.0);
+        float along = vUv.y;
+        float core = exp(-across * across * 5.2);
+        float tail = smoothstep(0.0, 0.72, along) * (1.0 - smoothstep(0.90, 1.0, along));
+        float a = core * tail * lifeAlpha;
+        if (a < 0.01) discard;
+        vec3 col = mix(cOuter, cInner, clamp(along * 0.72 + vSpark.y * 0.42, 0.0, 1.0));
+        gl_FragColor = vec4(col * 2.45, clamp(a, 0.0, 0.98));
+        #include <colorspace_fragment>
+      }
+    `,
+  });
+  const sparkMesh = new THREE.InstancedMesh(sparkGeoCross, sparkMat, SPARK_COUNT);
+  sparkMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+  sparkMesh.frustumCulled = false;
+  sparkMesh.renderOrder = 8;
+  group.add(sparkMesh);
+
+  const sparks = Array.from({ length: SPARK_COUNT }, () => ({
+    age: 1,
+    life: 0.16,
+    dir: new THREE.Vector3(0, 0, -1),
+    speed: 6,
+    drag: 8,
+    seed: 0,
+    gravY: -0.6,
+  }));
+  const _m = new THREE.Matrix4();
+  const _q = new THREE.Quaternion();
+  const _p = new THREE.Vector3();
+  const _s = new THREE.Vector3();
+  const _v = new THREE.Vector3();
+  const _up = new THREE.Vector3(0, 0, -1);
+
+  let shotIndex = 0;
+  let lastRoll = 0;
+  let lastPetals = 4;
+  let shotLenMul = 1.0;
+  let shotRadMul = 1.0;
+  let sideLeftMul = 1.0;
+  let sideRightMul = 1.0;
+  let rollRad = 0;
+  let lastStyle = 'luminous';
+
+  function nextRand(rng) {
+    return rng ? rng() : Math.random();
+  }
+
+  function ignite({ style = 'luminous', sprayHeat = 0, rng = null } = {}) {
+    shotIndex += 1;
+    lastStyle = style;
+    uStyleMode.value = style === 'tactical' ? 0.0 : style === 'shadow' ? 2.0 : 1.0;
+    uSprayHeat.value = THREE.MathUtils.clamp(sprayHeat, 0, 1);
+
+    const choices = [3, 4, 5].filter((p) => p !== lastPetals);
+    lastPetals = choices[Math.floor(nextRand(rng) * choices.length) % choices.length];
+    uPetals.value = lastPetals;
+
+    rollRad = (lastRoll + THREE.MathUtils.lerp(1.02, 2.25, nextRand(rng))) % (Math.PI * 2);
+    lastRoll = rollRad;
+
+    const arch = shotIndex % 3;
+    const styleLen = style === 'shadow' ? 0.94 : style === 'tactical' ? 1.12 : 1.18;
+    const styleRad = style === 'shadow' ? 0.78 : style === 'tactical' ? 1.00 : 0.94;
+    if (arch === 0) {
+      shotLenMul = styleLen * THREE.MathUtils.lerp(1.14, 1.28, nextRand(rng));
+      shotRadMul = styleRad * THREE.MathUtils.lerp(0.82, 0.92, nextRand(rng));
+    } else if (arch === 1) {
+      shotLenMul = styleLen * THREE.MathUtils.lerp(0.90, 1.02, nextRand(rng));
+      shotRadMul = styleRad * THREE.MathUtils.lerp(1.04, 1.16, nextRand(rng));
+    } else {
+      shotLenMul = styleLen * THREE.MathUtils.lerp(1.00, 1.16, nextRand(rng));
+      shotRadMul = styleRad * THREE.MathUtils.lerp(0.90, 1.04, nextRand(rng));
+    }
+    sideLeftMul = THREE.MathUtils.lerp(0.72, 1.28, nextRand(rng));
+    sideRightMul = THREE.MathUtils.lerp(0.72, 1.28, nextRand(rng));
+
+    const spawnBatch = sprayHeat > 0.2 ? 6 : SPARK_COUNT;
+    const offset = (shotIndex * 5) % SPARK_COUNT;
+    for (let k = 0; k < spawnBatch; k++) {
+      const sp = sparks[(offset + k) % SPARK_COUNT];
+      const theta = nextRand(rng) * Math.PI * 2;
+      const spread = THREE.MathUtils.lerp(0.035, style === 'shadow' ? 0.13 : 0.165, Math.pow(nextRand(rng), 0.7));
+      sp.dir.set(Math.cos(theta) * spread, Math.sin(theta) * spread, -1).normalize();
+      sp.speed = THREE.MathUtils.lerp(5.2, 11.2, nextRand(rng)) * (1 + sprayHeat * 0.16);
+      sp.drag = THREE.MathUtils.lerp(6.2, 10.5, nextRand(rng));
+      sp.life = THREE.MathUtils.lerp(0.135, 0.215, nextRand(rng));
+      sp.age = 0;
+      sp.seed = nextRand(rng);
+      sp.gravY = style === 'tactical' ? -1.35 : -0.32;
+    }
+
+    return { petals: lastPetals, rollRad, shotLenMul, shotRadMul };
+  }
+
+  function updateVisual(age, energy, dt = 0, {
+    baseLength = 1.14,
+    baseRadius = 0.94,
+  } = {}) {
+    const flameAlive = age < 1 && energy > 0.002;
+    const snapOut = THREE.MathUtils.smoothstep(age, 0.0, 0.10);
+    const forwardSurge = 0.78 + 0.42 * snapOut + 0.16 * THREE.MathUtils.smoothstep(age, 0.25, 0.85);
+    const radCurve = 1.12 - 0.40 * THREE.MathUtils.smoothstep(age, 0.06, 0.78);
+
+    outerCone.visible = flameAlive;
+    innerCone.visible = flameAlive;
+    axialFins.visible = flameAlive;
+    shockRing.visible = flameAlive && age < 0.48;
+
+    if (flameAlive) {
+      const len = baseLength * shotLenMul * forwardSurge;
+      const rad = baseRadius * shotRadMul * radCurve;
+      outerCone.scale.set(rad, rad, len);
+      innerCone.scale.set(rad * 0.90, rad * 0.90, len * 0.92);
+      axialFins.scale.set(rad * 0.96, rad * 0.96, len * 0.98);
+
+      const sideAlive = age < 0.56;
+      const sideStretch = 0.70 + 0.52 * THREE.MathUtils.smoothstep(age, 0.0, 0.10);
+      sideCones[0].visible = sideAlive && lastStyle !== 'shadow';
+      sideCones[1].visible = sideAlive && lastStyle !== 'shadow';
+      sideCones[0].scale.set(rad * 0.85, rad * 0.85, sideStretch * sideLeftMul);
+      sideCones[1].scale.set(rad * 0.85, rad * 0.85, sideStretch * sideRightMul);
+
+      const crownScale = (0.85 + 0.48 * THREE.MathUtils.smoothstep(age, 0.0, 0.16)) * shotRadMul;
+      shockRing.scale.setScalar(crownScale);
+    } else {
+      sideCones[0].visible = false;
+      sideCones[1].visible = false;
+    }
+
+    let aliveSparks = 0;
+    for (let i = 0; i < SPARK_COUNT; i++) {
+      const sp = sparks[i];
+      if (dt > 0 && sp.age < sp.life) sp.age = Math.min(sp.life, sp.age + dt);
+      const t = sp.age;
+      if (t >= sp.life) {
+        sparkStateAttr.setXY(i, 0, 0);
+        _m.makeScale(0, 0, 0);
+        sparkMesh.setMatrixAt(i, _m);
+        continue;
+      }
+      aliveSparks += 1;
+      const u = t / sp.life;
+      const dist = (sp.speed / sp.drag) * (1 - Math.exp(-sp.drag * t));
+      const instSpeed = sp.speed * Math.exp(-sp.drag * t);
+      _p.copy(sp.dir).multiplyScalar(dist);
+      _p.y += 0.5 * sp.gravY * t * t;
+      _p.z -= 0.04;
+
+      _v.copy(sp.dir).multiplyScalar(instSpeed);
+      _v.y += sp.gravY * t;
+      if (_v.lengthSq() > 1e-6) _v.normalize();
+      else _v.copy(sp.dir);
+
+      _q.setFromUnitVectors(_up, _v);
+      const streakLen = THREE.MathUtils.clamp(0.065 + instSpeed * 0.024, 0.045, 0.26);
+      const flicker = 0.76 + 0.24 * Math.sin(t * 95.0 + sp.seed * 31.4);
+      const lifeAlpha = (1 - THREE.MathUtils.smoothstep(u, 0.32, 1.0)) * flicker;
+      _s.set(1.0 - 0.28 * u, 1.0 - 0.28 * u, streakLen);
+      _m.compose(_p, _q, _s);
+      sparkMesh.setMatrixAt(i, _m);
+      sparkStateAttr.setXY(i, lifeAlpha, 1 - u);
+    }
+    sparkMesh.visible = aliveSparks > 0;
+    sparkMesh.instanceMatrix.needsUpdate = true;
+    sparkStateAttr.needsUpdate = true;
+
+    group.visible = flameAlive || aliveSparks > 0;
+    return { flameAlive, aliveSparks };
+  }
+
+  function resetSparks() {
+    for (let i = 0; i < SPARK_COUNT; i++) {
+      sparks[i].age = sparks[i].life;
+      sparkStateAttr.setXY(i, 0, 0);
+      _m.makeScale(0, 0, 0);
+      sparkMesh.setMatrixAt(i, _m);
+    }
+    sparkMesh.visible = false;
+    sparkMesh.instanceMatrix.needsUpdate = true;
+    sparkStateAttr.needsUpdate = true;
+  }
+
+  function setCoaxialRoll(angle = rollRad) {
+    group.rotation.set(0, 0, angle);
+  }
+
+  return {
+    group,
+    outerCone,
+    innerCone,
+    axialFins,
+    sideCones,
+    shockRing,
+    sparkMesh,
+    ignite,
+    updateVisual,
+    resetSparks,
+    setCoaxialRoll,
+    getState: () => ({ petals: lastPetals, rollRad, shotLenMul, shotRadMul }),
+  };
+}
+
+// Solves exact hip-fire (pitch, yaw) for Euler 'YXZ' so the barrel bore axis intersects
+// the screen center ray at (0, 0, -convergeDist), keeping receiver -> CF guide lines ->
+// barrel -> coaxial conical muzzle flash -> center crosshair strictly collinear (0 deg kink).
+export function computeCollinearHipAim(hipX, hipY, hipZ, muzzleY, rigScale = 0.92, convergeDist = 3.6) {
+  const dx = -hipX;
+  const dy = -(hipY + muzzleY * rigScale);
+  const dz = -convergeDist - hipZ;
+  const len = Math.hypot(dx, dy, dz) || 1;
+  return {
+    pitch: Math.asin(THREE.MathUtils.clamp(dy / len, -0.5, 0.5)),
+    yaw: Math.atan2(-dx, -dz),
+  };
+}

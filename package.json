@@ -23,7 +23,7 @@
     "verify": "node scripts/verify.mjs",
     "verify:cyber": "node scripts/verify-cyber.mjs",
     "verify:loadout": "node scripts/verify-loadout.mjs",
-    "test:poses": "node --test scripts/test-player-collision.mjs scripts/test-knife-pose.mjs scripts/test-viewmodels.mjs scripts/test-hand-craft.mjs",
+    "test:poses": "node --test scripts/test-player-collision.mjs scripts/test-knife-pose.mjs scripts/test-viewmodels.mjs scripts/test-hand-craft.mjs scripts/test-rifle-craft.mjs",
     "test:replay": "node --test scripts/test-viewmodel-replay.mjs",
     "test:regression": "node scripts/test-regression.mjs",
     "bench:gpu": "node scripts/bench-gpu.mjs",

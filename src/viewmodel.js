@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { createArticulatedHand, HAND_POSES, lerpHandPose } from './viewmodel-hands.js';
 import { buildWeaponModel } from './viewmodel-weapons.js';
 import { DEFAULT_STYLES } from './viewmodel-styles.js';
+import { computeCollinearHipAim, createConicalMuzzleFlash } from './weapon-fx.js';
 
 const clamp = THREE.MathUtils.clamp;
 const mix = THREE.MathUtils.lerp;
@@ -84,6 +85,7 @@ export function createViewmodel(kind = 'rifle', {
   const camera = new THREE.PerspectiveCamera(51, 16 / 9, 0.015, 14);
   const rig = new THREE.Group();
   rig.name = `${kind} viewmodel`;
+  if (!sniper) rig.rotation.order = 'YXZ';
   const rigScale = 0.92;
   rig.scale.setScalar(rigScale);
   scene.add(rig);
@@ -115,82 +117,22 @@ export function createViewmodel(kind = 'rifle', {
   const nozzle = new THREE.Object3D();
   rig.add(nozzle);
 
-  // Volumetric multi-sheet energy muzzle flash (recolored dynamically per weapon style!).
-  const flare = new THREE.Group();
-  nozzle.add(flare);
-  flare.visible = false;
+  // V3 Multi-stage dynamic coaxial conical muzzle flash (recolored per weapon style).
   const flashTime = { value: 0 };
   const flashEnergy = { value: 0 };
   const flashSeed = { value: 0 };
   const flashInnerColor = { value: new THREE.Color(0xf4ffff) };
   const flashOuterColor = { value: new THREE.Color(0x24dcff) };
-  const sheet = new THREE.PlaneGeometry(1, 2).translate(0.5, 0, 0);
-
-  function makeFlame(geo, endOn, offset, gain) {
-    const material = new THREE.ShaderMaterial({
-      uniforms: {
-        age: flashTime,
-        energy: flashEnergy,
-        seed: flashSeed,
-        endOn: { value: endOn },
-        offset: { value: offset },
-        gain: { value: gain },
-        cInner: flashInnerColor,
-        cOuter: flashOuterColor,
-      },
-      vertexShader: `varying vec2 coords;
-        void main() {
-          coords = uv;
-          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-        }`,
-      fragmentShader: `varying vec2 coords;
-        uniform float age, energy, seed, endOn, offset, gain;
-        uniform vec3 cInner, cOuter;
-        void main() {
-          float u = coords.x;
-          float v = 2.0 * coords.y - 1.0;
-          float outer, core;
-          float phase = seed + offset;
-          if (endOn > 0.5) {
-            vec2 p = vec2((2.0 * u - 1.0) * 1.12, v);
-            p += vec2(sin(phase), cos(phase)) * 0.12 * age;
-            float r = length(p);
-            float rim = 0.76 + 0.12 * sin(6.0 * p.x + 7.0 * p.y + phase - age * 5.0);
-            outer = (1.0 - smoothstep(0.08, rim, r)) * 0.70;
-            core = 1.0 - smoothstep(0.0, 0.44, r);
-          } else {
-            float along = u * 12.0 - age * 5.3;
-            float curl = 0.22 * sin(along + phase) + 0.11 * sin(along * 2.2 + phase * 1.3);
-            float center = u * (curl + 0.28 * sin(phase)) * (0.75 + 0.25 * age);
-            float rim = (0.33 + 0.52 * sin(3.14159 * pow(u, 0.70))) * (1.0 - u);
-            float distanceToCore = abs(v - center) / max(0.025, rim);
-            float taper = smoothstep(0.0, 0.07, u) * (1.0 - smoothstep(0.57, 1.0, u));
-            outer = (1.0 - smoothstep(0.13, 1.0, distanceToCore)) * taper;
-            core = (1.0 - smoothstep(0.03, 0.62, distanceToCore)) * smoothstep(0.0, 0.045, u) * (1.0 - smoothstep(0.15, 0.70, u));
-          }
-          float heat = clamp(core * (0.98 - age * 0.70), 0.0, 1.0);
-          vec3 fire = mix(cOuter, cInner, heat);
-          gl_FragColor = vec4(fire * 1.25, energy * gain * max(outer, 0.72 * core) * (0.58 + 0.24 * heat));
-          #include <colorspace_fragment>
-        }`,
-      transparent: true,
-      toneMapped: false,
-      side: THREE.DoubleSide,
-      depthWrite: false,
-      blending: THREE.AdditiveBlending,
-      forceSinglePass: true,
-    });
-    const part = new THREE.Mesh(geo, material);
-    part.renderOrder = 6;
-    flare.add(part);
-    return part;
-  }
-
-  const mainTongue = makeFlame(sheet, 0, 0, 0.94);
-  mainTongue.rotation.y = Math.PI * 0.5;
-  const sideTongue = makeFlame(sheet, 0, 2.13, 0.85);
-  const glow = makeFlame(new THREE.PlaneGeometry(2, 2), 1, 0.8, 0.48);
-  const muzzleLight = new THREE.PointLight(0x45e8ff, 0, 1.45, 2);
+  const coneFlash = createConicalMuzzleFlash({
+    flashTime,
+    flashEnergy,
+    flashSeed,
+    flashInnerColor,
+    flashOuterColor,
+  });
+  const flare = coneFlash.group;
+  nozzle.add(flare);
+  const muzzleLight = new THREE.PointLight(0x45e8ff, 0, 1.75, 2);
   nozzle.add(muzzleLight);
 
   // Subtle muzzle smoke pool.
@@ -379,7 +321,7 @@ export function createViewmodel(kind = 'rifle', {
   }
 
   let kick = 0, kickVelocity = 0, phase = 0;
-  let flashAge = 1, flashLife = 0.06, plumeLength = 0.42, plumeWidth = 0.18, plumeFork = 0.72, falloff = 1.2;
+  let flashAge = 1, flashLife = 0.078, falloff = 1.22, sprayHeat = 0;
   let freshFlash = false;
   let stride = 0, run = 0, sightBlend = 0, swayX = 0, swayY = 0, raised = 1, lower = 0;
   let fold = 0, drop = 0, reach = 0;
@@ -392,44 +334,38 @@ export function createViewmodel(kind = 'rifle', {
     camera.updateProjectionMatrix();
   }
 
-  function drawFlash() {
-    const age = Math.min(1, flashAge / flashLife);
-    flare.visible = age < 1;
-    if (!flare.visible || !rig.visible) {
+  function drawFlash(dt = 0) {
+    if (!rig.visible) {
+      flare.visible = false;
       muzzleLight.intensity = 0;
       return;
     }
+    const age = Math.min(1, flashAge / flashLife);
+    const energy = age < 1 ? Math.pow(1 - age, falloff) : 0;
     flashTime.value = age;
-    const swell = ramp(0, 0.38, age);
-    const fade = Math.pow(1 - age, falloff);
-    flashEnergy.value = (0.96 + swell * 0.18) * fade;
-    const length = plumeLength * (0.82 + 0.34 * swell);
-    const width = plumeWidth * (0.90 + 0.34 * swell);
-    mainTongue.scale.set(length, width, 1);
-    sideTongue.scale.set(length * plumeFork, width * 0.66, 1);
-    glow.scale.set(width * 0.82, width * 0.74, 1);
-    glow.position.set(0.022 * Math.sin(flashSeed.value), 0.018 * Math.cos(flashSeed.value), -length * (0.38 + 0.10 * swell));
-    muzzleLight.intensity = flashEnergy.value * 2.4;
+    flashEnergy.value = energy;
+    coneFlash.updateVisual(age, energy, dt, {
+      baseLength: sniper ? 1.30 : 1.14,
+      baseRadius: sniper ? 1.04 : 0.94,
+    });
+    muzzleLight.intensity = age < 1 ? Math.pow(1 - age, 2.2) * (sniper ? 3.8 : 3.2 + sprayHeat * 0.5) : 0;
   }
 
   function flash() {
     flashAge = 0;
     freshFlash = true;
-    flashLife = mix(0.048, 0.078, Math.random());
-    plumeLength = mix(0.32, 0.60, Math.random());
-    plumeWidth = mix(0.13, 0.22, Math.random());
-    plumeFork = mix(0.64, 0.94, Math.random());
-    falloff = mix(1.10, 1.95, Math.random());
+    flashLife = mix(0.068, 0.088, Math.random());
+    falloff = mix(1.12, 1.38, Math.random());
     flashSeed.value = Math.random() * Math.PI * 2;
-    const bend = (Math.random() < 0.5 ? -1 : 1) * mix(0.28, 0.55, Math.random());
-    sideTongue.rotation.set(Math.PI * 0.5, 0, -Math.PI * 0.5 + bend);
-    flare.rotation.z = mix(-0.64, 0.64, Math.random());
+    sprayHeat = Math.min(1, sprayHeat + 0.34);
+    coneFlash.ignite({ style: currentWeaponStyle, sprayHeat });
+    coneFlash.setCoaxialRoll();
     const puff = puffs[nextPuff];
     nextPuff = (nextPuff + 1) % puffs.length;
     puff.seed = Math.random();
     puff.age = 0;
     nozzle.getWorldPosition(puff.origin);
-    drawFlash();
+    drawFlash(0);
     drawSmoke(0);
   }
 
@@ -455,11 +391,12 @@ export function createViewmodel(kind = 'rifle', {
   }
 
   function reset() {
-    kick = kickVelocity = stride = run = sightBlend = swayX = swayY = lower = fold = drop = reach = inspectTimer = 0;
+    kick = kickVelocity = stride = run = sightBlend = swayX = swayY = lower = fold = drop = reach = inspectTimer = sprayHeat = 0;
     raised = 1;
     freshFlash = false;
     flashAge = flashLife;
-    drawFlash();
+    coneFlash.resetSparks();
+    drawFlash(0);
     drawSmoke(0, true);
   }
 
@@ -521,6 +458,7 @@ export function createViewmodel(kind = 'rifle', {
     swayX = dampVal(swayX, clamp(lookX * 0.0014, -0.060, 0.060), 16);
     swayY = dampVal(swayY, clamp(lookY * 0.0012, -0.046, 0.046), 16);
     phase += dt * (1.6 + stride * (3.45 + run * 1.35));
+    sprayHeat *= Math.exp(-3.4 * dt);
 
     const decay = Math.exp(-19 * dt);
     const sine = Math.sin(16 * dt), cosine = Math.cos(16 * dt);
@@ -530,9 +468,15 @@ export function createViewmodel(kind = 'rifle', {
     kickVelocity = decay * (16 * (-previousKick * sine + transient * cosine) - 19 * (previousKick * cosine + transient * sine));
 
     // Fire is requested before update; reserve one advancing ignition frame even on a slow tick.
+    let sparkDt = 0;
     if (dt > 0) {
-      if (freshFlash) freshFlash = false;
-      else flashAge = Math.min(flashLife, flashAge + dt);
+      if (freshFlash) {
+        freshFlash = false;
+        sparkDt = Math.min(dt, 1 / 60);
+      } else {
+        flashAge = Math.min(flashLife, flashAge + dt);
+        sparkDt = dt;
+      }
     }
 
     if (reload > 0) {
@@ -556,6 +500,12 @@ export function createViewmodel(kind = 'rifle', {
     const insPitch = insEnv * 0.12;
 
     const hipX = (sniper ? 0.365 : 0.315) * clamp(aspect / 1.45, 0.58, 1.06);
+    const hipY = sniper ? -0.360 : -0.308;
+    const hipZ = sniper ? -0.845 : -0.785;
+    const collinearAim = sniper ? null : computeCollinearHipAim(hipX, hipY, hipZ, nozzle.position.y, rigScale, 3.6);
+    const hipPitch = sniper ? 0.035 : collinearAim.pitch;
+    const hipYaw = sniper ? 0.168 : collinearAim.yaw;
+
     const motion = (1 - sightBlend * 0.82) * stride;
     const draw = (1 - clamp(equip, 0, 1)) ** 2.6;
     const belowFrame = (1 - clamp(equip / 0.25, 0, 1)) ** 3;
@@ -565,18 +515,18 @@ export function createViewmodel(kind = 'rifle', {
 
     rig.position.set(
       mix(hipX, 0, sightBlend) - insEnv * 0.11 + motion * sin * 0.009 - swayX * (0.28 - sightBlend * 0.21) + run * 0.045 + draw * 0.10 + stow * 0.13,
-      mix(sniper ? -0.360 : -0.308, -sightY * rigScale, sightBlend) + insEnv * 0.045 + motion * bob * 0.005 + Math.sin(phase * 0.57) * 0.002 * (1 - sightBlend)
+      mix(hipY, -sightY * rigScale, sightBlend) + insEnv * 0.045 + motion * bob * 0.005 + Math.sin(phase * 0.57) * 0.002 * (1 - sightBlend)
         - (1 - raised) * 0.66 - run * 0.043 - lower * 0.016 - fold * 0.055 - swayY * 0.28 - draw * 0.26 - belowFrame * 0.38 - stow * 0.70 + settle * 0.010,
-      mix(sniper ? -0.845 : -0.785, -0.725, sightBlend) + insEnv * 0.10 + kick * 0.086 + run * 0.032 + fold * 0.11 + draw * 0.12 + stow * 0.07,
+      mix(hipZ, -0.725, sightBlend) + insEnv * 0.10 + kick * 0.086 + run * 0.032 + fold * 0.11 + draw * 0.12 + stow * 0.07,
     );
     rig.rotation.set(
-      mix(0.035, 0, sightBlend) + insPitch + kick * 0.105 - swayY * 0.64 - run * 0.095 - fold * 0.19 - (1 - raised) * 0.43 - draw * 0.19 - belowFrame * 0.15 - stow * 0.29 + settle * 0.026,
-      mix(sniper ? 0.168 : 0.086, 0, sightBlend) + insYaw + swayX * (1.1 - sightBlend * 0.7) + run * 0.20 - fold * 0.25 + draw * 0.17 + stow * 0.15,
-      mix(-0.046, 0, sightBlend) + insRoll + motion * sin * 0.013 - swayX * 0.33 + run * 0.13 + fold * 0.56 + draw * 0.30 + stow * 0.18,
+      mix(hipPitch, 0, sightBlend) + insPitch + kick * 0.105 - swayY * 0.64 - run * 0.095 - fold * 0.19 - (1 - raised) * 0.43 - draw * 0.19 - belowFrame * 0.15 - stow * 0.29 + settle * 0.026,
+      mix(hipYaw, 0, sightBlend) + insYaw + swayX * (1.1 - sightBlend * 0.7) + run * 0.20 - fold * 0.25 + draw * 0.17 + stow * 0.15,
+      mix(-0.042, 0, sightBlend) + insRoll + motion * sin * 0.013 - swayX * 0.33 + run * 0.13 + fold * 0.56 + draw * 0.30 + stow * 0.18,
     );
 
     rig.visible = raised > 0.035 && equip > 0 && stow < 1;
-    drawFlash();
+    drawFlash(sparkDt);
     drawSmoke(dt, stow >= 1, 1 - ramp(0.05, 0.88, stow));
   }
 

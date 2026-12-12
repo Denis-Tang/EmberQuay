@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { motionMetrics, networkMetrics, fireMetrics, liveInputFilter } from './lan-smooth-metrics.mjs';
+import { motionMetrics, networkMetrics, fireMetrics, liveInputFilter, perceptibleSpeed } from './lan-smooth-metrics.mjs';
 
 function motion(change = () => {}) {
   const states = [], a = [], b = [];
@@ -51,6 +51,52 @@ test('smooth: align fractional remote clocks, ignore wall stops and changes of l
   });
   assert.ok(A.passed && B.passed);
   assert.equal(B.motion.expectedMovingFrames, 79);
+});
+
+// 144 Hz frames over 60 Hz server steps, at walking speed (5.35 m/s) unless a test slows it down.
+function walk(speedAt) {
+  const states = [], a = [], b = [];
+  let x = 0, sx = 0;
+  for (let i = 0; i < 60; i++) {
+    sx += speedAt(i / 60) / 60;
+    states.push({ clock: i / 60, life: 0, x: sx, z: 0 });
+  }
+  for (let i = 0; i < 140; i++) {
+    x += speedAt(i / 144) / 144;
+    // The probe reports the displacement of the latest 60 Hz prediction step.
+    a.push({ t: 1000 * i / 144, serverClock: Math.floor(i * 60 / 144) / 60, life: 0, cam: [x, 1.6, 0], predictedStep: speedAt(i / 144) / 60 });
+    b.push({ t: 1000 * i / 144 + 50, remoteClock: i / 144, remoteLife: { A: 0 }, remote: { A: [x, 0, 0] }, remoteMode: 'interp' });
+  }
+  return { states, a, b };
+}
+
+test('smooth: a sub-millimetre stopping tail cancelled by correction is not a stall', () => {
+  // Walk, then release the keys: the last 0.1 mm-per-frame of glide is eaten by a 1 mm correction.
+  const { states, a, b } = walk(t => t < .5 ? 5.35 : t < .55 ? 1 : .014);
+  for (let i = 80; i < 96; i++) a[i].cam = a[79].cam;
+  const { A } = motionMetrics(a, b, states, 'A');
+  assert.equal(A.stalledFrames, 0);
+  assert.equal(A.motion.stalledFrames, 0);
+  assert.ok(A.passed);
+});
+
+test('smooth: a short freeze at walking speed is still a stall', () => {
+  const { states, a, b } = walk(() => 5.35);
+  for (const i of [40, 41, 42]) a[i].cam = a[39].cam;
+  const { A } = motionMetrics(a, b, states, 'A');
+  assert.equal(A.stalledFrames, 3);
+  assert.equal(A.longestStallFrames, 3);
+  assert.equal(A.passed, false);
+});
+
+test('smooth: perceptible speed is the boundary for both prediction and server motion', () => {
+  for (const [speed, due] of [[perceptibleSpeed * 1.05, true], [perceptibleSpeed * .95, false]]) {
+    const { states, a, b } = walk(() => speed);
+    for (let i = 1; i < a.length; i++) a[i].cam = a[0].cam;
+    const { A } = motionMetrics(a, b, states, 'A');
+    assert.equal(A.expectedMovingFrames > 0, due, `prediction at ${speed} m/s`);
+    assert.equal(A.motion.expectedMovingFrames > 0, due, `server at ${speed} m/s`);
+  }
 });
 
 const sent = Array.from({ length: 100 }, (_, i) => [i + 1, i * 10]);

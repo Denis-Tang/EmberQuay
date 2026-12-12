@@ -1,3 +1,4 @@
+import { SUBSTEP } from '../src/lan-movement.js';
 import { intervals as timingIntervals, openingFrameTiming, timingDistribution } from './lan-timing-metrics.mjs';
 
 export const viewport = { width: 800, height: 450 };
@@ -8,16 +9,20 @@ export const ackP95LimitMs = 25;
 export const ackCoverageLimit = .99;
 export const stepEpsilonMeters = 1e-5;
 export const stallShareLimit = .01;
+// Motion is due only when it would be visible: 0.072 m/s (0.5 mm per 144 Hz frame, 1.3% of a walk).
+export const perceptibleSpeed = .072;
 
 // A stall is a frame pair where motion was due but the view did not move. `due` must come from the
 // simulation itself, not velocity: a blocked actor keeps its velocity while collision pins it in place.
+// Simulated displacement counts only at a perceptible rate, so the last sub-millimetre of a stop
+// that a correction absorbs is not a stall, while any visible freeze at walking speed still is.
 function stalls(frames, life, stalled, due = () => true) {
   let expectedMovingFrames = 0, stalledFrames = 0, run = 0, longestStallFrames = 0;
   let longestStall = null;
   for (let i = 1; i < frames.length; i++) {
     const previous = frames[i - 1], current = frames[i];
     const lifeNow = life(current);
-    if (lifeNow == null || life(previous) !== lifeNow || !due(current)) {
+    if (lifeNow == null || life(previous) !== lifeNow || !due(current, previous)) {
       run = 0;
       continue;
     }
@@ -50,16 +55,18 @@ function moving(states, clock, life) {
     while (i < states.length && states[i].clock < at) i++;
     const a = states[i - 1], b = states[i];
     return b && at > a.clock && a.life === life(frame) && b.life === a.life &&
-      Math.hypot(b.x - a.x, b.z - a.z) > stepEpsilonMeters;
+      Math.hypot(b.x - a.x, b.z - a.z) >= perceptibleSpeed * (b.clock - a.clock);
   };
 }
 
 export function motionMetrics(aFrames, bFrames, states, id) {
   const local = f => f.life, remote = f => f.remoteLife[id];
   const cameraHeld = heldStill(f => f.cam);
-  const A = stalls(aFrames, local, cameraHeld, f => f.predictedStep > stepEpsilonMeters);
+  // predictedStep is the displacement of the latest 60 Hz prediction step, not of the frame.
+  const visible = f => f.predictedStep >= perceptibleSpeed * SUBSTEP;
+  const A = stalls(aFrames, local, cameraHeld, visible);
   const B = stalls(bFrames, remote, starved);
-  A.motion = stalls(aFrames, local, (prev, f) => f.predictedStep <= stepEpsilonMeters || cameraHeld(prev, f),
+  A.motion = stalls(aFrames, local, (prev, f) => !visible(f) || cameraHeld(prev, f),
     moving(states, f => f.serverClock, local));
   B.motion = stalls(bFrames, remote, heldStill(f => f.remote[id]), moving(states, f => f.remoteClock, remote));
   // Keep the original denominators; idle frames must not dilute a motion stall or vice versa.

@@ -3,13 +3,18 @@ import * as THREE from 'three';
 const UP = new THREE.Vector3(0, 1, 0);
 
 // Procedural AAA studio-lit viewmodel surface shader:
-// surface 0 = fine composite/leather grain, 1 = directional brushed metal,
-// 2 = 2x2 diagonal carbon-fiber twill weave, 3 = tactical ripstop weave,
-// 4 = forged Damascus ripple steel, 5 = organic skin subtle subsurface warmth.
+// surface 0 = fine pebbled leather / composite grain, 1 = directional brushed metal,
+// 2 = fine 2x2 diagonal carbon-fiber twill weave, 3 = tactical ripstop weave,
+// 4 = forged Damascus ripple steel, 5 = organic human skin (pores + joint creases + wrap SSS),
+// 6 = anatomical layered fingernail (cuticle, lunula, rosy nail bed, creamy free edge),
+// 7 = diamond anti-slip rubber grip stippling, 8 = woven athletic grip cloth tape,
+// 9 = satin pearl ceramic / micro-matte composite.
 export function studioFinish(color, roughness, metalness = 0, {
   surface = 0,
   strength = 0.16,
+  bump = 0,
   clearcoat = 0,
+  clearcoatRoughness = 0.14,
   reflection = 0.32,
   rimTint = 0x8be9ff,
   warmTint = 0xffcfa0,
@@ -18,81 +23,247 @@ export function studioFinish(color, roughness, metalness = 0, {
 } = {}) {
   const base = { color, roughness, metalness, emissive, emissiveIntensity };
   const material = clearcoat > 0
-    ? new THREE.MeshPhysicalMaterial({ ...base, clearcoat, clearcoatRoughness: 0.14 })
+    ? new THREE.MeshPhysicalMaterial({ ...base, clearcoat, clearcoatRoughness })
     : new THREE.MeshStandardMaterial(base);
 
+  material.customProgramCacheKey = () => `eq-studio-finish-v2-${clearcoat > 0 ? 'phys' : 'std'}`;
+
   material.onBeforeCompile = (shader) => {
-    shader.uniforms.eqSurf = { value: new THREE.Vector3(surface, strength, reflection) };
+    shader.uniforms.eqSurf = { value: new THREE.Vector4(surface, strength, reflection, bump) };
     shader.uniforms.eqRim = { value: new THREE.Color(rimTint) };
     shader.uniforms.eqWarm = { value: new THREE.Color(warmTint) };
     shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', '#include <common>\nvarying vec3 eqLocalPos;\nvarying vec3 eqLocalNrm;')
-      .replace('#include <begin_vertex>', '#include <begin_vertex>\neqLocalPos = position;\neqLocalNrm = normal;');
+      .replace('#include <common>', '#include <common>\nvarying vec3 eqLocalPos;\nvarying vec3 eqLocalNrm;\nvarying vec2 eqSurfUv;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\neqLocalPos = position;\neqLocalNrm = normal;\neqSurfUv = uv;');
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <common>', `#include <common>
         varying vec3 eqLocalPos;
         varying vec3 eqLocalNrm;
-        uniform vec3 eqSurf;
+        varying vec2 eqSurfUv;
+        uniform vec4 eqSurf;
         uniform vec3 eqRim;
         uniform vec3 eqWarm;
+
         float eqHash3(vec3 p) {
           p = fract(p * vec3(0.1031, 0.1030, 0.0973));
           p += dot(p, p.yxz + 33.33);
           return fract((p.x + p.y) * p.z);
         }
+
+        float eqValueNoise3(vec3 p) {
+          vec3 i = floor(p);
+          vec3 f = fract(p);
+          f = f * f * (3.0 - 2.0 * f);
+          float n000 = eqHash3(i + vec3(0.0, 0.0, 0.0));
+          float n100 = eqHash3(i + vec3(1.0, 0.0, 0.0));
+          float n010 = eqHash3(i + vec3(0.0, 1.0, 0.0));
+          float n110 = eqHash3(i + vec3(1.0, 1.0, 0.0));
+          float n001 = eqHash3(i + vec3(0.0, 0.0, 1.0));
+          float n101 = eqHash3(i + vec3(1.0, 0.0, 1.0));
+          float n011 = eqHash3(i + vec3(0.0, 1.0, 1.0));
+          float n111 = eqHash3(i + vec3(1.0, 1.0, 1.0));
+          float nx00 = mix(n000, n100, f.x);
+          float nx10 = mix(n010, n110, f.x);
+          float nx01 = mix(n001, n101, f.x);
+          float nx11 = mix(n011, n111, f.x);
+          return mix(mix(nx00, nx10, f.y), mix(nx01, nx11, f.y), f.z);
+        }
+
+        float eqFineLeather(vec3 p) {
+          float n1 = eqValueNoise3(p * 680.0);
+          float n2 = eqValueNoise3(p * 1350.0 + 13.7);
+          float n3 = eqValueNoise3(p * 260.0 + 4.1);
+          float pebble = smoothstep(0.22, 0.78, n1) - 0.5;
+          float pore = (n2 - 0.5) * 0.45;
+          float supple = (n3 - 0.5) * 0.35;
+          float aa = 1.0 - smoothstep(0.45, 1.45, length(fwidth(p) * 680.0));
+          return (pebble * 0.65 + pore * 0.35) * aa + supple;
+        }
+
         float eqWeave(vec2 p) {
           vec2 w = cos(p * 6.2831853);
-          vec2 fade = 1.0 - smoothstep(vec2(0.18), vec2(0.65), fwidth(p));
+          vec2 fade = 1.0 - smoothstep(vec2(0.22), vec2(0.72), fwidth(p));
           w *= fade;
           return 0.38 * (w.x + w.y) + 0.24 * w.x * w.y;
         }
-        float eqSurfacePattern() {
+
+        vec2 eqCarbonTwill2D(vec2 p) {
+          float aa = 1.0 - smoothstep(0.25, 0.85, length(fwidth(p)));
+          vec2 cell = floor(p);
+          vec2 f = fract(p);
+          float diag = mod(cell.x + cell.y, 4.0);
+          float isWarp = step(diag, 1.5);
+          float tow = isWarp > 0.5
+            ? sin(f.x * 3.14159) * (0.86 + 0.14 * sin(f.y * 3.14159))
+            : sin(f.y * 3.14159) * (0.86 + 0.14 * sin(f.x * 3.14159));
+          float h = (tow - 0.62) * aa;
+          float orient = (isWarp * 2.0 - 1.0) * aa;
+          return vec2(h, orient);
+        }
+
+        float eqDiamondGrip2D(vec2 p) {
+          float aa = 1.0 - smoothstep(0.25, 0.80, length(fwidth(p)));
+          vec2 q = vec2(p.x + p.y, p.x - p.y);
+          vec2 f = abs(fract(q) - 0.5) * 2.0;
+          float pyr = 1.0 - max(f.x, f.y);
+          return (smoothstep(0.18, 0.82, pyr) - 0.45) * aa;
+        }
+
+        vec2 eqSurfaceEval() {
           vec3 p = eqLocalPos;
-          vec3 m = sin(p * 58.0 + sin(p.yzx * 31.0));
-          float fleck = eqHash3(floor(p * 420.0)) - 0.5;
-          fleck *= 1.0 - smoothstep(0.38, 1.15, length(fwidth(p) * 420.0));
+          vec3 n = normalize(eqLocalNrm);
+          vec3 ax = abs(n);
+          ax = pow(ax, vec3(3.0));
+          ax /= max(1e-4, ax.x + ax.y + ax.z);
           float mode = eqSurf.x;
+
+          if (mode > 8.5) {
+            float micro = (eqValueNoise3(p * 820.0) - 0.5) * 0.14;
+            float aa = 1.0 - smoothstep(0.45, 1.4, length(fwidth(p) * 820.0));
+            return vec2(micro * aa, micro * aa * 0.25);
+          }
+          if (mode > 7.5) {
+            vec2 tp = vec2(eqSurfUv.x * 96.0, eqSurfUv.y * 54.0);
+            float w = eqWeave(tp);
+            float wrapBand = sin(eqSurfUv.y * 18.85 + eqSurfUv.x * 6.283) * 0.22;
+            float fuzz = (eqValueNoise3(p * 620.0) - 0.5) * 0.28;
+            return vec2(w * 0.30 + wrapBand * 0.18 + fuzz * 0.25, w * 0.35 + wrapBand * 0.45);
+          }
+          if (mode > 6.5) {
+            float g = ax.x * eqDiamondGrip2D(p.yz * 430.0)
+                    + ax.y * eqDiamondGrip2D(p.zx * 430.0)
+                    + ax.z * eqDiamondGrip2D(p.xy * 430.0);
+            float micro = (eqValueNoise3(p * 780.0) - 0.5) * 0.18;
+            return vec2(g * 0.36 + micro, g * 0.65 + micro * 0.2);
+          }
+          if (mode > 5.5) {
+            float stria = sin(eqSurfUv.x * 160.0 + eqValueNoise3(p * 320.0) * 1.4) * 0.06;
+            float aa = 1.0 - smoothstep(0.45, 1.5, fwidth(eqSurfUv.x * 160.0));
+            return vec2(stria * aa, stria * aa * 0.30);
+          }
           if (mode > 4.5) {
-            // Natural skin micro-grain + knuckle creases.
-            return 0.35 * fleck + 0.18 * sin(p.y * 190.0 + m.x * 2.0) * (1.0 - smoothstep(0.6, 2.0, fwidth(p.y * 190.0)));
+            float pores = (eqValueNoise3(p * 950.0) - 0.5) * 0.32 + (eqValueNoise3(p * 420.0) - 0.5) * 0.24;
+            float poreAa = 1.0 - smoothstep(0.45, 1.35, length(fwidth(p) * 850.0));
+            pores *= poreAa;
+            float mottle = (eqValueNoise3(p * 115.0 + 7.2) - 0.5) * 0.16;
+            float dorsalMask = smoothstep(0.15, 0.78, n.z);
+            float c1 = exp(-pow((eqSurfUv.y - 0.07) / 0.016, 2.0));
+            float c2 = exp(-pow((eqSurfUv.y - 0.13) / 0.014, 2.0)) * 0.75;
+            float c3 = exp(-pow((eqSurfUv.y - 0.90) / 0.016, 2.0)) * 0.68;
+            float c4 = exp(-pow((eqSurfUv.y - 0.95) / 0.013, 2.0)) * 0.52;
+            float lateralFade = 1.0 - smoothstep(0.45, 0.92, abs(n.x));
+            float dorsalCrease = -(c1 + c2 + c3 + c4) * dorsalMask * lateralFade;
+            float volarMask = smoothstep(-0.15, -0.72, n.z);
+            float volarCrease = -exp(-pow((eqSurfUv.y - 0.08) / 0.018, 2.0)) * volarMask * 0.65;
+            float pat = pores * 0.24 + mottle + (dorsalCrease * 0.22 + volarCrease * 0.18);
+            float h = pores * 0.28 + dorsalCrease * 0.72 + volarCrease * 0.55;
+            return vec2(pat, h);
           }
           if (mode > 3.5) {
-            // Forged Damascus steel flowing layers.
+            vec3 m = sin(p * 58.0 + sin(p.yzx * 31.0));
             float wave = sin(p.y * 230.0 + 3.4 * sin(p.x * 165.0 + p.z * 90.0) + 1.4 * m.z);
-            return wave * 0.65 + 0.25 * fleck;
+            float fleck = (eqHash3(floor(p * 420.0)) - 0.5) * (1.0 - smoothstep(0.38, 1.15, length(fwidth(p) * 420.0)));
+            return vec2(wave * 0.65 + 0.25 * fleck, wave * 0.30);
+          }
+          if (mode > 2.5) {
+            vec3 th = p * vec3(380.0, 440.0, 380.0);
+            float w = dot(ax, vec3(eqWeave(th.yz), eqWeave(th.zx), eqWeave(th.xy)));
+            vec2 rGrid = abs(fract(p.xy * 115.0 + p.z * 35.0) - 0.5);
+            float ripAa = 1.0 - smoothstep(0.25, 0.80, length(fwidth(p.xy * 115.0)));
+            float rip = (1.0 - smoothstep(0.04, 0.11, min(rGrid.x, rGrid.y))) * 0.28 * ripAa;
+            float macro = (eqValueNoise3(p * 120.0) - 0.5) * 0.20;
+            return vec2(w * 0.35 + rip * 0.26 + macro, w * 0.48 + rip * 0.42);
           }
           if (mode > 1.5) {
-            vec3 ax = abs(normalize(eqLocalNrm));
-            ax *= ax;
-            vec3 th = p * (mode < 2.5 ? vec3(210.0, 210.0, 235.0) : vec3(140.0, 210.0, 155.0));
-            if (mode < 2.5) th.y += th.z * 0.65 + th.x * 0.45;
-            return dot(ax, vec3(eqWeave(th.yz), eqWeave(th.zx), eqWeave(th.xy))) + 0.22 * fleck;
+            vec2 cYZ = eqCarbonTwill2D(p.yz * 520.0);
+            vec2 cZX = eqCarbonTwill2D(p.zx * 520.0);
+            vec2 cXY = eqCarbonTwill2D(p.xy * 520.0);
+            vec2 c = ax.x * cYZ + ax.y * cZX + ax.z * cXY;
+            return vec2(c.x * 0.32 + c.y * 0.28, c.x * 0.42);
           }
-          float g = 0.48 * fleck + 0.26 * m.x * m.y * m.z;
           if (mode > 0.5) {
-            float cut = 380.0 * (p.z + 0.28 * p.y + 0.15 * p.x) + 1.4 * m.y;
-            g += 0.32 * sin(cut) * (1.0 - smoothstep(0.7, 2.2, fwidth(cut)));
+            float m = eqValueNoise3(p * 180.0);
+            float cut = 920.0 * (p.x * 0.88 + 0.18 * p.y + 0.12 * p.z) + 2.2 * m;
+            float cutAa = 1.0 - smoothstep(0.65, 2.1, fwidth(cut));
+            float brush = sin(cut) * cutAa;
+            float micro = (eqValueNoise3(p * 520.0) - 0.5) * 0.26;
+            return vec2(brush * 0.22 + micro * 0.20, brush * 0.24 + micro * 0.12);
           }
-          return g;
+          float grain = eqFineLeather(p);
+          return vec2(grain * 0.42, grain * 0.52);
         }`)
       .replace('#include <color_fragment>', `#include <color_fragment>
-        float eqPat = eqSurfacePattern() * eqSurf.y;
-        diffuseColor.rgb *= 1.0 + eqPat;`)
+        vec2 eqEval = eqSurfaceEval();
+        float eqPat = eqEval.x * eqSurf.y;
+        float eqBumpH = eqEval.y;
+        float eqMode = eqSurf.x;
+        if (eqMode > 5.5 && eqMode < 6.5) {
+          float u = eqSurfUv.x;
+          float v = eqSurfUv.y;
+          float uCenter = abs(u - 0.5) * 2.0;
+          float cuticle = 1.0 - smoothstep(0.0, 0.14, v);
+          float lunulaRadius = length(vec2(uCenter * 0.88, (v - 0.04) * 3.5));
+          float lunula = (1.0 - smoothstep(0.52, 0.88, lunulaRadius)) * smoothstep(0.03, 0.12, v);
+          float freeStart = 0.74 + 0.06 * uCenter * uCenter;
+          float freeEdge = smoothstep(freeStart, freeStart + 0.10, v);
+          float sideShade = smoothstep(0.70, 1.0, uCenter) * 0.18;
+          vec3 bedCol = diffuseColor.rgb * vec3(1.03, 0.84, 0.80);
+          vec3 lunulaCol = vec3(0.96, 0.90, 0.86);
+          vec3 freeCol = vec3(0.95, 0.92, 0.85);
+          vec3 col = mix(bedCol, lunulaCol, lunula * 0.68);
+          col = mix(col, freeCol, freeEdge * 0.82);
+          col *= (1.0 - cuticle * 0.24 - sideShade);
+          diffuseColor.rgb = col * (1.0 + eqPat);
+        } else if (eqMode > 4.5 && eqMode < 5.5) {
+          float jointFlush = exp(-pow((eqSurfUv.y - 0.10) / 0.14, 2.0)) * 0.42
+                           + smoothstep(0.65, 0.98, eqSurfUv.y) * 0.52;
+          float dorsal = smoothstep(-0.2, 0.7, eqLocalNrm.z);
+          vec3 warmFlush = vec3(1.05, 0.88, 0.83);
+          vec3 volarTint = vec3(1.04, 0.97, 0.94);
+          diffuseColor.rgb *= mix(volarTint, vec3(1.0), dorsal);
+          diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * warmFlush, clamp(jointFlush * 0.45, 0.0, 0.52));
+          diffuseColor.rgb *= (1.0 + eqPat);
+        } else {
+          diffuseColor.rgb *= (1.0 + eqPat);
+        }`)
       .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
-        roughnessFactor = clamp(roughnessFactor - eqPat * 0.32, 0.12, 0.98);`)
+        if (eqSurf.x > 4.5 && eqSurf.x < 5.5) {
+          roughnessFactor = clamp(roughnessFactor - eqPat * 0.22 + max(0.0, -eqBumpH) * 0.10, 0.38, 0.84);
+        } else if (eqSurf.x > 5.5 && eqSurf.x < 6.5) {
+          roughnessFactor = clamp(roughnessFactor + smoothstep(0.75, 0.95, eqSurfUv.y) * 0.18, 0.14, 0.48);
+        } else {
+          roughnessFactor = clamp(roughnessFactor - eqPat * 0.30, 0.10, 0.98);
+        }`)
+      .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
+        if (eqSurf.w > 0.001) {
+          vec3 eqPdx = dFdx(vViewPosition);
+          vec3 eqPdy = dFdy(vViewPosition);
+          float eqHdx = dFdx(eqBumpH);
+          float eqHdy = dFdy(eqBumpH);
+          vec3 eqR1 = cross(eqPdy, normal);
+          vec3 eqR2 = cross(normal, eqPdx);
+          float eqDet = dot(eqPdx, eqR1);
+          if (abs(eqDet) > 1e-10) {
+            vec3 eqGrad = sign(eqDet) * (eqHdx * eqR1 + eqHdy * eqR2);
+            normal = normalize(abs(eqDet) * normal - (eqSurf.w * 0.00055) * eqGrad);
+          }
+        }`)
       .replace('#include <lights_fragment_end>', `#include <lights_fragment_end>
         vec3 eqRefl = reflect(-geometryViewDir, geometryNormal);
         float eqNdotV = clamp(dot(geometryNormal, geometryViewDir), 0.0, 1.0);
-        float eqFresnel = pow(1.0 - eqNdotV, 3.1);
+        float eqFresnel = pow(1.0 - eqNdotV, 3.0);
         float eqSoft = (dot(eqRefl, normalize(vec3(0.32, 0.78, 0.54))) - 0.30) * 3.4;
         float eqSpecBand = exp(-eqSoft * eqSoft);
         float eqRimCool = pow(max(0.0, dot(eqRefl, normalize(vec3(-0.84, 0.26, 0.48)))), 6.0);
         float eqRimWarm = pow(max(0.0, dot(eqRefl, normalize(vec3(0.75, -0.18, 0.63)))), 5.0);
-        vec3 eqStudio = vec3(0.14, 0.17, 0.22) + eqSpecBand * vec3(0.88, 0.94, 1.0)
-          + eqRimCool * eqRim * 0.85 + eqRimWarm * eqWarm * 0.42;
-        reflectedLight.indirectSpecular += (material.specularColor * eqSurf.z * (0.45 + 0.85 * eqFresnel)) * eqStudio;
-        if (eqSurf.x > 4.5) {
-          reflectedLight.directDiffuse += vec3(0.12, 0.045, 0.032) * eqFresnel;
+        vec3 eqStudio = vec3(0.13, 0.16, 0.21) + eqSpecBand * vec3(0.88, 0.94, 1.0)
+          + eqRimCool * eqRim * 0.78 + eqRimWarm * eqWarm * 0.38;
+        reflectedLight.indirectSpecular += (material.specularColor * eqSurf.z * (0.40 + 0.85 * eqFresnel)) * eqStudio;
+        if (eqSurf.x > 4.5 && eqSurf.x < 5.5) {
+          float eqSssRim = pow(1.0 - eqNdotV, 2.1);
+          float eqKeyWrap = clamp(dot(geometryNormal, normalize(vec3(-0.45, 0.72, 0.52))) * 0.5 + 0.5, 0.0, 1.0);
+          float eqTerminator = exp(-pow((eqKeyWrap - 0.46) * 4.2, 2.0));
+          reflectedLight.directDiffuse += diffuseColor.rgb * (vec3(0.36, 0.12, 0.07) * eqTerminator * 0.48 + vec3(0.26, 0.09, 0.055) * eqSssRim * 0.52);
         }`);
   };
   return material;

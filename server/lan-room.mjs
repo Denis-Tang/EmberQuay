@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { LAN_INPUT_PROTOCOL, SUBSTEP } from '../src/lan-movement.js';
+import { BUTTONS, LAN_INPUT_PROTOCOL, SUBSTEP, validInputButtons } from '../src/lan-movement.js';
 
 const MAX_PLAYERS = 4;
 const MAX_NAME = 24;
@@ -9,15 +9,13 @@ const MAX_CATCH_UP_STEPS = 8; // About 133 ms of simulation, as at 30 Hz.
 const INPUT_ACTIVE_MS = 100;
 const INVALID_MAP = '地图无效，请从大厅的地图列表中选择。';
 const WEAPONS = ['rifle', 'sniper', 'knife'];
-const BUTTONS = ['forward', 'back', 'left', 'right', 'jump', 'crouch', 'sprint', 'fire', 'aim', 'reload'];
 
 function readInput(message) {
-  const { seq, yaw, pitch, weapon, heavy, view, active = false } = message;
+  const { seq, yaw, pitch, weapon, heavy, view, active = false, aimTap, fireTap, autoRezoom } = message;
   if (!Number.isSafeInteger(seq) || seq < 0 || !Number.isFinite(yaw) || !Number.isFinite(pitch) ||
       Math.abs(pitch) > Math.PI / 2 || !WEAPONS.includes(weapon) ||
-      BUTTONS.some(button => typeof message[button] !== 'boolean') ||
-      (heavy !== undefined && typeof heavy !== 'boolean') || typeof active !== 'boolean') return null;
-  return { seq, yaw: yaw % (2 * Math.PI), pitch, weapon, heavy, active,
+      !validInputButtons(message)) return null;
+  return { seq, yaw: yaw % (2 * Math.PI), pitch, weapon, heavy, active, aimTap, fireTap, autoRezoom,
     ...(Number.isFinite(view) ? { view } : {}),
     ...Object.fromEntries(BUTTONS.map(button => [button, message[button]])) };
 }

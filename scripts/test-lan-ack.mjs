@@ -4,6 +4,7 @@ import {createMatch} from '../server/match.mjs';
 import {createLanRoom} from '../server/lan-room.mjs';
 import {BUTTONS, LAN_INPUT_PROTOCOL, SUBSTEP, inputEdges, stepMovement} from '../src/lan-movement.js';
 import {createLanPredictor} from '../src/lan-predict.js';
+import {stepLanWeapon, unpackLanWeapons} from '../src/lan-weapon.js';
 import {createLanShotPresentation} from '../src/weapon-presentation.js';
 import {BODY_RADIUS, playerFits} from '../src/player-collision.js';
 import {collisionWorld} from '../src/world-kit.js';
@@ -25,18 +26,18 @@ function start(blocks = []) {
   }};
 }
 
-function replay({world, match, player, send}, intents) {
-  const {ack, x, y, z, vx, vy, vz, crouch, grounded, yaw, pitch, weapon, primary, equipFor, reloadFor,
-    aim, sprint, latch, ammo, reserve} = player();
-  const predicted = {x, y, z, vx, vy, vz, crouch, grounded, yaw, pitch, weapon, primary, equipFor, reloadFor,
-    aim, sprint, sniperUnscopeLatch: latch, loadout: {[weapon]: {ammo, reserve}}};
+function replay({world, match, player, send}, intents, prev) {
+  const self = player();
+  const predicted = {...self, ...unpackLanWeapons(self.arms, self.ack)};
   const trace = [];
-  let seq = ack, prev;
+  let seq = self.ack;
   for (let i = 0; i < intents.length;) {
     const count = i % 3 === 0 && i+1 < intents.length ? 2 : 1;
     for (const intent of intents.slice(i, i+count)) {
       const control = send(++seq, intent);
-      stepMovement(world, predicted, SUBSTEP, control, inputEdges(prev, control));
+      const edges = inputEdges(prev, control);
+      const scope = stepMovement(world, predicted, SUBSTEP, control, edges);
+      stepLanWeapon(predicted, SUBSTEP, control, edges, seq, scope);
       prev = control;
     }
     match.step(count*SUBSTEP);
@@ -45,7 +46,7 @@ function replay({world, match, player, send}, intents) {
     for (const key of [...movement, 'yaw', 'pitch', 'weapon', 'primary', 'equipFor', 'reloadFor', 'aim', 'sprint']) {
       assert.equal(actual[key], predicted[key], `${key} at ack ${seq}`);
     }
-    assert.equal(actual.latch, predicted.sniperUnscopeLatch, `latch at ack ${seq}`);
+    assert.equal(actual.rezoom, predicted.rezoom, `rezoom at ack ${seq}`);
     trace.push(actual);
     i += count;
   }
@@ -60,10 +61,10 @@ test('authoritative snapshots replay exact 60 Hz movement across queued bursts a
   const sniper = {weapon: 'sniper'};
   send(0, sniper);
   match.step(.6);
-  send(1, {...sniper, aim: true, fire: true, forward: true, yaw: .2});
+  const press = send(1, {...sniper, aim: true, fire: true, forward: true, yaw: .2});
   match.step(SUBSTEP);
   const anchor = player();
-  assert.deepEqual([anchor.ack, anchor.ammo, anchor.latch], [1, 4, true]);
+  assert.deepEqual([anchor.ack, anchor.ammo, anchor.rezoom], [1, 4, true]);
   assert.ok(anchor.vx < 0 && anchor.vz < 0);
 
   const trace = replay(session, [
@@ -74,9 +75,9 @@ test('authoritative snapshots replay exact 60 Hz movement across queued bursts a
     ...repeat(20, {...sniper, forward: true, sprint: true}),
     ...repeat(126, {...sniper, forward: true, sprint: true, reload: true}),
     ...repeat(36, {weapon: 'knife', forward: true}),
-  ]);
+  ], press);
 
-  assert.deepEqual([trace[0].latch, trace[0].aim], [true, false]);
+  assert.deepEqual([trace[0].rezoom, trace[0].aim], [true, false]);
   const sliding = trace.filter(p => p.x === wall.minX-BODY_RADIUS && p.vx === 0 && p.vz < 0);
   assert.ok(sliding.length > 1 && sliding.at(-1).z < sliding[0].z-.2, 'strafe must slide along the wall');
   assert.ok(trace.some(p => p.y > .3 && !p.grounded), 'jump must leave the ground');
@@ -131,6 +132,11 @@ test('LAN serializes the match clock and sanitizes view and active input', () =>
   room.step(room.nextDue());
   assert.deepEqual(states.map(p => [p.clock, p.tickRate]), [[0, 60], [SUBSTEP, 60]]);
   assert.deepEqual(states.map(s => Boolean(s.players[0].staged)), [true, false]);
+  const scoped = {...input, seq: 101, weapon: 'sniper', autoRezoom: false, aimTap: true, fireTap: true};
+  for (const key of ['autoRezoom', 'aimTap', 'fireTap']) room.receive(player, {...scoped, [key]: 'false'});
+  assert.equal(inputs.length, 7);
+  room.receive(player, scoped);
+  assert.deepEqual([inputs.at(-1).autoRezoom, inputs.at(-1).aimTap, inputs.at(-1).fireTap], [false, true, true]);
 });
 
 test('queue overflow carries jump across weapons but cannot turn a sniper tap into rifle fire', () => {

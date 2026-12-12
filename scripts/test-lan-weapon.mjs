@@ -78,6 +78,79 @@ test('G2a: server and prediction agree every substep across the scripted loadout
     [[1, 0, 1, 0], [1, 1, 1, 1], [1, 2, 1, 2]], 'reused held input has distinct shot identities');
 });
 
+for (const autoRezoom of [true, false]) test(`sniper edges, replay and server agree every tick (autoRezoom=${autoRezoom})`, () => {
+  const match = matchFor(), client = createLanPredictor(world);
+  client.reset(snapshot(match));
+  const snapshots = [], shots = [];
+  for (let seq = 1; seq <= 321; seq++) {
+    const control = input(seq, {weapon: 'sniper', autoRezoom,
+      aim: [40, 60, 110, 182].includes(seq), fire: [50, 120].includes(seq), reload: seq === 180});
+    const fired = client.advance(control, seq)?.fired;
+    assert.equal(match.input(id, control), true);
+    match.step(SUBSTEP);
+    const events = match.drainEvents().filter(e => e.type === 'shot');
+    assert.deepEqual(events.map(e => [e.seq, e.shotIndex, e.weapon]),
+      fired ? [[fired.seq, fired.shotIndex, fired.weapon]] : [], `shot at ${seq}`);
+    if (fired) {
+      shots.push(seq);
+      assert.equal(fired.scoped, true);
+      const [e] = events;
+      const dir = new Vector3().fromArray(e.to).sub(new Vector3().fromArray(e.from)).normalize();
+      for (const axis of ['x', 'y', 'z']) near(dir[axis], fired.direction[axis], axis);
+    }
+    const self = snapshot(match);
+    snapshots.push(self);
+    const check = () => {
+      const local = client.weaponState(), mag = local.loadout.sniper;
+      assert.deepEqual([local.aim, local.rezoom, mag.ammo, mag.reserve, local.reloadFor, mag.cooldown],
+        [self.aim, self.rezoom, self.ammo, self.reserve, self.reloadFor, self.arms.mags[1][2]], `prediction at ${seq}`);
+    };
+    check();
+    if (seq > 3) { client.reconcile(snapshots.at(-4)); check(); }
+    const expected = (seq >= 40 && seq < 50) || (seq >= 110 && seq < 120) || (autoRezoom && seq >= 177 && seq < 180);
+    assert.equal(self.aim, expected, `scope at ${seq}`);
+    assert.equal(self.ammo, seq < 50 || seq >= 300 ? 5 : seq < 120 ? 4 : 3);
+  }
+  assert.deepEqual(shots, [50, 120]);
+});
+
+test('right clicks sampled in the last slice of draw, bolt and reload are discarded', () => {
+  const match = matchFor(), client = createLanPredictor(world);
+  client.reset(snapshot(match));
+  for (let seq = 1; seq <= 240; seq++) {
+    const c = input(seq, {weapon: 'sniper', aimTap: [35, 40, 107, 230].includes(seq),
+      fireTap: seq === 50, reload: seq === 110});
+    client.advance(c, seq);
+    assert.equal(match.input(id, c), true);
+    match.step(SUBSTEP);
+    const self = snapshot(match);
+    assert.equal(self.aim, seq >= 40 && seq < 50, `scope at ${seq}`);
+    assert.equal(client.weaponState().aim, self.aim);
+    assert.equal(self.rezoom, seq >= 50 && seq < 107);
+    if (seq % 3 === 0) client.reconcile(self);
+  }
+});
+
+test('first ready sniper edge fires even on a rapid re-press, dry edge starts reload', () => {
+  const match = matchFor(), client = createLanPredictor(world);
+  client.reset(snapshot(match));
+  for (let seq = 1; seq <= 336; seq++) {
+    const shot = seq >= 50 && (seq-50)%57 === 0;
+    const c = input(seq, {weapon: 'sniper', aim: seq === 40, fire: seq >= 50, fireTap: shot});
+    const action = client.advance(c, seq);
+    assert.equal(match.input(id, c), true);
+    match.step(SUBSTEP);
+    const self = snapshot(match);
+    assert.equal(Boolean(action?.fired), shot && seq < 335, `fire at ${seq}`);
+    assert.equal(Boolean(action?.empty), seq === 335);
+    assert.equal(match.drainEvents().filter(e => e.type === 'shot').length, Number(shot && seq < 335));
+    if (shot) assert.equal(self.aim, false);
+    assert.equal(self.ammo, client.weaponState().loadout.sniper.ammo);
+    if (seq === 335) assert.deepEqual([self.ammo, self.reloadFor, client.weaponState().reloadFor], [0, 2, 2]);
+    if (seq % 3 === 0) client.reconcile(self);
+  }
+});
+
 test('G2b: local fire presents on the input frame and only server hits get confirmed', async () => {
   const match = matchFor(), predictor = createLanPredictor(world);
   predictor.reset(snapshot(match));

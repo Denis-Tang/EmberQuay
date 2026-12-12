@@ -16,10 +16,15 @@ import { intervals as timingIntervals, timingDistribution } from './lan-timing-m
 import { ackCoverageLimit, ackP95LimitMs, fireMetrics, liveInputFilter, motionMetrics, networkMetrics,
   stallShareLimit, stepEpsilonMeters, viewport } from './lan-smooth-metrics.mjs';
 
-const { values } = parseArgs({ options: { out: { type: 'string' }, maps: { type: 'string' }, seconds: { type: 'string', default: '8' } } });
+const { values } = parseArgs({ options: { out: { type: 'string' }, maps: { type: 'string' },
+  seconds: { type: 'string', default: '8' }, 'scope-seconds': { type: 'string' } } });
 const { out } = values;
 const maps = gateMaps(values.maps);
 const seconds = Number(values.seconds);
+const scopeSeconds = Number(values['scope-seconds'] ?? 0);
+if (values['scope-seconds'] !== undefined && (!Number.isSafeInteger(scopeSeconds) || scopeSeconds < 1)) {
+  throw new Error('--scope-seconds must be a positive integer');
+}
 if (!out) throw new Error('--out is required');
 if (!Number.isSafeInteger(seconds) || seconds < 1) throw new Error('--seconds must be a positive integer');
 if (existsSync(out)) throw new Error(`Refusing to overwrite existing evidence: ${out}`);
@@ -127,14 +132,67 @@ function movementWindows(intervals, end) {
   return windows;
 }
 
+async function checkScope(page) {
+  await page.evaluate(() => window.__emberLanProbe.sniper());
+  await page.waitForFunction(() => {
+    const s = window.__emberLanProbe.scope();
+    return s.weapon === 'sniper' && !s.equipFor && s.serverAmmo === 5;
+  }, null, { timeout: 5000 });
+  return page.evaluate(async seconds => {
+    const probe = window.__emberLanProbe;
+    const next = () => new Promise(resolve => requestAnimationFrame(resolve));
+    const visible = () => !document.querySelector('[data-testid="sniper-scope"]').hidden;
+    async function until(label, ready) {
+      const deadline = performance.now() + 5000;
+      while (!ready(probe.scope())) {
+        if (performance.now() >= deadline) throw Error(label + ' ' + JSON.stringify(probe.scope()));
+        await next();
+      }
+    }
+    probe.hold(['aim']);
+    await until('scope did not open', s => s.scoped && visible() && s.serverAim);
+    probe.hold([]);
+    const start = performance.now();
+    do {
+      await next();
+      const s = probe.scope();
+      if (!s.scoped || !visible() || !s.serverAim || s.ammo !== 5 || s.cooldown || s.scopeFires !== 0) {
+        throw Error('idle sniper ' + JSON.stringify(s));
+      }
+    } while (performance.now() - start < seconds * 1000);
+    const idle = probe.scope();
+    probe.hold(['fire']);
+    await until('shot did not close scope', s => !s.scoped && !visible() && s.cooldown > 0 && s.ammo === 4);
+    probe.hold([]);
+    await until('automatic rezoom failed', s => s.scoped && visible() && !s.cooldown && s.serverAim && s.serverAmmo === 4);
+    const after = probe.scope();
+    if (after.scopeFires !== 1 || after.ammo !== 4) throw Error('sniper recoil ' + JSON.stringify(after));
+    return { seconds, idle, after };
+  }, scopeSeconds);
+}
+
 async function measure(row) {
+  const result = await runMatch(row, false);
+  // A fresh, quiet room prevents BOT deaths from interrupting the stationary interval.
+  if (scopeSeconds) {
+    try {
+      result.scope = await runMatch({ ...row, serverRooms: {} }, true);
+      console.log(row.map, 'scope PASS', JSON.stringify(result.scope));
+    } catch (error) {
+      row.errors.push('scope ' + error.message);
+    }
+  }
+  return result;
+}
+
+async function runMatch(row, scopeOnly) {
   const { map, initialSpawns, errors, serverRooms, pointerLockAttempts } = row;
   const startupDeadline = performance.now() + 38000;
   const queueDepths = [], stepTimes = [];
   let queuePlayerId, readQueue, queueAfter;
-  const server = await startLanServer({ host: '127.0.0.1', port: 0, staticRoot, botCount, random: random(randomSeed),
+  const server = await startLanServer({ host: '127.0.0.1', port: 0, staticRoot, botCount: scopeOnly ? 0 : botCount, random: random(randomSeed),
     matchOptions: () => ({ initialSpawns }),
-    seconds: seconds + 60, makeMatch(world, options) {
+    seconds: (scopeOnly ? scopeSeconds : seconds) + 60, makeMatch(world, options) {
       const match = createMatch(world, options);
       readQueue = match.inputQueueStats;
       return { ...match, step(dt) {
@@ -227,7 +285,7 @@ async function measure(row) {
   }
 
   try {
-    await mkdir(join(out, map));
+    if (!scopeOnly) await mkdir(join(out, map));
     browser = await chromium.launch({ executablePath, headless: true });
     const [a, b] = await Promise.all([openClient('A'), openClient('B')]);
     await joinRoom(a, 'A', 'empty');
@@ -248,6 +306,7 @@ async function measure(row) {
     const [loadA, loadB] = await Promise.all([a, b].map(page => page.evaluate(() => window.__emberLanProbe.loading())));
     if (ids.some(id => !id) || ids[0] === ids[1]) throw new Error('Both clients must enter the playing LAN match');
     await delay(warmupMs);
+    if (scopeOnly) return await checkScope(a);
 
     const captures = await Promise.all([a, b].map(startFrameCapture));
     const queueBefore = readQueue(ids[0]);

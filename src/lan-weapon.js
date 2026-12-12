@@ -66,7 +66,7 @@ function shotRandom(id, shot) {
 
 // Run after stepMovement. A knife starts presenting at the press and resolves against
 // the contact step's aim and targets. Both steps carry the initiating input's identity.
-export function stepLanWeapon(p, dt, control, edges, seq) {
+export function stepLanWeapon(p, dt, control, edges, seq, scope) {
   if (seq !== p.shotSeq) {
     p.shotSeq = seq;
     p.shotIndex = 0;
@@ -89,7 +89,8 @@ export function stepLanWeapon(p, dt, control, edges, seq) {
   const {weapon, aim, grounded} = p, w = LAN_WEAPONS[weapon], mag = p.loadout[weapon];
   const rifle = weapon === 'rifle', knife = weapon === 'knife', precision = weapon === 'sniper';
   const wantsHeavy = knife && Boolean(edges & HEAVY);
-  const wantsFire = Boolean((edges & FIRE) || (rifle && control?.fire) || wantsHeavy);
+  const wantsFire = precision ? scope.fire || scope.empty : Boolean((edges & FIRE) || (rifle && control?.fire) || wantsHeavy);
+  if (precision) p.aim = scope.aim;
   // Only the merged edge uses the earlier look. Held rounds use the current pose.
   const fireEdge = edges & FIRE ? control.fireEdge : undefined;
   const heavy = wantsHeavy && !(edges & FIRE);
@@ -107,7 +108,7 @@ export function stepLanWeapon(p, dt, control, edges, seq) {
   }
   if (!wantsFire || p.equipFor || p.reloadFor || p.sprint || mag.cooldown > EPS) return contact ? {contact} : undefined;
   if (!knife && !mag.ammo) {
-    const empty = !p.emptyHeld;
+    const empty = precision || !p.emptyHeld;
     p.emptyHeld = true;
     beginReload(p);
     return {empty};
@@ -133,9 +134,5 @@ export function stepLanWeapon(p, dt, control, edges, seq) {
   const {yaw, pitch} = fireEdge ?? p;
   fired.direction = shotDirection(yaw, pitch, (random()+random()-1)*bloom, (random()+random()-1)*bloom);
   Object.assign(fired, {aim, scoped, burst: p.burst});
-  if (precision) {
-    p.aim = false;
-    p.sniperUnscopeLatch = Boolean(control?.aim);
-  }
   return {fired, contact: fired};
 }

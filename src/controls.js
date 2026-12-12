@@ -71,6 +71,7 @@ export function loadSettings() {
     // and that look is the explicit 'ultra' choice. New players start on 'auto'.
     quality: QUALITY_IDS.includes(saved?.quality) ? saved.quality : 'auto',
     frameRate: ['full', 'half'].includes(saved?.frameRate) ? saved.frameRate : 'full',
+    autoRezoom: saved?.autoRezoom !== false,
     volume: numberSetting(saved?.volume, 0.65, 0, 1),
     sensitivity: numberSetting(saved?.sensitivity, 1, 0.3, 2.5),
     bindings: new Set(Object.values(bindings)).size === Object.keys(bindings).length ? bindings : { ...DEFAULT_BINDINGS },

@@ -1,5 +1,6 @@
 import { BINDING_LABELS, DEFAULT_BINDINGS, isBindingCode, keyLabel, loadSettings, saveSettings } from './controls.js';
 import { createScopeOverlay } from './scope-designs.js';
+import { shouldTriggerScopeFire } from './sniper-scope.js';
 import { DISTRICT_IDS, districtInfo } from './districts.js';
 import { STYLE_CATALOG, STYLE_PRESETS, loadStyles, saveStyles } from './viewmodel-styles.js';
 
@@ -316,7 +317,7 @@ const clock = (seconds = 0) => {
   return `${String(Math.floor(total / 60)).padStart(2, '0')}:${String(total % 60).padStart(2, '0')}`;
 };
 
-export function createUI(root, { district = 'cyber', lan = false, onLobby, onStart, onResume, onRestart, onQuality, onVolume, onSensitivity, onPrimary, onCloseBackpack, onStyles } = {}) {
+export function createUI(root, { district = 'cyber', lan = false, onLobby, onStart, onResume, onRestart, onQuality, onVolume, onSensitivity, onPrimary, onCloseBackpack, onStyles, onScopeFire } = {}) {
   const info = districtInfo(district);
   const currentDistrict = info.id;
   const [title, subtitle] = info.en.split(' ');
@@ -440,6 +441,7 @@ export function createUI(root, { district = 'cyber', lan = false, onLobby, onSta
           <label class="eq-setting-row" for="eq-volume"><span>主音量 <output for="eq-volume">65%</output></span><input id="eq-volume" data-testid="volume" type="range" min="0" max="1" step="0.01" value="0.65"></label>
           <label class="eq-setting-row" for="eq-sensitivity"><span>鼠标灵敏度 <output for="eq-sensitivity">1.00</output></span><input id="eq-sensitivity" data-testid="sensitivity" type="range" min="0.3" max="2.5" step="0.05" value="1"></label>
           <label class="eq-setting-row" for="eq-crosshair-style"><span>准星</span><select id="eq-crosshair-style" data-testid="crosshair-style"><option value="cross">十字</option><option value="dot">点</option></select></label>
+          <label class="eq-setting-row" for="eq-auto-rezoom"><span>狙击枪开枪后自动回镜</span><select id="eq-auto-rezoom" data-testid="auto-rezoom"><option value="on">开启</option><option value="off">关闭</option></select></label>
           <div class="eq-setting-row"><span>操作键位</span><button class="eq-config-button" type="button" data-testid="edit-bindings" aria-haspopup="dialog" aria-controls="eq-bindings">编辑键位</button></div>
           <div class="eq-setting-row"><span>模型展示台</span><a class="eq-config-button" href="./armory.html" target="_blank" rel="noopener">打开 3D 展示台</a></div>
         </aside>
@@ -598,8 +600,7 @@ export function createUI(root, { district = 'cyber', lan = false, onLobby, onSta
   let scopeSwayX = 0;
   let scopeSwayY = 0;
   let lastScopeTick = null;
-  let lastScopedState = false;
-  let lastSniperChargeUntil = 0;
+  let lastSniperShot = 0;
   let crossDisplay = 'hidden', crossTone = 'neutral';
 
   document.addEventListener('mousemove', (event) => {
@@ -619,6 +620,12 @@ export function createUI(root, { district = 'cyber', lan = false, onLobby, onSta
   frameRate.value = settings.frameRate;
   frameRate.addEventListener('change', () => {
     settings.frameRate = frameRate.value;
+    saveSettings(settings);
+  });
+  const autoRezoom = test('auto-rezoom');
+  autoRezoom.value = settings.autoRezoom ? 'on' : 'off';
+  autoRezoom.addEventListener('change', () => {
+    settings.autoRezoom = autoRezoom.value === 'on';
     saveSettings(settings);
   });
   const autoOption = quality.querySelector('option[value="auto"]');
@@ -1021,7 +1028,6 @@ export function createUI(root, { district = 'cyber', lan = false, onLobby, onSta
       }
       hitPulse?.cancel();
       setCrosshair('hidden', 'neutral');
-      lastScopedState = false;
       scopeSwayX = scopeSwayY = 0;
       lastScopeTick = null;
       menuScroll.scrollTop = 0;
@@ -1061,13 +1067,16 @@ export function createUI(root, { district = 'cyber', lan = false, onLobby, onSta
         swayY: scopeSwayY,
         dt: scopeDt,
       });
-      if (lastScopedState && state.sniperChargeUntil > lastSniperChargeUntil) scopeOverlay.triggerFire();
     } else {
       scopeSwayX = scopeSwayY = 0;
     }
-    lastScopedState = scoped;
+    // The shot already closed simulation aim. The camera hides the overlay later this tick.
+    if (shouldTriggerScopeFire(scopeActive, lastSniperShot, state.sniperShots)) {
+      scopeOverlay.triggerFire();
+      onScopeFire?.();
+    }
+    lastSniperShot = state.sniperShots;
     lastScopeTick = state.elapsed;
-    lastSniperChargeUntil = state.sniperChargeUntil;
     cross.style.setProperty('--eq-gap', `${clamp(Math.round(state.spread ?? 5), 2, 36)}px`);
     const life = Math.ceil(state.hp ?? 0);
     setText(hp, Math.max(0, life));
@@ -1087,7 +1096,8 @@ export function createUI(root, { district = 'cyber', lan = false, onLobby, onSta
     const knifeHint = `左键轻挥 · 右键重刺 · ${keyLabel(settings.bindings.inspect)} 转刀`;
     setText(weaponState, state.dead ? '等待重生' : state.equipping ? '切换中…' : knife ? knifeHint : state.reloading ? '换弹中…'
       : state.ammo === 0 && state.reserve === 0 ? '弹药耗尽' : state.ammo === 0 ? `按 ${keyLabel(settings.bindings.reload)} 换弹`
-        : sniper ? (scoped ? '射击自动关镜 / 右键关镜' : '右键开镜') : '弹匣 / 备弹');
+        : sniper && sniperCharge < 1 ? (state.rezoom ? '拉栓中 · 右键取消回镜' : '拉栓中…')
+          : sniper ? (scoped ? '右键关镜' : '右键开镜') : '弹匣 / 备弹');
     setText(timer, clock(state.time));
     matchClock.classList.toggle('is-ending', (state.time ?? 0) <= 20);
     setText(kills, state.kills ?? 0);

@@ -57,15 +57,19 @@ try{
     };
     await page.mouse.down({button:'right'});await scopeState('right down held 600ms',await snap(72),true,5);
     await page.mouse.up({button:'right'});await scopeState('right up then 600ms',await snap(72),true,5);await photo('loadout-scope',true);
-    await page.mouse.down();s=await snap(241);await page.mouse.up();await scopeState('scoped left auto-unscopes after shot',s,false,4);
+    await page.mouse.down();await scopeState('scoped left auto-unscopes after shot',await snap(72),false,4);
+    s=await snap(169);await page.mouse.up();await scopeState('auto rezoom after bolt',s,true,4);
     assert.equal(s.kills,1,'scoped shot must register on the target');results.push(s.ammo);
+    await page.mouse.down({button:'right'});await page.mouse.up({button:'right'});await scopeState('close automatic rezoom',await snap(72),false,4);
     await page.mouse.down({button:'right'});await scopeState('re-open scope after auto-unscope',await snap(72),true,4);
     await page.mouse.up({button:'right'});await scopeState('re-opened scope survives release',await snap(72),true,4);
     await page.mouse.down({button:'right'});await scopeState('manual right toggle closes scope',await snap(72),false,4);
     await page.mouse.up({button:'right'});await scopeState('manual close stays closed',await snap(72),false,4);
     await scopeState('unscoped left tap',await tap(),false,3);await scopeState('cooldown left tap',await tap(),false,3);
+    await page.mouse.down({button:'right'});await page.mouse.up({button:'right'});await scopeState('right tap during bolt',await snap(72),false,3);
+    await scopeState('bolt tap is discarded',await snap(48),false,3);
     await page.mouse.down({button:'right'});await page.mouse.up({button:'right'});await scopeState('right tap before reload',await snap(72),true,3);
-    await page.keyboard.press('KeyR');s=await snap(30);assert.ok(s.reloadFor>1);await scopeState('during reload',s,true,3);
+    await page.keyboard.press('KeyR');s=await snap(30);assert.ok(s.reloadFor>1);await scopeState('during reload',s,false,3);
     await pack();s=await select('Digit1');assert.deepEqual([s.weapon,s.ammo,s.reserve,s.reloadFor],['rifle',29,120,0]);results.push(s.ammo);
     await pack();s=await select('Digit2');assert.deepEqual([s.ammo,s.reserve],[3,20]);await scopeState('back to sniper from rifle',s,false,3);
     await page.keyboard.press('KeyR');s=await snap(245);assert.deepEqual([s.ammo,s.reserve],[5,18]);results.push(s.reserve);
@@ -73,7 +77,7 @@ try{
     await page.keyboard.press('Digit3');s=await snap(56);assert.equal(s.weapon,'knife');await page.keyboard.press('Digit1');s=await snap(75);assert.deepEqual([s.weapon,s.ammo,s.reserve],['sniper',5,18]);await scopeState('back to sniper from knife',s,false,5);
     await pack();s=await select(map==='cyber'?'KeyB':'Escape');assert.equal(s.weapon,'sniper');
     const input=await page.evaluate(()=>window.scopeInput);
-    assert.deepEqual(input.filter(e=>e.type!=='contextmenu').map(e=>e.type),Array.from({length:5},()=>['mousedown','mouseup']).flat());
+    assert.deepEqual(input.filter(e=>e.type!=='contextmenu').map(e=>e.type),Array.from({length:7},()=>['mousedown','mouseup']).flat());
     assert.ok(input.every(e=>e.trusted&&((e.type==='mouseup')||e.canceled)));
     scopeTrace[map]={input,stages};
     if(map==='cyber'){

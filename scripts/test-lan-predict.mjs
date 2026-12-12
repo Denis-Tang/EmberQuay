@@ -27,7 +27,7 @@ function random(seed) {
 
 function referenceServer(world, spawn) {
   const actor = {id: 'self', y: 0, ...spawn, vx: 0, vy: 0, vz: 0, pitch: 0, crouch: 0,
-    grounded: true, sprint: false, aim: false, sniperUnscopeLatch: false, weapon: 'rifle', primary: 'rifle',
+    grounded: true, sprint: false, aim: false, rezoom: false, weapon: 'rifle', primary: 'rifle',
     loadout: {rifle: {ammo: 21, reserve: 60}, sniper: {ammo: 2, reserve: 10}, knife: {ammo: 0, reserve: 0}},
     reloadFor: 0, equipFor: 0, respawnFor: 0, hp: 100, alive: true, kills: 0, deaths: 0,
     kind: 'human', appearance: 0, connected: true};
@@ -59,9 +59,9 @@ function referenceServer(world, spawn) {
   }
 
   function snapshot(tick) {
-    const {loadout, sniperUnscopeLatch: latch, slashFor, slashHeavy, ...self} = actor;
+    const {loadout, slashFor, slashHeavy, ...self} = actor;
     return {type: 'state', matchId: 'test', tick, time: 60-tick/30, over: false,
-      players: [{...self, ...loadout[self.weapon], latch, ack}], events: []};
+      players: [{...self, ...loadout[self.weapon], ack}], events: []};
   }
 
   return {enqueue, step, snapshot, get depth() { return queue.length; },
@@ -226,7 +226,7 @@ function lanGame(server, predictor) {
     lanShotTimeline: createLanShotTimeline(session.id, {own: assert.fail, hurt: assert.fail}),
     lanShots: createLanShotPresentation({predicted: assert.fail, fallback: assert.fail, hit: assert.fail, wall: assert.fail}),
     performance, SUBSTEP, lanInputDue, TAU: 2*Math.PI, maxAng: 1.5, clamp: (x, a, b) => Math.min(b, Math.max(a, x)),
-    damp: (a, b, rate, dt) => b+(a-b)*Math.exp(-rate*dt), held: key => keys.has(key), aimIntent: () => false, canAim: () => false,
+    damp: (a, b, rate, dt) => b+(a-b)*Math.exp(-rate*dt), held: key => keys.has(key), rifleAim: () => false,
     lanNames: new Map(), lanCorrection: new Vector3(), lanStepTime: 0, lanWeapon: 'rifle', weapon: 'rifle', mode: 'playing',
     ui: {setCrosshair: noop, settings: {sensitivity: 1}}, audio: {step: noop}, equipment: {reset: noop, update: noop},
     remote: {update: noop}, fx: {update: noop}, poseCamera: noop, lanEvents: noop, tickHud: noop, config: {tick: 2},
@@ -234,12 +234,22 @@ function lanGame(server, predictor) {
     primary: 'rifle', grounded: true, duration: 60, moveX: 0, moveZ: 0, aim: false, sprint: false, avatarClock: 0,
     killStreak: 0, ammo: 0, reserve: 0, reloadFor: 0, equipFor: 0, respawnFor: 0, hudClock: 0, elapsed: 0,
     xKick: 0, yKick: 0, aimWobble: 0, burst: 0, lanPendingShots: [],
-    aiming: 0, eyeMotion: 0, stepDist: 0, sniperChargeUntil: 0, sniperAim: false, lanEquipFromScope: false,
+    aiming: 0, eyeMotion: 0, stepDist: 0, sniperCooldown: 0, rezoom: false, aimTap: false, lanEquipFromScope: false,
     trigger: false, fireTap: false, aimMouse: false, heavyTap: false, jumpTap: false, emptyHeld: false, lanReload: false,
     mouseX: 0, mouseY: 0, lanProbe: null};
   lanLoop.runInNewContext(game);
   return game;
 }
+
+test('LAN HUD uses remaining sniper cooldown and stays at zero across idle syncs', () => {
+  const game = lanGame({snapshot: () => ({})}, {});
+  for (const [elapsed, cooldown] of [[1, .94], [1.1, .84], [2, 0], [3, -1], [4, 0]]) {
+    game.elapsed = elapsed;
+    game.syncLanWeapon({weapon: 'rifle', loadout: {rifle: {ammo: 30, reserve: 120}, sniper: {cooldown}},
+      reloadFor: 0, equipFor: 0});
+    assert.equal(game.sniperCooldown, Math.max(0, cooldown));
+  }
+});
 
 function stagedGame() {
   const bounds = {minX: -20, maxX: 20, minZ: -20, maxZ: 20};

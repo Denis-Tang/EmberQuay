@@ -3,7 +3,7 @@ import {BOT_NAMES, canSee, chest, createLanBots} from './lan-bots.mjs';
 import {BOT_SPAWN_SHIELD, SHOT_RANGE, botDamage} from '../src/bot-gunner.js';
 import {traceLanHitboxes} from '../src/lan-hitboxes.js';
 import {BUTTONS, EPS, FIRE, HEAVY, JUMP, LAN_WEAPONS as WEAPONS, PITCH_LIMIT, SUBSTEP as MAX_STEP,
-  inputEdges, stepMovement, yawAngle} from '../src/lan-movement.js';
+  inputEdges, stepMovement, validInputButtons, yawAngle} from '../src/lan-movement.js';
 import {newLanLoadout, packLanWeapons, shotDirection, stepLanWeapon} from '../src/lan-weapon.js';
 
 const INPUT_TIMEOUT = .3, MAX_INPUTS = 6, RESPAWN_SECONDS = 2.18; // Timeout is measured in simulation seconds.
@@ -99,7 +99,7 @@ export function createMatch(world, {players = [], botCount = 0, seconds = 300, w
     if (!s) return false;
     place(p, s);
     Object.assign(p, {
-      hp: 100, alive: true, historyStart: clock, shieldUntil: clock+shield, sprint: false, aim: false, sniperUnscopeLatch: false, weapon: p.primary,
+      hp: 100, alive: true, historyStart: clock, shieldUntil: clock+shield, sprint: false, aim: false, rezoom: false, weapon: p.primary,
       reloadFor: 0, equipFor: 0, respawnFor: 0, slashFor: 0, slash: null, control: null, edges: 0, inputs: [],
       deepInputSlices: 0, burst: 0, adsBlend: 0, emptyHeld: false, shotSeq: p.ack, shotIndex: 0, riflePress: undefined,
       loadout: newLanLoadout(),
@@ -143,7 +143,7 @@ export function createMatch(world, {players = [], botCount = 0, seconds = 300, w
     const p = roster.get(id);
     if (p?.kind !== 'human' || !p.connected) return false;
     Object.assign(p, {connected: false, control: null, edges: 0, inputs: [], deepInputSlices: 0, slashFor: 0, slash: null, reloadFor: 0,
-      aim: false, sniperUnscopeLatch: false, burst: 0, adsBlend: 0, emptyHeld: false, riflePress: undefined,
+      aim: false, rezoom: false, burst: 0, adsBlend: 0, emptyHeld: false, riflePress: undefined,
       sprint: false, vx: 0, vy: 0, vz: 0});
     recordPose(p);
     return true;
@@ -181,20 +181,22 @@ export function createMatch(world, {players = [], botCount = 0, seconds = 300, w
     return true;
   }
 
-  // Full held-state frames. For the sniper, aim is the client's latched scope state,
-  // not the raw right mouse button. Keep short press/release edges even on queue overflow.
+  // Capture edges once on receipt. A reused held frame must never repeat a sniper tap.
   function input(id, msg) {
     const p = roster.get(id);
     if (p?.kind !== 'human' || !p.connected || over || !msg || typeof msg !== 'object' || !Number.isSafeInteger(msg.seq) || msg.seq <= p.lastSeq ||
         !Number.isFinite(msg.yaw) || !Number.isFinite(msg.pitch) || typeof msg.weapon !== 'string' ||
-        !Object.hasOwn(WEAPONS, msg.weapon) || BUTTONS.some(k => typeof msg[k] !== 'boolean') ||
-        (msg.heavy !== undefined && typeof msg.heavy !== 'boolean') ||
-        (msg.active !== undefined && typeof msg.active !== 'boolean')) return false;
+        !Object.hasOwn(WEAPONS, msg.weapon) || !validInputButtons(msg)) return false;
     p.lastSeq = msg.seq;
     if (!p.alive) return true;
     if (p.staged && (msg.active !== true || !activate(p))) return true;
     const prev = p.inputs.at(-1)?.control ?? p.control;
     const control = {weapon: msg.weapon, yaw: yawAngle(msg.yaw), pitch: clamp(msg.pitch, -PITCH_LIMIT, PITCH_LIMIT), heavy: Boolean(msg.heavy)};
+    if (msg.weapon === 'sniper') {
+      control.aimTap = msg.aimTap;
+      control.fireTap = msg.fireTap;
+      control.autoRezoom = msg.autoRezoom;
+    }
     if (Number.isFinite(msg.view)) control.view = msg.view;
     for (const k of BUTTONS) control[k] = msg[k];
     p.inputs.push({seq: msg.seq, control, edges: inputEdges(prev, control)});
@@ -292,7 +294,7 @@ export function createMatch(world, {players = [], botCount = 0, seconds = 300, w
       (head ? 112 : 37) * Math.max(.76, 1-Math.max(0, distance-26)*.0063));
     victim.hp = Math.max(0, victim.hp-damage);
     if (victim.hp > 0) return;
-    Object.assign(victim, {alive: false, respawnFor: RESPAWN_SECONDS, aim: false, sniperUnscopeLatch: false, sprint: false,
+    Object.assign(victim, {alive: false, respawnFor: RESPAWN_SECONDS, aim: false, rezoom: false, sprint: false,
       equipFor: 0, reloadFor: 0, slashFor: 0, slash: null, control: null, edges: 0, inputs: []});
     victim.deaths++;
     p.kills++;
@@ -331,8 +333,8 @@ export function createMatch(world, {players = [], botCount = 0, seconds = 300, w
       if (p.control && p.control.until <= clock + EPS) { p.control = null; p.edges = 0; }
       const c = p.control, edges = p.edges;
       p.edges = 0;
-      stepMovement(world, p, dt, c, edges);
-      const action = stepLanWeapon(p, dt, c, edges, p.ack);
+      const scope = stepMovement(world, p, dt, c, edges);
+      const action = stepLanWeapon(p, dt, c, edges, p.ack, scope);
       // All attackers lose protection at fire/windup, before any hit is resolved.
       if (action?.fired) p.shieldUntil = clock;
       if (action?.contact) attacks.push({p, attack: action.contact});
@@ -368,11 +370,11 @@ export function createMatch(world, {players = [], botCount = 0, seconds = 300, w
     for (const p of roster.values()) {
       const {id, name, x, y, z, yaw, pitch, hp, alive, kills, deaths, crouch, grounded, sprint,
       weapon, primary, aim, loadout, reloadFor, equipFor, respawnFor, kind, appearance, connected, staged, shieldUntil,
-      vx, vy, vz, sniperUnscopeLatch: latch, ack} = p;
+      vx, vy, vz, rezoom, ack} = p;
       const {ammo, reserve} = loadout[weapon];
       players.push({id, name, x, y, z, yaw, pitch, hp, alive, kills, deaths, crouch, grounded, sprint,
         weapon, primary, aim, ammo, reserve, reloadFor, equipFor, respawnFor, kind, appearance, connected,
-        vx, vy, vz, latch, shield: Math.max(0, shieldUntil-clock), ...(staged ? {staged: true} : {}),
+        vx, vy, vz, rezoom, shield: Math.max(0, shieldUntil-clock), ...(staged ? {staged: true} : {}),
         ...(kind === 'human' ? {ack, arms: packLanWeapons(p)} : {})});
     }
     // LAN frames serialize clock explicitly. Keep the existing replay digest input stable.

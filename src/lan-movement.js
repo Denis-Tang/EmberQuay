@@ -2,11 +2,17 @@
 // Both sides must run exactly this code with the same SUBSTEP so a replay of the same
 // inputs from the same authoritative state lands on the same position.
 import {stepPlayer} from './player-collision.js';
+import {scopeLocked, sniperEdges, stepSniperScope} from './sniper-scope.js';
 
-// Version 1 requires explicit activation and identifies shots by trigger press.
-export const LAN_INPUT_PROTOCOL = 1;
+// Version 2 sends sniper button edges instead of a client-latched scope.
+export const LAN_INPUT_PROTOCOL = 2;
 export const BUTTONS = ['forward', 'back', 'left', 'right', 'jump', 'crouch', 'sprint', 'fire', 'aim', 'reload'];
-export const JUMP = 1, FIRE = 2, RELOAD = 4, HEAVY = 8;
+const optionalButtons = ['heavy', 'active', 'aimTap', 'fireTap', 'autoRezoom'];
+export function validInputButtons(input) {
+  return BUTTONS.every(k => typeof input[k] === 'boolean') &&
+    optionalButtons.every(k => input[k] === undefined || typeof input[k] === 'boolean');
+}
+export const JUMP = 1, FIRE = 2, RELOAD = 4, HEAVY = 8, SCOPE = 16;
 // Fixed simulation substep. The server advances in slices of at most this length.
 export const SUBSTEP = 1/60;
 export const PITCH_LIMIT = 86 * Math.PI / 180;
@@ -27,7 +33,11 @@ export function yawAngle(yaw) {
 export function inputEdges(prev, next) {
   let edges = 0;
   if (next.jump && !prev?.jump) edges |= JUMP;
-  if (next.fire && !prev?.fire) edges |= FIRE;
+  if (next.weapon === 'sniper') {
+    const {aimTap, fireTap} = sniperEdges(prev, next);
+    if (aimTap) edges |= SCOPE;
+    if (fireTap) edges |= FIRE;
+  } else if (next.fire && !prev?.fire) edges |= FIRE;
   if (next.heavy && !prev?.heavy) edges |= HEAVY;
   if (next.reload && !prev?.reload) edges |= RELOAD;
   return edges;
@@ -48,9 +58,7 @@ export function moveActor(world, p, dt, c, edges) {
   const n = Math.hypot(ahead, across);
   if (n > 1) { ahead /= n; across /= n; }
   const crouch = c?.crouch ?? false, low = crouch || p.crouch > 0;
-  if (p.sniperUnscopeLatch && (!c || !c.aim || p.weapon !== 'sniper')) p.sniperUnscopeLatch = false;
-  const allowAim = Boolean(c?.aim && !(p.weapon === 'sniper' && p.sniperUnscopeLatch));
-  p.aim = Boolean(allowAim && !p.equipFor && (p.weapon === 'sniper' || (p.weapon === 'rifle' && !p.reloadFor)));
+  if (p.weapon !== 'sniper') p.aim = Boolean(c?.aim && p.weapon === 'rifle' && !p.equipFor && !p.reloadFor);
   p.sprint = Boolean(c?.sprint && ahead > 0 && !low && !p.aim && !p.reloadFor && !c.fire && !c.heavy && !(edges & (FIRE | HEAVY)));
   const speed = (low ? (p.aim ? 1.76 : 2.32) : p.sprint ? 7.05 : p.aim ? 3.0 : 5.35) * (p.weapon === 'knife' ? 1.12 : 1);
   const s = Math.sin(p.yaw), cos = Math.cos(p.yaw);
@@ -68,6 +76,8 @@ export function moveActor(world, p, dt, c, edges) {
  * {ammo, reserve}; a missing entry simply cannot reload.
  */
 export function stepMovement(world, p, dt, c, edges) {
+  const aimTap = Boolean(edges & SCOPE);
+  const lockedAtPress = aimTap && scopeLocked(p.equipFor, p.reloadFor, p.loadout.sniper?.cooldown);
   p.equipFor = p.equipFor > dt+EPS ? p.equipFor-dt : 0;
   if (c) {
     p.yaw = yawAngle(c.yaw);
@@ -79,7 +89,7 @@ export function stepMovement(world, p, dt, c, edges) {
       p.reloadFor = p.slashFor = 0;
       p.slash = null;
       p.burst = 0;
-      p.sniperUnscopeLatch = false;
+      p.rezoom = false;
     }
   }
   const w = LAN_WEAPONS[p.weapon], mag = p.loadout[p.weapon];
@@ -91,5 +101,15 @@ export function stepMovement(world, p, dt, c, edges) {
     }
   }
   if (edges & RELOAD) beginReload(p);
+  let scope;
+  if (p.weapon === 'sniper') {
+    // stepLanWeapon decrements the magazine timer after movement. Use the same readiness here.
+    scope = stepSniperScope(p, {alive: p.alive, equipFor: p.equipFor, reloadFor: p.reloadFor,
+      cooldown: mag?.cooldown > dt+EPS ? mag.cooldown-dt : 0, ammo: mag?.ammo, reserve: mag?.reserve,
+      aimTap, lockedAtPress, fireTap: Boolean(edges & FIRE), autoRezoom: c?.autoRezoom});
+    p.aim = scope.aiming;
+    p.rezoom = scope.rezoom;
+  }
   moveActor(world, p, dt, c, edges);
+  return scope;
 }

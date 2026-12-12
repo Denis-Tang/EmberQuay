@@ -20,7 +20,7 @@ export function createLanPredictor(world) {
   }
 
   function adopt(self, keepSegment = false) {
-    const {x, y, z, vx, vy, vz, yaw, pitch, crouch, grounded, sprint, aim, latch,
+    const {x, y, z, vx, vy, vz, yaw, pitch, crouch, grounded, sprint, aim, rezoom,
       weapon, primary, ammo, reserve, reloadFor, equipFor, alive, id, arms, ack} = self;
     if (keepSegment) {
       before.x += x-state.x; before.y += y-state.y; before.z += z-state.z;
@@ -28,7 +28,7 @@ export function createLanPredictor(world) {
     }
     predictWeapons = Boolean(arms);
     const weapons = arms ? unpackLanWeapons(arms, ack) : {loadout: {[weapon]: {ammo, reserve}}};
-    state = {id, x, y, z, vx, vy, vz, yaw, pitch, crouch, grounded, sprint, aim, sniperUnscopeLatch: latch,
+    state = {id, x, y, z, vx, vy, vz, yaw, pitch, crouch, grounded, sprint, aim, rezoom,
       weapon, primary, ...weapons, reloadFor, equipFor, alive};
     if (!keepSegment) rememberPose();
   }
@@ -42,8 +42,8 @@ export function createLanPredictor(world) {
 
   function step(control, edges, seq) {
     rememberPose();
-    stepMovement(world, state, SUBSTEP, control, edges);
-    if (predictWeapons) return stepLanWeapon(state, SUBSTEP, control, edges, seq);
+    const scope = stepMovement(world, state, SUBSTEP, control, edges);
+    if (predictWeapons) return stepLanWeapon(state, SUBSTEP, control, edges, seq, scope);
   }
 
   function advance(control, seq) {

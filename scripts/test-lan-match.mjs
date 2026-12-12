@@ -386,7 +386,7 @@ test('rifle cadence, death accounting, and automatic respawn are server owned', 
   assert.equal(shots(match).length, 0);
 });
 
-test('sniper uses latched aim and distinct down edges; switching cannot bypass cadence', () => {
+test('sniper uses distinct down edges; switching cannot bypass cadence or queue scope', () => {
   const {match, send, hold, tap} = start();
   const scoped = {weapon: 'sniper', aim: true, yaw: Math.PI/2};
   send('a', {...scoped, fire: true});
@@ -394,25 +394,37 @@ test('sniper uses latched aim and distinct down edges; switching cannot bypass c
   assert.equal(member(match).aim, false);
   near(member(match).equipFor, .56-dt/2);
   hold('a', {...scoped, fire: true}, 40);
+  assert.equal(member(match).aim, false, 'holding right from the draw cannot queue scope');
+  hold('a', {...scoped, aim: false, fire: true}, 1);
+  hold('a', {...scoped, fire: true}, 1);
   assert.equal(member(match).aim, true);
   assert.equal(member(match).ammo, 5, 'held trigger does not carry the draw-time tap forward');
   tap('a', scoped); // the preceding frame already held fire; release first
   assert.equal(shots(match).length, 0);
-  hold('a', {...scoped, fire: true}, 34);
+  hold('a', {...scoped, fire: true}, 28);
   assert.equal(shots(match).length, 1);
   assert.equal(member(match).ammo, 4);
-  assert.equal(member(match).aim, false, 'sniper auto-unscopes immediately on actual shot even while stale aim:true is still arriving');
+  assert.equal(member(match).aim, false, 'sniper stays closed throughout the bolt');
+  hold('a', {...scoped, fire: true}, 6);
+  assert.equal(shots(match).length, 0, 'held left never repeats on rezoom');
+  assert.equal(member(match).aim, true, 'held right does not cancel automatic rezoom');
   hold('a', {...scoped, aim: false}, 1);
+  assert.equal(member(match).aim, true, 'release leaves scope open');
+  hold('a', scoped, 1);
   assert.equal(member(match).aim, false);
   tap('a', {...scoped, aim: false});
   assert.equal(shots(match).length, 1, 'unscoped tap also fires');
   hold('a', {weapon: 'knife'}, 1);
   hold('a', scoped, 19);
-  assert.equal(member(match).aim, true, 're-opening scope after release works cleanly');
+  assert.equal(member(match).aim, false, 'switching back cannot reopen during cooldown');
   tap('a', scoped);
   assert.equal(shots(match).length, 0, 'drawing another weapon does not reset sniper cooldown');
-  assert.equal(member(match).aim, true, 'rejected cooldown shot does not unscope');
+  assert.equal(member(match).aim, false, 'rejected cooldown shot stays unscoped');
   hold('a', scoped, 12);
+  assert.equal(member(match).aim, false, 'hip shot never schedules rezoom');
+  hold('a', {...scoped, aim: false}, 1);
+  hold('a', scoped, 1);
+  assert.equal(member(match).aim, true, 'fresh right edge reopens after readiness');
   tap('a', scoped);
   assert.equal(shots(match).length, 1);
   assert.equal(member(match).ammo, 2);

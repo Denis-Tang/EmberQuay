@@ -303,9 +303,7 @@ async function verifyMap(browser, origin, map, lane, result) {
     const second = await fire('sniper', 0, 1);
     check('scoped sniper shot auto-unscopes and confirms hit', !second.scope && second.hitActive);
     if (crosshairOnly) {
-      await page.mouse.down({ button: 'right' });
-      await page.mouse.up({ button: 'right' });
-      await phase(72);
+      check('bolt completes and scope reopens before the switch', (await phase(180)).scope);
       await page.keyboard.press('Digit3');
       const knife = await phase(1);
       check('switching from scope to knife immediately restores a neutral HUD reticle', knife.weapon === 'knife' && !knife.scope &&

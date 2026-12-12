@@ -19,7 +19,7 @@ const tests = [
   'scripts/test-equip-motion.mjs', 'scripts/test-art-score.mjs', 'scripts/test-character-detail.mjs',
   'scripts/test-map-surfaces.mjs', 'scripts/test-hand-art.mjs', 'scripts/test-hand-motion.mjs', 'scripts/test-districts.mjs', 'scripts/test-gate-maps.mjs', 'scripts/test-host-gates.mjs', 'scripts/test-visual-staging.mjs', 'scripts/test-isolated-gates.mjs', 'scripts/test-style-rewarm.mjs', 'scripts/test-lan-protocol.mjs',
   // gameplay and rendering budgets
-  'scripts/test-gameplay-audio.mjs', 'scripts/test-crosshair.mjs', 'scripts/test-render-budget.mjs', 'scripts/test-high-quality-composite.mjs',
+  'scripts/test-gameplay-audio.mjs', 'scripts/test-crosshair.mjs', 'scripts/test-sniper-scope.mjs', 'scripts/test-render-budget.mjs', 'scripts/test-high-quality-composite.mjs',
   'scripts/test-effects-pools.mjs', 'scripts/test-reflection-pass.mjs', 'scripts/test-2k-load.mjs',
   // desktop shell
   'scripts/test-desktop.mjs', 'scripts/test-desktop-package-graph.mjs',

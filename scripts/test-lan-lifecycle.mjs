@@ -40,7 +40,7 @@ function fixture() {
     predictor: { reset: noop, reconcile: () => ({ snap: true }), sample: () => self },
     equipment: { reset: noop, update: noop }, audio: { spawn: noop }, ui: { screen: noop, notice: noop },
     document: { pointerLockElement: null }, renderer: { domElement: {} }, fx: { update: noop },
-    remote: { update: noop }, syncLanWeapon: noop, inputsOff: noop, tickHud: noop, poseCamera: noop,
+    remote: { update: noop }, warmScene: { resume: noop }, syncLanWeapon: noop, inputsOff: noop, tickHud: noop, poseCamera: noop,
     rankRows: () => [], returnToLan: noop, performance, clamp: MathUtils.clamp, seq: 1, config: { tick: 2 },
   });
   simulate(1 / 60, 1 / 60); // Queues tick 9 behind the rendered tick 8.

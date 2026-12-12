@@ -31,7 +31,7 @@ test('WebSocket input pumps the real room before any timer wake', { timeout: 100
   function send(msg) { socket.send(JSON.stringify(msg)); }
   await once(socket, 'open', { signal: AbortSignal.timeout(3000) });
   t.mock.timers.enable({ apis: ['setTimeout'] });
-  send({ type: 'join', name: 'Host' });
+  send({ type: 'join', name: 'Host', protocol: LAN_INPUT_PROTOCOL });
   const error = await barrier;
   assert.match(error.message, /不支持/);
   assert.equal(states.at(-1).players[0].ack, 1, 'no timer ran, so only the message pump can publish ACK 1');

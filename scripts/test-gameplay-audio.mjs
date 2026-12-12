@@ -119,6 +119,9 @@ test('prepare builds the graph at load; the entry click only resumes it, even be
     assert.equal(constructed, 1);
     assert.ok(context.nodes.some(n => n.kind === 'convolver'), 'sniper reverb is built at load');
     const built = context.nodes.length;
+    audio.spawn();
+    audio.step();
+    assert.equal(context.started.length, 0, 'autoplay is running but suspend and the first click are still pending');
     const unlocking = audio.unlock(); // the click lands while the suspension is still pending
     settle();
     assert.equal(await unlocking, true);

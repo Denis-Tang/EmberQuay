@@ -1,3 +1,36 @@
+// Compare with the last sample, including programs linked between callbacks. Released
+// programs never subtract from the count or stay alive just for the probe.
+export function createProgramCounter(programs) {
+  const seen = new WeakSet(programs);
+  return current => {
+    let added = 0;
+    for (const program of current) {
+      if (seen.has(program)) continue;
+      seen.add(program);
+      added++;
+    }
+    return added;
+  };
+}
+
+// Same unlock and entry as a click, without pointer lock. No await or presentation
+// opportunity separates them, so report their combined wall time as one blocking span.
+export function startBenchMatch(audio, enterPlay, now = () => performance.now()) {
+  const start = now();
+  audio.unlock();
+  enterPlay('new');
+  return [now() - start];
+}
+
+export function createBenchTrigger(shotDelay) {
+  let firstFrame;
+  return now => {
+    firstFrame ??= now;
+    const elapsed = now - firstFrame - shotDelay * 1000;
+    return elapsed >= 0 && elapsed % 3000 < 1000;
+  };
+}
+
 // GPU time per render section via EXT_disjoint_timer_query_webgl2 (bench mode only).
 // TIME_ELAPSED queries cannot nest, so sections must be sequential within a frame, and
 // probes share one lock: while one probe's query is open, the others skip their sections.

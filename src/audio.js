@@ -9,7 +9,7 @@ export function createAudio() {
   let lastHurt = -Infinity, lastFeedback = -Infinity;
   let stepSide = 1;
   let reloadSounds = [];
-  let parked = null, resuming = false;
+  let parked = null, unlocked = false, resuming = false;
 
   function createCanyonImpulse(audioCtx, seconds = 1.45) {
     const rate = audioCtx.sampleRate;
@@ -127,7 +127,9 @@ export function createAudio() {
     if (!prepare()) return false;
     // Pointer lock can enter the match before resume() settles; until then voices are scheduled
     // on the paused clock and start the moment it resumes, so the spawn cue is not lost.
-    resuming = true;
+    // The paused clock does not advance, so rate-limited repeats of the same sound
+    // can queue only their first occurrence until resume completes.
+    unlocked = resuming = true;
     try {
       if (parked) await parked;
       parked = null;
@@ -151,6 +153,7 @@ export function createAudio() {
   }
 
   function time() {
+    if (!unlocked) return -Infinity; // Autoplay may still be running while prepare's suspend is pending.
     const live = ctx?.state === 'running' || (resuming && ctx?.state === 'suspended');
     return live && volume > 0 ? ctx.currentTime : -Infinity;
   }

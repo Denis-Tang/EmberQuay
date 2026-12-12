@@ -19,6 +19,31 @@ export const QUALITY_PRESETS = Object.freeze({
 });
 export const QUALITY_IDS = Object.freeze(['auto', ...Object.keys(QUALITY_PRESETS)]);
 
+// Drain changes in one chain so boot waits for the latest preset. Recheck after each
+// asynchronous batch: entering play defers unfinished work until the next pause/results.
+export function createSceneWarmup(getMode, getConfig, run) {
+  let queue = Promise.resolve(), pending = false;
+  const canRun = () => getMode() !== 'playing' && getMode() !== 'error';
+  async function drain() {
+    while (pending && canRun()) {
+      pending = false;
+      const config = getConfig();
+      const path = { worldDisplay: !config.composite, offscreen: Boolean(config.composite || config.reflection) };
+      function allowed() {
+        // Remember a skipped batch even if play ends before the other compiles settle.
+        if (!canRun() || getConfig() !== config) pending = true;
+        return !pending;
+      }
+      await run(path, allowed);
+    }
+  }
+  function resume() {
+    if (pending) queue = queue.then(drain, drain);
+    return queue;
+  }
+  return { request() { pending = true; return resume(); }, resume };
+}
+
 /** Device-pixel scale for a CSS viewport: honours the preset's DPR floor/ceiling and pixel cap. */
 export function drawingScale({ dpr = 1, width, height, preset }) {
   const p = QUALITY_PRESETS[preset];

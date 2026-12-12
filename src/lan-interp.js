@@ -1,5 +1,6 @@
 const OFFSET_WINDOW_MS = 2000;
 const OFFSET_RESET_MS = 100;
+const MAX_SLEW = .12;
 // A 30 s Chromium trace with six BOT had 22.30 ms p95 arrival gaps.
 // At 144 Hz, 50 ms was the shortest tested delay below 1% extrapolation with at least 99% moving samples.
 export const LAN_INTERPOLATION_DELAY_MS = 50;
@@ -17,19 +18,23 @@ export function createSnapshotBuffer({tickMs = 1000/LEGACY_TICK_RATE, delayMs = 
       !Number.isSafeInteger(capacity) || capacity < 1) throw new RangeError('Invalid snapshot buffer options');
 
   const snapshots = [], offsets = [];
-  let matchId, offset, lastSampleAt;
+  let matchId, offset, lastSampleAt, lastTick, anchor;
 
   function push(state, receivedAt) {
     const {matchId: id, tick, players, clock} = state;
     if (matchId !== id) {
       matchId = id;
       snapshots.length = offsets.length = 0;
-      offset = lastSampleAt = undefined;
+      offset = lastSampleAt = lastTick = anchor = undefined;
     }
     if (snapshots.length && tick <= snapshots.at(-1).tick) return;
     snapshots.push({tick, players, clock: Number.isFinite(clock) ? clock : undefined,
       byId: new Map(players.map(p => [p.id, p]))});
-    if (snapshots.length > capacity) snapshots.shift();
+    if (snapshots.length > capacity) {
+      // A burst can evict the entire render interval. Keep one left endpoint for catch-up.
+      const expired = snapshots.shift();
+      if (expired.tick <= lastTick) anchor = expired;
+    }
 
     const arrivalOffset = receivedAt-tick*tickMs;
     // A host stall can shift the wall clock without advancing simulation ticks.
@@ -48,17 +53,23 @@ export function createSnapshotBuffer({tickMs = 1000/LEGACY_TICK_RATE, delayMs = 
     // tick past the newest snapshot); starved (extrapolation exhausted, remote actors hold still).
     if (!snapshots.length) return {players: [], clock: undefined, tick: -Infinity, mode: 'starved'};
     // Limit slew by frame time as well as call count to keep render time advancing.
-    const slew = Math.min(1, Math.max(0, now-(lastSampleAt ?? now))*.12);
+    const elapsed = Math.max(0, now-(lastSampleAt ?? now));
+    const slew = Math.min(1, elapsed*MAX_SLEW);
     offset += Math.max(-slew, Math.min(slew, offsets[0].value-offset));
     lastSampleAt = now;
-    const tick = (now-offset-delayMs)/tickMs;
-    const oldest = snapshots[0];
-    if (tick <= oldest.tick) return {players: oldest.players, clock: oldest.clock, tick: oldest.tick, mode: 'oldest'};
+    const target = (now-offset-delayMs)/tickMs;
+    const oldest = snapshots[0], newest = snapshots.at(-1);
+    // Even a hard offset reset must respect the render clock. Hold if ahead, or
+    // catch up at the usual 12% slew rate, starting at the last *displayed* tick.
+    const tick = lastTick === undefined ? Math.max(oldest.tick, target)
+      : Math.max(lastTick, Math.min(target, lastTick+elapsed*(1+MAX_SLEW)/tickMs));
+    lastTick = Math.min(tick, newest.tick+1);
+    if (tick === oldest.tick) return {players: oldest.players, clock: oldest.clock, tick, mode: 'oldest'};
 
-    for (let i = 1; i < snapshots.length; i++) {
+    for (let i = tick < oldest.tick ? 0 : 1; i < snapshots.length; i++) {
       const newer = snapshots[i];
       if (tick > newer.tick) continue;
-      const older = snapshots[i-1], t = (tick-older.tick)/(newer.tick-older.tick);
+      const older = i ? snapshots[i-1] : anchor, t = (tick-older.tick)/(newer.tick-older.tick);
       const clock = t === 1 ? newer.clock : older.clock === undefined || newer.clock === undefined
         ? undefined : mix(older.clock, newer.clock, t);
       const players = newer.players.map(p => {
@@ -72,10 +83,10 @@ export function createSnapshotBuffer({tickMs = 1000/LEGACY_TICK_RATE, delayMs = 
       return {players, clock, tick, mode: 'interp'};
     }
 
-    const newest = snapshots.at(-1), dt = Math.min(tick-newest.tick, 1)*tickMs/1000;
+    const dt = (lastTick-newest.tick)*tickMs/1000;
     return {players: newest.players.map(p => ({...p, x: p.x+(p.vx??0)*dt, y: p.y+(p.vy??0)*dt, z: p.z+(p.vz??0)*dt})),
-      clock: newest.clock === undefined ? undefined : newest.clock+dt, tick: Math.min(tick, newest.tick+1),
-      mode: tick-newest.tick > 1 ? 'starved' : 'extrap'};
+      clock: newest.clock === undefined ? undefined : newest.clock+dt, tick: lastTick,
+      mode: lastTick === newest.tick+1 && target > lastTick ? 'starved' : 'extrap'};
   }
 
   return {push, sample};

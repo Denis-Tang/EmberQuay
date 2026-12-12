@@ -3,7 +3,9 @@ import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { Script } from 'node:vm';
 import { Vector3 } from 'three';
+import { createMatch } from '../server/match.mjs';
 import { loadLanWorld } from '../server/lan-world.mjs';
+import { collisionWorld } from '../src/world-kit.js';
 import { BUTTONS, JUMP, SUBSTEP, inputEdges, stepMovement } from '../src/lan-movement.js';
 import { createLanPredictor, lanInputDue } from '../src/lan-predict.js';
 import { createSnapshotBuffer } from '../src/lan-interp.js';
@@ -198,7 +200,8 @@ test('an empty server queue can correct prediction even when all inputs eventual
 
 // Run the game loop's LAN functions with a reference server and no renderer.
 const main = readFileSync(new URL('../src/main.js', import.meta.url), 'utf8');
-const lanLoop = new Script('"use strict";\n'+['inputsOff', 'cameraLook', 'decayRecoil', 'sendLanInput', 'syncLanWeapon', 'applyLanState', 'lanSimulation']
+const lanLoop = new Script('"use strict";\n'+['inputsOff', 'enterPlay', 'showPlay', 'cameraLook', 'decayRecoil', 'sendLanInput',
+  'syncLanWeapon', 'applyLanState', 'presentRemoteShot', 'lanSimulation']
   .map(name => main.match(new RegExp(`^  function ${name}\\([^]*?^  }`, 'm'))[0]).join('\n'));
 
 function lanGame(server, predictor) {
@@ -224,6 +227,109 @@ function lanGame(server, predictor) {
   lanLoop.runInNewContext(game);
   return game;
 }
+
+function stagedGame() {
+  const bounds = {minX: -20, maxX: 20, minZ: -20, maxZ: 20};
+  const spawn = {x: 0, z: 0, yaw: 0};
+  const world = {bounds, blocks: [], spawnPoints: [spawn, {...spawn, z: -8}], ...collisionWorld([], bounds)};
+  const match = createMatch(world, {players: [{id: 'host'}, {id: 'self'}], initialSpawns: [spawn]});
+  const predictor = createLanPredictor(world), resets = [], corrections = [], sent = [];
+  const snapshot = tick => ({...match.snapshot(), matchId: 'test', tick});
+  const game = lanGame({snapshot, enqueue: input => sent.push(input)}, {
+    ...predictor,
+    reset(self) { resets.push(self.z); predictor.reset(self); },
+    reconcile(self) { const delta = predictor.reconcile(self); corrections.push(delta.dz); return delta; },
+  });
+  game.camera = {position: new Vector3(1, 2, 3), rotation: new Vector3()};
+  game.eyeHeight = () => 1.6;
+  game.ui.screen = game.ui.notice = game.audio.spawn = game.syncHud = () => {};
+  game.mode = 'start';
+  game.applyLanState(game.session.latest);
+  return {match, snapshot, predictor, game, sent, resets, corrections};
+}
+
+test('staged entry resets at the chosen spawn without reconciling the placeholder', () => {
+  const {match, snapshot, predictor, game, sent, resets, corrections} = stagedGame();
+  assert.equal(game.lanSelf.staged, true);
+  assert.equal(game.lanSelf.z, 0);
+  game.mode = 'playing';
+  game.sendLanInput(true);
+  assert.equal(match.input('host', sent[0]), true);
+  assert.equal(match.input('self', sent[0]), true);
+  match.step(SUBSTEP);
+  game.applyLanState(snapshot(1));
+  assert.equal(game.lanSelf.z, -8);
+  assert.deepEqual(corrections, []);
+  assert.deepEqual(resets, [-8]);
+  assert.equal(predictor.sample(0).z, -8);
+  assert.equal(game.player.z, -8);
+  game.keys.add('forward');
+  game.sendLanInput(true);
+  assert.ok(predictor.sample(1).z < -8);
+  assert.equal(match.input('self', sent[1]), true);
+  match.step(SUBSTEP);
+  game.applyLanState(snapshot(2));
+  assert.deepEqual(corrections, [0]);
+});
+
+test('staged frames send active controls without predicted movement or local fire', () => {
+  const {game, sent, snapshot, resets} = stagedGame();
+  const shots = [];
+  game.kickCamera = () => shots.push('kick');
+  game.lanShots.predict = () => shots.push('fire');
+  game.mode = 'playing';
+  game.keys.add('forward');
+  game.fireTap = true;
+  game.session.latest = snapshot(1);
+  game.lanSimulation(SUBSTEP, SUBSTEP);
+  assert.ok(sent[0].active && sent[0].forward && sent[0].fire);
+  assert.deepEqual(shots, []);
+  assert.equal(game.lanPoseStep, 0);
+  assert.deepEqual(resets, []);
+});
+
+test('entering a staged match keeps the menu camera and HUD until activation', () => {
+  const {game, sent, match, snapshot} = stagedGame();
+  const presented = [];
+  game.pending = 'new';
+  game.poseCamera = () => presented.push(game.player.z);
+  game.syncHud = () => presented.push('hud');
+  game.ui.screen = mode => presented.push(mode);
+  game.audio.spawn = () => presented.push('spawn');
+  game.enterPlay('new');
+  game.lanSimulation(SUBSTEP, SUBSTEP);
+  assert.deepEqual(presented, []);
+  assert.deepEqual(game.camera.position.toArray(), [1, 2, 3]);
+  assert.equal(sent[0].active, true);
+  assert.equal(match.input('host', sent[0]), true);
+  assert.equal(match.input('self', sent[0]), true);
+  match.step(SUBSTEP);
+  game.session.latest = snapshot(1);
+  game.lanSimulation(SUBSTEP, SUBSTEP);
+  assert.deepEqual(presented, ['playing', 'hud', 'spawn', -8]);
+});
+
+test('remote timeline preserves protected shots without flesh impacts or hurt', () => {
+  const {game} = stagedGame();
+  const impacts = [], released = [];
+  const shot = {tick: 2, shooter: 'host', from: [0, 1, 0], to: [0, 1, -8], weapon: 'rifle', hit: 'peer'};
+  for (const [eventIndex, fields] of [{protected: true}, {protected: true, hit: 'self'},
+    {}, {hit: null, wall: [0, 0, 1]}].entries()) {
+    game.lanShotTimeline.receive({...shot, eventIndex, ...fields});
+  }
+  game.session.sampleRemote = () => ({players: [], tick: 2});
+  game.remote.update = (peers, self, dt, shots) => released.push(...shots);
+  game.remote.muzzle = () => null;
+  game.start = new Vector3();
+  game.lanFrom = new Vector3();
+  game.lanTo = new Vector3();
+  game.side = new Vector3();
+  game.fx.tracer = () => {};
+  game.fx.impact = (at, normal, flesh) => impacts.push(flesh);
+  game.lanSimulation(SUBSTEP, SUBSTEP);
+  assert.equal(released.length, 4);
+  assert.deepEqual(impacts, [true, false]);
+});
 
 test('LAN render frames accumulate input at 60 Hz and cap a stalled frame at six substeps', async () => {
   const world = await loadLanWorld('cyber');

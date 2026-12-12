@@ -4,7 +4,9 @@ import {existsSync} from 'node:fs';
 import {chromium} from './isolated-browser.mjs';
 import {createServer} from 'vite';
 import {loadLanWorld} from '../server/lan-world.mjs';
-import {DISTRICT_IDS} from '../src/districts.js';
+import {gateArgs} from './isolated-gates.mjs';
+
+const {maps}=gateArgs();
 
 const executablePath=[process.env.BROWSER_PATH,'C:/Program Files/Google/Chrome/Application/chrome.exe',
   'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe','/usr/bin/chromium'].find(p=>p&&existsSync(p));
@@ -21,7 +23,7 @@ try{
   await server.listen();
   const origin=new URL(server.resolvedUrls.local[0]).origin;
   browser=await chromium.launch({executablePath});
-  for(const id of DISTRICT_IDS){
+  for(const id of maps){
     const node=await loadLanWorld(id),page=await browser.newPage(),errors=[];
     try{
       page.on('pageerror',error=>errors.push(error.message));

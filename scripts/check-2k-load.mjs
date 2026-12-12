@@ -1,11 +1,12 @@
-import { GATE_MAPS } from './gate-maps.mjs';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import {gateMaps} from './gate-maps.mjs';
+import {gateArgs} from './isolated-gates.mjs';
 
 // Samples come from one fixed-rate, real-hardware OS trace, not from rAF or draw-call estimates.
-export function check2kLoad({ setup, maps }) {
+export function check2kLoad({ setup, maps }, selection) {
   for (const key of ['machine', 'gpu', 'driver', 'browser', 'sampler']) {
     assert.ok(typeof setup?.[key] === 'string' && setup[key].trim(), `missing measured setup.${key}`);
   }
@@ -13,7 +14,8 @@ export function check2kLoad({ setup, maps }) {
   assert.deepEqual(setup.viewport, [2560, 1440]);
   assert.ok(Number.isFinite(setup.targetFps) && setup.targetFps > 0, 'missing common fixed-rate target');
   const report = {};
-  for (const map of GATE_MAPS) {
+  // Every district unless the caller names a scope; a two-map archive must say so explicitly.
+  for (const map of gateMaps(selection)) {
     const pairs = maps?.[map];
     assert.ok(Array.isArray(pairs) && pairs.length >= 3, `${map}: need at least three matched captures (无基线或配对样本不足)`);
     report[map] = pairs.map(({ reference, candidate }, i) => {
@@ -37,7 +39,8 @@ export function check2kLoad({ setup, maps }) {
 }
 
 if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.meta.url) {
-  const file = process.argv[2];
-  assert.ok(file, 'Usage: npm run check:2k-load -- <same-machine trace summary JSON>');
-  console.log(JSON.stringify(check2kLoad(JSON.parse(await readFile(file, 'utf8'))), null, 2));
+  const {maps, positionals} = gateArgs({allowPositionals:true});
+  const [file] = positionals;
+  assert.ok(file && positionals.length === 1, 'Usage: npm run check:2k-load -- <same-machine trace summary JSON> [--maps a,b]');
+  console.log(JSON.stringify(check2kLoad(JSON.parse(await readFile(file, 'utf8')), maps), null, 2));
 }

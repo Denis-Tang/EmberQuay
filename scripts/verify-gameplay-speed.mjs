@@ -3,26 +3,25 @@ import {execFileSync} from 'node:child_process';
 import {existsSync} from 'node:fs';
 import {mkdir, writeFile} from 'node:fs/promises';
 import {resolve} from 'node:path';
-import {parseArgs} from 'node:util';
+import {gateArgs, expectedSpeed as expected, speedTolerance as tolerance, percent, speedPass} from './isolated-gates.mjs';
 import {chromium} from './isolated-browser.mjs';
 import {createServer} from 'vite';
 import {collisionWorld} from '../src/world-kit.js';
 
-const {values: {out, ffmpeg}} = parseArgs({options: {out: {type: 'string'}, ffmpeg: {type: 'string'}}});
+const {values: {out, ffmpeg}, maps:selected} = gateArgs({options: {out: {type: 'string'}, ffmpeg: {type: 'string'}}});
 if (ffmpeg && !out) throw Error('--ffmpeg requires --out <new-directory>');
 const executablePath = [process.env.BROWSER_PATH, 'C:/Program Files/Google/Chrome/Application/chrome.exe',
   'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe', '/usr/bin/chromium'].find(p => p && existsSync(p));
 const hz = 120, stride = 6, warmup = 48, ticks = 1800, windowTicks = 60;
 const stopFrames = 3; // A 150 ms near-stop, not a stationary pose or a speed sample.
 const frameSeconds = stride/hz, windowFrames = windowTicks/stride;
-const expected = 5.35, tolerance = .05, hull = .34;
+const hull = .34;
 const viewport = {width: 768, height: 432};
 const distance = (a,b) => Math.hypot(a.x-b.x, a.z-b.z);
 const travel = (a,b) => ({x:b.x-a.x, z:b.z-a.z});
 const heading = ({x,z}) => Math.atan2(x,z);
 const angle = (a,b) => Math.abs(Math.atan2(Math.sin(a-b), Math.cos(a-b)));
 const gap = (a,b) => Math.hypot(a[0]-b[0],a[2]-b[2]);
-const percent = (a,b) => 100*Math.abs(a-b)/b;
 
 function measure(path) {
   const a = path[0], b = path.at(-1), displacement = distance(a,b);
@@ -213,8 +212,7 @@ async function runMap(browser, origin, map) {
           input:Buffer.concat(samples.slice(clip.index,clip.index+clip.frames).map(s=>Buffer.from(s.jpeg,'base64'))),maxBuffer:4*1024*1024});
       }
     }
-    const pass=percent(player.speed,expected)<=100*tolerance && player.maxHeadingDeviationDeg<=2 &&
-      ai.speedSegments.length>=3 && ai.speedSegments.every(s=>s.differencePercent<=100*tolerance) && !ai.collisions.length;
+    const pass=speedPass(player,ai);
     return {map,query,gpu,keys,pass,player,ai,clip,errors};
   } finally {
     await page.close();
@@ -230,7 +228,7 @@ try {
   await server.listen();
   browser=await chromium.launch({executablePath});
   const origin=new URL(server.resolvedUrls.local[0]).origin, maps=[];
-  for(const map of ['cyber','harbor']){
+  for(const map of selected){
     const result=await runMap(browser,origin,map);
     maps.push(result);
     const {player,ai,pass}=result;

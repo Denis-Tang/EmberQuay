@@ -6,43 +6,41 @@ import {mkdir,readFile,writeFile} from 'node:fs/promises';
 import {platform,arch,release} from 'node:os';
 import {dirname,resolve,join} from 'node:path';
 import {fileURLToPath} from 'node:url';
-import {parseArgs} from 'node:util';
+import {gateArgs} from './isolated-gates.mjs';
 import {createServer} from 'vite';
 import {chromium} from './isolated-browser.mjs';
-import {shots as harborShots} from '../src/map.js';
-import {shots as cyberShots} from '../src/cyber-map.js';
+import {artSite} from './isolated-sites.mjs';
 import {DEFAULT_BINDINGS} from '../src/controls.js';
 
 const ROOT=fileURLToPath(new URL('../',import.meta.url));
 const HZ=120,SEED=0x7151de;
 const usage=`Capture one bounded pilot run (never assigns a score or full coverage).
-node scripts/capture-art-audit.mjs --out <new-dir> [--map harbor|cyber|both]
+node scripts/capture-art-audit.mjs --out <new-dir> [--maps a,b | --map id|both|all]
   [--shard site|switch|switch-all|all] [--size 640x360] [--quality balanced|fast|high]
   [--max-transition-ticks 120]
 site: one RGB/ID pair per map. switch: the two rifle/knife directions. all (default): site + switch.
 switch-all: six rifle/sniper/knife directions, including two real backpack operations.
 Switches save one RGB/ID pair per tick at 120 Hz; limit ticks for a smoke run (truncation is a gap).
 Existing output dirs are rejected. A failed run leaves partial evidence in its own dir.`;
-const {values}=parseArgs({options:{help:{type:'boolean'},out:{type:'string'},map:{type:'string',default:'both'},
+const {values,maps}=gateArgs({legacyBoth:true,options:{help:{type:'boolean'},out:{type:'string'},
   shard:{type:'string',default:'all'},size:{type:'string',default:'640x360'},quality:{type:'string',default:'balanced'},
   'max-transition-ticks':{type:'string',default:'120'}}});
 if(values.help){console.log(usage);process.exit(0);}
 const size=values.size.match(/^(\d{3,4})x(\d{3,4})$/)?.slice(1).map(Number);
 const cap=Number(values['max-transition-ticks']);
-if(!values.out?.trim()||!['both','harbor','cyber'].includes(values.map)||!['all','site','switch','switch-all'].includes(values.shard)||
+if(!values.out?.trim()||!['all','site','switch','switch-all'].includes(values.shard)||
   !['fast','balanced','high'].includes(values.quality)||!size||size[0]<400||size[1]<240||size[0]>1600||size[1]>900||!Number.isSafeInteger(cap)||cap<1||cap>240){
   throw Error(usage);
 }
 // Provenance only. The browser receives the fixed SEED, never these fields.
 const captureId=randomUUID(),startedAt=new Date().toISOString();
 const path=resolve(values.out);
-const maps=values.map==='both'?['harbor','cyber']:[values.map];
 const wantSite=['site','all'].includes(values.shard),wantSwitch=values.shard!=='site';
 const hash=bytes=>createHash('sha256').update(bytes).digest('hex');
 async function json(file,payload){await writeFile(file,JSON.stringify(payload,null,2)+'\n',{flag:'wx'});}
 const git=args=>execFileSync('git',args,{cwd:ROOT,encoding:'utf8',maxBuffer:10_000_000});
 const head=git(['rev-parse','HEAD']).trim();
-const sourceFiles=[...new Set(git(['ls-files','--cached','--others','--exclude-standard','-z','--','src','public','scripts/capture-art-audit.mjs','package.json','package-lock.json','index.html']).split('\0').filter(Boolean))].sort();
+const sourceFiles=[...new Set(git(['ls-files','--cached','--others','--exclude-standard','-z','--','src','public','scripts/capture-art-audit.mjs','scripts/isolated-sites.mjs','scripts/isolated-gates.mjs','scripts/gate-maps.mjs','package.json','package-lock.json','index.html']).split('\0').filter(Boolean))].sort();
 const sourceHashes=Object.fromEntries(await Promise.all(sourceFiles.map(async file=>[file,existsSync(join(ROOT,file))?hash(await readFile(join(ROOT,file))):null])));
 const sourceSha256=hash(JSON.stringify(sourceHashes));
 const envBin=process.env.BROWSER_PATH;
@@ -67,10 +65,6 @@ const run={schema:'ember-art-capture-index/v1',scope:'pilot',status:'in-progress
     'No scorer observations.json conversion: ID PNGs are diagnostic, not approved subject masks; frozen conditions, PPM/PGM takes, verified landmarks/visibility and independent replay are still required.']};
 await json(join(path,'run-plan.json'),run);
 
-const sites={
-  harbor:{name:'old-harbor-arcade',shot:'lane',pose:harborShots.lane,targets:[[-12.05,7.28],[-12.5,7.5],[-11.65,7.8]]},
-  cyber:{name:'night-tide-market',shot:'facade',pose:cyberShots.facade,targets:[[20.8,10.4],[20.28,10.75],[20.1,10.2]]},
-};
 const transitionRequirements=[
   ['rifle-to-knife','rifle','knife','Digit3'],['knife-to-rifle','knife','rifle','Digit1'],
   ['rifle-to-sniper','rifle','sniper','Digit2','KeyB'],['sniper-to-knife','sniper','knife','Digit3'],
@@ -211,7 +205,7 @@ async function runMap(district) {
       }
       frames.push(frame);return frame;
     }
-    const site=sites[district],p=site.pose;
+    const site=await artSite(district),p=site.pose;
     await mark('playwright-click',{target:'[data-testid=start]'});
     await page.getByTestId('start').click();
     await page.waitForFunction(()=>__ember.snapshot().mode==='playing'&&Boolean(document.pointerLockElement));

@@ -1,17 +1,17 @@
 // Isolated CI/VM only: EMBER_ISOLATED_BROWSER=1 node scripts/verify-gameplay-audio.mjs --out <new-dir>
-// Captures a real-time harbor match. Does not modify any production file or simulate AudioContext time.
+// Captures real-time solo matches. Does not modify any production file or simulate AudioContext time.
 import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
-import { parseArgs } from 'node:util';
+import { gateArgs } from './isolated-gates.mjs';
 import { chromium } from './isolated-browser.mjs';
 import { createServer } from 'vite';
-import { playerFits } from '../src/player-collision.js';
+import { lane, walkYaw } from './isolated-sites.mjs';
 
-const {values: {out}} = parseArgs({options: {out: {type: 'string'}}});
+const {values: {out},maps} = gateArgs({options: {out: {type: 'string'}}});
 assert.ok(out, 'Pass --out <new-dir> (PCM and trace output)');
-const dir = resolve(out);
+const root = resolve(out);
 const executablePath = [process.env.BROWSER_PATH, 'C:/Program Files/Google/Chrome/Application/chrome.exe',
   'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe', '/usr/bin/chromium', '/usr/bin/google-chrome']
   .find(p => p && existsSync(p));
@@ -179,7 +179,7 @@ function decode({chunks, firstFrame}) {
 
 // The same synth, a native offline render, no device/room/out-of-game loudness claim.
 // Only the read-only state/time façade exists to let this real-time synth schedule at an explicit onset.
-async function renderSpatial(page) {
+async function renderSpatial(page,dir) {
   const result = await page.evaluate(async () => {
     const {createAudio} = await import('/src/audio.js');
     const native = globalThis.AudioContext;
@@ -234,11 +234,13 @@ async function renderSpatial(page) {
       nearOverFarDb>=limits.nearOverFarDb && favoredLeftDb>=limits.favoredEarDb && favoredRightDb>=limits.favoredEarDb};
 }
 
-async function match(page, origin) {
+async function match(page, origin,map,dir) {
   await page.addInitScript(installProbe);
   await page.route('**/*', route => new URL(route.request().url()).origin === origin ? route.continue() : route.abort());
-  await page.goto(`${origin}/?verify&map=harbor`,{waitUntil:'domcontentloaded'});
+  await page.goto(`${origin}/?verify&map=${map}`,{waitUntil:'domcontentloaded'});
   await page.waitForFunction(() => window.__ember?.snapshot().ready || document.querySelector('.eq-ui[data-screen="error"]'),null,{timeout:45_000});
+  assert.equal(await page.evaluate(()=>__ember.snapshot().district),map);
+  const {x,z} = await lane(map);
   const layout = await page.evaluate(() => { __ember.freeze(true); return __ember.layout(); });
   await page.getByTestId('quality').selectOption('fast');
   assert.equal(await page.getByTestId('volume').inputValue(),'0.65','fresh profile volume');
@@ -249,9 +251,8 @@ async function match(page, origin) {
     await __audioProbe.arm();
     return __audioProbe.mark();
   });
-  const yaw = Array.from({length:16},(_,i) => i*Math.PI/8).find(yaw => Array.from({length:37},(_,i) => i*.25)
-    .every(d => playerFits(layout,start.x-d*Math.sin(yaw),0,start.z-d*Math.cos(yaw))));
-  assert.ok(Number.isFinite(yaw),'No clear 9-unit player walking lane around Harbor spawn');
+  const yaw = walkYaw(layout,start);
+  assert.ok(Number.isFinite(yaw),map+': no clear 9-unit walking lane');
   assert.ok(await page.evaluate(({x,z,yaw}) => __ember.place(x,z,yaw),{x:start.x,z:start.z,yaw}));
   const mark = () => page.evaluate(() => __audioProbe.mark());
   await page.waitForTimeout(650); // Spawn audio and any worklet warm-up finish before the test window.
@@ -264,12 +265,13 @@ async function match(page, origin) {
   const stillStart = await mark();
   await page.waitForTimeout(500);
   const stillEnd = await mark();
-  const botStart = await page.evaluate(() => {
-    if (!__ember.place(-1.75,25.05,Math.PI/2) || !__ember.target(-8.05,25.05,Math.PI/2)) throw Error('Harbor exposed lane fixture no longer safe');
+  const site = map==='harbor' ? [-1.75,25.05,Math.PI/2,-8.05,25.05] : [x,z,0,x,z-6.3];
+  const botStart = await page.evaluate(([x,z,yaw,tx,tz]) => {
+    if (!__ember.place(x,z,yaw) || !__ember.target(tx,tz,yaw)) throw Error('Exposed lane fixture no longer safe');
     const start = __audioProbe.mark();
     __ember.freeze(false);
     return start;
-  });
+  },site);
   await page.waitForTimeout(6400);
   const botEnd = await page.evaluate(() => { __ember.freeze(true); return __audioProbe.mark(); });
   await page.waitForTimeout(700); // Capture the final scheduled tail and worklet message delivery.
@@ -341,29 +343,41 @@ async function match(page, origin) {
 
 let server, browser;
 try {
-  await mkdir(dirname(dir),{recursive:true});
-  await mkdir(dir); // Never overwrite earlier evidence.
+  await mkdir(dirname(root),{recursive:true});
+  await mkdir(root); // Never overwrite earlier evidence.
   process.env.NODE_ENV = 'development';
   server = await createServer({plugins:[probe],cacheDir:'node_modules/.vite-audio-check',mode:'development',logLevel:'error',
     server:{host:'127.0.0.1',port:0,watch:null,hmr:false}});
   await server.listen();
   browser = await chromium.launch({executablePath,ignoreDefaultArgs:['--mute-audio'],
     args:['--disable-renderer-backgrounding','--disable-background-timer-throttling']});
-  const errors = [];
-  const page = await browser.newPage({viewport,deviceScaleFactor:1});
-  page.on('pageerror',e => errors.push(e.message));
-  const report = await match(page,new URL(server.resolvedUrls.local[0]).origin);
-  try { report.spatial = await renderSpatial(page); }
-  catch (error) { report.spatial = {pass:false,error:error.message}; }
-  report.browser = browser.version();
-  report.errors = errors;
-  report.notes = ['Solo Harbor, real time (no stepped mode). Start click and KeyW are actual browser input.',
-    'match.wav is the unmodified game mix tapped immediately before speaker destination; WAV time zero is firstFrame/rate on the stimulus clock.',
-    'Native offline PCM compares 8 vs 40 units, left vs right, and the first 120 ms of near fire vs a normal walk step at the same master level. It is not an in-room audibility measurement.',
-    'Bot footsteps must schedule through enemyStep(distance, pan) or botStep(distance, pan) during bots.update outside the onShot callback. If implementation chooses another route, update this probe before claiming coverage.'];
-  await writeFile(resolve(dir,'audio.json'),JSON.stringify(report,null,2)+'\n');
-  console.log(JSON.stringify({...report.results,spatial:report.spatial,errors},null,2));
-  assert.ok(!errors.length && report.spatial.pass && Object.values(report.results).every(r => r.status==='pass'),`See ${resolve(dir,'audio.json')}`);
+  const failures = [];
+  for (const map of maps) {
+    const dir=maps.length===1 ? root : resolve(root,map);
+    if (dir!==root) await mkdir(dir);
+    const errors = [];
+    const page = await browser.newPage({viewport,deviceScaleFactor:1});
+    page.on('pageerror',e => errors.push(e.message));
+    try {
+      const report = await match(page,new URL(server.resolvedUrls.local[0]).origin,map,dir);
+      report.map=map;
+      try { report.spatial = await renderSpatial(page,dir); }
+      catch (error) { report.spatial = {pass:false,error:error.message}; }
+      report.browser = browser.version();
+      report.errors = errors;
+      report.notes = [`Solo ${map}, real time (no stepped mode). Start click and KeyW are actual browser input.`,
+        'match.wav is the unmodified game mix tapped immediately before speaker destination; WAV time zero is firstFrame/rate on the stimulus clock.',
+        'Native offline PCM compares 8 vs 40 units, left vs right, and the first 120 ms of near fire vs a normal walk step at the same master level. It is not an in-room audibility measurement.',
+        'Bot footsteps must schedule through enemyStep(distance, pan) or botStep(distance, pan) during bots.update outside the onShot callback. If implementation chooses another route, update this probe before claiming coverage.'];
+      await writeFile(resolve(dir,'audio.json'),JSON.stringify(report,null,2)+'\n');
+      console.log(map, JSON.stringify({...report.results,spatial:report.spatial,errors},null,2));
+      assert.ok(!errors.length && report.spatial.pass && Object.values(report.results).every(r => r.status==='pass'),`See ${resolve(dir,'audio.json')}`);
+    } catch(error) {
+      console.error(map,error);
+      failures.push(map);
+    } finally { await page.close(); }
+  }
+  assert.deepEqual(failures,[],'audio failures');
 } finally {
   await browser?.close();
   await server?.close();

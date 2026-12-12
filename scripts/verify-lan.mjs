@@ -9,10 +9,11 @@ import { arch, platform, release } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
-import { parseArgs } from 'node:util';
+import { gateArgs, latencySummary, entered } from './isolated-gates.mjs';
+import { lanCases } from './isolated-sites.mjs';
 import { startLanServer } from '../server/index.mjs';
 
-const { values: { out } } = parseArgs({ options: { out: { type: 'string' } } });
+const { values: { out }, maps } = gateArgs({ options: { out: { type: 'string' } } });
 assert.ok(out, 'Usage: node scripts/verify-lan.mjs --out <new evidence directory>');
 const output = resolve(out);
 const staticRoot = fileURLToPath(new URL('../dist/', import.meta.url));
@@ -21,15 +22,7 @@ const executablePath = process.env.BROWSER_PATH ?? [
   'C:/Program Files/Google/Chrome/Application/chrome.exe',
   'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',
 ].find(existsSync);
-const pose = (x, z, yaw, pitch = -.055) => ({ x, y: 0, z, yaw, pitch });
-const cases = [
-  { label: 'C1-cyber', map: 'cyber', spawns: [pose(.9, 22, 0), pose(.9, 17, Math.PI)], winner: 0 },
-  { label: 'C2-harbor', map: 'harbor', spawns: [pose(.1, 25.5, 0), pose(.1, 21.5, Math.PI)], winner: 1 },
-  // Players stand on opposite sides of the Night Tide concourse clock's solid pedestal.
-  { label: 'C3-wall', map: 'cyber', spawns: [pose(-.86, .2, 0), pose(-.86, -5.7, Math.PI)] },
-  { label: 'C4-results', map: 'cyber', spawns: [pose(.9,22,0),pose(.9,17,Math.PI)], returnToLobby:true },
-  { label: 'C5-drop-in', map: 'harbor', lateJoin: true },
-];
+const cases = await lanCases(maps);
 const started = performance.now();
 const now = () => performance.now() - started;
 const report = {
@@ -97,8 +90,12 @@ function observePage(peer) {
     window.__lanRadarMarker = () => {
       const radar = document.querySelector('.eq-radar-canvas');
       if (!radar?.checkVisibility({ visibilityProperty: true })) return null;
-      const cyber = radar.closest('.eq-ui').dataset.district === 'cyber';
-      const [r, g, b] = cyber ? [255, 106, 183] : [255, 145, 107];
+      // Match enemyInk in src/ui.js. Reading the world-colored background would
+      // measure the wrong pixels and could produce a spurious latency result.
+      const [r, g, b] = {
+        cyber:[255,106,183], harbor:[255,145,107], ridge:[255,148,78],
+        ruins:[255,137,108], garden:[253,136,139],
+      }[radar.closest('.eq-ui').dataset.district];
       const { width, height } = radar;
       const { data } = radar.getContext('2d').getImageData(0, 0, width, height);
       let cx = 0, cy = 0, weight = 0;
@@ -168,6 +165,10 @@ async function scenario(config) {
     await action(peer, `click ${id}`, () => peer.page.mouse.click(peer.pointer.x, peer.pointer.y), peer.pointer);
     await waitLock(peer, true);
     await waitScreen(peer, 'playing');
+    if (id === 'start') await until(() => {
+      const self = peer.state && player(peer.state, peer);
+      return self && !self.staged;
+    }, peer.label + ' activated by the server');
   }
 
   async function aim(peer, yaw, pitch) {
@@ -321,7 +322,8 @@ async function scenario(config) {
   try {
     server = await startLanServer({ host: '127.0.0.1', port: 0, staticRoot, botCount: lateJoin ? 6 : 0,
       matchOptions: selected => ({ seconds: returnToLobby ? 30 : 240, ...(spawns && selected === map ? { initialSpawns: spawns } : {}) }) });
-    trace.url = new URL('/?lan=1', server.url).href;
+    const firstMap = maps.length===1 ? map : maps[0];
+    trace.url = new URL('/?lan=1&map='+firstMap, server.url).href;
     for (const [i, browser] of browsers.entries()) {
       const side = i === 0 ? 'A' : 'B';
       const context = await browser.newContext({ viewport, deviceScaleFactor: 1 });
@@ -370,6 +372,7 @@ async function scenario(config) {
       assert.equal(botIds(opening).length, 6);
       assert.deepEqual(botIds(scene), botIds(opening));
       const arrival = player(scene, b);
+      assert.equal(arrival.staged, true, 'late entrant stays staged until Start');
       assert.deepEqual([arrival.name, arrival.hp, arrival.weapon, arrival.kills, arrival.deaths], [b.name, 100, 'rifle', 0, 0]);
       assert.notEqual(arrival.appearance, player(scene, a).appearance);
       await b.page.getByText(/已同步进行中的对局/).waitFor({ timeout: 60_000 });
@@ -401,8 +404,8 @@ async function scenario(config) {
       for (const member of peers) await test(peer, 'lan-player-list').getByText(member.name, { exact: true }).waitFor();
     }
     assert.ok(await test(b, 'lan-start').isDisabled() && await test(b, `lan-map-${map}`).isDisabled());
-    if (roomA.map === map) {
-      const other = map === 'cyber' ? 'harbor' : 'cyber';
+    if (roomA.map === map && maps.length>1) {
+      const other = maps.find(id=>id!==map);
       await click(a, `lan-map-${other}`);
       await until(() => peers.every(peer => peer.room?.map === other), `both received ${other}`);
     }
@@ -412,6 +415,8 @@ async function scenario(config) {
       await until(async () => await test(peer, `lan-map-${map}`).getAttribute('aria-pressed') === 'true', `${peer.label} selected map UI`);
       await photo(peer, 'lobby');
     }
+    await until(() => peers.every(peer => peer.room.map===map && peer.room.players.every(p=>p.ready)),
+      'both confirmed the selected map layout');
     await click(a, 'lan-start');
     const opening = await until(() => a.frames.find(({ message }) => message.type === 'state')?.message, 'initial shared state');
     const room = await until(() => peers.every(peer => peer.room?.phase === 'playing' && peer.room.matchId === opening.matchId) && a.room, 'same live round');
@@ -422,6 +427,7 @@ async function scenario(config) {
     trace.round = { matchId: room.matchId, layoutVersion: room.layoutVersion, players: room.players };
     for (const [i, peer] of peers.entries()) {
       const self = player(opening, peer), expected = spawns[i];
+      assert.equal(self.staged, true, 'opening frame must precede activation');
       assert.ok(distance(self, expected) < .0001 && Math.abs(angular(self.yaw, expected.yaw)) < .0001 && self.pitch === expected.pitch);
     }
     // The start control already exists while the scene is loading; wait for the playable production menu.
@@ -435,6 +441,8 @@ async function scenario(config) {
       await test(peer, 'timer').waitFor();
       await photo(peer, 'entered');
     }));
+    await until(() => peers.every(peer => peers.every(other => entered(player(peer.state,other)))),
+      'both peers see active players after initial protection');
     const clocks = await Promise.all(peers.map(timeShown));
     assert.ok(clocks.every(value => value > 0) && Math.abs(clocks[0] - clocks[1]) <= 1, `round clocks differ: ${clocks}`);
     note('both entered live round', { clocks });
@@ -462,10 +470,10 @@ async function scenario(config) {
         assert.equal(await panel(peer).getAttribute('data-district'),'harbor');
       }
       note('settlement, stable host, guest return and second map', { previous:opening.matchId,next:a.room.matchId,host:a.room.hostId });
-    } else if (winner === undefined) {
+    } else if (config.wall) {
       for (const [shooter, target] of [[a, b], [b, a]]) {
         const { event, state } = await shot(shooter, target);
-        assert.ok(event.wall && !event.hit, 'aimed shot must stop on the pedestal');
+        assert.ok(event.wall && !event.hit, 'aimed shot must stop on solid cover');
         const [x, y, z] = event.to;
         const victim = player(state, target);
         assert.ok(Math.abs(x - victim.x) < .1 && y > 1 && y < 1.6 && Math.abs(z - event.from[2]) < Math.abs(victim.z - event.from[2]));
@@ -490,7 +498,7 @@ async function scenario(config) {
     } else {
       for (const [i, actor] of peers.entries()) {
         const viewer = peers[1-i];
-        await moveForEvidence(actor, viewer, spawns[i].z, map === 'cyber' ? 16 : 1);
+        await moveForEvidence(actor, viewer, spawns[i].z, config.pulses);
         const self = player(actor.state, actor);
         await aim(actor, self.yaw + (actor.pointer.x < viewport.width / 2 ? -.48 : .48), self.pitch);
         const turned = actor.state;
@@ -629,14 +637,18 @@ try {
     try { await scenario(config); }
     catch (error) { failures.push(config.label); console.error(`FAIL ${config.label}: ${error.message}`); }
   }
-  if (report.latency.samples.length) {
-    const p95 = key => report.latency.samples.map(sample => sample[key]).sort((a, b) => a - b)[Math.ceil(.95 * report.latency.samples.length) - 1];
-    report.latency.networkP95Ms = p95('networkMs');
-    report.latency.visibleRadarP95Ms = p95('visibleRadarMs');
-    console.log(`Loopback P95 (${report.latency.samples.length} inputs): wire ${report.latency.networkP95Ms.toFixed(1)} ms; rendered peer radar ${report.latency.visibleRadarP95Ms.toFixed(1)} ms`);
+  const latency = report.latency;
+  Object.assign(latency, latencySummary(latency.samples, latency.thresholdMs));
+  latency.byMap = {};
+  for (const config of cases.filter(c=>c.pulses)) {
+    const samples = latency.samples.filter(s=>s.scenario===config.label);
+    const result = latency.byMap[config.map] = latencySummary(samples,latency.thresholdMs);
+    console.log(config.map, 'Loopback P95', result);
   }
   assert.ok(!interrupted, `Interrupted: ${interrupted}`);
   assert.deepEqual(failures, [], 'One or more isolated scenarios failed; see C-report.json');
+  for (const [id,result] of Object.entries(latency.byMap))
+    assert.ok(result.pass, id+' needs at least 30 samples and rendered remote radar P95 ≤150 ms');
   assert.ok(report.latency.samples.length >= 30, 'At least 30 movement samples are required');
   assert.ok(report.latency.visibleRadarP95Ms <= report.latency.thresholdMs, 'P95 input → rendered remote radar exceeded 150 ms');
 } catch (error) {

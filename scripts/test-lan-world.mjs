@@ -1,21 +1,22 @@
+import { GATE_MAPS } from './gate-maps.mjs';
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {Scene,Texture} from 'three';
-import {createMap as createHarbor} from '../src/map.js';
-import {createMap as createCyber,testSites} from '../src/cyber-map.js';
+import {loadDistrict} from '../src/districts.js';
 import {loadLanWorld} from '../server/lan-world.mjs';
 import {layoutVersion} from '../src/lan-world.js';
 import {BODY_RADIUS,playerFits} from '../src/player-collision.js';
 
 const layout = ({bounds,blocks,spawnPoints}) => ({bounds,blocks,spawnPoints});
 
-for(const [id,createMap,wallDistance] of [['harbor',createHarbor,7.94],['cyber',createCyber,26.64]]) {
+for(const id of GATE_MAPS) {
   test(`${id}: real map builder agrees with DOM-free LAN layout and wall collision`,async t=>{
     const globals=['window','document','OffscreenCanvas','Path2D'];
     for(const key of globals)assert.equal(globalThis[key],undefined,`test requires bare Node: ${key}`);
     const world=await loadLanWorld(id);
     for(const key of globals)assert.ok(!Object.hasOwn(globalThis,key),`loader added global ${key}`);
 
+    const {createMap,testSites}=await loadDistrict(id);
     const scene=new Scene();
     let textures=0;
     // Keep real geometry batching enabled, but don't rasterize canvas artwork.
@@ -24,7 +25,10 @@ for(const [id,createMap,wallDistance] of [['harbor',createHarbor,7.94],['cyber',
       textures++;
       return new Texture({width,height});
     }});
-    assert.ok(textures>0&&graphical.stat.triangles>0);
+    // Ruins uses vertex colors. Garden only paints its atlas in a DOM.
+    if(id==='ruins'||id==='garden')assert.equal(textures,0);
+    else assert.ok(textures>0);
+    assert.ok(graphical.stat.triangles>0);
     assert.deepEqual(layout(world),layout(graphical));
     assert.equal(world.layoutVersion,layoutVersion(graphical));
     assert.ok(world.blocks.length>0&&world.spawnPoints.length>=4);
@@ -33,7 +37,14 @@ for(const [id,createMap,wallDistance] of [['harbor',createHarbor,7.94],['cyber',
     assert.ok(Object.isFrozen(world)&&Object.isFrozen(world.bounds)&&Object.isFrozen(world.blocks)&&Object.isFrozen(world.blocks[0]));
     assert.ok(Object.isFrozen(world.spawnPoints)&&Object.isFrozen(world.spawnPoints[0]));
 
-    const {x,z}=world.spawnPoints[0],o={x,y:1.6,z},d={x:1,y:0,z:0};
+    // Some districts have open boundaries. Derive the first +X wall independently
+    // from box faces, retaining the original spawn and measured distances on both old maps.
+    const expected={harbor:7.94,cyber:26.64}[id];
+    const faces=({x,z})=>world.blocks.filter(b=>b.minX>x&&b.minZ<=z&&b.maxZ>=z&&b.bottom<=1.6&&b.top>=1.6);
+    const spawn=expected ? world.spawnPoints[0] : world.spawnPoints.find(p=>faces(p).length);
+    assert.ok(spawn,`${id}: no spawn faces a wall along +X`);
+    const {x,z}=spawn,o={x,y:1.6,z},d={x:1,y:0,z:0};
+    const wallDistance=expected??Math.min(...faces(spawn).map(b=>b.minX-x));
     const wall=world.raycast(o,d),impact=world.impact(o,d);
     assert.ok(Math.abs(wall-wallDistance)<1e-8);
     assert.equal(impact.distance,wall);

@@ -1,3 +1,4 @@
+import { GATE_MAPS } from './gate-maps.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import * as THREE from 'three';
@@ -142,8 +143,7 @@ test('createKnifeViewmodel: all 3 hand styles x 3 knife styles via construction 
       assertFiniteCoordArray(pose.bladeTip, `knife(${handStyle} x ${knifeStyle}).bladeTip`);
 
       // Lighting switch runs cleanly
-      vm.setLighting('cyber');
-      vm.setLighting('harbor');
+      for (const id of GATE_MAPS) vm.setLighting(id);
     }
   }
 
@@ -236,8 +236,7 @@ for (const kind of ['rifle', 'sniper']) {
         });
         assert.ok(toggledOn >= toggledOff, `${label} artGlow(true) should re-enable glow uniforms`);
 
-        vm.setLighting('cyber');
-        vm.setLighting('harbor');
+        for (const id of GATE_MAPS) vm.setLighting(id);
         vm.update(1 / 60, { reload: 0, aim: false });
         assertFiniteRigGeometry(vm.rig, `${label} final`);
       }

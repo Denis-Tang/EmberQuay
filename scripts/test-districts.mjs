@@ -1,3 +1,4 @@
+import { GATE_MAPS } from './gate-maps.mjs';
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {Raycaster, Scene, Texture} from 'three';
@@ -11,17 +12,18 @@ import {loadLanWorld} from '../server/lan-world.mjs';
 import {createMatch} from '../server/match.mjs';
 import {planSpace} from './plan-art-space.mjs';
 
-const additions = ['ridge', 'ruins', 'garden'];
 const layout = ({bounds, blocks, spawnPoints}) => ({bounds, blocks, spawnPoints});
 
 test('each district loads its own geometry and collision layout without DOM globals', async () => {
-  for (const id of ['cyber', 'harbor', ...additions]) {
-    assert.ok(DISTRICT_IDS.includes(id) && isDistrict(id));
+  // Pin the shipped IDs as a removal check. All test cases follow GATE_MAPS.
+  for (const id of ['cyber', 'harbor', 'ridge', 'ruins', 'garden']) assert.ok(DISTRICT_IDS.includes(id), id);
+  for (const id of GATE_MAPS) {
+    assert.ok(isDistrict(id));
     assert.equal(districtInfo(id).id, id);
   }
-  const modules = await Promise.all(DISTRICT_IDS.map(loadDistrict));
-  assert.equal(new Set(modules.map(m => m.createMap)).size, DISTRICT_IDS.length);
-  const layouts = await Promise.all(DISTRICT_IDS.map(loadLanWorld));
+  const modules = await Promise.all(GATE_MAPS.map(loadDistrict));
+  assert.equal(new Set(modules.map(m => m.createMap)).size, GATE_MAPS.length);
+  const layouts = await Promise.all(GATE_MAPS.map(loadLanWorld));
   // Ignore spawn order and the menu label. A rebranded copy with new spawns
   // must still differ in its actual walkable space.
   const rect = b => [b.minX, b.maxX, b.minZ, b.maxZ];
@@ -34,7 +36,7 @@ test('each district loads its own geometry and collision layout without DOM glob
   }
 });
 
-for (const id of additions) {
+for (const id of GATE_MAPS) {
   test(`${id}: LAN and rendered scenes agree, with legal camera positions and ground under every spawn`, async t => {
     const world = await loadLanWorld(id);
     const {createMap, defaultSpawn, shots} = await loadDistrict(id);
@@ -50,12 +52,16 @@ for (const id of additions) {
     for (const check of checks) assert.deepEqual(check.errors, []);
     // Compare with the existing Harbor scene. Track actual geometry, including
     // non-indexed scenery, instead of trusting self-reported triangle counts.
-    let triangles = 0;
+    let triangles = 0, artwork = 0;
     scene.traverseVisible(mesh => {
       if (!mesh.isMesh) return;
       const g = mesh.geometry;
-      triangles += (g.index?.count ?? g.attributes.position.count) / 3 * (mesh.isInstancedMesh ? mesh.count : 1);
+      const count = (g.index?.count ?? g.attributes.position.count) / 3 * (mesh.isInstancedMesh ? mesh.count : 1);
+      // Harbor's stat comes from worldKit.flush(); painted planes are submitted separately.
+      if (id === 'harbor' && /^(Harbor sign|Ember Quay \/ framed artwork)/.test(mesh.name)) artwork += count;
+      else triangles += count;
     });
+    if (id === 'harbor') assert.equal(artwork, 18 * 2, 'independent sign and artwork planes');
     assert.equal(triangles, map.stat.triangles);
     assert.ok(triangles > 0 && triangles <= 1_933_536);
     t.diagnostic(`${map.stat.batches} batches, ${triangles} triangles, ${world.spawnPoints.length} spawns, ${world.layoutVersion}`);

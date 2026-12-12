@@ -1,3 +1,5 @@
+import { shotLane } from './fixtures/shot-lane.mjs';
+import { GATE_MAPS } from './gate-maps.mjs';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import test from 'node:test';
@@ -137,13 +139,10 @@ test('scope controller replays its CSS state on simulation time, ignoring zero-t
   }
 });
 
-const arenas = {
-  harbor: { x: -1.75, z: 25.05, exposed: -8.05 },
-  cyber: { x: 1.50, z: 10.15, exposed: -4.90 },
-};
-for (const [id, { x, z, exposed }] of Object.entries(arenas)) {
+for (const id of GATE_MAPS) {
   test(`${id}: two server replays agree on authoritative state, damage, reload and respawn`, async t => {
     const world = await loadLanLayout(id);
+    const {x, z, exposed} = shotLane(id, world);
     function play() {
       const yaw = Math.PI / 2;
       const match = createMatch(world, { players: [{ id: 'a' }, { id: 'b' }],

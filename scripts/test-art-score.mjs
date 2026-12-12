@@ -1,3 +1,4 @@
+import {GATE_MAPS} from './gate-maps.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {createHash} from 'node:crypto';
@@ -60,7 +61,7 @@ async function fixture(t, {full = false} = {}) {
         ['jump', 'weapon-move'], {action: 'switch', weapons: [from, to]}]);
     }
   }
-  const coverage = schema({units: ['harbor', 'cyber'].flatMap(map => entries.map(([kind, id, metrics, extra]) => ({
+  const coverage = schema({units: GATE_MAPS.flatMap(map => entries.map(([kind, id, metrics, extra]) => ({
     map, id, kind, region: kind === 'space' ? 'lane' : 'plaza', group: kind, label: id, metrics, ...extra,
     ...(full ? {sourceId: `self-reported:${map}:${id}`} : {}),
   })))});
@@ -134,7 +135,7 @@ async function fixture(t, {full = false} = {}) {
 const row = (r, map, unit, metric) => r.samples.find(s => s.map === map && s.unit === unit && (metric === undefined || s.metric === metric));
 const dim = (r, map, dimension) => r.scorecards.find(s => s.map === map).dimensions.find(d => d.dimension === dimension);
 
-test('no local input still writes a real blocked report, with twelve nulls and gaps', async t => {
+test('no local input still writes a real blocked report, with null scores and gaps on every map', async t => {
   const root = await mkdtemp(join(tmpdir(), 'eq-art-score-empty-'));
   t.after(() => rm(root, {recursive: true, force: true}));
   const out = join(root, 'report.json');
@@ -144,15 +145,21 @@ test('no local input still writes a real blocked report, with twelve nulls and g
   assert.equal(report.releaseReady, false);
   assert.equal(report.status, 'blocked');
   const dims = report.scorecards.flatMap(c => c.dimensions);
-  assert.equal(dims.length, 12);
+  assert.deepEqual(report.scorecards.map(c => c.map), GATE_MAPS);
+  assert.equal(dims.length, 6 * GATE_MAPS.length);
+  for (const c of report.scorecards) {
+    assert.equal(c.score, null);
+    assert.ok(c.dimensions.every(d => d.coverage.some(k => k.gaps.includes(`${c.map}: 无基线，缺少覆盖清单`))));
+  }
   assert.ok(dims.every(d => d.status === 'blocked' && d.score === null && d.coverage.every(c => c.expected === null && c.gaps.length)));
   assert.ok(report.issues.some(x => x.stage === 'reference'));
 });
 
-test('all six dimensions for both maps recompute exactly, but synthetic can never release', async t => {
+test('all six dimensions for every map recompute exactly, but synthetic can never release', async t => {
   const f = await fixture(t), a = await f.run(), b = await f.run();
   assert.deepEqual(a, b);
   assert.equal(a.status, 'pass', JSON.stringify(a.issues));
+  assert.deepEqual(a.scorecards.map(c => c.map), GATE_MAPS);
   assert.ok(a.scorecards.every(c => c.score === 100 && c.dimensions.length === 6));
   assert.equal(a.releaseReady, false);
   assert.ok(a.reference.every(p => p.holdoutRate === 1));
@@ -166,8 +173,7 @@ test('a missing sign observation blocks its map and preserves independent scores
   const r = await f.run();
   assert.deepEqual(row(r, 'harbor', 'sign-42').reasons, ['expected observation missing']);
   assert.equal(dim(r, 'harbor', 'map-detail').score, null);
-  assert.equal(r.scorecards[0].score, null);
-  assert.equal(r.scorecards[1].score, 100);
+  for (const card of r.scorecards) assert.equal(card.score, card.map === target.map ? null : 100);
 });
 
 test('a missing take frame, manipulated digest, or erased expected ID is blocked', async t => {
@@ -203,8 +209,8 @@ test('local luminance change is a measured failure, not a missing sample', async
   assert.equal(s.value, 0);
   assert.ok(s.referenceEvidence.value > 0);
   assert.equal(s.status, 'fail');
-  assert.equal(r.scorecards[0].score, 83.33);
-  assert.equal(r.scorecards[0].worstRegions[0].region, 'lane');
+  assert.equal(r.scorecards.find(c => c.map === 'harbor').score, 83.33);
+  assert.equal(r.scorecards.find(c => c.map === 'harbor').worstRegions[0].region, 'lane');
   assert.equal(r.releaseReady, false);
 });
 
@@ -216,8 +222,8 @@ test('support-foot displacement, pose jump and no movement are hard failures', a
   const r = await f.run();
   assert.equal(row(r, 'harbor', 'start-walk', 'slide').value, 1);
   assert.equal(row(r, 'harbor', 'draw', 'jump').value, 4 / 6);
-  assert.deepEqual(r.scorecards[0].severeFailures.map(s => s.metric), ['slide', 'jump']);
-  assert.deepEqual(r.scorecards[1].severeFailures.map(s => s.metric), ['body-move']);
+  assert.deepEqual(r.scorecards.find(c => c.map === 'harbor').severeFailures.map(s => s.metric), ['slide', 'jump']);
+  assert.deepEqual(r.scorecards.find(c => c.map === 'cyber').severeFailures.map(s => s.metric), ['body-move']);
 });
 
 test('tideline-only change cannot change scores; a non-exempt pixel blocks the sample', async t => {
@@ -306,7 +312,7 @@ test('mismatched rule version, freeze digest and incomplete full scope are block
   assert.match((await scoreAudit({root: f.root, synthetic: true, freezeSha256: '0'.repeat(64)})).issues[0].reason, /trust anchor/);
   f.freeze.scope = 'full'; await f.refreeze();
   const incomplete = await f.run();
-  assert.equal(incomplete.scorecards[0].score, null);
+  for (const card of incomplete.scorecards) assert.equal(card.score, null);
   assert.ok(dim(incomplete, 'harbor', 'character-model').coverage[0].gaps.includes('missing uniform uniform-5'));
   assert.ok(dim(incomplete, 'cyber', 'weapon-animation').coverage[0].gaps.includes('missing weapon switch knife -> sniper'));
   f.ruleDoc.engineVersion = 'unknown'; await f.refreeze();

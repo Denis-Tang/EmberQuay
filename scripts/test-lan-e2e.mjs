@@ -1,3 +1,4 @@
+import { GATE_MAPS } from './gate-maps.mjs';
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { test } from 'node:test';
@@ -6,6 +7,7 @@ import { startLanServer } from '../server/index.mjs';
 import { createSnapshotBuffer, lanInterpolationOptions } from '../src/lan-interp.js';
 import { loadLanLayout } from '../src/lan-layout.js';
 import { BUTTONS, LAN_INPUT_PROTOCOL, SUBSTEP } from '../src/lan-movement.js';
+import { playerFits } from '../src/player-collision.js';
 import { createLanPredictor } from '../src/lan-predict.js';
 
 const idle = Object.fromEntries(BUTTONS.map(button => [button, false]));
@@ -44,21 +46,34 @@ function controls(step) {
     crouch: step >= 242 && step < 288, sprint: step >= 300};
 }
 
-test('live cyber LAN reconciles 60 Hz controls and renders both views at 144 Hz', {timeout: 14000}, async t => {
-  const world = await loadLanLayout('cyber');
+function walkingStart(map, world) {
+  if (map === 'cyber') return {x: 14, z: 24.8, yaw: straightYaw};
+  // At 5.35 units/s the straight segment needs 11 units before the turn.
+  const x = world.bounds.maxX - 14;
+  for (let z = world.bounds.maxZ - 2; z > world.bounds.minZ; z -= .5) {
+    if (Array.from({length: 45}, (_, i) => x + i/4).every(px => playerFits(world, px, 0, z))) {
+      return {x, z, yaw: straightYaw};
+    }
+  }
+  assert.fail(`${map}: no clear eastbound approach to the perimeter`);
+}
+
+for (const map of GATE_MAPS) test(`live ${map} LAN reconciles 60 Hz controls and renders both views at 144 Hz`, {timeout: 14000}, async t => {
+  const world = await loadLanLayout(map);
   // Walk across the clear south lane, then turn and strafe against the east perimeter.
-  const initialSpawns = [{x: 14, z: 24.8, yaw: straightYaw}, world.spawnPoints[6]];
+  const initialSpawns = [walkingStart(map, world), world.spawnPoints[6]];
+  for (const {x, z} of initialSpawns) assert.ok(playerFits(world, x, 0, z));
   const server = await startLanServer({host: '127.0.0.1', port: 0, botCount: 0,
     matchOptions: () => ({initialSpawns})});
   t.after(server.close);
   const a = await connect(t, server.url), b = await connect(t, server.url);
   async function join(peer, name) {
-    peer.send({type: 'join', protocol: LAN_INPUT_PROTOCOL, name, map: 'cyber', roomId: '1'});
+    peer.send({type: 'join', protocol: LAN_INPUT_PROTOCOL, name, map, roomId: '1'});
     return (await peer.next('joined')).message.id;
   }
   const aId = await join(a, 'Predictor'), bId = await join(b, 'Observer');
-  for (const peer of [a, b]) peer.send({type: 'layout', map: 'cyber', layoutVersion: world.layoutVersion});
-  await a.next('room', room => room.phase === 'lobby' && room.map === 'cyber' &&
+  for (const peer of [a, b]) peer.send({type: 'layout', map, layoutVersion: world.layoutVersion});
+  await a.next('room', room => room.phase === 'lobby' && room.map === map &&
     room.players.length === 2 && room.players.every(player => player.ready));
   a.send({type: 'start'});
   const firstA = await a.next('state'), firstB = await b.next('state');

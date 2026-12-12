@@ -1191,6 +1191,8 @@ async function boot({district=defaultDistrict,session=null}={}) {
   // warms again; runs are chained so two never interleave.
   function warmScene(){
     const run=async()=>{
+      // Reattach spare LAN models when a preset change needs different shader variants.
+      if(remotePool&&!remotePool.parent)scene.add(remotePool);
       const offscreen=Boolean(config.composite||config.reflection),worldDisplay=!config.composite;
       await Promise.all([...modelList.map(model=>renderer.compileAsync(model.scene,model.camera)),
         precompileScene(renderer,scene,camera,{display:worldDisplay,offscreen})]);
@@ -1199,12 +1201,15 @@ async function boot({district=defaultDistrict,session=null}={}) {
         modelList,{display:true,hdr:offscreen,normalMaterial:config.composite?ao.normalMaterial:null,
           world:true,worldDisplay});
     };
-    return sceneWarmup=sceneWarmup.then(run,run);
+    sceneWarmup=sceneWarmup.then(run,run);
+    if(remotePool)sceneWarmup=sceneWarmup.finally(()=>remotePool.removeFromParent());
+    return sceneWarmup;
   }
   // Build the audio graph now; entering the match then only resumes it (see audio.prepare).
   audio.prepare();
   await ui.warmHud({player,enemies:remote?.actors??bots.actors,map:radar});
   if(mode==='error')return;
+  const remotePool=remote?.prime(session.latest?.players??[],session.id);
   await warmScene();
   if(mode==='error')return;
   render();

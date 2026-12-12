@@ -371,6 +371,7 @@ try {
   const metrics = {
     A: {
       fps: fps(aMeasured),
+      newPrograms: aMeasured.reduce((sum, frame) => sum + frame.newPrograms, 0),
       ...movement(aMove, f => f.cam, f => f.life),
       // Due: the predicted 60 Hz step moved. A wall-pinned prediction has a zero step and is not a stall.
       ...stalls(aMeasured, f => f.life, heldStill(f => f.cam), f => f.predictedStep > stepEpsilonMeters),
@@ -382,7 +383,7 @@ try {
       ...stalls(bMeasured, remoteLife, starved),
       extrapolatedShare: bMeasured.filter(f => f.remoteMode === 'extrap').length / Math.max(1, bMeasured.length) },
   };
-  const passed = fire.passed && !errors.length && !pointerLockAttempts.A && !pointerLockAttempts.B &&
+  const passed = fire.passed && metrics.A.newPrograms === 0 && !errors.length && !pointerLockAttempts.A && !pointerLockAttempts.B &&
     Object.values(metrics).every(m => m.stallShare !== null && m.stallShare <= stallShareLimit) &&
     timing.A.inputToAckMs.samples > 0 && timing.A.inputToAckMs.p95 <= ackP95LimitMs;
   const report = {
@@ -403,6 +404,7 @@ try {
       `longest ${m.longestStallFrames} frames` +
       (label === 'B' ? `, extrapolated ${percent(m.extrapolatedShare)}` : ''));
   }
+  console.log(`A newPrograms: ${metrics.A.newPrograms} across ${aMeasured.length} measured frames`);
   console.log(`A correction: max ${(100 * metrics.A.maxCorrectionMeters).toFixed(3)} cm, ` +
     `${metrics.A.framesAbove5cm} frames > 5 cm`);
   console.log(`A queue depth (${queue.samples} room steps): min ${queue.min}, median ${queue.median}, ` +
@@ -421,7 +423,7 @@ try {
     `(menu A=${loadA.menuMs.toFixed(1)} ms, B=${loadB.menuMs.toFixed(1)} ms)`);
   console.log(`Pointer-lock attempts: A=${pointerLockAttempts.A}, B=${pointerLockAttempts.B}`);
   if (errors.length) console.error(errors.join('\n'));
-  console.log(`${passed ? 'PASS' : 'FAIL'} (same-frame fire and muzzle projection, first-shot frame within limit, zero fallback, A/B stalls ≤ ${percent(stallShareLimit)}, A ack p95 ≤ ${ackP95LimitMs} ms) — ${join(out, 'report.json')}`);
+  console.log(`${passed ? 'PASS' : 'FAIL'} (same-frame fire and muzzle projection, first-shot frame within limit, zero fallback, A newPrograms = 0, A/B stalls ≤ ${percent(stallShareLimit)}, A ack p95 ≤ ${ackP95LimitMs} ms) — ${join(out, 'report.json')}`);
   if (!passed) process.exitCode = 1;
 } catch (error) {
   console.error(`Pointer-lock attempts before failure: A=${pointerLockAttempts.A}, B=${pointerLockAttempts.B}`);

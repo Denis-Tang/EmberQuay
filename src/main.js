@@ -383,6 +383,7 @@ async function boot({district=defaultDistrict,session=null}={}) {
         if(!active)return;
         frames.push({t:performance.timeOrigin+now,cam:camera.position.toArray(),
           predictedStep:lanPoseStep,remoteMode:lanSampleMode,
+          serverClock:lanFrame?.clock,remoteClock:lanView,
           fire:trigger,...lanFireFrame,...timing,
           life:player.alive&&!lanSelf?.staged?lanSelf?.deaths:null,correction:lanCorrection.length(),
           remoteLife:Object.fromEntries(remote.actors.filter(a=>a.kind==='human').map(a=>[a.id,a.alive?a.deaths:null])),

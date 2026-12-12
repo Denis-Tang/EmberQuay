@@ -382,6 +382,7 @@ export function createMatch(world, {players = [], botCount = 0, seconds = 300, w
   }
 
   return {step, input, inputQueueStats, liveInputDepth, snapshot, addPlayer, suspendPlayer, resumePlayer,
+    hasEntered: id => roster.get(id)?.firstEntry === false,
     remove: id => roster.get(id)?.kind === 'human' && roster.delete(id), drainEvents() {
     const batch = events;
     events = [];

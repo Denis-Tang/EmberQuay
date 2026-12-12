@@ -75,7 +75,7 @@
 .eq-lan-form p, #eq-lan-invite-help { margin-top: 7px; }
 .eq-lan-fields { display: flex; flex-wrap: wrap; gap: 8px; }
 .eq-lan-fields input { flex: 1 1 10rem; }
-.eq-lan input, .eq-lan button {
+.eq-lan input, .eq-lan select, .eq-lan button {
   min-height: 40px;
   min-width: 0;
   padding: 7px 11px;
@@ -145,3 +145,14 @@
 .eq-ui .eq-host-controls > button, .eq-ui .eq-lan-invite-row button {
   border: 1px solid var(--eq-stroke); color: inherit; background: #ffffff12; padding: 6px 12px; cursor: pointer;
 }
+.eq-lan-fields + .eq-lan-fields { margin-top: 8px; }
+.eq-lan-fields label { margin: 0; }
+.eq-host-controls :is(.eq-lan-fields, .eq-lan-player-list) { width: 100%; }
+.eq-host-controls :is(.eq-room-notice, p):empty { display: none; }
+.eq-room-notice { color: var(--eq-amber); }
+.eq-friend-stats { grid-column: 1 / 3; font-size: 13px; }
+.eq-ui .eq-host-controls :is(.eq-lan-fields, .eq-lan-player-list) :is(input, button) {
+  min-width: 0; padding: 7px 10px; border: 1px solid var(--eq-stroke);
+  color: inherit; background: #17120f;
+}
+.eq-host-controls button { cursor: pointer; }

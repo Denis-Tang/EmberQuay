@@ -68,11 +68,16 @@ async function roomPage(win, url) {
         super(...args);
         this.addEventListener('message', event => {
           const m = JSON.parse(event.data);
+          if (m.type === 'joined') trace.issued = Boolean(m.friendKey);
           if (m.type === 'room') {
             trace.room = m;
             if (m.phase === 'loading') trace.loads.push(m.matchId);
           }
-          if (m.type === 'state') { trace.tick = m.tick; trace.match = m.matchId; }
+          if (m.type === 'state') {
+            trace.tick = m.tick;
+            trace.match = m.matchId;
+            trace.guestActive = m.players.some(p => p.name === 'Guest' && !p.staged);
+          }
         });
       }
     };
@@ -104,6 +109,10 @@ async function exerciseRoom(win, options, out, lan, report, check) {
   await host.click('lan-entry');
   const returned = await host.wait("trace.room?.phase === 'menu' && trace.room.hostId", 'existing host menu');
   check('solo menu round trip preserves owner and document', owner === returned && host.boot === await host.run('trace.boot'));
+  await host.run("document.querySelector('[data-testid=room-password]').value = 'smoke-only'");
+  await host.click('room-set-password');
+  await host.wait("trace.room.passwordRequired", 'password enabled');
+  check('host sets password', await host.run("!document.querySelector('[data-testid=room-password]').value"));
   await host.click('lan-map-harbor');
   await host.wait("trace.room.map === 'harbor'", 'host map selection');
   await host.click('lan-start');
@@ -131,7 +140,7 @@ async function exerciseRoom(win, options, out, lan, report, check) {
       if (d.level === 'error' || d.level === 3) report.pageErrors.push('[friend] ' + d.message);
     });
     await guest.loadURL('about:blank');
-    const page = await roomPage(guest, invite);
+    const page = await roomPage(guest, invite + '&lanprobe');
     await page.wait("document.querySelector('.eq-lan')?.dataset.rooms === 'ready'", 'invitation');
     check('friend skips directory and has no IPC', await page.run(`!window.emberDesktop &&
       !document.querySelector('.eq-lan-rooms').getClientRects().length &&
@@ -140,10 +149,36 @@ async function exerciseRoom(win, options, out, lan, report, check) {
   }
   try {
     const friend = await guestPage();
-    await friend.run("document.querySelector('#eq-lan-name').value = 'Guest'");
+    const password = "document.querySelector('[data-testid=lan-password]')";
+    const appearance = "document.querySelector('[data-testid=lan-appearance]')";
+    await friend.run(`document.querySelector('#eq-lan-name').value = 'Guest';
+      ${appearance}.value = '3'; ${password}.value = 'wrong'`);
+    await friend.click('lan-join');
+    await friend.wait("document.querySelector('.eq-lan-error').innerText.includes('密码错误')", 'bad password rejected');
+    check('wrong password cannot occupy a seat', !lan.activity().friends && await friend.run('!trace.room'));
+    for (let i = 0; i < 2; i++) {
+      await friend.run(`${password}.value = 'wrong'`);
+      await friend.click('lan-join');
+      await friend.wait("document.querySelector('.eq-lan-error').innerText.includes('密码错误')", 'repeated failure');
+    }
+    check('backoff shows remaining wait and blocks submit', await friend.run(
+      "document.querySelector('.eq-lan-error').innerText.includes('1 秒') && document.querySelector('[data-testid=lan-join]').disabled"));
+    await friend.wait("!document.querySelector('[data-testid=lan-join]').disabled", 'backoff expired');
+    await friend.run(`${password}.value = 'smoke-only'`);
     await friend.click('lan-join');
     check('mid-match friend layout accepted', await friend.playing('harbor', 2) === first);
+    check('first admission issues profile and applies appearance', await friend.run(
+      "trace.issued && trace.room.players.some(p => p.name === 'Guest' && p.appearance === 3)"));
     await host.wait("trace.room.players.length === 2", 'friend online');
+    const duplicate = await guestPage();
+    check('second tab prefills saved friend profile', await duplicate.run(
+      `document.querySelector('#eq-lan-name').value === 'Guest' && ${appearance}.value === '3' && !${password}.value`));
+    await duplicate.run(`${password}.value = 'smoke-only'`);
+    await duplicate.click('lan-join');
+    await duplicate.wait("document.querySelector('.eq-lan-error').innerText.includes('已在线')", 'duplicate refused');
+    check('duplicate tab preserves first seat', lan.activity().friends === 1 && await duplicate.run('!trace.room'));
+    await friend.run('window.__emberLanProbe.enter()');
+    await host.wait('trace.guestActive', 'authoritative friend activation');
     await escape();
     await host.wait("document.querySelector('.eq-ui').dataset.screen === 'pause'", 'personal menu');
     const before = await host.run('trace.tick');
@@ -161,10 +196,15 @@ async function exerciseRoom(win, options, out, lan, report, check) {
       check('same document followed loading and playing', p.boot === await p.run('trace.boot') &&
         await p.run('trace.loads.includes(trace.match) && trace.locks === 0'));
     }
-    await friend.run(`document.querySelector('[data-eq-panel="start"] [data-eq-action="lobby"]').click()`);
+    await friend.run(`document.querySelector('#eq-lan-name').value = ''; ${appearance}.value = '1';
+      document.querySelector('[data-eq-panel="start"] [data-eq-action="lobby"]').click()`);
     await friend.wait("document.querySelector('#eq-lan-name').getClientRects().length && !document.querySelector('[data-testid=lan-join]').disabled", 'join after leaving');
     await host.wait("trace.room.players.length === 1", 'friend seat released');
     check('explicit leave in place', !lan.activity().friends && friend.boot === await friend.run('trace.boot'));
+    check('same page restores nickname and appearance but clears password', await friend.run(
+      `document.querySelector('#eq-lan-name').value === 'Guest' && ${appearance}.value === '3' &&
+        !${password}.value && ${password}.getClientRects().length > 0`));
+    await friend.run(`${password}.value = 'smoke-only'`);
     await host.run('window.__emberLanProbe.enter()');
     await host.wait("document.querySelector('.eq-ui').dataset.screen === 'playing'", 'host controls on second map');
     await escape();
@@ -175,9 +215,26 @@ async function exerciseRoom(win, options, out, lan, report, check) {
     await host.click('resume');
     await friend.wait("!trace.room.paused", 'rejoined friend unpaused');
     check('paused join resumes on same map', await friend.playing('ridge', 2) === next);
+    check('rejoin uses existing profile', await friend.run("trace.issued === false && trace.room.players.some(p => p.name === 'Guest' && p.appearance === 3)"));
     await escape();
     await host.wait("document.querySelector('.eq-ui').dataset.screen === 'pause'", 'personal menu after rejoin');
     check('invite stays enabled across maps', await host.run(`document.querySelector('#eq-lan-invite').value === ${JSON.stringify(invite)}`));
+    await host.click('room-change');
+    check('host menu shows friend totals and kick', await host.run(`[...document.querySelectorAll('[data-testid=lan-player-list] li')].some(
+      li => li.getClientRects().length && li.innerText.includes('Guest') && /1 局.*0 淘汰.*[0-9]+ 阵亡.*0 胜/.test(li.innerText) &&
+        li.querySelector('button')?.innerText === '移出')`));
+    await host.click('room-clear-password');
+    await host.wait("trace.room.passwordRequired === false", 'password cleared');
+    await host.run("document.querySelector('[data-testid=lan-player-list] li button').click()");
+    await friend.wait("document.querySelector('.eq-lan').dataset.connection === 'closed'", 'individual kick');
+    check('individual kick releases only the friend seat', !lan.activity().friends && await host.run('trace.room.players.length === 1'));
+    await friend.click('lan-retry');
+    await friend.wait("!document.querySelector('[data-testid=lan-join]').disabled", 'reconnect after kick');
+    check('cleared password no longer requested', await friend.run(`${password}.hidden`));
+    await friend.click('lan-join');
+    check('kick retains profile and match', await friend.playing('ridge', 2) === next && await friend.run('trace.issued === false') &&
+      await host.run("trace.room.players.some(p => p.name === 'Guest' && p.stats.games === 1)"));
+    await host.click('lan-back');
     await host.click('room-allow');
     await host.wait("!document.querySelector('[data-testid=room-allow]').checked", 'invites off');
     const denied = await guestPage();
@@ -198,7 +255,7 @@ async function exerciseRoom(win, options, out, lan, report, check) {
     await host.click('room-disconnect');
     await friend.wait("document.querySelector('#eq-lan-name').getClientRects().length && document.querySelector('.eq-lan').dataset.connection === 'closed'", 'friend back to join');
     check('disconnect returns friend in place', lan.activity().friends === 0 && friend.boot === await friend.run('trace.boot'));
-    for (const p of [host, friend, denied]) check('room page never attempted lock', await p.run('trace.locks === 0'));
+    for (const p of [host, friend, duplicate, denied]) check('room page never attempted lock', await p.run('trace.locks === 0'));
   } finally {
     for (const guest of guests) guest.destroy();
   }

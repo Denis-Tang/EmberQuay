@@ -10,7 +10,8 @@ export function createRoomMenu(panel, session, { owner, onSolo, send }) {
   const maps = find('.eq-lan-maps'), start = test('start'), back = test('back');
   const buttons = DISTRICT_IDS.map(map => [map, test('map-' + map)]);
   const invite = find('.eq-lan-invite-row');
-  const access = owner && hostControls(owner, invite);
+  const access = owner && hostControls(owner, invite, send);
+  const roster = test('player-list'), empty = find('.eq-lan-empty');
   if (owner) card.append(access.controls);
   else invite.hidden = true;
   find('[for="eq-lan-invite"]').hidden = find('#eq-lan-invite-help').hidden = true;
@@ -34,7 +35,7 @@ export function createRoomMenu(panel, session, { owner, onSolo, send }) {
 
   function draw() {
     const { room, view } = session;
-    const { problem, connection, joining, summary } = status;
+    const { problem, connection, joining, summary, wait, warning } = status;
     const screen = view?.screen;
     const live = screen === 'playing' || (screen === 'paused' && owner);
     if (previous !== view?.cache) {
@@ -52,6 +53,14 @@ export function createRoomMenu(panel, session, { owner, onSolo, send }) {
       shell.inert = !showGame;
       const target = showGame ? liveContainer : card;
       if (access && target && access.controls.parentElement !== target) target.append(access.controls);
+      if (access && showGame && roster.parentElement !== access.controls) access.controls.append(roster);
+      if (access && !showGame && roster.parentElement !== members) empty.after(roster);
+    }
+    if (access) {
+      const controls = access.controls;
+      controls.querySelector('[data-testid=room-set-password]').textContent = room?.passwordRequired ? '修改密码' : '设置密码';
+      controls.querySelector('[data-testid=room-clear-password]').hidden = !room?.passwordRequired;
+      controls.querySelector('.eq-room-notice').textContent = warning || (showGame && problem) || '';
     }
     const results = screen === 'results';
     const picking = owner && (screen === 'menu' || results || changing);
@@ -59,7 +68,8 @@ export function createRoomMenu(panel, session, { owner, onSolo, send }) {
     let message;
     if (connection === 'closed') message = '已断开连接。';
     else if (!open || joining || (owner && !room)) message = '正在连接桌面房间…';
-    else if (!room) message = summary?.joinable ? '输入昵称即可加入。' : '房间已满或房主已关闭新加入。';
+    else if (!room && !summary?.joinable) message = summary?.accepting ? '房间已满。' : '房主已关闭新加入。';
+    else if (!room) message = summary.passwordRequired ? '请填写昵称和房间密码。' : '填写昵称并选择外观。';
     else if (changing) message = '选择新地图并确认，所有玩家将一起结束本局。';
     else if (screen === 'menu') message = '选好地图即可开始，也可以先邀请朋友。';
     else if (screen === 'waiting') message = '等待房主开始对局。';
@@ -68,12 +78,12 @@ export function createRoomMenu(panel, session, { owner, onSolo, send }) {
     else message = '加载地图并预热画面中…';
     test('status').textContent = room ? districtInfo(room.map).name + ' · ' + message : message;
     const error = find('.eq-lan-error');
-    error.textContent = failure || problem;
+    error.textContent = wait ? problem + ' 请等待 ' + wait + ' 秒后重试。' : failure || problem;
     error.hidden = !error.textContent;
     test('retry').hidden = connection !== 'closed';
     form.hidden = Boolean(owner || room);
     test('name').disabled = Boolean(joining);
-    test('join').disabled = Boolean(!open || joining || !summary?.joinable);
+    test('join').disabled = Boolean(!open || joining || wait || !summary?.joinable);
     find('.eq-lan-membership').hidden = Boolean(owner || !room);
     find('.eq-lan-joined').textContent = room?.players.find(p => p.id === session.id)?.name ?? '';
     card.querySelector('h2').textContent = owner ? '邀请朋友' : room ? '已加入' : '加入房间';

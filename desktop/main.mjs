@@ -41,7 +41,7 @@ if (!app.requestSingleInstanceLock()) {
 async function start() {
   const webRoot = app.isPackaged ? join(process.resourcesPath, 'web') : join(here, '..', 'dist');
   log.info(`Ember Quay ${app.getVersion()} (Electron ${process.versions.electron}, Chrome ${process.versions.chrome}) web=${webRoot}`);
-  const lan = createLanHost({ webRoot, log });
+  const lan = createLanHost({ webRoot, log, userData: app.getPath('userData') });
   let mainWindow = null;
   let armoryWindow = null;
   const broadcast = (channel, value) => { for (const w of BrowserWindow.getAllWindows()) w.webContents.send(channel, value); };
@@ -149,9 +149,11 @@ async function start() {
       throw new Error('仅限桌面主窗口操作。');
     }
   }
-  ipcMain.handle('lan:session', event => {
+  ipcMain.handle('lan:session', async event => {
     requireMainPage(event);
-    return lan.session();
+    const ticket = await lan.session();
+    broadcast('lan:changed', lan.status());
+    return ticket;
   });
   ipcMain.handle('lan:disconnect-friends', event => {
     requireMainPage(event);

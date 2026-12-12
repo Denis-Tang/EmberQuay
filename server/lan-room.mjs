@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { createFriends } from './friends.mjs';
 import { BUTTONS, LAN_INPUT_PROTOCOL, SUBSTEP, validInputButtons } from '../src/lan-movement.js';
 
 const MAX_PLAYERS = 4;
@@ -21,8 +22,9 @@ function readInput(message) {
 }
 
 export function createLanRoom({ id, worlds, seconds, winScore, random, makeMatch, matchOptions, botCount, reconnectMs,
-  desktop = false, unicast, send, changed, now = () => performance.now() }) {
+  desktop = false, store, unicast, send, changed, now = () => performance.now() }) {
   const players = new Map();
+  const profiles = desktop && createFriends(store, now);
   const menu = desktop ? 'menu' : 'lobby';
   let paused = false, accepting = true;
   let phase = menu, map = 'cyber', hostId = null, matchId = null, match = null, finalState = null;
@@ -37,10 +39,14 @@ export function createLanRoom({ id, worlds, seconds, winScore, random, makeMatch
     for (const p of players.values()) if (p.socket && filter(p)) unicast(p.socket, data, droppable);
   }
   function roomChanged() {
-    broadcast({ type: 'room', roomId: id, phase, hostId, map, matchId, ...(desktop && { paused }), botCount, tickRate: TICK_RATE,
+    const state = { type: 'room', roomId: id, phase, hostId, map, matchId,
+      ...(desktop && { paused, passwordRequired: profiles.required }), botCount, tickRate: TICK_RATE,
       layoutVersion: worlds.get(map).layoutVersion,
       players: [...players.values()].map(p => ({ id: p.id, name: p.name, appearance: p.appearance,
-        connected: Boolean(p.socket), ready: p.ready, kind: 'human' })) });
+        connected: Boolean(p.socket), ready: p.ready, kind: 'human' })) };
+    broadcast(state, p => !desktop || p.id !== hostId);
+    const host = desktop && players.get(hostId)?.socket;
+    if (host) send(host, { ...state, players: state.players.map(p => ({ ...p, stats: players.get(p.id).profile?.stats })) });
     changed();
   }
   const friends = () => [...players.values()].filter(p => !p.local);
@@ -57,7 +63,7 @@ export function createLanRoom({ id, worlds, seconds, winScore, random, makeMatch
   function summary() {
     return { id, phase: desktop || players.size ? phase : 'empty', hostName: players.get(hostId)?.name ?? null,
       map, time: time === null ? null : Math.ceil(time), humans: players.size, maxPlayers: MAX_PLAYERS,
-      botCount, joinable: accepting && !full() };
+      botCount, joinable: accepting && !full(), ...(desktop && { accepting, passwordRequired: profiles.required }) };
   }
   function resetMatch() {
     phase = menu;
@@ -75,6 +81,7 @@ export function createLanRoom({ id, worlds, seconds, winScore, random, makeMatch
     roomChanged();
   }
   function drop(p) {
+    if (p.profile && phase === 'playing' && p.admitted) profiles.settle(match, players, p);
     players.delete(p.id);
     // In results the cached scoreboard is immutable; during play a true leave frees the slot immediately.
     if (phase === 'playing' && p.admitted) match.remove(p.id);
@@ -97,8 +104,9 @@ export function createLanRoom({ id, worlds, seconds, winScore, random, makeMatch
     }
     finishMembershipChange();
   }
-  function disconnectFriends() {
+  function disconnectFriends(target) {
     for (const p of friends()) {
+      if (target && p !== target) continue;
       const socket = p.socket;
       p.socket = null;
       drop(p);
@@ -116,12 +124,22 @@ export function createLanRoom({ id, worlds, seconds, winScore, random, makeMatch
     }
     return candidate;
   }
-  function join(socket, message, { owner = false, local = false } = {}) {
+  function join(socket, message, { owner = false, local = false, address, connected = () => true } = {}) {
     if (message.protocol !== LAN_INPUT_PROTOCOL) {
       return error(socket, '房主与本机版本不一致，请更新到相同版本后重新加入。', 'protocol');
     }
+    if (desktop && !owner && message.token === undefined && accepting && profiles.required) {
+      return profiles.verify(message.password, address).then(problem => {
+        if (!connected()) return;
+        if (problem) { send(socket, { type: 'error', ...problem }); return; }
+        return admitSeat(socket, message, owner, local);
+      });
+    }
+    return admitSeat(socket, message, owner, local);
+  }
+  function admitSeat(socket, message, owner, local) {
     expire(now());
-    let p;
+    let p, friendKey;
     if (owner && hostId) {
       p = players.get(hostId);
       // Reload may beat the close event for the old page. Retire its connection first.
@@ -134,9 +152,16 @@ export function createLanRoom({ id, worlds, seconds, winScore, random, makeMatch
         p = [...players.values()].find(player => player.token === message.token);
       }
       if (!p) return error(socket, '恢复凭证已失效，请重新加入房间。', 'resume');
-      if (p.socket) return error(socket, '此玩家仍在线，请关闭原页面后再试。');
+      if (p.socket) {
+        if (desktop) return error(socket, '此玩家已在线，请关闭原页面后再试。', 'online');
+        return error(socket, '此玩家仍在线，请关闭原页面后再试。');
+      }
     } else {
       if (!owner && !accepting) return error(socket, '房主已关闭新加入。', 'closed');
+      const profile = desktop && !owner && profiles.lookup(message.friendKey);
+      if (profile && friends().some(other => other.profile === profile)) {
+        return error(socket, '此档案已在线或正在等待重连。', 'online');
+      }
       const name = typeof message.name === 'string' ? message.name.trim() : '';
       if (!name || [...name].length > MAX_NAME || /[\p{Cc}\p{Bidi_Control}]/u.test(name)) {
         return error(socket, '昵称须为 1–24 个字符，且不能包含控制字符。');
@@ -148,8 +173,12 @@ export function createLanRoom({ id, worlds, seconds, winScore, random, makeMatch
         map = message.map;
       }
       const appearances = new Set([...players.values()].map(player => player.appearance));
-      const appearance = [0, 1, 2, 3].find(index => !appearances.has(index));
+      const choices = [0, 1, 2, 3];
+      const requested = desktop && !owner ? message.appearance ?? profile?.appearance : undefined;
+      if (requested !== undefined && !choices.includes(requested)) return error(socket, '请选择有效外观。');
+      const appearance = requested ?? choices.find(index => !appearances.has(index));
       p = { id: randomUUID(), token: owner ? undefined : randomUUID(), name: uniqueName(name), appearance, admitted: false };
+      if (desktop && !owner) friendKey = profiles.register(p, profile);
       players.set(p.id, p);
     }
     p.local = desktop ? owner : local;
@@ -158,7 +187,10 @@ export function createLanRoom({ id, worlds, seconds, winScore, random, makeMatch
     p.lastSeq = -1;
     p.lastInputAt = -Infinity;
     if (owner || !desktop) hostId ??= p.id;
-    send(socket, { type: 'joined', protocol: LAN_INPUT_PROTOCOL, id: p.id, token: p.token, name: p.name, roomId: id });
+    send(socket, { type: 'joined', protocol: LAN_INPUT_PROTOCOL, id: p.id, token: p.token, name: p.name, roomId: id,
+      ...(desktop && { appearance: p.appearance }), ...(friendKey && { friendKey }),
+      ...(owner && store?.warning && { warning: store.warning }) });
+    if (owner && store) store.warning = '';
     roomChanged();
     if (finalState) send(socket, finalState);
     return p;
@@ -204,12 +236,14 @@ export function createLanRoom({ id, worlds, seconds, winScore, random, makeMatch
     // Live frames may be skipped for a reader that is behind; the final frame may not.
     broadcast(state, p => state.over || (p.ready && p.admitted), !state.over);
     if (state.over) {
+      if (desktop) profiles.settle(match, players);
       phase = 'results';
       roomChanged();
     } else if (timeChanged) changed();
   }
   function load(socket, target = map) {
     if (!worlds.has(target)) return error(socket, INVALID_MAP);
+    if (desktop && phase === 'playing') profiles.settle(match, players);
     resetMatch();
     phase = 'loading';
     map = target;
@@ -272,6 +306,18 @@ export function createLanRoom({ id, worlds, seconds, winScore, random, makeMatch
         match.input(p.id, input);
       }
       return;
+    }
+    if (desktop && (message.type === 'password' || message.type === 'kick')) {
+      if (p.id !== hostId) return error(socket, '此操作仅限房主。');
+      if (message.type === 'kick') {
+        const target = players.get(message.id);
+        if (target && !target.local) disconnectFriends(target);
+        return;
+      }
+      return profiles.setPassword(message.password).then(problem => {
+        if (problem) return error(socket, problem);
+        roomChanged();
+      });
     }
     const liveCommand = desktop && ['pause', 'resume', 'changeMap'].includes(message.type);
     if (!liveCommand && !['map', 'start', 'lobby'].includes(message.type)) return error(socket, '不支持的消息类型。');

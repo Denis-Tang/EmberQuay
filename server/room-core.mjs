@@ -28,7 +28,7 @@ export function createLanPump(rooms, now = () => performance.now()) {
 // One clock and one set of seats, independent of how many listeners are attached.
 // After a message or disconnect, call pump() to apply any earlier deadline.
 export async function createRoomCore({
-  desktop = true, unicast = (socket, data) => socket.send(data),
+  desktop = true, store, unicast = (socket, data) => socket.send(data),
   seconds = 300, winScore = 30, random = Math.random, loadWorld, makeMatch, matchOptions,
   botCount = 6, reconnectMs = RECONNECT_MS,
 } = {}) {
@@ -47,7 +47,7 @@ export async function createRoomCore({
   const send = (socket, message) => unicast(socket, JSON.stringify(message));
   const ids = desktop ? ['1'] : ['1', '2'];
   const rooms = new Map(ids.map(id => [id, createLanRoom({ id, worlds, seconds, winScore, random,
-    makeMatch, matchOptions, botCount, reconnectMs, unicast, send, changed, desktop })]));
+    makeMatch, matchOptions, botCount, reconnectMs, unicast, send, changed, desktop, store })]));
   const pumpRooms = createLanPump(rooms);
   let closed, timer, timerWakeAt;
   function pump() {
@@ -84,6 +84,7 @@ export async function createRoomCore({
     closed = true;
     clearTimeout(timer);
     observers.clear();
+    if (desktop) rooms.get('1').disconnectFriends();
   }
   return { rooms, desktop, activity, onChange, pump, close };
 }

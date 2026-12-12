@@ -110,14 +110,23 @@ export async function listenRoom(core, {
     }
     if (message.type === 'join') {
       if (peer.player) return error(socket, '你已在房间中。');
+      if (peer.joining) return error(socket, '正在加入，请稍候。');
       const room = rooms.get(message.roomId === undefined ? '1' : message.roomId);
       if (!room) return error(socket, desktop ? '没有这个对局。' : '没有这个对局。局域网最多同时开两场。');
       if (privateEntry ? !consumeHostToken(message.hostToken) : message.hostToken !== undefined) {
         return send(socket, { type: 'error', code: 'host', message: '房主会话无效，请从桌面重新连接。' });
       }
-      const player = room.join(socket, message, { owner: privateEntry, local: peer.local });
-      if (player) { peer.room = room; peer.player = player; }
-      return;
+      const attach = player => {
+        peer.joining = false;
+        if (player) { peer.room = room; peer.player = player; }
+      };
+      const player = room.join(socket, message, { owner: privateEntry, local: peer.local,
+        address: peer.address, connected: () => socket.readyState === WebSocket.OPEN });
+      if (player instanceof Promise) {
+        peer.joining = true;
+        return player.then(attach);
+      }
+      return attach(player);
     }
     if (peer.player?.socket !== socket) return error(socket, '请先加入房间。');
     if (message.roomId !== undefined && message.roomId !== peer.room.id) {
@@ -130,15 +139,16 @@ export async function listenRoom(core, {
     return peer.room.receive(peer.player, message);
   }
 
-  wss.on('connection', (socket, local) => {
-    const peer = { socket, local, room: null, player: null, alive: true, messages: 0, rateSince: performance.now() };
+  wss.on('connection', (socket, local, address) => {
+    const peer = { socket, local, address, room: null, player: null, alive: true, messages: 0, rateSince: performance.now() };
     peers.set(socket, peer);
     socket.on('error', () => socket.terminate());
     socket.on('pong', () => { peer.alive = true; });
     socket.on('message', (data, binary) => {
       if (socket.readyState === WebSocket.OPEN) {
-        receive(socket, peer, data, binary);
-        pump();
+        const result = receive(socket, peer, data, binary);
+        if (result instanceof Promise) result.then(pump).catch(() => socket.terminate());
+        else pump();
       }
     });
     socket.on('close', () => {
@@ -159,7 +169,7 @@ export async function listenRoom(core, {
     else if (peers.size >= 16) rejection = '503 Service Unavailable';
     if (rejection) return socket.end(`HTTP/1.1 ${rejection}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`);
     const local = app && socket.remoteAddress === socket.localAddress;
-    wss.handleUpgrade(req, socket, head, client => wss.emit('connection', client, local));
+    wss.handleUpgrade(req, socket, head, client => wss.emit('connection', client, local, socket.remoteAddress));
   });
 
   await new Promise((accept, reject) => {

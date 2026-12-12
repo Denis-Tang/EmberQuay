@@ -1,11 +1,17 @@
 import { randomUUID } from 'node:crypto';
 import { networkInterfaces } from 'node:os';
 import { isLanAddress, lanCandidates } from './paths.mjs';
+import { openRoomStore } from '../server/room-store.mjs';
 
 export const LAN_PORT = 4174;
 
-export function createLanHost({ webRoot, log }) {
-  let core, room, local, hostToken, current;
+export function createLanHost({ webRoot, log, userData }) {
+  let core, room, local, hostToken, current, store;
+  function remember(address) {
+    if (!store || (store.settings.allowFriends === Boolean(address) && store.settings.address === address)) return;
+    Object.assign(store.settings, { allowFriends: Boolean(address), address });
+    store.saveSettings();
+  }
   function status() {
     if (!current || (room && !room.accepting)) return { hosting: false };
     return { hosting: true, address: current.address.address, url: current.url, invite: `${current.url}/?lan=1` };
@@ -32,11 +38,16 @@ export function createLanHost({ webRoot, log }) {
       if (current) throw new Error('请先关闭旧版大厅。');
       const { createRoomCore } = await import('../server/room-core.mjs');
       const { listenRoom, deliver } = await import('../server/index.mjs');
-      const roomCore = await createRoomCore({ desktop: true, unicast: deliver });
+      store = openRoomStore(userData, log);
+      const roomCore = await createRoomCore({ desktop: true, store, unicast: deliver });
       local = await listenRoom(roomCore, { port: 0, staticRoot: webRoot, consumeHostToken });
       core = roomCore;
       room = core.rooms.get('1');
       room.setAccepting(false);
+      if (store.settings.allowFriends) {
+        try { await start(store.settings.address); }
+        catch { store.warning += ' 无法恢复邀请，请重新选择网卡并检查端口。'; }
+      }
       core.onChange(() => {
         if (current && !room.accepting && !room.hasFriends()) {
           run(() => core === roomCore && closeIfEmpty()).catch(err => log.error('[lan] close failed', err));
@@ -63,6 +74,7 @@ export function createLanHost({ webRoot, log }) {
     }
     if (current?.address.address === address && (port === 0 || current.address.port === port)) {
       room?.setAccepting(true);
+      remember(address);
       return status();
     }
     const { listenRoom, startLanServer } = await import('../server/index.mjs');
@@ -71,6 +83,7 @@ export function createLanHost({ webRoot, log }) {
       const previous = current;
       current = core ? await listenRoom(core, options) : await startLanServer(options);
       room?.setAccepting(true);
+      remember(address);
       await previous?.close();
       log.info(`[lan] room open at ${current.url}`);
       return status();
@@ -83,6 +96,7 @@ export function createLanHost({ webRoot, log }) {
 
   async function stop() {
     room?.setAccepting(false);
+    remember();
     await closeIfEmpty();
     return status();
   }
@@ -90,7 +104,7 @@ export function createLanHost({ webRoot, log }) {
   async function close() {
     core?.close();
     await Promise.all([local?.close(), current?.close()]);
-    core = room = local = current = hostToken = undefined;
+    core = room = local = current = hostToken = store = undefined;
   }
 
   return {

@@ -48,13 +48,20 @@ function cleanError(err) {
   return String(err?.message ?? err).replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
 }
 
-export function hostControls(lan, inviteRow) {
+export function hostControls(lan, inviteRow, send) {
   const controls = document.createElement('section');
   controls.className = 'eq-host-controls';
   controls.innerHTML = `
     <label><input type="checkbox" data-testid="room-allow"> 允许朋友加入</label>
     <button type="button" data-testid="room-disconnect">断开所有朋友</button>
     <p role="alert"></p>
+    <form class="eq-lan-fields">
+      <input type="password" required maxlength="128" placeholder="新房间密码" aria-label="新房间密码"
+        autocomplete="new-password" data-testid="room-password">
+      <button type="submit" data-testid="room-set-password">设置密码</button>
+      <button type="button" data-testid="room-clear-password" hidden>清除密码</button>
+    </form>
+    <span role="status" class="eq-room-notice"></span>
     <dialog class="eq-desktop-dialog eq-glass">
       <form method="dialog" class="eq-desktop-close"><button aria-label="关闭">×</button></form>
       <h2>允许朋友加入</h2>
@@ -69,6 +76,16 @@ export function hostControls(lan, inviteRow) {
   const confirm = dialog.querySelector('.eq-desktop-primary');
   const error = controls.querySelector('p'), dialogError = dialog.querySelector('.eq-desktop-error');
   const invite = inviteRow.querySelector('input');
+  const password = controls.querySelector('[data-testid=room-password]');
+  const clear = controls.querySelector('[data-testid=room-clear-password]');
+  password.form.onsubmit = event => {
+    event.preventDefault();
+    if (send({ type: 'password', password: password.value })) password.value = '';
+  };
+  clear.onclick = () => {
+    password.value = '';
+    send({ type: 'password', password: '' });
+  };
   invite.setAttribute('aria-label', '邀请链接');
   function sync(status) {
     toggle.checked = status.hosting;

@@ -45,6 +45,51 @@ function saveName(name) {
   catch { /* The current connection does not depend on storage. */ }
 }
 
+function friendForm(form, name, origin) {
+  const key = 'emberquay.friend.' + origin;
+  const fields = document.createElement('div');
+  fields.className = 'eq-lan-fields';
+  fields.innerHTML = `
+    <label>外观 <select data-testid="lan-appearance">
+      <option value="0">海蓝</option><option value="1">砖红</option>
+      <option value="2">紫罗兰</option><option value="3">金黄</option>
+    </select></label>
+    <input type="password" data-testid="lan-password" placeholder="房间密码" aria-label="房间密码"
+      maxlength="128" autocomplete="off" required disabled hidden>`;
+  form.querySelector('.eq-lan-fields').before(fields);
+  const appearance = fields.querySelector('select'), password = fields.querySelector('input');
+  let profile;
+  function read() {
+    try { return JSON.parse(localStorage.getItem(key)) ?? profile; }
+    catch { return profile; }
+  }
+  function prefill() {
+    profile = read();
+    name.value = profile?.name ?? '';
+    appearance.value = String(profile?.appearance ?? 0);
+    password.value = '';
+  }
+  prefill();
+  return {
+    prefill,
+    requirePassword(required) {
+      password.hidden = password.disabled = !required;
+      if (!required) password.value = '';
+    },
+    request() {
+      const fields = { appearance: Number(appearance.value), friendKey: read()?.friendKey };
+      if (!password.disabled) fields.password = password.value;
+      password.value = '';
+      return fields;
+    },
+    accepted(message) {
+      profile = { name: message.name, appearance: message.appearance, friendKey: message.friendKey ?? read()?.friendKey };
+      try { localStorage.setItem(key, JSON.stringify(profile)); } catch { /* Keep in this page. */ }
+      prefill();
+    },
+  };
+}
+
 export function openLanLobby(root, { district = 'cyber', owner = null, onSolo } = {}) {
   const panel = document.createElement('section');
   panel.className = 'eq-lan';
@@ -138,7 +183,7 @@ export function openLanLobby(root, { district = 'cyber', owner = null, onSolo } 
 
   let socket, connection = 'idle', joining = null, problem = '';
   let resume = owner ? null : savedSession(), id = null, roomId = null, room = null;
-  let single = Boolean(owner), view, menu;
+  let single = Boolean(owner), view, menu, friend, warning, retryTimer, retryUntil = 0;
   const emptyCache = () => ({ latest: null, events: [], seq: 0, snapshots: createSnapshotBuffer() });
   let cache = emptyCache();
   let rooms = null, selected = resume?.roomId ?? ROOM_IDS[0], preselectedMap = district;
@@ -253,8 +298,19 @@ export function openLanLobby(root, { district = 'cyber', owner = null, onSolo } 
     const rows = players.map(player => {
       if (player.kind === 'bot') return row(player.name, role(player), '');
       const connected = player.connected !== false;
-      return row(player.name, role(player), [player.id === id && '你', connected ? '在线' : '掉线',
+      const item = row(player.name, role(player), [player.id === id && '你', connected ? '在线' : '掉线',
         connected && room.phase !== 'results' && room.phase !== 'menu' && (player.ready ? '地图已确认' : '地图待确认')].filter(Boolean).join(' · '), connected);
+      if (owner && player.stats) {
+        const { games, kills, deaths, wins } = player.stats;
+        const stats = document.createElement('span'), kick = document.createElement('button');
+        stats.className = 'eq-friend-stats';
+        stats.textContent = `${games} 局 · ${kills} 淘汰 · ${deaths} 阵亡 · ${wins} 胜`;
+        kick.type = 'button';
+        kick.textContent = '移出';
+        kick.onclick = () => send({ type: 'kick', id: player.id });
+        item.append(stats, kick);
+      }
+      return item;
     });
     if (room && bots && !players.some(player => player.kind === 'bot')) rows.push(row(`${bots} 名 AI 对手`, 'BOT', '固定编制'));
     list.replaceChildren(...rows);
@@ -270,8 +326,15 @@ export function openLanLobby(root, { district = 'cyber', owner = null, onSolo } 
     if (left) return;
     if (single) {
       menu ??= createRoomMenu(panel, session, { owner, onSolo, send });
-      renderRoster(selectedRoom());
-      menu.render({ connection, joining, summary: selectedRoom(), problem: layoutProblem || problem });
+      if (!owner) friend ??= friendForm(form, name, origin.origin);
+      const summary = selectedRoom();
+      friend?.requirePassword(summary?.passwordRequired);
+      if (!summary?.passwordRequired) retryUntil = 0;
+      const wait = Math.max(0, Math.ceil((retryUntil - performance.now()) / 1000));
+      clearTimeout(retryTimer);
+      if (wait) retryTimer = setTimeout(render, Math.min(1000, retryUntil - performance.now()));
+      renderRoster(summary);
+      menu.render({ connection, joining, summary, wait, warning, problem: layoutProblem || problem });
       return;
     }
     if (handedOff) return;
@@ -456,6 +519,7 @@ export function openLanLobby(root, { district = 'cyber', owner = null, onSolo } 
     problem = reason;
     id = roomId = room = view = joining = resume = null;
     if (!owner) saveSession(null);
+    friend?.prefill();
     cache = emptyCache();
     for (const listener of roomListeners) listener(null);
     render();
@@ -522,6 +586,8 @@ export function openLanLobby(root, { district = 'cyber', owner = null, onSolo } 
         id = message.id;
         roomId = selected = message.roomId;
         const acceptedName = typeof message.name === 'string' ? message.name : joining.name ?? resume?.name ?? name.value;
+        if (owner) warning = message.warning;
+        if (friend) friend.accepted(message);
         joining = null;
         problem = '';
         if (typeof message.token === 'string' && message.token) {
@@ -529,7 +595,7 @@ export function openLanLobby(root, { district = 'cyber', owner = null, onSolo } 
           saveSession(resume);
         }
         name.value = acceptedName;
-        if (!owner && validName(acceptedName)) saveName(acceptedName);
+        if (!single && validName(acceptedName)) saveName(acceptedName);
         render();
       } else if (message?.type === 'room') receiveRoom(message);
       else if (message?.type === 'state') receiveState(message);
@@ -541,11 +607,12 @@ export function openLanLobby(root, { district = 'cyber', owner = null, onSolo } 
           render();
           return;
         }
-        if (id == null && joining?.token && message.code === 'resume') {
+        if (id == null && joining?.token && (message.code === 'resume' || message.code === 'online')) {
           resume = null;
           saveSession(null);
         }
         joining = null;
+        if (single && message.retryMs > 0) retryUntil = performance.now() + message.retryMs;
         problem = typeof message.message === 'string' ? message.message : '服务器拒绝了这项操作。';
         render();
       }
@@ -579,19 +646,19 @@ export function openLanLobby(root, { district = 'cyber', owner = null, onSolo } 
   });
   name.addEventListener('change', () => {
     const nickname = name.value.trim();
-    if (validName(nickname)) saveName(nickname);
+    if (!single && validName(nickname)) saveName(nickname);
   });
   form.addEventListener('submit', event => {
     event.preventDefault();
     const summary = selectedRoom();
-    if (!summary?.joinable) return;
+    if (!summary?.joinable || join.disabled) return;
     const nickname = name.value.trim();
     if (!validName(nickname)) {
       problem = `请输入 1–${NAME_LIMIT} 个字符的昵称，不可包含控制字符或文字方向控制符。`;
       render();
       return;
     }
-    requestJoin({ roomId: summary.id, name: nickname, ...(summary.phase === 'empty' ? { map: preselectedMap } : {}) });
+    requestJoin({ roomId: summary.id, name: nickname, ...friend?.request(), ...(summary.phase === 'empty' ? { map: preselectedMap } : {}) });
   });
   for (const [map, button] of mapButtons) {
     button.addEventListener('click', () => {

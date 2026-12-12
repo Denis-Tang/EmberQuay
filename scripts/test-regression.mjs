@@ -9,6 +9,7 @@ const tests = [
   // replay
   'scripts/test-viewmodel-replay.mjs',
   // lan
+  'scripts/test-room-core.mjs',
   'scripts/test-lan-world.mjs', 'scripts/test-lan-match.mjs', 'scripts/test-lan-room.mjs', 'scripts/test-lan-ack.mjs',
   'scripts/test-lan-predict.mjs', 'scripts/test-lan-e2e.mjs', 'scripts/test-lan-fairness.mjs',
   'scripts/test-lan-schedule.mjs', 'scripts/test-lan-interp-replay.mjs', 'scripts/test-lan-actors.mjs',

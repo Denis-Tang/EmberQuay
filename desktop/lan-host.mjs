@@ -1,23 +1,58 @@
-// Hosts the existing LAN server (server/index.mjs) inside the desktop process.
-// Friends join from any browser at http://<address>:<port>/?lan=1; the host plays from app://.
+import { randomUUID } from 'node:crypto';
 import { networkInterfaces } from 'node:os';
 import { isLanAddress, lanCandidates } from './paths.mjs';
 
 export const LAN_PORT = 4174;
 
 export function createLanHost({ webRoot, log }) {
-  let current = null, starting = null;
-  const status = () => current ? { hosting: true, address: current.address, url: current.url,
-    invite: `${current.url}/?lan=1` } : { hosting: false };
+  let core, room, local, hostToken, current;
+  function status() {
+    if (!current || (room && !room.accepting)) return { hosting: false };
+    return { hosting: true, address: current.address.address, url: current.url, invite: `${current.url}/?lan=1` };
+  }
+  const activity = () => core?.activity() ?? current?.activity() ?? { inMatch: false, friends: 0 };
 
-  async function stop() {
-    const server = current?.server;
-    current = null;
-    if (server) {
-      await server.close();
-      log.info('[lan] room closed');
+  // IPC may issue a stop or quit while a bind is still in flight.
+  let pending = Promise.resolve();
+  function run(operation) {
+    const result = pending.then(operation);
+    pending = result.catch(() => {});
+    return result;
+  }
+
+  function consumeHostToken(value) {
+    if (!hostToken || value !== hostToken) return false;
+    hostToken = undefined;
+    return true;
+  }
+
+  // Only the new desktop page asks for a session. The existing lobby uses start() directly.
+  async function session() {
+    if (!local) {
+      if (current) throw new Error('请先关闭旧版大厅。');
+      const { createRoomCore } = await import('../server/room-core.mjs');
+      const { listenRoom, deliver } = await import('../server/index.mjs');
+      const roomCore = await createRoomCore({ desktop: true, unicast: deliver });
+      local = await listenRoom(roomCore, { port: 0, staticRoot: webRoot, consumeHostToken });
+      core = roomCore;
+      room = core.rooms.get('1');
+      room.setAccepting(false);
+      core.onChange(() => {
+        if (current && !room.accepting && !room.hasFriends()) {
+          run(() => core === roomCore && closeIfEmpty()).catch(err => log.error('[lan] close failed', err));
+        }
+      });
     }
-    return status();
+    hostToken = randomUUID();
+    return { url: local.url, hostToken };
+  }
+
+  async function closeIfEmpty() {
+    // Keep the original URL reachable for reserved seats until the last reconnect deadline.
+    if (room?.accepting || room?.hasFriends()) return;
+    const listener = current;
+    current = undefined;
+    await listener?.close();
   }
 
   async function start(address, port = LAN_PORT) {
@@ -26,26 +61,48 @@ export function createLanHost({ webRoot, log }) {
     if (!loopback && !lanCandidates(networkInterfaces()).some(c => c.address === address)) {
       throw new Error('这块网卡已经不可用，请重新选择。');
     }
-    if (current?.address === address && (port === 0 || current.port === port)) return status();
-    if (starting) await starting.catch(() => {});
-    await stop();
-    const { startLanServer } = await import('../server/index.mjs');
-    starting = startLanServer({ host: address, port, staticRoot: webRoot });
+    if (current?.address.address === address && (port === 0 || current.address.port === port)) {
+      room?.setAccepting(true);
+      return status();
+    }
+    const { listenRoom, startLanServer } = await import('../server/index.mjs');
+    const options = { host: address, port, staticRoot: webRoot };
     try {
-      const server = await starting;
-      const url = new URL(server.url);
-      current = { server, address, port: Number(url.port), url: url.origin };
+      const previous = current;
+      current = core ? await listenRoom(core, options) : await startLanServer(options);
+      room?.setAccepting(true);
+      await previous?.close();
       log.info(`[lan] room open at ${current.url}`);
       return status();
     } catch (err) {
       if (err.code === 'EADDRINUSE') throw new Error(`${address}:${port} 已被其他程序占用。请先关闭占用它的程序（例如另一个开着的房间）。`);
       if (err.code === 'EADDRNOTAVAIL') throw new Error(`${address} 不是这台电脑当前的地址，请重新选择网卡。`);
       throw err;
-    } finally { starting = null; }
+    }
+  }
+
+  async function stop() {
+    room?.setAccepting(false);
+    await closeIfEmpty();
+    return status();
+  }
+
+  async function close() {
+    core?.close();
+    await Promise.all([local?.close(), current?.close()]);
+    core = room = local = current = hostToken = undefined;
   }
 
   return {
     interfaces: () => lanCandidates(networkInterfaces()),
-    status, start, stop,
+    status, activity, session: () => run(session),
+    start: (address, port) => run(() => start(address, port)),
+    stop: () => run(stop), close: () => run(close),
+    disconnectFriends: () => run(async () => {
+      if (!room) return status();
+      room.disconnectFriends();
+      await closeIfEmpty();
+      return status();
+    }),
   };
 }

@@ -12,7 +12,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createLanHost } from './lan-host.mjs';
 import { createLogger } from './log.mjs';
-import { APP_ORIGIN, parseDesktopArgs, parseInvite, resolveWebPath } from './paths.mjs';
+import { APP_ORIGIN, parseDesktopArgs, parseInvite, resolveWebPath, roomPolicy } from './paths.mjs';
 import { createUpdater } from './updater.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -143,40 +143,80 @@ async function start() {
   ipcMain.handle('lan:interfaces', () => lan.interfaces());
   ipcMain.handle('lan:status', () => lan.status());
   ipcMain.handle('lan:parse-invite', (_e, text) => parseInvite(text));
-  ipcMain.handle('lan:host', async (_e, address) => {
+  function requireMainPage(event) {
+    const frame = event.senderFrame;
+    if (!frame || frame !== mainWindow?.webContents.mainFrame || !frame.url.startsWith(`${APP_ORIGIN}/`)) {
+      throw new Error('仅限桌面主窗口操作。');
+    }
+  }
+  ipcMain.handle('lan:session', event => {
+    requireMainPage(event);
+    return lan.session();
+  });
+  ipcMain.handle('lan:disconnect-friends', event => {
+    requireMainPage(event);
+    return lan.disconnectFriends();
+  });
+  ipcMain.handle('lan:host', async (event, address) => {
+    requireMainPage(event);
     const status = await lan.start(address);
     broadcast('lan:changed', status);
     return status;
   });
-  ipcMain.handle('lan:stop', async () => {
+  ipcMain.handle('lan:stop', async event => {
+    requireMainPage(event);
     const status = await lan.stop();
     broadcast('lan:changed', status);
     return status;
   });
   ipcMain.handle('update:status', () => updater.status());
   ipcMain.handle('update:check', () => updater.check());
-  ipcMain.handle('update:install', () => {
-    if (lan.status().hosting) return { ok: false, reason: '先关闭你开的房间，再安装更新。' };
-    // The installer force-closes EmberQuay.exe; write settings (localStorage) to disk first.
-    session.defaultSession.flushStorageData();
-    return { ok: updater.install() };
-  });
+  ipcMain.handle('update:install', () => requestExit(true));
 
-  // Close the LAN room (and its friends' connections) cleanly before the process exits.
-  let quitting = false;
-  app.on('before-quit', event => {
-    session.defaultSession.flushStorageData();
-    if (quitting || !lan.status().hosting) return;
+  // Keep pumping the room during confirmation. Only the final quit may pass the event handlers.
+  let deciding = false, quitting = false;
+  async function requestExit(install) {
+    if (deciding || quitting || (install && !updater.ready())) return { ok: false };
+    deciding = true;
+    try {
+      const activity = lan.activity();
+      const policy = roomPolicy(activity);
+      if (install && policy.install === 'defer') return { ok: false, reason: '对局结束后才能安装更新。' };
+      if (install ? policy.install === 'confirm' : policy.confirmExit) {
+        const action = install ? '重启更新' : '退出游戏';
+        const detail = [activity.inMatch && '当前对局将结束。', activity.friends && '在线的朋友会断开连接。']
+          .filter(Boolean).join('');
+        const { response } = await dialog.showMessageBox(mainWindow, { type: 'question',
+          buttons: [action, '取消'], defaultId: 1, cancelId: 1, message: `确认${action}？`, detail });
+        if (response !== 0) return { ok: false };
+        if (install && lan.activity().inMatch) return { ok: false, reason: '对局结束后才能安装更新。' };
+      }
+      session.defaultSession.flushStorageData();
+      await lan.close();
+      quitting = true;
+      if (install) {
+        quitting = updater.install();
+        return { ok: quitting };
+      }
+      updater.allowInstallOnQuit();
+      app.quit();
+    } finally {
+      deciding = false;
+    }
+  }
+
+  function beforeExit(event) {
+    if (quitting || args.hidden) return;
     event.preventDefault();
-    quitting = true;
-    lan.stop().catch(err => log.error('closing room failed', err)).finally(() => app.quit());
-  });
+    requestExit(false).catch(err => log.error('closing room failed', err));
+  }
+  app.on('before-quit', beforeExit);
   app.on('window-all-closed', () => app.quit());
 
   if (args.smoke || args.smokeUpdate) {
     const { runSmoke } = await import('./smoke.mjs');
     const code = await runSmoke({ args, log, lan, updater, windowOptions, pointerLockRequests, webRoot });
-    await lan.stop().catch(() => {});
+    await lan.close().catch(() => {});
     session.defaultSession.flushStorageData();
     app.exit(code);
     return;
@@ -193,11 +233,7 @@ async function start() {
   });
   mainWindow.on('close', event => {
     saveBounds(mainWindow);
-    if (quitting || !lan.status().hosting) return;
-    const choice = dialog.showMessageBoxSync(mainWindow, { type: 'question', buttons: ['关闭房间并退出', '取消'],
-      defaultId: 1, cancelId: 1, title: '房间仍在运行', message: '你开的局域网房间还在运行。',
-      detail: '退出后，房间里的朋友会断开连接。' });
-    if (choice !== 0) event.preventDefault();
+    beforeExit(event);
   });
   mainWindow.on('closed', () => {
     if (armoryWindow && !armoryWindow.isDestroyed()) armoryWindow.close();

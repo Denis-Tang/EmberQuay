@@ -21,9 +21,11 @@ function readInput(message) {
 }
 
 export function createLanRoom({ id, worlds, seconds, winScore, random, makeMatch, matchOptions, botCount, reconnectMs,
-  unicast, send, changed, now = () => performance.now() }) {
+  desktop = false, unicast, send, changed, now = () => performance.now() }) {
   const players = new Map();
-  let phase = 'lobby', map = 'cyber', hostId = null, matchId = null, match = null, finalState = null;
+  const menu = desktop ? 'menu' : 'lobby';
+  let paused = false, accepting = true;
+  let phase = menu, map = 'cyber', hostId = null, matchId = null, match = null, finalState = null;
   let tick = 0, nextTickAt = 0, time = null;
 
   // A rejected join must return no player even when send() queues the error successfully.
@@ -35,25 +37,37 @@ export function createLanRoom({ id, worlds, seconds, winScore, random, makeMatch
     for (const p of players.values()) if (p.socket && filter(p)) unicast(p.socket, data, droppable);
   }
   function roomChanged() {
-    broadcast({ type: 'room', roomId: id, phase, hostId, map, matchId, botCount, tickRate: TICK_RATE,
+    broadcast({ type: 'room', roomId: id, phase, hostId, map, matchId, ...(desktop && { paused }), botCount, tickRate: TICK_RATE,
       layoutVersion: worlds.get(map).layoutVersion,
       players: [...players.values()].map(p => ({ id: p.id, name: p.name, appearance: p.appearance,
         connected: Boolean(p.socket), ready: p.ready, kind: 'human' })) });
     changed();
   }
+  const friends = () => [...players.values()].filter(p => !p.local);
+  function activity() {
+    return { inMatch: phase === 'loading' || phase === 'playing', friends: friends().filter(p => p.socket).length };
+  }
+  function full() {
+    return players.size >= MAX_PLAYERS - (desktop && !hostId ? 1 : 0);
+  }
+  function setAccepting(value) {
+    accepting = value;
+    changed();
+  }
   function summary() {
-    return { id, phase: players.size ? phase : 'empty', hostName: players.get(hostId)?.name ?? null,
+    return { id, phase: desktop || players.size ? phase : 'empty', hostName: players.get(hostId)?.name ?? null,
       map, time: time === null ? null : Math.ceil(time), humans: players.size, maxPlayers: MAX_PLAYERS,
-      botCount, joinable: players.size < MAX_PLAYERS };
+      botCount, joinable: accepting && !full() };
   }
   function resetMatch() {
-    phase = 'lobby';
+    phase = menu;
+    paused = false;
     matchId = match = finalState = time = null;
     tick = nextTickAt = 0;
-    for (const p of players.values()) { p.ready = false; p.admitted = false; }
+    for (const p of players.values()) { p.ready = p.admitted = p.waiting = false; }
   }
   function finishMembershipChange() {
-    if (!players.has(hostId)) hostId = [...players.values()].find(p => p.socket)?.id ?? players.keys().next().value ?? null;
+    if (!desktop && !players.has(hostId)) hostId = [...players.values()].find(p => p.socket)?.id ?? players.keys().next().value ?? null;
     if (!players.size) {
       resetMatch();
       map = 'cyber';
@@ -75,10 +89,20 @@ export function createLanRoom({ id, worlds, seconds, winScore, random, makeMatch
   function disconnect(p, leave) {
     p.socket = null;
     p.ready = false;
-    if (leave) drop(p);
+    const owner = desktop && p.id === hostId;
+    if (leave && !owner) drop(p);
     else {
-      p.expiresAt = now() + reconnectMs;
+      p.expiresAt = owner ? Infinity : now() + reconnectMs;
       if (phase === 'playing' && p.admitted) match.suspendPlayer(p.id);
+    }
+    finishMembershipChange();
+  }
+  function disconnectFriends() {
+    for (const p of friends()) {
+      const socket = p.socket;
+      p.socket = null;
+      drop(p);
+      socket?.close(1000, '房主已断开朋友连接');
     }
     finishMembershipChange();
   }
@@ -92,39 +116,48 @@ export function createLanRoom({ id, worlds, seconds, winScore, random, makeMatch
     }
     return candidate;
   }
-  function join(socket, message) {
+  function join(socket, message, { owner = false, local = false } = {}) {
     if (message.protocol !== LAN_INPUT_PROTOCOL) {
       return error(socket, '房主与本机版本不一致，请更新到相同版本后重新加入。', 'protocol');
     }
     expire(now());
     let p;
-    if (message.token !== undefined) {
+    if (owner && hostId) {
+      p = players.get(hostId);
+      // Reload may beat the close event for the old page. Retire its connection first.
+      if (p.socket) {
+        p.socket.close(1000, '房主页面已重载');
+        disconnect(p, false);
+      }
+    } else if (!owner && message.token !== undefined) {
       if (typeof message.token === 'string' && message.token.length === 36) {
         p = [...players.values()].find(player => player.token === message.token);
       }
       if (!p) return error(socket, '恢复凭证已失效，请重新加入房间。', 'resume');
       if (p.socket) return error(socket, '此玩家仍在线，请关闭原页面后再试。');
     } else {
+      if (!owner && !accepting) return error(socket, '房主已关闭新加入。', 'closed');
       const name = typeof message.name === 'string' ? message.name.trim() : '';
       if (!name || [...name].length > MAX_NAME || /[\p{Cc}\p{Bidi_Control}]/u.test(name)) {
         return error(socket, '昵称须为 1–24 个字符，且不能包含控制字符。');
       }
-      if (players.size >= MAX_PLAYERS) return error(socket, '房间已满（最多 4 名真人）。');
+      if (!owner && full()) return error(socket, '房间已满（最多 4 名真人）。');
       // A guest always inherits the active room's map, even when their local selection differs.
-      if (!players.size && message.map !== undefined) {
+      if ((owner || (!desktop && !players.size)) && message.map !== undefined) {
         if (!worlds.has(message.map)) return error(socket, INVALID_MAP);
         map = message.map;
       }
       const appearances = new Set([...players.values()].map(player => player.appearance));
       const appearance = [0, 1, 2, 3].find(index => !appearances.has(index));
-      p = { id: randomUUID(), token: randomUUID(), name: uniqueName(name), appearance, admitted: false };
+      p = { id: randomUUID(), token: owner ? undefined : randomUUID(), name: uniqueName(name), appearance, admitted: false };
       players.set(p.id, p);
     }
+    p.local = desktop ? owner : local;
     p.socket = socket;
     p.ready = false;
     p.lastSeq = -1;
     p.lastInputAt = -Infinity;
-    hostId ??= p.id;
+    if (owner || !desktop) hostId ??= p.id;
     send(socket, { type: 'joined', protocol: LAN_INPUT_PROTOCOL, id: p.id, token: p.token, name: p.name, roomId: id });
     roomChanged();
     if (finalState) send(socket, finalState);
@@ -133,24 +166,34 @@ export function createLanRoom({ id, worlds, seconds, winScore, random, makeMatch
   const playerData = ({ id, name, appearance }) => ({ id, name, appearance });
   const frame = ({ time, clock, over, players }, events = []) => ({ type: 'state', roomId: id, matchId,
     tick, tickRate: TICK_RATE, time, clock, over, players, events: events.map(event => ({ ...event, tick })) });
+  function admit(p) {
+    const ok = p.admitted ? match.resumePlayer(p.id) : match.addPlayer(playerData(p));
+    if (ok) p.admitted = true;
+    else {
+      p.ready = false;
+      error(p.socket, '没有可用的出生点，请重新加入。', 'spawn');
+    }
+    return ok;
+  }
   function confirmLayout(p, message) {
+    if (desktop && (!matchId || message.matchId !== matchId)) return error(p.socket, '请确认当前对局。', 'match');
     if (phase === 'results') return;
     if (message.map !== map) return error(p.socket, '地图已切换，请确认当前地图。', 'layout-map');
     if (message.layoutVersion !== worlds.get(map).layoutVersion) {
       // Ignore accidental re-confirmation of an already admitted live client.
-      if (phase === 'lobby' && p.ready) { p.ready = false; roomChanged(); }
+      if (phase !== 'playing' && p.ready) { p.ready = false; roomChanged(); }
       return send(p.socket, { type: 'error', code: 'layout-version', map,
         message: '地图布局版本与房主不一致。请刷新页面后重新加入。' });
     }
     if (p.ready) return;
-    if (phase === 'playing') {
-      const admitted = p.admitted ? match.resumePlayer(p.id) : match.addPlayer(playerData(p));
-      if (!admitted) return error(p.socket, '没有可用的出生点，请重新加入。', 'spawn');
-      p.admitted = true;
-    }
+    const live = phase === 'playing' && !paused;
+    if (live && !admit(p)) return;
+    // A returning player already has an avatar but it stays suspended until resume.
+    p.waiting = paused;
     p.ready = true;
+    if (phase === 'loading' && p.id === hostId) return start(p.socket);
     roomChanged();
-    if (phase === 'playing') send(p.socket, frame(match.snapshot()));
+    if (live) send(p.socket, frame(match.snapshot()));
   }
   function publishState(snapshot) {
     const state = frame(snapshot, match.drainEvents());
@@ -165,9 +208,17 @@ export function createLanRoom({ id, worlds, seconds, winScore, random, makeMatch
       roomChanged();
     } else if (timeChanged) changed();
   }
+  function load(socket, target = map) {
+    if (!worlds.has(target)) return error(socket, INVALID_MAP);
+    resetMatch();
+    phase = 'loading';
+    map = target;
+    matchId = randomUUID();
+    roomChanged();
+  }
   function start(socket) {
-    if (phase !== 'lobby') return error(socket, '只能在大厅开始对局。');
-    const online = [...players.values()].filter(p => p.socket);
+    if (!desktop && phase !== menu) return error(socket, '只能在大厅开始对局。');
+    const online = [...players.values()].filter(p => p.socket && (!desktop || p.ready));
     if (!online.every(p => p.ready)) return error(socket, '请等待所有在线玩家确认当前地图后再开始。');
     try {
       const options = matchOptions?.(map);
@@ -177,26 +228,42 @@ export function createLanRoom({ id, worlds, seconds, winScore, random, makeMatch
         players: online.map(playerData),
       });
     } catch (err) {
+      if (desktop) { resetMatch(); roomChanged(); }
       return error(socket, `无法开始对局：${err.message}`);
     }
     for (const p of players.values()) {
-      p.admitted = Boolean(p.socket);
+      p.admitted = Boolean(p.socket && p.ready);
       p.lastSeq = -1;
       p.lastInputAt = -Infinity;
     }
     phase = 'playing';
-    matchId = randomUUID();
+    matchId ??= randomUUID();
     nextTickAt = now() + TICK_MS;
     const snapshot = match.snapshot();
     time = snapshot.time;
     roomChanged();
     publishState(snapshot);
   }
+  function setPaused(value) {
+    if (paused === value || (value && activity().friends)) return;
+    paused = value;
+    if (!paused) {
+      for (const p of players.values()) {
+        if (p.socket && p.ready && p.waiting) admit(p);
+        p.waiting = false;
+        p.lastInputAt = -Infinity;
+      }
+      nextTickAt = now() + TICK_MS;
+    }
+    roomChanged();
+    if (!paused) publishState(match.snapshot());
+  }
   function receive(p, message) {
     const socket = p.socket;
     if (message.type === 'layout') return confirmLayout(p, message);
     if (message.type === 'input') {
-      if (!socket || phase !== 'playing' || !p.ready || !p.admitted) return;
+      if (!socket || phase !== 'playing' || paused || !p.ready || !p.admitted) return;
+      if (desktop && message.matchId !== matchId) return;
       const input = readInput(message);
       if (!input) return error(socket, '无效的游戏输入。');
       if (input.seq > p.lastSeq) {
@@ -206,11 +273,21 @@ export function createLanRoom({ id, worlds, seconds, winScore, random, makeMatch
       }
       return;
     }
-    if (!['map', 'start', 'lobby'].includes(message.type)) return error(socket, '不支持的消息类型。');
+    const liveCommand = desktop && ['pause', 'resume', 'changeMap'].includes(message.type);
+    if (!liveCommand && !['map', 'start', 'lobby'].includes(message.type)) return error(socket, '不支持的消息类型。');
     if (p.id !== hostId) return error(socket, '此操作仅限房主。');
-    if (message.type === 'start') return start(socket);
+    if (liveCommand) {
+      if (phase !== 'playing' || message.matchId !== matchId) return error(socket, '请确认当前对局。', 'match');
+      if (message.type === 'changeMap') return load(socket, message.map);
+      return setPaused(message.type === 'pause');
+    }
+    if (message.type === 'start') {
+      if (!desktop) return start(socket);
+      if (phase !== menu && phase !== 'results') return error(socket, '请在菜单或结算后开始对局。');
+      return load(socket, message.map);
+    }
     if (message.type === 'map') {
-      if (phase !== 'lobby') return error(socket, '只能在大厅选择地图。');
+      if (phase !== menu) return error(socket, '只能在大厅选择地图。');
       if (!worlds.has(message.map)) return error(socket, INVALID_MAP);
       if (map === message.map) return;
       map = message.map;
@@ -234,7 +311,7 @@ export function createLanRoom({ id, worlds, seconds, winScore, random, makeMatch
   }
   function step(at) {
     expire(at);
-    if (phase !== 'playing') return;
+    if (phase !== 'playing' || paused) return;
     let due = 1;
     if (at < nextTickAt) {
       // An early step spends the next scheduled tick. The deadline stays on the same cadence.
@@ -254,10 +331,11 @@ export function createLanRoom({ id, worlds, seconds, winScore, random, makeMatch
     }
   }
   function nextDue(at = now()) {
-    let due = phase === 'playing' ? nextTickAt : Infinity;
-    if (at < due && phase === 'playing' && inputsReady(at)) due -= TICK_MS;
+    let due = phase === 'playing' && !paused ? nextTickAt : Infinity;
+    if (due !== Infinity && at < due && inputsReady(at)) due -= TICK_MS;
     for (const p of players.values()) if (!p.socket) due = Math.min(due, p.expiresAt);
     return due;
   }
-  return { id, join, disconnect, receive, summary, step, nextDue };
+  return { id, join, disconnect, receive, summary, step, nextDue, activity, disconnectFriends,
+    setAccepting, get accepting() { return accepting; }, hasFriends: () => friends().length > 0 };
 }

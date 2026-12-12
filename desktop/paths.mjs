@@ -4,6 +4,13 @@ import { isAbsolute, join, normalize, relative } from 'node:path';
 
 export const APP_ORIGIN = 'app://ember-quay';
 
+export function roomPolicy({ inMatch, friends }) {
+  return {
+    install: inMatch ? 'defer' : friends > 0 ? 'confirm' : 'allow',
+    confirmExit: inMatch || friends > 0,
+  };
+}
+
 /**
  * Map an app:// URL path to a file inside webRoot. Returns null for anything that would
  * leave webRoot (`..`, encoded separators, drive letters) so the protocol handler can 404.

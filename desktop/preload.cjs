@@ -7,11 +7,13 @@ const listen = (channel, callback) => {
   return () => ipcRenderer.off(channel, handler);
 };
 
-contextBridge.exposeInMainWorld('emberDesktop', {
+const bridge = {
   info: () => ipcRenderer.invoke('app:info'),
   lan: {
     interfaces: () => ipcRenderer.invoke('lan:interfaces'),
     status: () => ipcRenderer.invoke('lan:status'),
+    session: () => ipcRenderer.invoke('lan:session'),
+    disconnectFriends: () => ipcRenderer.invoke('lan:disconnect-friends'),
     host: address => ipcRenderer.invoke('lan:host', address),
     stop: () => ipcRenderer.invoke('lan:stop'),
     parseInvite: text => ipcRenderer.invoke('lan:parse-invite', text),
@@ -23,4 +25,8 @@ contextBridge.exposeInMainWorld('emberDesktop', {
     install: () => ipcRenderer.invoke('update:install'),
     onChange: callback => listen('update:changed', callback),
   },
-});
+};
+
+if (process.isMainFrame && location.protocol === 'app:' && location.host === 'ember-quay') {
+  contextBridge.exposeInMainWorld('emberDesktop', bridge);
+}

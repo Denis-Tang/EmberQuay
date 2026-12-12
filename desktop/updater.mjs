@@ -1,6 +1,6 @@
 // Updates from GitHub Releases (configured in electron-builder's `publish`), or from a local
 // HTTP feed passed with --update-feed for testing. New versions download in the background and
-// install when the game quits, or immediately from the menu, never during a match or while hosting.
+// install only after the main process has confirmed exit and closed the room.
 import updaterPkg from 'electron-updater';
 
 const { autoUpdater } = updaterPkg;
@@ -9,12 +9,13 @@ const CHECK_EVERY_MS = 4 * 60 * 60 * 1000;
 export function createUpdater({ log, feed = null, enabled = true, onChange = () => {} }) {
   let state = { state: enabled ? 'idle' : 'disabled' };
   const set = next => { state = next; onChange(state); };
-  if (!enabled) return { status: () => state, check: async () => state, install: () => false, ready: () => false };
+  if (!enabled) return { status: () => state, check: async () => state, install: () => false, ready: () => false,
+    allowInstallOnQuit() {} };
 
   autoUpdater.logger = { info: m => log.info(`[update] ${m}`), warn: m => log.warn(`[update] ${m}`),
     error: m => log.error(`[update] ${m}`), debug: () => {} };
   autoUpdater.autoDownload = true;
-  autoUpdater.autoInstallOnAppQuit = true;
+  autoUpdater.autoInstallOnAppQuit = false;
   if (feed) {
     autoUpdater.setFeedURL({ provider: 'generic', url: feed });
     autoUpdater.forceDevUpdateConfig = true; // An explicit test feed also works in an unpackaged checkout.
@@ -46,6 +47,7 @@ export function createUpdater({ log, feed = null, enabled = true, onChange = () 
       timer ??= setInterval(check, CHECK_EVERY_MS);
     },
     ready: () => state.state === 'ready',
+    allowInstallOnQuit() { autoUpdater.autoInstallOnAppQuit = true; },
     /** Silent NSIS install, then relaunch (or exit, for the update smoke test). */
     install({ relaunch = true } = {}) {
       if (state.state !== 'ready') return false;

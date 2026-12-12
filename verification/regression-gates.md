@@ -6,7 +6,7 @@
 
 | 必须保留 | 自动验收入口 | 不能用命令行通过代替的实测 |
 |---|---|---|
-| 双地图、出生点、地图选择、遮挡判伤；走跑蹲、跳跃落地、碰撞、准星对准目标 | `npm run test:regression`：双图布局指纹、射击夹具、固定步进、碰撞 | `npm run verify:cyber`、`npm run verify:lan-world`，实际选图和地图/角色可见 |
+| 五张地图、出生点、地图选择、遮挡判伤；走跑蹲、跳跃落地、碰撞、准星对准目标 | `npm run test:regression`：五图布局指纹、射击夹具、固定步进、碰撞 | `npm run verify:cyber`、`npm run verify:lan-world`，实际选图和地图/角色可见 |
 | 单机六个 Bot、伤害 / 爆头 / 淘汰、血量和弹药、重生、暂停、结算重开；移动、按键设置、音量、命中及击杀音效 | 对局逻辑、姿态重放、`scripts/test-gameplay-audio.mjs` | `npm run verify`；戴耳机另验方向与音量，合成节点不是试听 |
 | 步枪腰射准星、按住开镜只保留枪上瞄具；狙击右键切换；敌人被瞄到、确认命中与隔墙互不混淆 | 准星策略与真实地图射线纳入 `npm run test:regression` | `npm run verify:crosshair -- --out "$evidence/crosshair"`：真实 HUD 可见性、颜色、遮挡及命中，不只核查设置值 |
 | 步枪、狙击及蝴蝶刀：换装、独立弹药、换弹、检视、刀动作、背包；军械库外观、自定义按键和设置持久化 | `test:poses`、`test:replay`（已纳入 `test:regression`） | `npm run verify:loadout -- --out "$evidence/loadout"`，另看军械库、枪上瞄具和三款狙击镜的截图 |
@@ -21,6 +21,21 @@
 港区平地跳桶已纳入 `npm run test:regression`，覆盖五处共十只桶的碰撞盒和起跳落稳。桶口与脚底贴合仍需在隔离环境看画面。动态击杀徽章和连杀见 `verify:feedback`，Bot 足音波形见[玩法专项](gameplay-feel-acceptance.md)。右键重刺单机与联机均可用，联机路径由 `scripts/test-lan-weapon.mjs` 覆盖。
 
 **角色与场景更新**　参见[本轮美术验收表](art-and-feedback.md)。本轮未下调任一预设。所有画质共享新模型和材质。旧港铺石顶面使用按面积加权的连续法线，近处原有的三角分割高光减弱，石缝更深。夜汐路标的白漆有局部剥落，亮面不再整块连续。两图的标牌饰边、人物和手部也会产生有意的像素差异。超采样档保留原有分辨率和效果配置。
+
+## 地图覆盖
+
+地图清单只有一个来源：`src/districts.js` 的 `DISTRICT_IDS`（cyber、harbor、ridge、ruins、garden）。门禁通过 `scripts/gate-maps.mjs` 读取：**结果依赖地图内容的门禁默认覆盖全部地图**，`--maps a,b` 只用于缩小范围，未知或重复的地图 id 直接报错，不会悄悄改测别的图。新增地图时不需要逐个修改门禁。
+
+| 类别 | 入口 | 覆盖 |
+|---|---|---|
+| 纯 Node 回归 | `npm run test:regression`：布局与碰撞、出生点连通、联机房间/对局/预测/端到端、Bot 移动、静态几何账目、视模回放、音频、射击夹具 | 全部地图 |
+| 宿主机无窗口 | `bench:gpu`（进场帧、首枪帧、对局中新增着色器为 0）、`verify:lan-smooth`（每图独立一轮，并核对服务器回报的地图与布局版本）、`bench-lan.mjs --map`、`shots`、`verify:visual` 角色摆位、`desktop:smoke` 单机加载 | 全部地图 |
+| 隔离浏览器 | `verify`、`verify:cyber`、`verify:loadout`、`verify:lan`、`verify:lan-world`、`verify:districts`、`verify:2k`、`check:2k-load`、速度/死亡/音频、美术采集与评分、蹲姿采集 | 全部地图（未在隔离环境实跑前标为未验收） |
+| 有意保留单图 | `art:hands`（只评第一人称手部，地图仅作背景）；`desktop:smoke` 联机段（验证桌面通信与大厅，连接一次即可）；`test-harbor-quay-barrel`（港区木桶资产专项） | 代表图 |
+
+老两图（cyber、harbor）原有的镜头、站位、预算与阈值保持不变；新三图的站位从地图自身的出生点和镜头数据推导，并在 Node 中校验能站立、不在几何体内、射线符合预期。**没有历史基线的项目一律报"无基线"且不计为通过**，不自造阈值：新三图的静态几何总预算、Bot 行为与旧版本逐帧对比、截图对比基线，以及五图的美术评分基线。
+
+已知未覆盖：Bot 脚步声尚未实现（音频门禁会报 missing）；蹲姿采集只有夜汐有"仅蹲姿可进入"的点位，其余四图会报 blocked；`verify:visual` 中余烬港中景 Bot 的原有站位不合法，为保留截图基线暂未修改。
 
 ## 宿主机 GPU 测速（无窗口，不锁鼠标）
 

@@ -5,7 +5,7 @@ import { WebSocket } from 'ws';
 import { startLanServer } from '../server/index.mjs';
 import { createSnapshotBuffer, lanInterpolationOptions } from '../src/lan-interp.js';
 import { loadLanLayout } from '../src/lan-layout.js';
-import { BUTTONS, SUBSTEP } from '../src/lan-movement.js';
+import { BUTTONS, LAN_INPUT_PROTOCOL, SUBSTEP } from '../src/lan-movement.js';
 import { createLanPredictor } from '../src/lan-predict.js';
 
 const idle = Object.fromEntries(BUTTONS.map(button => [button, false]));
@@ -53,7 +53,7 @@ test('live cyber LAN reconciles 60 Hz controls and renders both views at 144 Hz'
   t.after(server.close);
   const a = await connect(t, server.url), b = await connect(t, server.url);
   async function join(peer, name) {
-    peer.send({type: 'join', name, map: 'cyber', roomId: '1'});
+    peer.send({type: 'join', protocol: LAN_INPUT_PROTOCOL, name, map: 'cyber', roomId: '1'});
     return (await peer.next('joined')).message.id;
   }
   const aId = await join(a, 'Predictor'), bId = await join(b, 'Observer');

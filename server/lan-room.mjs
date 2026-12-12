@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { SUBSTEP } from '../src/lan-movement.js';
+import { LAN_INPUT_PROTOCOL, SUBSTEP } from '../src/lan-movement.js';
 
 const MAX_PLAYERS = 4;
 const MAX_NAME = 24;
@@ -91,6 +91,10 @@ export function createLanRoom({ id, worlds, seconds, winScore, random, makeMatch
     return candidate;
   }
   function join(socket, message) {
+    if (message.protocol !== LAN_INPUT_PROTOCOL) {
+      error(socket, '房主与本机版本不一致，请更新到相同版本后重新加入。', 'protocol');
+      return;
+    }
     expire(now());
     let p;
     if (message.token !== undefined) {

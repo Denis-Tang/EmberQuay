@@ -5,7 +5,7 @@ import { isMainThread, parentPort, Worker, workerData } from 'node:worker_thread
 import WebSocket from 'ws';
 import { startLanServer } from '../server/index.mjs';
 import { createMatch } from '../server/match.mjs';
-import { BUTTONS, SUBSTEP } from '../src/lan-movement.js';
+import { BUTTONS, LAN_INPUT_PROTOCOL, SUBSTEP } from '../src/lan-movement.js';
 import { random as seededRandom } from '../src/world-kit.js';
 import { formatTiming, intervals, timingDistribution } from './lan-timing-metrics.mjs';
 
@@ -98,7 +98,7 @@ async function bench(seconds, name, phases) {
       });
       p.send = m => socket.send(JSON.stringify(m));
       await once(socket, 'open', { signal: startup });
-      p.send({ type: 'join', name, map: 'cyber' });
+      p.send({ type: 'join', protocol: LAN_INPUT_PROTOCOL, name, map: 'cyber' });
       while (!p.id || !p.room) await once(socket, 'message', { signal: startup });
       p.send({ type: 'layout', map: p.room.map, layoutVersion: p.room.layoutVersion });
       while (!p.room.players.find(player => player.id === p.id)?.ready) {

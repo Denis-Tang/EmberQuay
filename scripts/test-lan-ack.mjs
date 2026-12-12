@@ -2,11 +2,14 @@ import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {createMatch} from '../server/match.mjs';
 import {createLanRoom} from '../server/lan-room.mjs';
-import {BUTTONS, SUBSTEP, inputEdges, stepMovement} from '../src/lan-movement.js';
+import {BUTTONS, LAN_INPUT_PROTOCOL, SUBSTEP, inputEdges, stepMovement} from '../src/lan-movement.js';
+import {createLanPredictor} from '../src/lan-predict.js';
+import {createLanShotPresentation} from '../src/weapon-presentation.js';
 import {BODY_RADIUS, playerFits} from '../src/player-collision.js';
 import {collisionWorld} from '../src/world-kit.js';
 
 const buttons = Object.fromEntries(BUTTONS.map(button => [button, false]));
+const frame = (seq, intent) => ({seq, ...buttons, active: true, yaw: 0, pitch: 0, weapon: 'rifle', heavy: false, ...intent});
 const movement = ['x', 'y', 'z', 'vx', 'vy', 'vz', 'crouch', 'grounded'];
 const repeat = (count, intent) => Array(count).fill(intent);
 
@@ -16,7 +19,7 @@ function start(blocks = []) {
   const world = {bounds, blocks, spawnPoints: [pose], ...collisionWorld(blocks, bounds)};
   const match = createMatch(world, {players: [{id: 'a'}], botCount: 0, initialSpawns: [pose]});
   return {world, match, player: () => match.snapshot().players[0], send(seq, intent) {
-    const control = {seq, ...buttons, active: true, yaw: 0, pitch: 0, weapon: 'rifle', heavy: false, ...intent};
+    const control = frame(seq, intent);
     assert.equal(match.input('a', control), true);
     return control;
   }};
@@ -114,7 +117,7 @@ test('LAN serializes the match clock and sanitizes view and active input', () =>
       const match = createMatch(world, options);
       return {...match, input(id, msg) { inputs.push(msg); return match.input(id, msg); }};
     }});
-  const player = room.join({}, {name: 'A'});
+  const player = room.join({}, {name: 'A', protocol: LAN_INPUT_PROTOCOL});
   room.receive(player, {type: 'layout', map: 'cyber', layoutVersion: world.layoutVersion});
   room.receive(player, {type: 'start'});
   const input = {type: 'input', ...buttons, weapon: 'rifle', yaw: 0, pitch: 0};
@@ -208,6 +211,101 @@ test('a latency merge applies the later control and carries jump and weapon-matc
     assert.equal(match.drainEvents().filter(event => event.type === 'shot').length, weapon === 'rifle' ? 1 : 0);
   }
 });
+
+function shootingSession() {
+  const {world, match, player, send} = start();
+  const predictor = createLanPredictor(world), shown = [], fallback = [];
+  const presentation = createLanShotPresentation({
+    predicted: shot => shown.push(shot), fallback: shot => fallback.push(shot), hit: assert.fail, wall: assert.fail,
+  });
+  predictor.reset(player());
+  const identity = e => [e.pressSeq ?? e.seq, e.pressShot ?? e.shotIndex];
+  return {match, player,
+    input(seq, intent, deliver = true) {
+      const control = deliver ? send(seq, intent) : frame(seq, intent);
+      const action = predictor.advance(control, seq);
+      if (action?.fired) presentation.predict(action.fired);
+    },
+    check(expected) {
+      const shots = match.drainEvents().filter(e => e.type === 'shot');
+      predictor.reconcile(player());
+      presentation.acknowledge(player().ack);
+      for (const event of shots) {
+        presentation.confirm(event);
+        presentation.confirm(event);
+      }
+      assert.deepEqual(fallback.map(identity), [], 'unexpected fallback');
+      assert.deepEqual(shown.map(identity), expected);
+      assert.deepEqual(shots.map(identity), expected);
+      for (const [i, shot] of shots.entries()) {
+        assert.deepEqual([shot.weapon, Boolean(shot.heavy)], [shown[i].weapon, shown[i].heavy]);
+        const delta = shot.to.map((v, j) => v-shot.from[j]), length = Math.hypot(...delta);
+        const {x, y, z} = shown[i].direction;
+        const error = Math.hypot(...[x, y, z].map((v, j) => v-delta[j]/length));
+        assert.ok(error < 1e-9, `round ${i} direction error ${error}`);
+      }
+    },
+  };
+}
+
+test('latency merge preserves predicted press and ray through the release frame', () => {
+  const {match, player, input, check} = shootingSession();
+  input(0);
+  for (let seq = 1; seq <= 5; seq++) {
+    input(seq, seq === 5 ? {jump: true, fire: true} : {});
+    match.step(SUBSTEP);
+  }
+  assert.equal(player().ack, 4);
+  input(6, {yaw: .4});
+  match.step(SUBSTEP);
+  assert.equal(match.inputQueueStats('a').merges, 1);
+  assert.deepEqual([player().ack, player().yaw, player().ammo], [6, .4, 29]);
+  check([[5, 0]]);
+});
+
+test('empty queue reuses held fire with the predicted rounds and rays', () => {
+  const {match, player, input, check} = shootingSession();
+  for (let seq = 1; seq <= 14; seq++) {
+    input(seq, {fire: true}, seq === 1);
+    match.step(SUBSTEP);
+  }
+  assert.equal(player().ack, 1);
+  assert.equal(match.liveInputDepth('a'), 0);
+  check([[1, 0], [1, 1], [1, 2]]);
+});
+
+test('overflow keeps press angles for the first round only when the trigger stays down', () => {
+  const {match, input, check} = shootingSession();
+  for (let seq = 0; seq < 9; seq++) {
+    input(seq, {fire: true, yaw: seq ? .3 : 0, pitch: seq ? 0 : .1});
+  }
+  assert.equal(match.inputQueueStats('a').overflowDrops, 3);
+  match.step(9*SUBSTEP);
+  check([[0, 0], [0, 1]]);
+});
+
+test('overflow keeps a second press distinct from the earlier tap during cooldown', () => {
+  const {match, input, check} = shootingSession();
+  for (let seq = 0; seq < 9; seq++) input(seq, {fire: seq !== 1});
+  assert.equal(match.inputQueueStats('a').overflowDrops, 3);
+  match.step(9*SUBSTEP);
+  check([[0, 0], [2, 0]]);
+});
+
+for (const [weapon, button] of [['rifle', 'fire'], ['sniper', 'fire'], ['knife', 'fire'], ['knife', 'heavy']]) {
+  test(`repeated overflow preserves predicted ${weapon} ${button} press and ray`, () => {
+    const {match, player, input, check} = shootingSession();
+    for (let seq = 0; seq < 36; seq++) {
+      input(seq, {weapon});
+      match.step(SUBSTEP);
+    }
+    for (let seq = 36; seq < 45; seq++) input(seq, {weapon, [button]: seq === 36});
+    assert.equal(match.inputQueueStats('a').overflowDrops, 3);
+    match.step(16*SUBSTEP);
+    assert.equal(player().ack, 44);
+    check([[36, 0]]);
+  });
+}
 
 test('a 30 Hz client holds its frame through both slices without reapplying its edges', () => {
   const legacy = start(), doubled = start();

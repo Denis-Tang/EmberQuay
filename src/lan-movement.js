@@ -3,6 +3,8 @@
 // inputs from the same authoritative state lands on the same position.
 import {stepPlayer} from './player-collision.js';
 
+// Version 1 requires explicit activation and identifies shots by trigger press.
+export const LAN_INPUT_PROTOCOL = 1;
 export const BUTTONS = ['forward', 'back', 'left', 'right', 'jump', 'crouch', 'sprint', 'fire', 'aim', 'reload'];
 export const JUMP = 1, FIRE = 2, RELOAD = 4, HEAVY = 8;
 // Fixed simulation substep. The server advances in slices of at most this length.

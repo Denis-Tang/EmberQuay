@@ -859,7 +859,7 @@ async function boot({district=defaultDistrict,session=null}={}) {
         }
         continue;
       }
-      if(e.type==='shot')lanShotTimeline.receive(e);
+      if(e.type==='shot')lanShotTimeline.receive(e,lanSelf?.deaths);
     }
   }
 

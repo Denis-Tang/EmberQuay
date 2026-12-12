@@ -127,7 +127,7 @@ export function createLanRoom({ id, worlds, seconds, winScore, random, makeMatch
     p.lastSeq = -1;
     p.lastInputAt = -Infinity;
     hostId ??= p.id;
-    send(socket, { type: 'joined', id: p.id, token: p.token, name: p.name, roomId: id });
+    send(socket, { type: 'joined', protocol: LAN_INPUT_PROTOCOL, id: p.id, token: p.token, name: p.name, roomId: id });
     roomChanged();
     if (finalState) send(socket, finalState);
     return p;

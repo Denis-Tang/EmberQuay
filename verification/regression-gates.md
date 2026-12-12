@@ -18,7 +18,7 @@
 
 公开版的验证范围见[发布说明](../RELEASE_NOTES.md)；历史原始材料不随包分发。正式 CS2 评分仍为 `blocked`。
 
-港区平地跳桶已纳入 `npm run test:regression`，覆盖五处共十只桶的碰撞盒和起跳落稳。桶口与脚底贴合仍需在隔离环境看画面。动态击杀徽章和连杀见 `verify:feedback`，Bot 足音波形见[玩法专项](gameplay-feel-acceptance.md)，右键重刺仍是单机功能。
+港区平地跳桶已纳入 `npm run test:regression`，覆盖五处共十只桶的碰撞盒和起跳落稳。桶口与脚底贴合仍需在隔离环境看画面。动态击杀徽章和连杀见 `verify:feedback`，Bot 足音波形见[玩法专项](gameplay-feel-acceptance.md)。右键重刺单机与联机均可用，联机路径由 `scripts/test-lan-weapon.mjs` 覆盖。
 
 **角色与场景更新**　参见[本轮美术验收表](art-and-feedback.md)。本轮未下调任一预设。所有画质共享新模型和材质。旧港铺石顶面使用按面积加权的连续法线，近处原有的三角分割高光减弱，石缝更深。夜汐路标的白漆有局部剥落，亮面不再整块连续。两图的标牌饰边、人物和手部也会产生有意的像素差异。超采样档保留原有分辨率和效果配置。
 

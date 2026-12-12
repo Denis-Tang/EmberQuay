@@ -321,7 +321,7 @@ export function createUI(root, { district = 'cyber', lan = false, onLobby, onSta
   const currentDistrict = info.id;
   const [title, subtitle] = info.en.split(' ');
   const menuKeyLabel = lan ? '对局菜单' : '暂停';
-  const rightClickLabel = `步枪按住瞄准／狙击点击开镜（射击后自动关镜）${lan ? '' : '／持刀重刺'}`;
+  const rightClickLabel = '步枪按住瞄准／狙击点击开镜（射击后自动关镜）／持刀重刺';
   const districtPicker = lan ? '' : `<div class="eq-district" data-eq="district" role="group" aria-label="选择地图">
     <strong>选择地图</strong>
     <div class="eq-district-options">
@@ -1084,7 +1084,7 @@ export function createUI(root, { district = 'cyber', lan = false, onLobby, onSta
       setText(reserve, state.reserve ?? 0);
     }
     loadout.classList.toggle('is-low', !knife && (state.ammo ?? 0) <= (sniper ? 1 : 5));
-    const knifeHint = `左键轻挥${lan ? '' : ' · 右键重刺'} · ${keyLabel(settings.bindings.inspect)} 转刀`;
+    const knifeHint = `左键轻挥 · 右键重刺 · ${keyLabel(settings.bindings.inspect)} 转刀`;
     setText(weaponState, state.dead ? '等待重生' : state.equipping ? '切换中…' : knife ? knifeHint : state.reloading ? '换弹中…'
       : state.ammo === 0 && state.reserve === 0 ? '弹药耗尽' : state.ammo === 0 ? `按 ${keyLabel(settings.bindings.reload)} 换弹`
         : sniper ? (scoped ? '射击自动关镜 / 右键关镜' : '右键开镜') : '弹匣 / 备弹');

@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import {createBotGeometry,LEATHER,RUBBER,WEBBING,METAL,POLYMER,LENS} from './bot-geometry.js';
 import {ANCHOR,cutUniform,headBase,point,pivot} from './characters/tailoring.js';
-import {bootsAndPockets,collar,fieldLoadout,headwear,kneePad,sleevePocket,BOOT_SOLE_Y,BOOT_SOLE_CENTER,BOOT_SOLE_HALF_LENGTH} from './characters/field-kit.js';
+import {bootsAndPockets,fieldLoadout,freeGlove,headwear,kneePad,sleevePocket,BOOT_SOLE_Y,BOOT_SOLE_CENTER,BOOT_SOLE_HALF_LENGTH} from './characters/field-kit.js';
 import {createFootwork} from './characters/footwork.js';
 
 // Night watch, pilot service, railyard, towpath, customs and shore survey.
@@ -82,9 +82,9 @@ export function createBotModelKit(){
     root.name=`Rival ${index+1} · uniform ${i+1}`;
     const waist=node(body,'pelvis',true),chest=node(body,'rib cage',true);waist.position.y=chest.position.y=anchor;
     const head=node(chest,'head');head.position.copy(headBase).y-=anchor;headwear(builder,head,pal,i);
-    fieldLoadout(builder,chest,waist,pal,i);collar(builder,chest,pal,i);
+    fieldLoadout(builder,chest,waist,pal,i);
     const gun=carbine(builder,chest),flashSocket=node(gun,'visual muzzle');flashSocket.position.set(0,.021,.498);
-    let knife=null;
+    let knife=null,offhand=null;
     if(remote){
       const b=builder(chest,'Remote field knife and grip',.60),q=b.part;
       q('pad',0x302c28,-.045,-.085,-.082,.046,.049,.13,0,0,0,POLYMER,.60);
@@ -120,6 +120,7 @@ export function createBotModelKit(){
       const cuff=builder(lower,'Cuff turnback',.56),l2=elbow.distanceTo(wrist);
       cuff.form(pal.shirt,[[-l2-.004,.035,.034],[-l2+.004,.040,.039],[-l2+.028,.043,.044],[-l2+.044,.044,.045]],{sides:18,sculpt:(x,y,z,a,f)=>[x,y+.003*Math.sin(a),z,1+.07*f]},WEBBING,.56);
       if(s>0){
+        if(remote)offhand=freeGlove(builder,lower,l2);
         cuff.part('pad',0x9aa4ac,.010,-l2+.018,.039,.025,.027,.011,0,.30,0,METAL,.66);
         cuff.part('box',0x456b78,.011,-l2+.018,.044,.017,.019,.004,0,.30,0,LENS,.70);
       }
@@ -235,7 +236,7 @@ export function createBotModelKit(){
       }else{footwork.clear();pelvisOffset.set(0,0,0);}
 
       if(knife){
-        gun.visible=!blade;knife.visible=blade;
+        gun.visible=!blade;knife.visible=offhand.visible=blade;
         if(blade){
           gun.position.set(-.11,.29+slash*.10,.24+slash*.16);
           gun.rotation.set(.12-pitch+slash*.16,.36-slash*1.04,-.12-slash*.30);
@@ -281,7 +282,7 @@ export function createBotModelKit(){
         // Natural CS2 third-person arm IK:
         // Right firing arm (-X): elbow hangs naturally ~40° downward-outward;
         // Left support arm (+X): mid-handguard grip keeps left elbow naturally bent (~66°-70°).
-        if(blade&&s>0)hand.set(.24,-.15,.11);
+        if(blade&&s>0)hand.set(.254,.124+.046*c+.035*g,.238+.082*g*wave);
         else hand.set(s<0?-.031:.029,s<0?-.071:-.042,s<0?-.081:.100).applyMatrix4(gun.matrix);
         axis.subVectors(hand,upper.position);const reach=clamp(axis.length(),Math.abs(ul-ll)+.001,ul+ll-.0002);axis.normalize();
         bend.set(s<0?-.52:.24,s<0?-.82:-.94,s<0?-.26:.14).addScaledVector(axis,-bend.dot(axis)).normalize();

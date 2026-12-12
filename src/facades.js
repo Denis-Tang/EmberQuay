@@ -237,11 +237,24 @@ function applique(kit, f, u,y,v,w,h,text,sub,theme='dark') {
   const [bg,fg,accent,frame]=styles[theme];
   const tex=kit.paintTexture(512,128,ctx=>{
     ctx.fillStyle=bg;ctx.fillRect(0,0,512,128);
+    // Sun-faded enamel and pressed brass corners, baked into the same plate.
+    for(let i=0;i<10;i++){
+      ctx.globalAlpha=(10-i)*.014;
+      ctx.fillStyle='#fff3bc';ctx.fillRect(0,i*2,512,2);
+      ctx.fillStyle='#311b12';ctx.fillRect(0,126-i*2,512,2);
+    }
+    ctx.globalAlpha=1;
     ctx.lineWidth=2;ctx.strokeStyle=accent;ctx.strokeRect(12,11,488,106);ctx.lineWidth=1;ctx.strokeRect(17,16,478,96);
+    for(const x of [17,495])for(const y of [16,112]){
+      ctx.save();ctx.translate(x,y);ctx.rotate(Math.PI/4);
+      ctx.fillStyle=accent;ctx.fillRect(-5,-5,10,10);ctx.fillStyle=bg;ctx.fillRect(-2,-2,4,4);ctx.restore();
+    }
+    // Leave clearance below the subtitle where projecting cornices cut across
+    // the lower edge of the plate at street level.
     ctx.fillStyle=fg;ctx.textAlign='center';ctx.textBaseline='middle';
     ctx.font=`bold ${text.length>17?32:42}px Georgia`;
-    ctx.fillText(text,256,sub?50:65,459);
-    if(sub){ctx.font='bold 17px serif';ctx.fillText(sub,256,90,455);}
+    ctx.fillText(text,256,sub?45:65,459);
+    if(sub){ctx.font='bold 18px serif';ctx.fillText(sub,256,79,455);}
     const rng=random(423);ctx.globalAlpha=.12;ctx.fillStyle='#765d45';
     for(let i=0;i<160;i++)ctx.fillRect(rng()*512,rng()*128,rng()*8,.6+rng()*1.4);
   });

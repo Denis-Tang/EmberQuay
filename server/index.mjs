@@ -4,10 +4,10 @@ import { resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
 import { WebSocket, WebSocketServer } from 'ws';
+import { DISTRICT_IDS } from '../src/districts.js';
 import { serveLanHttp } from './lan-http.mjs';
 import { createLanRoom } from './lan-room.mjs';
 
-const MAPS = ['cyber', 'harbor'];
 // The Windows desktop build serves its pages from this origin and connects to a host's /ws
 // directly, so its settings stay in one place. Ordinary browsers cannot send this origin.
 export const DESKTOP_ORIGIN = 'app://ember-quay';
@@ -40,7 +40,7 @@ export async function startLanServer({
   }
   loadWorld ??= (await import('./lan-world.mjs')).loadLanWorld;
   makeMatch ??= (await import('./match.mjs')).createMatch;
-  const worlds = new Map(await Promise.all(MAPS.map(async id => [id, await loadWorld(id)])));
+  const worlds = new Map(await Promise.all(DISTRICT_IDS.map(async id => [id, await loadWorld(id)])));
   for (const [id, world] of worlds) {
     if (typeof world?.layoutVersion !== 'string' || !world.layoutVersion) throw new Error(`地图 ${id} 缺少布局版本。`);
   }

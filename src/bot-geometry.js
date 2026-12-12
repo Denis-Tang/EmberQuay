@@ -268,7 +268,9 @@ export function createBotGeometry() {
     }
     function piping(tint, knots, radius = .0025, finish = WEBBING, zone = defaultZone) {
       const curve = new THREE.CatmullRomCurve3(knots.map(p => new THREE.Vector3(...p)));
-      add(new THREE.TubeGeometry(curve,knots.length*3,radius,5,false),tint,finish,zone);
+      // Straight stretches (e.g. laces) need only the two end rings.
+      const steps = knots.length === 2 ? 1 : (knots.length-1)*2;
+      add(new THREE.TubeGeometry(curve,steps,radius,5,false),tint,finish,zone);
     }
     function finish() {
       if (chunks.some(geometry=>geometry.morphTargetsRelative)) {

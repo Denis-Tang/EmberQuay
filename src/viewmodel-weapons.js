@@ -232,7 +232,7 @@ function buildRifleTactical(body, clock, animated) {
   const reloadSocket = {
     grabOffset: new THREE.Vector3(-0.058, -0.145, 0.005),
     // Cell-local contact on the solid left face, separate from the hand's approach offset.
-    palmContact: new THREE.Vector3(-0.048, -0.138, 0.005),
+    palmContact: new THREE.Vector3(-0.048, -0.138, -.017),
     dropOffset: new THREE.Vector3(-0.08, -0.26, 0.045),
     pullTiltZ: -0.36,
   };
@@ -366,7 +366,7 @@ function buildRifleLuminous(body, clock, animated) {
   };
   const reloadSocket = {
     grabOffset: new THREE.Vector3(-0.058, -0.145, 0.005),
-    palmContact: new THREE.Vector3(-0.048, -0.145, 0.005),
+    palmContact: new THREE.Vector3(-0.048, -0.145, -.017),
     dropOffset: new THREE.Vector3(-0.08, -0.26, 0.045),
     pullTiltZ: -0.36,
   };
@@ -472,7 +472,7 @@ function buildRifleShadow(body, clock, animated) {
   };
   const reloadSocket = {
     grabOffset: new THREE.Vector3(-0.056, -0.145, 0.008),
-    palmContact: new THREE.Vector3(-0.047, -0.145, 0.008),
+    palmContact: new THREE.Vector3(-0.047, -0.145, -.006),
     dropOffset: new THREE.Vector3(-0.09, -0.25, 0.05),
     pullTiltZ: -0.34,
   };
@@ -582,7 +582,7 @@ function buildSniperTactical(body, clock, animated) {
   };
   const reloadSocket = {
     grabOffset: new THREE.Vector3(-0.060, -0.105, 0.005),
-    palmContact: new THREE.Vector3(-0.052, -0.105, 0.005),
+    palmContact: new THREE.Vector3(-0.052, -0.105, -.016),
     dropOffset: new THREE.Vector3(-0.08, -0.24, 0.045),
     pullTiltZ: -0.34,
   };
@@ -693,7 +693,7 @@ function buildSniperLuminous(body, clock, animated) {
   };
   const reloadSocket = {
     grabOffset: new THREE.Vector3(-0.060, -0.102, 0.005),
-    palmContact: new THREE.Vector3(-0.051, -0.102, 0.005),
+    palmContact: new THREE.Vector3(-0.051, -0.102, -.016),
     dropOffset: new THREE.Vector3(-0.08, -0.24, 0.045),
     pullTiltZ: -0.34,
   };
@@ -804,7 +804,7 @@ function buildSniperShadow(body, clock, animated) {
   };
   const reloadSocket = {
     grabOffset: new THREE.Vector3(-0.060, -0.105, 0.005),
-    palmContact: new THREE.Vector3(-0.051, -0.105, 0.015),
+    palmContact: new THREE.Vector3(-0.051, -0.105, -.016),
     dropOffset: new THREE.Vector3(-0.08, -0.24, 0.045),
     pullTiltZ: -0.34,
   };

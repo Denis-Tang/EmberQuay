@@ -5,6 +5,7 @@ const MAX_NAME = 24;
 const TICK_RATE = 30;
 const TICK_MS = 1000 / TICK_RATE;
 const MAX_CATCH_UP_STEPS = 4;
+const INVALID_MAP = '地图无效，请从大厅的地图列表中选择。';
 const WEAPONS = ['rifle', 'sniper', 'knife'];
 const BUTTONS = ['forward', 'back', 'left', 'right', 'jump', 'crouch', 'sprint', 'fire', 'aim', 'reload'];
 
@@ -103,7 +104,11 @@ export function createLanRoom({ id, worlds, seconds, winScore, random, makeMatch
         return error(socket, '昵称须为 1–24 个字符，且不能包含控制字符。');
       }
       if (players.size >= MAX_PLAYERS) return error(socket, '房间已满（最多 4 名真人）。');
-      if (!players.size && worlds.has(message.map)) map = message.map;
+      // A guest always inherits the active room's map, even when their local selection differs.
+      if (!players.size && message.map !== undefined) {
+        if (!worlds.has(message.map)) return error(socket, INVALID_MAP);
+        map = message.map;
+      }
       const appearances = new Set([...players.values()].map(player => player.appearance));
       const appearance = [0, 1, 2, 3].find(index => !appearances.has(index));
       p = { id: randomUUID(), token: randomUUID(), name: uniqueName(name), appearance, admitted: false };
@@ -195,7 +200,7 @@ export function createLanRoom({ id, worlds, seconds, winScore, random, makeMatch
     if (message.type === 'start') return start(socket);
     if (message.type === 'map') {
       if (phase !== 'lobby') return error(socket, '只能在大厅选择地图。');
-      if (!worlds.has(message.map)) return error(socket, '地图无效，请选择夜汐枢纽或余烬港。');
+      if (!worlds.has(message.map)) return error(socket, INVALID_MAP);
       if (map === message.map) return;
       map = message.map;
       for (const p of players.values()) p.ready = false;

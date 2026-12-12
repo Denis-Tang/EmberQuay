@@ -6,6 +6,7 @@
 //
 // Usage:
 //   npm run verify:visual -- --out .cache/visual-check [--mode base|full]
+import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { parseArgs } from 'node:util';
@@ -68,9 +69,69 @@ async function newSafePage(browserInstance) {
   return { context, page, errors };
 }
 
+// Inspect actual UI keyframes independently of GPU speed. In particular the
+// badge must survive a second event, then hide even with reduced motion.
+async function checkHudMotion(browserInstance) {
+  const { context, page, errors } = await newSafePage(browserInstance);
+  try {
+    await page.route(url + '/hud-check', route => route.fulfill({
+      contentType: 'text/html', body: '<!doctype html><html lang="zh"><meta charset="utf-8">' +
+        '<link rel="stylesheet" href="/src/style.css"><div id="app"></div></html>',
+    }));
+    await page.goto(url + '/hud-check');
+    await page.evaluate(async () => {
+      const { createUI } = await import('/src/ui.js');
+      window.ui = createUI(document.querySelector('#app'));
+      ui.screen('playing');
+    });
+    const samples = [];
+    for (const reduced of [false, true]) {
+      await page.emulateMedia({ reducedMotion: reduced ? 'reduce' : 'no-preference' });
+      for (const head of [false, true]) {
+        const sample = await page.evaluate(head => {
+          ui.impact(!head);
+          ui.impact(head);
+          const hit = document.querySelector('.eq-hit');
+          const pulses = hit.getAnimations();
+          const pulse = pulses[0];
+          pulse.pause();
+          pulse.currentTime = 60;
+          const split = [...hit.children].map(arm => getComputedStyle(arm, '::after').content !== 'none');
+          const style = getComputedStyle(hit);
+          const marker = { count: pulses.length, duration: pulse.effect.getTiming().duration,
+            split, opaque: style.opacity === '1', scales: style.transform !== 'none' };
+          pulse.finish();
+          return { ...marker, cleared: style.opacity === '0' };
+        }, head);
+        assert.deepEqual(sample, { count: 1, duration: reduced ? 120 : head ? 240 : 190,
+          split: Array(4).fill(head), opaque: true, scales: !reduced, cleared: true });
+        samples.push({ reduced, head, ...sample });
+      }
+      const badge = page.getByTestId('kill-badge');
+      for (const streak of [1, 2]) {
+        await page.evaluate(streak => ui.showKillBadge({ streak, head: streak === 2 }), streak);
+        await page.waitForFunction(() => document.querySelector('.eq-kill-badge').classList.contains('is-holding'));
+        const state = await badge.evaluate(el => ({
+          streak: Number(el.dataset.streak), opacity: getComputedStyle(el).opacity,
+          delay: el.getAnimations()[0]?.effect.getTiming().delay,
+        }));
+        assert.deepEqual(state, { streak, opacity: '1', delay: 1100 });
+      }
+      await badge.waitFor({ state: 'hidden', timeout: 5000 });
+      assert.equal(await badge.getAttribute('data-active'), 'false');
+    }
+    assert.equal(await page.evaluate(() => window.__pointerLockAttempts), 0);
+    assert.deepEqual(errors, []);
+    return samples;
+  } finally {
+    await context.close();
+  }
+}
+
 try {
   browser = await chromium.launch({ executablePath, headless: true });
   await mkdir(opt.out, { recursive: true });
+  if (opt.mode === 'full') report.metrics.hudMotion = await checkHudMotion(browser);
 
   // -------------------------------------------------------------------------
   // 1. Armory 3D Showcase: knife poses, weapon luminous styles (multi-phase)

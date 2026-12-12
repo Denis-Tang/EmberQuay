@@ -109,8 +109,13 @@
 .eq-lan-role, .eq-lan-member-status { font-size: 12px; }
 .eq-lan-member-status { color: var(--eq-muted, #d1c2b2); }
 .eq-lan-player-list li[data-connected="false"] { color: var(--eq-danger, #ff8b71); }
-.eq-lan-maps { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
-.eq-lan-maps button[aria-pressed="true"] { border-color: var(--eq-amber, #f4ad68); color: #ffdaa9; }
+.eq-lan-maps { display: flex; flex-wrap: wrap; gap: 8px; }
+.eq-lan-maps button { flex: 1 1 7.5em; }
+.eq-lan-maps button[aria-pressed="true"] {
+  border-color: var(--eq-amber, #f4ad68);
+  box-shadow: inset 0 -3px var(--eq-amber, #f4ad68);
+  color: #ffdaa9;
+}
 .eq-lan button.eq-lan-start {
   width: 100%;
   margin-top: 10px;

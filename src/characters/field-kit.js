@@ -1,6 +1,6 @@
 import * as THREE from 'three';
-import {CLOTH,WEBBING,LEATHER,METAL,SKIN,RUBBER,POLYMER,LENS} from '../bot-geometry.js';
-import {FACE_SCALE,skinFace} from './tailoring.js';
+import {CLOTH,WEBBING,LEATHER,METAL,RUBBER,POLYMER,LENS} from '../bot-geometry.js';
+import {skinFace} from './tailoring.js';
 
 const mix=(a,b,t)=>new THREE.Color(a).lerp(new THREE.Color(b),t).getHex();
 const clip=THREE.MathUtils.clamp;
@@ -10,7 +10,12 @@ function strap(b,knots,w,color,edge,zone=.88){
   const src=knots.map(k=>new THREE.Vector3(...k)),path=new THREE.CatmullRomCurve3(src);const xyz=[],one=[],rim=[[],[]];
   for(let i=0;i<=18;i++){const t=i/18,p=path.getPoint(t),d=path.getTangent(t),dx=Math.sqrt(Math.max(.06,1-d.x*d.x));
     const u=new THREE.Vector3(1,0,0).addScaledVector(d,-d.x).multiplyScalar(w/(2*dx));
-    for(const s of [-1,1]){const q=p.clone().addScaledVector(u,s);xyz.push(...q.toArray());if(i%3===0)rim[s<0?0:1].push(q.toArray());}
+    for(const s of [-1,1]){
+      const q=p.clone().addScaledVector(u,s);
+      // Seat the outer edge on the slope of the shoulder.
+      q.y-=.013*THREE.MathUtils.smoothstep(q.y,.49,.565)*THREE.MathUtils.smoothstep(Math.abs(q.x),.095,.134);
+      xyz.push(...q.toArray());if(i%3===0)rim[s<0?0:1].push(q.toArray());
+    }
     if(i){const k=i*2;one.push(k-2,k-1,k,k,k-1,k+1);}
   }
   const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.Float32BufferAttribute(xyz,3));
@@ -37,12 +42,16 @@ export function fieldLoadout(builder,chest,waist,pal,i){
   b.plate(mark,[[-.031,.012],[.031,.012],[.031,-.012],[-.031,-.012]],.004,sx*.052,.398,.146,-.14,sx*.16,0,WEBBING,.6,.92);
 
   // Contoured shoulder straps, brushed metal quick-release buckles & skeletonized cummerbund.
+  b.form(mix(web,armorDark,.48),[[.202,.151,.108],[.214,.159,.117],[.281,.162,.117],[.297,.157,.111]],
+    {sides:24,squareness:.71},WEBBING,.49);
   for(const s of [-1,1]){
-    strap(b,[[s*.102,.408,.121],[s*.105,.485,.079],[s*.109,.536,.023],[s*.111,.540,-.037],[s*.109,.475,-.093],[s*.103,.370,-.114]],.040,web,edge,.90);
-    b.part('pad',metal,s*.103,.424,.120,.033,.023,.011,-.24,s*.22,0,METAL,.90);
+    strap(b,[[s*.089,.402,.127],[s*.095,.484,.091],[s*.106,.542,.047],[s*.110,.566,-.019],
+      [s*.107,.541,-.091],[s*.098,.476,-.123],[s*.088,.380,-.120]],.047,mix(web,armorDark,.54),web,.90);
+    b.part('pad',armorDark,s*.095,.453,.109,.057,.040,.016,-.46,s*.10,0,POLYMER,.90);
+    b.part('box',edge,s*.095,.454,.118,.039,.016,.006,-.46,s*.10,0,WEBBING,.90);
     for(let r=0;r<3;r++){
       const ry=.218+r*.033;
-      b.piping(web,[[s*.114,ry,.111],[s*.161,ry,.044],[s*.159,ry,-.031],[s*.112,ry,-.100]],.0068,WEBBING,.52);
+      b.piping(web,[[s*.114,ry,.102],[s*.158,ry,.044],[s*.159,ry,-.031],[s*.112,ry,-.100]],.0058,WEBBING,.52);
     }
   }
 
@@ -64,7 +73,13 @@ export function fieldLoadout(builder,chest,waist,pal,i){
   b.part('pad',web,0,.322,-.151,.178,.246,.063,.04,0,0,WEBBING,.66);
   b.part('pad',carrier,0,.406,-.166,.158,.080,.046,.06,0,0,CLOTH,.78);
   b.piping(metal,[[-.042,.446,-.140],[-.032,.466,-.146],[.032,.466,-.146],[.042,.446,-.140]],.0048,METAL,.86);
-  b.piping(mark,[[-.068,.368,-.186],[.068,.310,-.186],[-.068,.252,-.186],[.068,.214,-.186]],.0026,WEBBING,.72);
+  for(const s of [-1,1]){
+    b.piping(mark,[[s*.060,.366,-.170],[-s*.058,.316,-.184],[s*.058,.267,-.182],[-s*.055,.228,-.161]],.0026,WEBBING,.72);
+    b.part('box',web,s*.048,.403,-.191,.022,.071,.009,.06,0,0,WEBBING,.78);
+    b.part('box',edge,s*.048,.390,-.196,.026,.014,.005,.06,0,0,WEBBING,.78);
+  }
+  // Collar and pack share the chest transform, material and shadow pass.
+  collar(b,pal,i);
   b.finish();
 
   // Snug 2-piece tactical battle belt & hip pouches (aligned cleanly outside straightened waist/glutes).
@@ -78,21 +93,41 @@ export function fieldLoadout(builder,chest,waist,pal,i){
   w.finish();
 }
 
+// Each strip is curved around the cheek, with a raised saddle over the nose.
+// Flat extruded faces would connect the outer edges across the eye sockets.
+function visor(b,frame){
+  // Half-span, depth, lower and upper edge in head-local millimetres.
+  const profile=[[0,124,134,146],[9,123,132,146],[17,121,118,146],
+    [29,117,111,146],[46,110,111,146],[58,102,115,145],[67,88,122,143],[70,78,126,141]];
+  for(const side of [-1,1]){
+    for(const lens of [false,true]){
+      const xyz=[],index=[],tone=[];
+      for(const [x,z,bottom,top] of lens ? profile.slice(1,-1) : profile){
+        const start=xyz.length/3;
+        const inset=lens ? 3 : 0;
+        for(const [y,shade] of [[bottom+inset,.55],[(top+bottom)*.5,1],[top-inset,1.55]]){
+          xyz.push(side*x*.001,y*.001,(z+inset)*.001);
+          tone.push(lens ? shade : 1);
+        }
+        if(start)for(let j=start;j<start+2;j++)index.push(j-3,j,j-2,j-2,j,j+1);
+      }
+      const g=new THREE.BufferGeometry();
+      g.setAttribute('position',new THREE.Float32BufferAttribute(xyz,3));
+      g.setAttribute('tone',new THREE.Float32BufferAttribute(tone,1));
+      g.setIndex(side<0?index.reverse():index);g.computeVertexNormals();
+      b.surface(g,lens?0x39637a:frame,lens?LENS:POLYMER,1);
+    }
+    b.piping(frame,[[0,.145,.123],[side*.029,.145,.116],[side*.053,.145,.104],[side*.069,.141,.080]],.0032,POLYMER,1);
+    b.part('pad',frame,side*.072,.134,.065,.010,.012,.055,-.05,-side*.12,0,POLYMER,1);
+  }
+}
+
 export function headwear(builder,parent,pal,i){
   const b=builder(parent,'Exposed face, tactical eyewear, comms headset and headwear',1.0);
-  const k=FACE_SCALE/.92; // Relative scale from V3 demo (0.92) to exact 1.76m hitbox scale (0.88)
   b.surface(skinFace(i),i%2?0xfff5e7:0xfff6e9,[.76,0,-1,-1-[2,1,0,0,1,2][i]],1.0);
-  const helmetCol=pal.hat, armorDark=0x353b3f, web=0x444947, metal=0x9aa4ac, sclera=mix(pal.skin,0xa8a391,.42);
-
-  // Realistic eyes behind semi-reflective ballistic tactical eyewear.
-  for(const s of [-1,1]){
-    b.part('soft',sclera,s*.0293,.1323,.0899,.026,.024,.028,0,0,0,SKIN,1.0);
-    b.part('soft',0x3f3a31,s*.0293,.1330,.1034,.0105,.0105,.0038,0,s*.14,0,LENS,1.0);
-  }
-
-  // Wraparound ballistic tactical eyewear (crisp modern special-ops silhouette across all 6 uniforms).
-  b.plate(armorDark,[[-.062,.019],[.062,.019],[.066,-.010],[.030,-.021],[.008,-.007],[-.008,-.007],[-.030,-.021],[-.066,-.010]],.011,0,.133,.109,.03,0,0,POLYMER,3.6,1.0);
-  b.plate(0x3c5d6b,[[-.056,.013],[.056,.013],[.058,-.008],[.027,-.016],[.008,-.005],[-.008,-.005],[-.027,-.016],[-.058,-.008]],.005,0,.133,.114,.03,0,0,LENS,3.7,1.0);
+  const helmetCol=pal.hat, armorDark=0x353b3f, web=0x444947, metal=0x9aa4ac;
+  visor(b,0x252b31);
+  b.part('pad',armorDark,.032,.071,.107,.023,.012,.013,.04,.23,.16,RUBBER,1);
 
   if(i===1||i===4){
     // Tactical operator cap + active comms headset for squad silhouette variety.
@@ -100,7 +135,7 @@ export function headwear(builder,parent,pal,i){
     b.form(helmetCol,crown,{sides:30,squareness:.78},CLOTH,1.0);
     const bill=[[-.076,-.020],[-.083,.004],[-.073,.029],[-.046,.048],[-.010,.056],[.032,.054],[.062,.041],[.081,.017],[.079,-.020],[.037,-.042],[-.034,-.041]];
     b.plate(helmetCol,bill,.0045,-.002,.174,.111,1.44,0,-.02,CLOTH,-1.6,1.0);
-    b.plate(pal.mark,[[-.022,.011],[.022,.011],[.022,-.011],[-.022,-.011]],.003,0,.194,.118,-.18,0,0,WEBBING,1.0,1.0);
+    b.plate(pal.mark,[[-.022,.011],[.022,.011],[.022,-.011],[-.022,-.011]],.003,0,.194,.122,-.25,0,0,WEBBING,1.0,1.0);
     // Comms headband & Peltor ear cups
     b.piping(armorDark,[[-.084,.122,.016],[-.086,.182,.016],[-.055,.236,.014],[0,.252,.012],[.055,.236,.014],[.086,.182,.016],[.084,.122,.016]],.006,WEBBING,1.0);
     for(const s of [-1,1]){
@@ -124,7 +159,8 @@ export function headwear(builder,parent,pal,i){
       const rearDrop=Math.max(0,-cos)*lowMask*.028;
       const earCut=sideMask*lowMask*.025;
       const browLip=Math.max(0,cos)*lowMask*.008;
-      return [x,y+earCut-rearDrop,z+browLip,1+.04*cos];
+      const arch=Math.max(0,cos)*lowMask*.010;
+      return [x,y+earCut-rearDrop+arch,z+browLip,(1+.04*cos)*(1-.38*lowMask)];
     }},POLYMER,1.0);
     // Forehead aluminum NVG shroud mount
     b.plate(metal,[[-.020,.025],[.020,.025],[.025,-.015],[.014,-.025],[-.014,-.025],[-.025,-.015]],.010,0,.187,.122,-.28,0,0,METAL,.6,1.0);
@@ -144,24 +180,40 @@ export function headwear(builder,parent,pal,i){
   return b.finish();
 }
 
-export function collar(builder,chest,pal,i){
-  const b=builder(chest,'Open collar and folded neckerchief',.94);
+function collar(b,pal,i){
   const c=i%3===0?mix(pal.shirt,0x3b4342,.35):mix(pal.shirt,0x494d46,.42);
   const scarf=(x,y,z,a,f)=>{const low=clip((.572-y)/.062,0,1),bias=Math.cos(a-.22);
-    return [.96*x+.003*Math.sin(a*2),y+.030-.048*Math.pow(Math.max(0,bias),7)*low+.013*Math.sin(a+.5),1.02*z+.014+.023*Math.max(0,f)*low,.95+.09*Math.cos(a*4+y*42)];};
+    return [x+.003*Math.sin(a*2),y+.025-.048*Math.pow(Math.max(0,bias),7)*low+.010*Math.sin(a+.5),1.08*z+.003+.029*Math.max(0,f)*low,.87+.13*Math.cos(a*4+y*42)];};
   const weave=[.95,0,.96,-9];
   b.form(c,[[.510,.070,.070],[.518,.078,.077],[.528,.083,.082],[.539,.078,.076],[.551,.073,.071],[.562,.068,.067],[.572,.061,.060]],
     {sides:30,sculpt:scarf,folds:[[.528,0,.007,.006,1.7,.008],[.547,1.4,.007,.007,1.5,-.010]]},weave,.94);
-  b.finish();
 }
 
 export function sleevePocket(builder,upper,s,pal,i){
   const w=builder(upper,'Pleated sleeve pocket and stitched watch tab',.80);
-  w.part('pad',mix(pal.shirt,pal.canvas,.25),s*.062,-.102,.002,.017,.088,.064,.04,0,s*.06,CLOTH,.80);
-  if(s>0){
-    w.plate(pal.mark,[[-.021,.009],[.021,.009],[.021,-.009],[-.021,-.009]],.003,.072,-.088,.002,0,Math.PI/2,0,WEBBING,.5,.88);
-  }
+  w.part('pad',mix(pal.shirt,0x303539,.40),s*.063,-.108,.002,.022,.103,.075,.04,0,s*.06,CLOTH,.80);
+  w.part('box',pal.canvas,s*.072,-.081,.002,.012,.029,.071,.04,0,s*.06,WEBBING,.84);
+  w.plate(pal.mark,[[-.021,.007],[.021,.007],[.021,-.007],[-.021,-.007]],.003,s*.079,-.081,.002,0,s*Math.PI/2,0,WEBBING,.5,.88);
   w.finish();
+}
+
+// The two-handed prop carries both gloves in its batch. When it is hidden
+// the free hand has to follow the wrist independently of the other arm.
+export function freeGlove(builder,forearm,length){
+  const b=builder(forearm,'Relaxed free glove',.58);
+  const hide=0x504939,pad=0x323539;
+  b.form(hide,[[-.072,.022,.033],[-.041,.025,.043],[-.016,.023,.036],[.012,.027,.029]],
+    {sides:10,squareness:.74},LEATHER);
+  b.part('pad',pad,.022,-.048,0,.013,.031,.067,.09,0,0,POLYMER);
+  for(let j=0;j<4;j++){
+    const z=.030-.020*j,tip=.096-.005*Math.abs(j-1)-.005*(j===3);
+    b.piping(hide,[[.012,-.061,z],[.007,-tip,z],[-.022,-tip-.010,z-.002],[-.035,-tip+.008,z-.004]],.0092-.0004*j,LEATHER);
+  }
+  b.piping(hide,[[-.008,-.029,.024],[-.030,-.053,.039],[-.043,-.082,.018]],.012,LEATHER);
+  const glove=b.finish();
+  glove.position.y=-length;
+  glove.visible=false;
+  return glove;
 }
 
 export function kneePad(builder,kneeFlex,s,pal,i){

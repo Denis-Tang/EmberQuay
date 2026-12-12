@@ -10,9 +10,16 @@ import { loadLanLayout } from '../src/lan-layout.js';
 import { BODY_RADIUS, eyeHeight, playerFits } from '../src/player-collision.js';
 import { quayBarrelCenter, quayBarrelColliders } from './harbor-quay-fixture.mjs';
 
-const { values: { out, 'fixtures-only': fixturesOnly, 'crosshair-only': crosshairOnly } } = parseArgs({ options: {
+const { values: { out, 'fixtures-only': fixturesOnly, 'crosshair-only': crosshairOnly, 'feedback-only': feedbackOnly, quality, size } } = parseArgs({ options: {
   out: { type: 'string' }, 'fixtures-only': { type: 'boolean' }, 'crosshair-only': { type: 'boolean' },
+  'feedback-only': { type: 'boolean' }, quality: { type: 'string' },
+  size: { type: 'string', default: '1120x630' },
 } });
+assert.ok(/^\d+x\d+$/.test(size), 'Use --size WIDTHxHEIGHT');
+const [width, height] = size.split('x').map(Number);
+assert.ok(width > 0 && height > 0, 'Expected a positive viewport size');
+assert.ok([fixturesOnly, crosshairOnly, feedbackOnly].filter(Boolean).length <= 1, 'Choose one verification scope');
+assert.ok(quality === undefined || ['high', 'balanced', 'fast', 'ultra'].includes(quality), 'Unknown preset');
 const lanes = {
   cyber: { x: 1.50, z: 10.15, exposed: -4.90, covered: -17.20 },
   harbor: { x: -1.75, z: 25.05, exposed: -8.05, covered: -20.10 },
@@ -64,7 +71,7 @@ if (fixturesOnly) {
 } else {
   const { chromium } = await import('./isolated-browser.mjs');
   const { createServer } = await import('vite');
-  if (!out) throw new Error('Usage: node scripts/verify-gameplay-feel.mjs [--crosshair-only] --out <new-directory>');
+  if (!out) throw new Error('Usage: node scripts/verify-gameplay-feel.mjs [--crosshair-only | --feedback-only] [--quality fast] [--size 1120x630] --out <new-directory>');
   await verifyFixtures();
   await mkdir(out); // Keep earlier evidence intact.
   process.env.NODE_ENV = 'development';
@@ -79,7 +86,7 @@ if (fixturesOnly) {
     const origin = new URL(server.resolvedUrls.local[0]).origin;
     browser = await chromium.launch({ executablePath });
     for (const [map, lane] of Object.entries(lanes)) {
-      const result = report[map] = { checks: {}, shots: [], errors: [] };
+      const result = report[map] = { scope: feedbackOnly ? 'feedback' : crosshairOnly ? 'crosshair' : 'full', checks: {}, shots: [], errors: [] };
       try { await verifyMap(browser, origin, map, lane, result); }
       catch (error) { result.errors.push(error.message); }
       const failed = Object.entries(result.checks).filter(([, pass]) => !pass).map(([name]) => name);
@@ -97,11 +104,12 @@ if (fixturesOnly) {
 }
 
 async function verifyMap(browser, origin, map, lane, result) {
-  const page = await browser.newPage({ viewport: { width: 1120, height: 630 }, reducedMotion: 'no-preference' });
+  const page = await browser.newPage({ viewport: { width, height }, reducedMotion: 'no-preference' });
+  result.viewport = page.viewportSize();
   const check = (name, pass) => { result.checks[name] = Boolean(pass); };
   const phase = n => page.evaluate(readHUD, n);
   const playing = () => page.waitForFunction(() => window.__ember.snapshot().mode === 'playing' && Boolean(document.pointerLockElement));
-  const photo = name => page.screenshot({ path: join(out, `${map}-${name}.png`), timeout: 15_000 });
+  const photo = name => page.screenshot({ path: join(out, `${map}-${name}.png`), timeout: 60_000 });
   async function selectWeapon(kind) {
     await page.keyboard.press('KeyB');
     await page.waitForFunction(() => window.__ember.snapshot().mode === 'backpack' && !document.pointerLockElement);
@@ -155,6 +163,15 @@ async function verifyMap(browser, origin, map, lane, result) {
       if (i !== index) assert.deepEqual(actor, before.actors[i], `${map}/${kind}: unintended rival hit`);
     }
     assert.equal(after.seq, truth.seq);
+    if (!crosshairOnly && kills) {
+      check('displayed score matches the same tick as the badge #' + result.shots.length,
+        truth.score === truth.kills && after.score === truth.kills);
+    }
+    if (!crosshairOnly && kind !== 'wall') {
+      const head = kind === 'head';
+      check('confirmation is present on tick one with the correct tips and duration #' + result.shots.length,
+        truth.hitActive && truth.hitHead === head && truth.splitTips === head && truth.pulseMs === (head ? 240 : 190));
+    }
     return after;
   }
   try {
@@ -173,6 +190,7 @@ async function verifyMap(browser, origin, map, lane, result) {
     const ready = () => page.waitForFunction(() => window.__ember?.snapshot().ready, null, { timeout: 45_000 });
     await page.goto(url);
     await ready();
+    if (quality) await page.getByTestId('quality').selectOption(quality);
     // Select through the real settings UI, never by pre-seeding localStorage.
     const hasStyle = await style.isVisible();
     check('settings exposes cross and dot', hasStyle && (await style.locator('option').evaluateAll(options => options.map(o => o.value))).includes('cross') &&
@@ -183,10 +201,13 @@ async function verifyMap(browser, origin, map, lane, result) {
       await ready();
       check('dot persists after reload', await style.inputValue() === 'dot');
     } else check('dot persists after reload', false);
+    result.renderer = await page.evaluate(() => __ember.gpu());
+    result.quality = await page.evaluate(() => __ember.snapshot().quality);
+    if (quality) assert.equal(result.quality, quality);
     await page.getByTestId('start').click();
     await playing();
     await page.evaluate(() => window.__ember.freeze(true));
-    if (!crosshairOnly && map === 'harbor') {
+    if (!crosshairOnly && !feedbackOnly && map === 'harbor') {
       result.barrel = await jumpQuayBarrel(page, photo);
       check('ground jump lands and stands on the quay barrel', result.barrel.standing);
     }
@@ -403,9 +424,12 @@ async function readHUD(ticks) {
   });
   const { seq, fov, weapon, ammo, kills, actors, scoped } = window.__ember.snapshot();
   return { seq, fov, weapon, ammo, kills, scoped, viewmodel: window.__ember.artEquipment().composited, actors: actors.map(({ hp, alive }) => ({ hp, alive })),
+    score: Number(dom('[data-eq="kills"]').textContent),
     scope: Boolean(visible(dom('.eq-scope'))), cross: { visible: Boolean(visible(cross)), arms: arms.map(ink),
       dot: visible(dot) && dot.offsetWidth && dot.offsetHeight ? ink(dot) : null },
     hitActive: visible(hit) && Number(getComputedStyle(hit).opacity) > .25,
+    splitTips: [...hit.children].every(arm => getComputedStyle(arm, '::after').content !== 'none'),
+    pulseMs: hit.getAnimations()[0]?.effect.getTiming().duration ?? 0,
     hitHead: hit.classList.contains('is-head'), localFeed: document.querySelectorAll('.eq-feed-row.is-local').length,
     badge: badge ? { visible: Boolean(visible(badge)), glyph: Boolean(visible(glyph)), streak: Number(badge.dataset.streak),
       head: badge.dataset.headshot === 'true',

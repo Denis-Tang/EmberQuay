@@ -1,5 +1,6 @@
 import { BINDING_LABELS, DEFAULT_BINDINGS, isBindingCode, keyLabel, loadSettings, saveSettings } from './controls.js';
 import { createScopeOverlay } from './scope-designs.js';
+import { DISTRICT_IDS, districtInfo } from './districts.js';
 import { STYLE_CATALOG, STYLE_PRESETS, loadStyles, saveStyles } from './viewmodel-styles.js';
 
 const marker = `<svg viewBox="0 0 40 40" fill="none" aria-hidden="true">
@@ -9,6 +10,48 @@ const marker = `<svg viewBox="0 0 40 40" fill="none" aria-hidden="true">
 </svg>`;
 const arrow = `<svg viewBox="0 0 20 20" fill="none" aria-hidden="true"><path d="M3 10h13m-5-5 5 5-5 5" stroke="currentColor" stroke-width="1.5"/></svg>`;
 const reticle = `<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 2v5m0 10v5M2 12h5m10 0h5" stroke="currentColor" stroke-width="1.4"/><circle cx="12" cy="12" r="6.5" stroke="currentColor"/></svg>`;
+// Small skyline prints keep all five choices visible without loading extra scenes or textures.
+const districtPrints = {
+  cyber: `<path fill="#245072" d="M0 0h120v50H0z"/><circle cx="62" cy="29" r="24" fill="#357b93"/>
+    <path fill="#122845" d="M0 6h17v16h8V9h6v21h8v-9h11v14h22V19h21V0h15v27h12v23H0z"/>
+    <path fill="#081729" d="M0 19h13v9h17v7h16v10h31V32h12V9h11v7h20v34H0z"/>
+    <path fill="none" stroke="#53e9ef" d="M6 21h18m-18 4h6m18-13v13m70-6h18m-17 3h10M43 50l17-22 18 22m-30-21h24"/>
+    <circle cx="60" cy="28" r="14" fill="#0a465b" stroke="#64ffff" stroke-width="3"/>
+    <path d="M60 18v20M50 28h20m-17-7 14 14m-14 0 14-14" stroke="#88fdff"/>
+    <path stroke="#ff6bae" stroke-width="3" d="M16 12v15m19 5h11M85 20v8m9-16v20m12-4h11"/>`,
+  harbor: `<path fill="#e79e67" d="M0 0h120v50H0z"/><circle cx="83" cy="19" r="13" fill="#ffe9ab"/>
+    <path fill="#b26749" d="M0 31 22 19l29 14 21-6 10 4 26-13 12 5v27H0z"/>
+    <path fill="#56343a" d="M0 21l14-6 13 6v11l14-8 6 3v-9h-3l9-13 10 13h-3v13h11l12 6 27-11 10 8v16H0z"/>
+    <path fill="#ffce8d" d="M47 18h7v20h-7zM6 24h4v6H6zm10 0h4v6h-4zm13 8h9v3h-9z"/>
+    <circle cx="51" cy="23" r="2.2" fill="#7e5842"/><path fill="#2f3441" d="M0 35h29l11 4h41l15-4h24v15H0z"/>
+    <path stroke="#eba36e" d="M35 42h45m-64 2h29m12 1h38m-69 3h43"/>`,
+  ridge: `<path fill="#89c5e5" d="M0 0h120v50H0z"/><path fill="#d6f6ff" d="M0 30 30 12l9 5 18-14 19 19 21-14 23 18v24H0z"/>
+    <path fill="#5081aa" d="m0 37 30-25-3 11 8-4 9 6L57 3l-2 19 8-4 8 9L97 8l-2 8 7 1 18 10v23H0z"/>
+    <path fill="#233e5a" d="m0 24 29 8 15 6 37-7 39-10v29H0z"/><path fill="#eeffff" d="M0 31l32 5 31 7 57-10v17H0z"/>
+    <path fill="#f06e2e" d="M59 27h28v14H59z"/><path fill="#132d42" d="M59 30h28v4H59zm10-4a8 8 0 0 1 16 0zM63 25V10h1v15z"/>
+    <path fill="#fff" d="M68 24a8 8 0 0 1 16 0z"/><path stroke="#f16d24" stroke-width="2" d="M63 11h7"/>`,
+  ruins: `<path fill="#79c6c5" d="M0 0h120v50H0z"/><circle cx="77" cy="14" r="10" fill="#fff0c0"/>
+    <path fill="#c57147" d="m0 10 15 1 3 17 16 6 7-15 20-1 6 10 18 1 7-13 19 1 9 6v27H0z"/>
+    <path fill="#773735" d="M0 4h17v16h9l5 10 12 7V10h25v27l21-7 4-9 14-1 2-11h11v41H0z"/>
+    <path fill="#e78b50" d="M37 11h26v6H37zm4 7h6v22h-6zm16 0h6v22h-6z"/>
+    <path fill="#f9c78c" d="M35 8h28v3H35zm6 8h6v3h-6zm15 0h7v3h-7zM0 49l36-11h24l25 11z"/>
+    <path fill="#271d28" d="M48 17h8v21h-8zM0 33l33 10 13 7H0zm65 17 24-12 31-9v21z"/><path stroke="#61e8d8" stroke-width="2" d="M37 13h24"/>`,
+  garden: `<path fill="#8ed1b6" d="M0 0h120v50H0z"/><circle cx="82" cy="13" r="9" fill="#fffaca"/>
+    <path fill="#579572" d="M0 8q15 0 20 17 10-8 25 8h37q7-20 16-10 4-12 22-16v43H0z"/>
+    <path fill="#2f7366" stroke="#ddffed" stroke-width="2" d="M27 44V32a32 24 0 0 1 64 0v12z"/>
+    <path fill="none" stroke="#ddffed" d="M29 29h62M59 9v35M59 9Q42 14 42 32v12M59 9q17 5 17 23v12M35 18h48"/>
+    <path fill="#113e39" d="M0 17q20 0 23 20 8-9 22 4l14 9H0zm59 33q18-22 28-11 2-15 13-12 2-18 20-14v37z"/>
+    <path fill="#a4db70" d="M25 44Q6 43 4 31q14-2 21 13zm2-3q2-14 14-16 0 10-14 16zm53 6q1-13 17-15-4 12-17 15z"/>`,
+};
+
+function districtOption(id, current) {
+  const { name } = districtInfo(id);
+  return `<button type="button" data-map="${id}" aria-pressed="${current}" aria-label="${name}">
+    <svg aria-hidden="true" viewBox="0 0 120 50" preserveAspectRatio="none">${districtPrints[id]}</svg>
+    ${name}${current ? '<span aria-hidden="true">当前</span>' : ''}
+  </button>`;
+}
+
 const controlItems = [
   [['forward', 'left', 'back', 'right'], '移动'], ['鼠标', '视角'], ['左键', '攻击'],
   [['reload'], '换弹'], [['sprint'], '疾跑'], [['crouch'], '蹲下'], [['jump'], '跳跃'], [['scores'], '战绩'],
@@ -274,16 +317,15 @@ const clock = (seconds = 0) => {
 };
 
 export function createUI(root, { district = 'cyber', lan = false, onLobby, onStart, onResume, onRestart, onQuality, onVolume, onSensitivity, onPrimary, onCloseBackpack, onStyles } = {}) {
-  const cyber = district !== 'harbor';
-  const currentDistrict = cyber ? 'cyber' : 'harbor';
+  const info = districtInfo(district);
+  const currentDistrict = info.id;
+  const [title, subtitle] = info.en.split(' ');
   const menuKeyLabel = lan ? '对局菜单' : '暂停';
   const rightClickLabel = `步枪按住瞄准／狙击点击开镜（射击后自动关镜）${lan ? '' : '／持刀重刺'}`;
   const districtPicker = lan ? '' : `<div class="eq-district" data-eq="district" role="group" aria-label="选择地图">
     <strong>选择地图</strong>
     <div class="eq-district-options">
-      ${[['cyber', '夜汐枢纽'], ['harbor', '余烬港']].map(([id, name]) => `<button type="button" data-map="${id}" aria-pressed="${id === currentDistrict}">
-        ${name}${id === currentDistrict ? '<span aria-hidden="true">当前</span>' : ''}
-      </button>`).join('')}
+      ${DISTRICT_IDS.map(id => districtOption(id, id === currentDistrict)).join('')}
     </div>
   </div>`;
   const shell = document.createElement('div');
@@ -295,9 +337,9 @@ export function createUI(root, { district = 'cyber', lan = false, onLobby, onSta
       <div class="eq-scope" data-testid="sniper-scope" aria-hidden="true" hidden></div>
       <div class="eq-damage" aria-hidden="true"><i></i></div>
       <div class="eq-radar">
-        <div class="eq-radar-label"><span>${cyber ? '枢纽图' : '港区图'}</span><span>N&nbsp; ↑</span></div>
-        <canvas class="eq-radar-canvas" width="176" height="176" aria-label="${cyber ? '枢纽' : '港区'}雷达"></canvas>
-        <div class="eq-radar-caption"><i></i> 近距感应 <span>${cyber ? 'NT·02' : 'EQ·01'}</span></div>
+        <div class="eq-radar-label"><span>${info.radar}</span><span>N&nbsp; ↑</span></div>
+        <canvas class="eq-radar-canvas" width="176" height="176" aria-label="${info.radar.replace(/图$/, '')}雷达"></canvas>
+        <div class="eq-radar-caption"><i></i> 近距感应 <span>${info.code}·${info.number}</span></div>
       </div>
       <div class="eq-clock eq-glass">
         <span class="eq-eyebrow">${lan ? '联机死斗' : '个人死斗'}</span>
@@ -350,16 +392,16 @@ export function createUI(root, { district = 'cyber', lan = false, onLobby, onSta
       <div class="eq-menu-frame" aria-hidden="true"></div>
       <div class="eq-menu-scroll">
         <header class="eq-masthead">
-          <div class="eq-brand">${marker}<div><strong>${cyber ? '夜汐枢纽' : '余烬港'}</strong><span>${cyber ? 'NIGHT TIDE' : 'EMBER QUAY'}</span></div></div>
+          <div class="eq-brand">${marker}<div><strong>${info.name}</strong><span>${info.en}</span></div></div>
           <div class="eq-mast-tag"><i></i><div><strong>${lan ? 'LAN 对战' : '本地对局'}</strong><span>${lan ? 'LOCAL NETWORK' : 'OFFLINE&nbsp; / &nbsp;PC'}</span></div></div>
         </header>
 
         <div class="eq-menu-main">
-          <div class="eq-chapter" data-eq="chapter"><span>${cyber ? '02' : '01'}</span><i></i><span>${cyber ? '枢纽 / NIGHT TIDE' : '港区 / HARBOR DISTRICT'}</span></div>
+          <div class="eq-chapter" data-eq="chapter"><span>${info.number}</span><i></i><span>${info.chapter}</span></div>
           <div data-eq-panel="start">
-            <h1 class="eq-hero" lang="en">${cyber ? 'NIGHT' : 'EMBER'}<span>${cyber ? 'TIDE' : 'QUAY'}<span class="eq-title-stop">.</span></span></h1>
-            <p class="eq-hero-cn"><i></i> ${cyber ? '夜 汐 枢 纽' : '余 烬 港'} <span>·</span> ${lan ? '联机死斗' : '单机死斗'}</p>
-            <p class="eq-description">${lan ? '与同一房间的玩家对战。淘汰得分，阵亡后自动重生。' : `${cyber ? '穿行霓虹街巷，与 AI 对手争夺夜汐枢纽。' : '在旧港的街巷间与 AI 对手交锋。'}独自入场，淘汰得分，阵亡后自动重生。`}</p>
+            <h1 class="eq-hero" lang="en" aria-label="${info.en}">${title}<span>${subtitle}<span class="eq-title-stop">.</span></span></h1>
+            <p class="eq-hero-cn"><i></i> ${[...info.name].join(' ')} <span>·</span> ${lan ? '联机死斗' : '单机死斗'}</p>
+            <p class="eq-description">${lan ? '与同一房间的玩家对战。' : info.description}<span>淘汰得分，阵亡后自动重生。</span></p>
             ${districtPicker}
             <div class="eq-start-actions">
               <button class="eq-button eq-primary" type="button" data-testid="start"><span>${reticle} ${lan ? '进入对局' : '开始对局'}</span>${arrow}</button>
@@ -404,14 +446,14 @@ export function createUI(root, { district = 'cyber', lan = false, onLobby, onSta
 
         <footer class="eq-menu-footer">
           <div class="eq-instructions"><span class="eq-eyebrow">操作指引</span><div>${controlItems.map(([key, label]) => `<span>${Array.isArray(key) ? `<kbd data-bindings="${key.join(' ')}"></kbd>` : `<kbd>${key}</kbd>`} ${label}</span>`).join('')}<span><kbd>右键</kbd> ${lan ? '瞄准' : '瞄准 / 重刺'}</span><span><kbd>Esc</kbd> ${menuKeyLabel}</span></div></div>
-          <span class="eq-footer-id">${cyber ? '夜汐枢纽 <i></i> NT / 02' : '余烬港 <i></i> EQ / 01'}</span>
+          <span class="eq-footer-id">${info.name} <i></i> ${info.code} / ${info.number}</span>
         </footer>
       </div>
     </div>
 
     <dialog class="eq-backpack eq-glass" data-testid="backpack" aria-labelledby="eq-backpack-title" aria-describedby="eq-backpack-description">
       <header>
-        <div><span class="eq-eyebrow">${cyber ? 'NT / 02' : 'EQ / 01'} · FIELD LOADOUT</span><h2 id="eq-backpack-title">对局背包<span>.</span></h2></div>
+        <div><span class="eq-eyebrow">${info.code} / ${info.number} · FIELD LOADOUT</span><h2 id="eq-backpack-title">对局背包<span>.</span></h2></div>
         <button class="eq-config-button eq-backpack-close" type="button" data-testid="backpack-close" aria-label="关闭背包"><span>关闭</span><kbd>Esc</kbd></button>
       </header>
       <div class="eq-backpack-body">
@@ -513,6 +555,8 @@ export function createUI(root, { district = 'cyber', lan = false, onLobby, onSta
   const cross = find('.eq-cross');
   const scope = test('sniper-scope');
   const hit = find('.eq-hit');
+  const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
+  let hitPulse;
   const damage = find('.eq-damage');
   const feed = find('.eq-feed');
   const killBadge = test('kill-badge');
@@ -526,6 +570,14 @@ export function createUI(root, { district = 'cyber', lan = false, onLobby, onSta
   const respawnTime = respawn.querySelector('strong');
   const radar = find('.eq-radar-canvas');
   const radarContext = radar.getContext('2d');
+  const radarInk = {
+    cyber: ['#5ce9f1', '#7cdde3', '#47edee', '#ff6ab7', '#d7ffff', '#081c28'],
+    harbor: ['#efbc8c', '#d7ae83', '#f3a65b', '#ff916b', '#fff0cf', '#20150e'],
+    ridge: ['#88cfff', '#bcdfff', '#83ceff', '#ff944e', '#f3ffff', '#092338'],
+    ruins: ['#ffd2a6', '#ffc095', '#60eddb', '#ff896c', '#ddfffa', '#2f1414'],
+    garden: ['#b9fbd3', '#aff8c2', '#7cffbb', '#fd888b', '#ecfffa', '#0e281d'],
+  }[currentDistrict];
+  const [gridInk, wallInk, rangeInk, enemyInk, playerInk, outlineInk] = radarInk;
   const settings = loadSettings();
   const styles = loadStyles();
   const scopeOverlay = createScopeOverlay(scope, { style: styles.sniper });
@@ -541,7 +593,6 @@ export function createUI(root, { district = 'cyber', lan = false, onLobby, onSta
   let noticeTimeout;
   let killStreak = 0;
   let wasDead = false;
-  let badgeTimers = [];
   let badgeAnims = [];
   let scopeActive = false;
   let scopeSwayX = 0;
@@ -697,15 +748,27 @@ export function createUI(root, { district = 'cyber', lan = false, onLobby, onSta
   endBinding('请选择要修改的键位。', false);
 
   const clearKillBadgeMotion = () => {
-    for (const id of badgeTimers) window.clearTimeout(id);
-    badgeTimers = [];
     for (const anim of badgeAnims) {
       try { anim.cancel(); } catch { /* Animation already ended. */ }
     }
     badgeAnims = [];
-    killBadge.classList.remove('is-active', 'is-holding', 'is-exiting', 'is-double-ring');
+    killBadge.classList.remove('is-active', 'is-holding', 'is-double-ring');
     killBadgeParticles.replaceChildren();
   };
+
+  // Start the hold only once the entrance was presented. Wall-clock timers
+  // can expire before the first paint during a long WebGL frame.
+  killBadge.addEventListener('animationend', event => {
+    if (event.target !== killBadge || killBadge.hidden) return;
+    if (event.animationName === 'eq-kb-enter' || event.animationName === 'eq-kb-enter-reduced') {
+      killBadge.classList.add('is-holding');
+    } else if (killBadge.classList.contains('is-holding') &&
+        (event.animationName === 'eq-kb-exit' || event.animationName === 'eq-kb-exit-reduced')) {
+      clearKillBadgeMotion();
+      killBadge.hidden = true;
+      killBadge.dataset.active = 'false';
+    }
+  });
 
   function resetKillBadge() {
     clearKillBadgeMotion();
@@ -724,7 +787,7 @@ export function createUI(root, { district = 'cyber', lan = false, onLobby, onSta
     clearTimeout(noticeTimeout);
     callout.hidden = true;
     resetKillBadge();
-    hit.classList.remove('is-active');
+    hitPulse?.cancel();
     damage.classList.remove('is-active');
   };
   test('start').addEventListener('click', () => {
@@ -874,22 +937,22 @@ export function createUI(root, { district = 'cyber', lan = false, onLobby, onSta
     const py = y(player.z);
     const ctx = radarContext;
     ctx.clearRect(0, 0, size, size);
-    ctx.strokeStyle = cyber ? '#5ce9f127' : '#efbc8c27';
+    ctx.strokeStyle = gridInk + '27';
     ctx.strokeRect(marginX, marginZ, width, depth);
     ctx.save();
     ctx.beginPath();
     ctx.rect(marginX, marginZ, width, depth);
     ctx.clip();
-    ctx.fillStyle = cyber ? '#7cdde344' : '#d7ae8344';
+    ctx.fillStyle = wallInk + '44';
     for (const block of map.blocks ?? []) {
       ctx.fillRect(x(block.minX), y(block.minZ), (block.maxX - block.minX) * scale, (block.maxZ - block.minZ) * scale);
     }
     const range = 9;
     ctx.beginPath();
     ctx.arc(px, py, range * scale, 0, Math.PI * 2);
-    ctx.strokeStyle = cyber ? '#47edee66' : '#f3a65b46';
+    ctx.strokeStyle = rangeInk + (currentDistrict === 'harbor' ? '46' : '66');
     ctx.stroke();
-    ctx.fillStyle = cyber ? '#ff6ab7' : '#ff916b';
+    ctx.fillStyle = enemyInk;
     for (const enemy of enemies) {
       if (enemy.alive && (enemy.x - player.x) ** 2 + (enemy.z - player.z) ** 2 < range ** 2) {
         ctx.beginPath();
@@ -907,8 +970,8 @@ export function createUI(root, { district = 'cyber', lan = false, onLobby, onSta
     ctx.lineTo(0, 3);
     ctx.lineTo(-4.5, 5);
     ctx.closePath();
-    ctx.fillStyle = cyber ? '#d7ffff' : '#fff0cf';
-    ctx.strokeStyle = cyber ? '#081c28' : '#20150e';
+    ctx.fillStyle = playerInk;
+    ctx.strokeStyle = outlineInk;
     ctx.lineWidth = 1.4;
     ctx.stroke();
     ctx.fill();
@@ -956,6 +1019,7 @@ export function createUI(root, { district = 'cyber', lan = false, onLobby, onSta
         killBadge.hidden = true;
         killBadge.dataset.active = 'false';
       }
+      hitPulse?.cancel();
       setCrosshair('hidden', 'neutral');
       lastScopedState = false;
       scopeSwayX = scopeSwayY = 0;
@@ -979,7 +1043,7 @@ export function createUI(root, { district = 'cyber', lan = false, onLobby, onSta
     if (dead) {
       if (!wasDead || killStreak > 0 || !killBadge.hidden) resetKillBadge();
       damage.classList.remove('is-active');
-      hit.classList.remove('is-active');
+      if (!wasDead) hitPulse?.cancel();
     }
     wasDead = dead;
     if (scoped) {
@@ -1071,8 +1135,18 @@ export function createUI(root, { district = 'cyber', lan = false, onLobby, onSta
   }
 
   function impact(head = false) {
+    // Restart on the confirmed event, without forcing layout via offsetWidth.
+    // The center stays empty, including when the regular reticle is hidden.
+    hitPulse?.cancel();
     hit.classList.toggle('is-head', head);
-    flash(hit);
+    hitPulse = reducedMotion.matches
+      ? hit.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 120, easing: 'steps(1, end)' })
+      : hit.animate([
+        { opacity: 1, transform: 'scale(1.32)' },
+        { opacity: 1, transform: 'scale(.95)', offset: .20 },
+        { opacity: 1, transform: 'scale(1)', offset: .44 },
+        { opacity: 0, transform: 'scale(1.1)' },
+      ], { duration: head ? 240 : 190 });
   }
 
   // Optional relative direction in radians: 0 = front, positive turns toward the right.
@@ -1101,7 +1175,7 @@ export function createUI(root, { district = 'cyber', lan = false, onLobby, onSta
   }
 
   function spawnKillBadgeSparks(tier, cfg, type) {
-    if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return;
+    if (reducedMotion.matches) return;
     const count = cfg.sparkCount + (type === 'headshot' ? 4 : 0);
     const colors = [cfg.edge, cfg.primary, cfg.secondary];
     if (type === 'headshot') colors.push('#ff3b4f', '#ffd559');
@@ -1187,21 +1261,6 @@ export function createUI(root, { district = 'cyber', lan = false, onLobby, onSta
     killBadge.classList.add('is-active');
     if (tier >= 2 || isHead) killBadge.classList.add('is-double-ring');
     spawnKillBadgeSparks(tier, cfg, killType);
-
-    badgeTimers.push(window.setTimeout(() => {
-      killBadge.classList.add('is-holding');
-    }, 130));
-
-    badgeTimers.push(window.setTimeout(() => {
-      killBadge.classList.remove('is-holding');
-      killBadge.classList.add('is-exiting');
-    }, 1230));
-
-    badgeTimers.push(window.setTimeout(() => {
-      clearKillBadgeMotion();
-      killBadge.hidden = true;
-      killBadge.dataset.active = 'false';
-    }, 1490));
   }
 
   function notice(text) {

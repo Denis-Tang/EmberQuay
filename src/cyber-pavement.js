@@ -85,6 +85,11 @@ export function finishPavement(world){
         float wet=1.-smoothstep(-.145,.055,shore);
         float soaked=1.-smoothstep(.03,.40,shore);
         float raised=smoothstep(.008,.017,streetP.y);
+        // Flaked lane paint exposes the same aggregate that catches water in
+        // the adjacent slab. Break it up at two scales without a decal layer.
+        float chips=raised*smoothstep(.58,.74,.51*fleck.g+.33*fleck.a+.16*microAgg.r);
+        diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.136,.165,.184),chips);
+        raised-=chips;
         float deposit=(1.-smoothstep(.025,.20,abs(shore-.055)))*smoothstep(.36,.68,.51*runoff+.29*rag+.20*fleck.a);
         float aggGrain=mix(fleck.r,microAgg.r,.45);
         diffuseColor.rgb *= (.87+.20*(fleck.g-.5)+.24*(aggGrain-.5)+.08*(fleck.a-.5))*(1.-(.16*soaked+.25*wet)*(1.-.58*raised));
@@ -94,7 +99,7 @@ export function finishPavement(world){
         float dirtLine=exp(-23.*max(0.,min(jointD.x,jointD.y)-jointAA*.35));
         diffuseColor.rgb*=1.-dirtLine*(.14+.23*runoff)*(1.-.62*wet)*(1.-raised);
         float mirrorWet=wet*(1.-.48*raised)*(1.-.72*deposit);
-        float aggHeight=(.58*microAgg.r+.27*fleck.a+.15*fleck.r)*(1.-.92*mirrorWet);`)
+        float aggHeight=(.58*microAgg.r+.27*fleck.a+.15*fleck.r-.09*chips-.13*dirtLine)*(1.-.92*mirrorWet);`)
       .replace('#include <roughnessmap_fragment>',`#include <roughnessmap_fragment>
         roughnessFactor=mix(.80+.09*aggGrain-.19*soaked,.18+.10*fleck.g,mirrorWet);`)
       .replace('#include <normal_fragment_maps>',`#include <normal_fragment_maps>
@@ -104,30 +109,35 @@ export function finishPavement(world){
         vec2 pD=vec2(dFdx(aggHeight),dFdy(aggHeight))*.0085;
         vec3 pGrad=sign(pDet)*(pD.x*pR1+pD.y*pR2);
         if(abs(pDet)>1e-9) normal=normalize(abs(pDet)*normal-pGrad);`)
-      .replace('#include <opaque_fragment>',`// Broad reflections of the practicals embedded in the station. Broken by the wet mask and aggregate.
-        vec3 viewRay=normalize(streetP-cameraPosition);
-        vec3 ray=reflect(viewRay,normalize(vec3((fleck.g-.5)*.026,1.,(runoff-.5)*.032)));
-        vec3 signage=vec3(0.);
-        if(ray.z<-.02&&streetP.z>17.7){vec2 q=softPanel(streetP,ray,17.7)-vec2(.85,3.93);
-          signage+=vec3(1.,.49,.12)*panel(q+vec2(3.04,0.),vec2(1.58,.48))+vec3(.17,.93,.88)*panel(q,vec2(1.58,.48))+vec3(1.,.21,.44)*panel(q-vec2(3.04,0.),vec2(1.58,.48));}
-        if(ray.z<-.02&&streetP.z>0.){vec2 q=softPanel(streetP,ray,-.15)-vec2(-.85,5.2);
-          signage+=vec3(.13,.75,.75)*exp(-2.2*abs(length(q)-2.45));}
-        if(ray.x>.02&&p.x<24.6){vec2 q=streetP.zy+ray.zy*((24.6-p.x)/ray.x);float dy=(q.y-2.53)/.48;
-          signage+=(vec3(1.,.29,.33)*exp(-.24*sq(q.x-12.5))+vec3(1.,.56,.21)*exp(-.24*sq(q.x-6.83))+vec3(.42,.83,.79)*exp(-.24*sq(q.x+2.15)))*exp(-dy*dy);}
-        float fres=pow(1.-abs(viewRay.y),2.4);
-        if(ntMirrorOn>.5&&mirrorWet>.001){
-          vec4 proj=ntProject*vec4(streetP,1.);
-          float rip=sin(5.4*p.y+3.4*runoff+ntTime*1.05)*sin(2.2*p.x+ntTime*.56);
-          vec2 disp=vec2(.0021*(runoff-.5)+.00050*rip,.0034*(fleck.g-.5)+.0009*rip)*(1.+1.35*deposit);
-          vec2 u=proj.xy/max(.0001,proj.w)+disp;
-          vec3 reflected=texture2D(ntReflection,clamp(u,vec2(.002),vec2(.998))).rgb;
-          // Fade the displaced sample before it reaches the clamped border.
-          float valid=step(.0001,proj.w)*smoothstep(.002,.014,min(min(u.x,1.-u.x),min(u.y,1.-u.y)));
-          outgoingLight=mix(outgoingLight,reflected*vec3(.86,.95,.92),mirrorWet*valid*(.27+.51*fres));
-          outgoingLight+=signage*mirrorWet*(1.-valid)*(.10+.39*fres);
-        } else {outgoingLight+=signage*mirrorWet*(.10+.39*fres);}
-        // Tannin and settled mineral deposits are visible where the sheet thins.
-        outgoingLight+=wet*(1.-fres)*vec3(.004,.006,.004)*(1.-runoff);
+      .replace('#include <opaque_fragment>',`
+        if(wet>0.){
+          vec3 viewRay=normalize(streetP-cameraPosition);
+          float fres=pow(1.-abs(viewRay.y),2.4), valid=0.;
+          if(ntMirrorOn>.5&&mirrorWet>.001){
+            vec4 proj=ntProject*vec4(streetP,1.);
+            float rip=sin(5.4*p.y+3.4*runoff+ntTime*1.05)*sin(2.2*p.x+ntTime*.56);
+            vec2 disp=vec2(.0021*(runoff-.5)+.00050*rip,.0034*(fleck.g-.5)+.0009*rip)*(1.+1.35*deposit);
+            vec2 u=proj.xy/max(.0001,proj.w)+disp;
+            vec3 reflected=texture2D(ntReflection,clamp(u,vec2(.002),vec2(.998))).rgb;
+            // Fade the displaced sample before it reaches the clamped border.
+            valid=step(.0001,proj.w)*smoothstep(.002,.014,min(min(u.x,1.-u.x),min(u.y,1.-u.y)));
+            outgoingLight=mix(outgoingLight,reflected*vec3(.86,.95,.92),mirrorWet*valid*(.27+.51*fres));
+          }
+          // Analytic signs only fill uncovered pixels and the mirror's border.
+          if(valid<1.){
+            vec3 ray=reflect(viewRay,normalize(vec3((fleck.g-.5)*.026,1.,(runoff-.5)*.032)));
+            vec3 signage=vec3(0.);
+            if(ray.z<-.02&&streetP.z>17.7){vec2 q=softPanel(streetP,ray,17.7)-vec2(.85,3.93);
+              signage+=vec3(1.,.49,.12)*panel(q+vec2(3.04,0.),vec2(1.58,.48))+vec3(.17,.93,.88)*panel(q,vec2(1.58,.48))+vec3(1.,.21,.44)*panel(q-vec2(3.04,0.),vec2(1.58,.48));}
+            if(ray.z<-.02&&streetP.z>0.){vec2 q=softPanel(streetP,ray,-.15)-vec2(-.85,5.2);
+              signage+=vec3(.13,.75,.75)*exp(-2.2*abs(length(q)-2.45));}
+            if(ray.x>.02&&p.x<24.6){vec2 q=streetP.zy+ray.zy*((24.6-p.x)/ray.x);float dy=(q.y-2.53)/.48;
+              signage+=(vec3(1.,.29,.33)*exp(-.24*sq(q.x-12.5))+vec3(1.,.56,.21)*exp(-.24*sq(q.x-6.83))+vec3(.42,.83,.79)*exp(-.24*sq(q.x+2.15)))*exp(-dy*dy);}
+            outgoingLight+=signage*mirrorWet*(1.-valid)*(.10+.39*fres);
+          }
+          // Tannin and settled mineral deposits are visible where the sheet thins.
+          outgoingLight+=wet*(1.-fres)*vec3(.004,.006,.004)*(1.-runoff);
+        }
         #include <opaque_fragment>`);
   };
   // Precast service facades age at panel joints and close to the ground. Keep

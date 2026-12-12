@@ -24,6 +24,9 @@ npm run preview   # 在本机预览 dist/
 | `src/main.js` | 入口：渲染循环、视角与操控、枪械数值、对局规则 |
 | `src/render-budget.js` | 画质档位、渲染分辨率、空闲降帧、自动选档（纯函数，可在 Node 中测试） |
 | `src/map.js` | 余烬港地图 |
+| `src/districts.js` | 浏览器、服务端与桌面自检共用的地图注册表，按需加载场景 |
+| `src/ridge-map.js`、`src/ruins-map.js`、`src/garden-map.js` | 雪岭观测站、赤岩遗迹和云端温室。各自定义场景、镜头与碰撞布局 |
+| `src/highland-sky.js` | 三张日景新图独立的光照、空气透视与程序云层 |
 | `src/cyber-map.js`、`src/cyber-*.js` | 夜汐枢纽地图：布局、建筑、道具、霓虹、湿地倒影 |
 | `src/world-kit.js`、`src/facades.js`、`src/props.js`、`src/landscape.js` | 程序建模工具、建筑立面、道具、天空与海湾 |
 | `src/bots.js`、`src/bot-model.js`、`src/characters/` | AI 寻路与交战、角色模型与动作 |
@@ -37,6 +40,8 @@ npm run preview   # 在本机预览 dist/
 | `verification/` | 验收标准与放行门禁 |
 
 单机和联机使用同一套地图与碰撞数据。联机时，伤害、比分和重生由服务器判定。
+
+浏览器可通过 `?map=cyber`、`?map=harbor`、`?map=ridge`、`?map=ruins`、`?map=garden` 直达。五图选单、出生点与连通性取证见[地图验收记录](../verification/art-and-feedback.md#新增地图)。
 
 ## 测试
 
@@ -91,12 +96,14 @@ npm run test:lan                                             # 联机规则与�
 
 ## 美术审查
 
-[评审方案](../verification/cs2-art-audit.md) · [评分输入格式](../verification/art-audit-input-format.md)
+[角色、手部、地图与打击感验收](../verification/art-and-feedback.md) · [评审方案](../verification/cs2-art-audit.md) · [评分输入格式](../verification/art-audit-input-format.md)
 
 ```bash
 npm run test:art
 npm run art:capture -- --out verification/my-site-a --shard site --quality high
 npm run art:score -- --out verification/my-score.json
 ```
+
+手部交互可独立运行 `node --test scripts/test-hand-motion.mjs`。如需对照两次修改的动作，使用 `npm run art:compare-hands -- --base <旧版源码目录> --out <新文件.html>` 构建离线双视口回放。隔离环境实景取证见[手部动作与接触](../verification/art-and-feedback.md#第二轮手部动作与接触)。
 
 每次使用新的输出目录。`art:score` 退出码为 `2`，表示证据不足。

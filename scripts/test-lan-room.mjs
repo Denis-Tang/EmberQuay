@@ -10,6 +10,7 @@ import { startLanServer } from '../server/index.mjs';
 import { createMatch } from '../server/match.mjs';
 import { loadLanWorld } from '../server/lan-world.mjs';
 import { loadLanLayout } from '../src/lan-layout.js';
+import { DISTRICT_IDS } from '../src/districts.js';
 import { eyeHeight, playerFits } from '../src/player-collision.js';
 
 async function serve(t, options = {}) {
@@ -112,6 +113,43 @@ async function confirmLayouts(host, peers, map) {
 }
 
 // Every socket is a real independent WS client; assertions are based on its own ordered messages.
+for (const [i, map] of DISTRICT_IDS.entries()) {
+  test(`LAN ${map} supports hosting, switching layouts and joining an active game`, { timeout: 15000 }, async t => {
+    const { url } = await serve(t);
+    const [host, guest] = await Promise.all([client(url), client(url)]);
+    const previous = DISTRICT_IDS[(i + 1) % DISTRICT_IDS.length];
+    const { layoutVersion } = await loadLanLayout(map);
+    const owner = await enter(host, '房主', { map: previous });
+    const original = await host.wait('room');
+    assert.equal(original.map, previous);
+    await confirmLayouts(host, [host], previous);
+    host.send({ type: 'map', map });
+    const changed = await host.wait('room');
+    assert.equal(changed.map, map);
+    assert.equal(changed.layoutVersion, layoutVersion);
+    assert.notEqual(layoutVersion, original.layoutVersion);
+    assert.equal(playerIn(changed, owner.id).ready, false);
+    await confirmLayouts(host, [host], map);
+    host.send({ type: 'start' });
+    const first = await host.wait('state', s => s.tick === 0);
+    assert.equal(botsIn(first).length, 6);
+    const directory = await guest.wait('rooms', m => listing(m, '1').phase === 'playing');
+    assert.equal(listing(directory, '1').map, map);
+    const late = await enter(guest, '访客', { map: previous });
+    const current = await guest.wait('room');
+    assert.equal(current.map, map);
+    assert.equal(current.layoutVersion, layoutVersion);
+    guest.send({ type: 'layout', map, layoutVersion: original.layoutVersion });
+    await guest.wait('error', e => e.code === 'layout-version');
+    guest.send({ type: 'layout', map, layoutVersion });
+    const joined = await guest.wait('state');
+    assert.equal(joined.matchId, first.matchId);
+    assert.deepEqual(botsIn(joined), botsIn(first));
+    assert.deepEqual(humansIn(joined).map(p => p.id), [owner.id, late.id]);
+    assert.equal((await host.wait('state', s => Boolean(playerIn(s, late.id)))).matchId, first.matchId);
+  });
+}
+
 test('start requires the current local layout from each online player after joining, switching maps or reconnecting', { timeout: 15000 }, async t => {
   const { url } = await serve(t, { botCount: 0 });
   const a = await client(url);
@@ -227,6 +265,8 @@ test('four-player lifecycle, host authority, reconnection, expiry and reliable r
   assert.match((await spare.wait('error')).message, /加入/);
   spare.send({ type: 'join', name: ' ' });
   assert.match((await spare.wait('error')).message, /昵称/);
+  spare.send({ type: 'join', name: '房主', map: 'untrusted' });
+  assert.match((await spare.wait('error')).message, /地图无效/);
   const owner = await enter(a, ' 房主 ');
   const lobby = await a.wait('room');
   assert.equal(owner.name, '房主');
@@ -339,7 +379,7 @@ test('discovery lists only two fixed rooms, with isolated maps, host commands an
   const empty = await observer.wait('rooms');
   assert.deepEqual(empty.rooms.map(r => r.id).sort(), ['1', '2']);
   for (const room of empty.rooms) {
-    assert.ok(['cyber', 'harbor'].includes(room.map));
+    assert.ok(DISTRICT_IDS.includes(room.map));
     assert.deepEqual(room, { id: room.id, phase: 'empty', hostName: null, map: room.map,
       time: null, humans: 0, maxPlayers: 4, botCount: 0, joinable: true });
   }

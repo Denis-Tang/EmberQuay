@@ -6,6 +6,7 @@ import { spawn } from 'node:child_process';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { APP_ORIGIN } from './paths.mjs';
+import { DISTRICT_IDS, districtInfo } from '../src/districts.js';
 
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
 
@@ -89,7 +90,7 @@ export async function runSmoke({ args, log, lan, updater, windowOptions, pointer
       return 0;
     }
 
-    for (const map of ['cyber', 'harbor']) {
+    for (const map of DISTRICT_IDS) {
       const started = Date.now();
       await win.loadURL(`${APP_ORIGIN}/?map=${map}`);
       await waitFor(win.webContents, `document.documentElement.dataset.emberReady === '1'`, 90_000, `${map} ready`);
@@ -97,7 +98,9 @@ export async function runSmoke({ args, log, lan, updater, windowOptions, pointer
       const image = await win.webContents.capturePage();
       writeFileSync(join(out, `menu-${map}.png`), image.toPNG());
       const stats = imageStats(image);
-      check(`${map} renders the menu scene`, stats.spread > 12 && stats.width > 0, { ...stats, ms: Date.now() - started });
+      const selected = await win.webContents.executeJavaScript(`document.querySelector('.eq-ui')?.dataset.district`);
+      check(`${map} renders the menu scene`, selected === map && stats.spread > 12 && stats.width > 0,
+        { selected, ...stats, ms: Date.now() - started });
     }
     const gpu = await win.webContents.executeJavaScript(`(() => { const gl = document.createElement('canvas').getContext('webgl2');
       const ext = gl && gl.getExtension('WEBGL_debug_renderer_info'); return gl ? (ext ? gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER)) : null; })()`);
@@ -177,7 +180,8 @@ export async function runSmoke({ args, log, lan, updater, windowOptions, pointer
 
     // LAN: host a loopback room in-process and connect the app page to it like a desktop guest.
     const room = await lan.start('127.0.0.1', 0);
-    await win.loadURL(`${APP_ORIGIN}/?lan=1&server=${encodeURIComponent(room.url)}`);
+    const preferred = DISTRICT_IDS.at(-1);
+    await win.loadURL(`${APP_ORIGIN}/?lan=1&map=${preferred}&server=${encodeURIComponent(room.url)}`);
     const lobby = await waitFor(win.webContents,
       `(() => { const p = document.querySelector('[data-testid="lan-rooms"]')?.closest('section');
         return p && p.dataset.connection === 'open' && p.dataset.rooms === 'ready' ? document.querySelector('[data-testid="lan-invite"]').value : null; })()`,
@@ -185,6 +189,11 @@ export async function runSmoke({ args, log, lan, updater, windowOptions, pointer
     if (lobby) {
       writeFileSync(join(out, 'lan-lobby.png'), (await win.webContents.capturePage()).toPNG());
       check('LAN lobby connects from app:// to the hosted room', lobby === `${room.url}/?lan=1`, { invite: lobby });
+      const maps = await win.webContents.executeJavaScript(`[...document.querySelectorAll('.eq-lan-maps button')].map(b =>
+        ({ id: b.dataset.testid, name: b.textContent.trim(), selected: b.getAttribute('aria-pressed') === 'true', disabled: b.disabled }))`);
+      check('LAN lobby offers all maps and preserves the menu choice', maps.length === DISTRICT_IDS.length &&
+        DISTRICT_IDS.every((id, i) => maps[i].id === `lan-map-${id}` && maps[i].name === districtInfo(id).name &&
+          !maps[i].disabled && maps[i].selected === (id === preferred)), { maps });
     }
     const health = await fetch(`${room.url}/healthz`).then(r => r.json()).catch(err => ({ error: err.message }));
     check('hosted room answers /healthz', health?.ok === true, health);

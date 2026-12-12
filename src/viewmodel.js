@@ -1,5 +1,8 @@
 import * as THREE from 'three';
-import { createArticulatedHand, HAND_POSES, lerpHandPose } from './viewmodel-hands.js';
+import { createArticulatedHand, HAND_POSES } from './viewmodel-hands.js';
+import { createArmSpring, createFingerMotion, createHandoff } from './hand-motion.js';
+import { bindHandShading } from './hand-shading.js';
+import { disposeObject3D } from './weapon-fx.js';
 import { buildWeaponModel } from './viewmodel-weapons.js';
 import { DEFAULT_STYLES } from './viewmodel-styles.js';
 
@@ -234,17 +237,26 @@ export function createViewmodel(kind = 'rifle', {
   rightMount.name = 'RightHandMount';
   const leftMount = new THREE.Group();
   leftMount.name = 'LeftHandMount';
+  // The two primary props share larger silhouettes than the close-up knife rig.
+  const handScale = 1.21;
+  leftMount.scale.setScalar(handScale);
+  rightMount.scale.setScalar(handScale);
   rig.add(rightMount, leftMount);
 
   const reloadGripRotation = new THREE.Quaternion();
   const reloadRotation = new THREE.Quaternion();
   const leftRestRotation = new THREE.Quaternion();
+  const inspectRotation = new THREE.Quaternion();
   const palmOffset = new THREE.Vector3();
   const wristPos = new THREE.Vector3();
   const shoulderHint = new THREE.Vector3();
   const dorsalDir = new THREE.Vector3();
   const leftReload = new THREE.Vector3();
-  const handPoseBuf = {};
+  const fingers = createFingerMotion();
+  const handoff = createHandoff();
+  const armSpring = createArmSpring();
+  const wristRoll = new THREE.Quaternion();
+  const wristEuler = new THREE.Euler();
   let leftBasePose = HAND_POSES.gunLeftHandguard;
 
   const _bx = new THREE.Vector3();
@@ -265,14 +277,11 @@ export function createViewmodel(kind = 'rifle', {
     const rs = weaponBuild.rightSocket;
     const ls = weaponBuild.leftSocket;
 
-    // Right hand: web behind beavertail, palm pressing right-rear of pistol grip, index straight to trigger.
-    const rFwd = new THREE.Vector3(-0.24, 0.08, -0.97).normalize();
-    const rDors = new THREE.Vector3(0.95, 0.04, 0.30).normalize();
+    // Keep the web and thumb on the outer silhouette of the prop.
+    const rFwd = new THREE.Vector3(-.16, .10, -.97);
+    const rDors = new THREE.Vector3(.95, .04, .30);
     quatFromForwardAndDorsal(rFwd, rDors, rightMount.quaternion);
-    rightMount.position.copy(rs.palmTarget)
-      .addScaledVector(_bz, 0.0225)
-      .addScaledVector(_by, -0.010)
-      .addScaledVector(_bx, -0.002);
+    rightMount.position.copy(rs.palmTarget).add(new THREE.Vector3(.028, -.005, .018));
 
     // Left hand: distinct vertical foregrip wrap vs modern handguard C-clamp/cradle.
     if (ls.mode === 'foregrip') {
@@ -281,23 +290,25 @@ export function createViewmodel(kind = 'rifle', {
       const lDors = new THREE.Vector3(-0.92, -0.06, -0.38).normalize();
       quatFromForwardAndDorsal(lFwd, lDors, leftRestRotation);
       leftRest.copy(ls.palmTarget)
-        .addScaledVector(_bz, 0.021)
+        .addScaledVector(_bz, .037)
         .addScaledVector(_by, -0.012)
         .addScaledVector(_bx, -0.004);
     } else {
       leftBasePose = HAND_POSES.gunLeftHandguard;
-      const lFwd = new THREE.Vector3(0.30, 0.06, -0.95).normalize();
-      const lDors = new THREE.Vector3(-0.56, -0.82, -0.08).normalize();
+      const lFwd = new THREE.Vector3(.85, -.11, -.52).normalize();
+      const lDors = new THREE.Vector3(-.3, -.93, .0).normalize();
       quatFromForwardAndDorsal(lFwd, lDors, leftRestRotation);
       leftRest.copy(ls.palmTarget)
-        .addScaledVector(_bz, 0.0245)
+        .addScaledVector(_bz, 0.037)
         .addScaledVector(_by, -0.010);
     }
-    if (leftHand) leftHand.setPose(leftBasePose);
+    quatFromForwardAndDorsal(
+      new THREE.Vector3(.59, .58, -.56), new THREE.Vector3(-.81, .06, .54), inspectRotation,
+    );
 
-    // Reload grip orientation (left hand wraps magazine side cleanly below receiver).
-    const relFwd = new THREE.Vector3(0.28, 0.24, -0.93).normalize();
-    const relDors = new THREE.Vector3(-0.92, -0.18, -0.34).normalize();
+    // Contact pose is cell-local so the wrist follows all three axes.
+    const relFwd = new THREE.Vector3(-.035, .14, -.99).normalize();
+    const relDors = new THREE.Vector3(-.995, -.01, .1).normalize();
     quatFromForwardAndDorsal(relFwd, relDors, reloadGripRotation);
   }
 
@@ -310,10 +321,13 @@ export function createViewmodel(kind = 'rifle', {
     weaponBuild = buildWeaponModel(kind, style, clock);
     rig.add(weaponBuild.body);
     cell = weaponBuild.cell;
+    bindHandShading(cell.children[0], () => leftHand);
+    bindHandShading(weaponBuild.body.getObjectByName('PistolGrip'), () => rightHand);
     cellRest.copy(weaponBuild.cellRest);
     cellPalmContact = new THREE.Object3D();
     cellPalmContact.name = 'CellPalmContact';
     cellPalmContact.position.copy(weaponBuild.reloadSocket.palmContact);
+    fingers.fit(kind, style);
     cell.add(cellPalmContact);
     sightY = weaponBuild.sightY;
     nozzle.position.copy(weaponBuild.nozzle);
@@ -328,19 +342,16 @@ export function createViewmodel(kind = 'rifle', {
   }
 
   function rebuildHands(style) {
-    if (rightHand) {
-      rightMount.remove(rightHand.root);
-      rig.remove(rightHand.sleeve);
-    }
-    if (leftHand) {
-      leftMount.remove(leftHand.root);
-      rig.remove(leftHand.sleeve);
+    for (const hand of [rightHand, leftHand]) {
+      if (!hand) continue;
+      for (const part of [hand.root, hand.sleeve]) {
+        part.removeFromParent();
+        disposeObject3D(part);
+      }
     }
     currentHandStyle = style;
-    rightHand = createArticulatedHand({ side: 'right', style, clock, sleeveParent: rig });
-    leftHand = createArticulatedHand({ side: 'left', style, clock, sleeveParent: rig });
-    rightHand.setPose(HAND_POSES.gunRight);
-    leftHand.setPose(leftBasePose);
+    rightHand = createArticulatedHand({ side: 'right', style, clock, sleeveParent: rig, extendForearm: true });
+    leftHand = createArticulatedHand({ side: 'left', style, clock, sleeveParent: rig, extendForearm: true });
     leftPalmContact = new THREE.Object3D();
     leftPalmContact.name = 'LeftPalmContact';
     // Volar vertex on the mid-palm ring of the articulated left hand.
@@ -382,7 +393,8 @@ export function createViewmodel(kind = 'rifle', {
   let flashAge = 1, flashLife = 0.06, plumeLength = 0.42, plumeWidth = 0.18, plumeFork = 0.72, falloff = 1.2;
   let freshFlash = false;
   let stride = 0, run = 0, sightBlend = 0, swayX = 0, swayY = 0, raised = 1, lower = 0;
-  let fold = 0, drop = 0, reach = 0;
+  let load = 0, landing = 0;
+  let inspectBlend = 0, inspectBeat = 0;
   let inspectTimer = 0;
   let aspect = camera.aspect;
 
@@ -442,7 +454,9 @@ export function createViewmodel(kind = 'rifle', {
   }
 
   function inspect() {
-    inspectTimer = inspectTimer > 0 ? 0 : INSPECT_DURATION;
+    // Reversing the fade should preserve both the wrist and its current roll.
+    if (inspectTimer > 0) inspectTimer = 0;
+    else inspectTimer = inspectBlend > 0 ? (1 - inspectBeat) * INSPECT_DURATION : INSPECT_DURATION;
     return inspectTimer > 0;
   }
 
@@ -455,12 +469,16 @@ export function createViewmodel(kind = 'rifle', {
   }
 
   function reset() {
-    kick = kickVelocity = stride = run = sightBlend = swayX = swayY = lower = fold = drop = reach = inspectTimer = 0;
+    kick = kickVelocity = stride = run = sightBlend = swayX = swayY = lower = inspectTimer = phase = 0;
+    armSpring.reset();
+    landing = load = inspectBlend = inspectBeat = 0;
+    handoff.reset();
     raised = 1;
     freshFlash = false;
     flashAge = flashLife;
     drawFlash();
     drawSmoke(0, true);
+    update(0);
   }
 
   function setStyles({ hand, weapon } = {}) {
@@ -476,7 +494,7 @@ export function createViewmodel(kind = 'rifle', {
   }
 
   function setLighting(district = 'cyber') {
-    const cyber = district !== 'harbor';
+    const cyber = district === 'cyber';
     hemi.color.setHex(cyber ? 0xd8ecff : 0xf4ece2);
     hemi.groundColor.setHex(cyber ? 0x62566e : 0x9b8976);
     keyLight.color.setHex(cyber ? 0xfff0dc : 0xffe4c2);
@@ -508,7 +526,7 @@ export function createViewmodel(kind = 'rifle', {
       if (weaponBuild.overload.value < 0.001) weaponBuild.overload.value = 0;
     }
 
-    if (aim || sprinting || reload > 0 || equip < 0.98) inspectTimer = 0;
+    if (aim || sprinting || reload > 0 || equip < 0.98 || stow > 0) inspectTimer = 0;
     if (inspectTimer > 0) inspectTimer = Math.max(0, inspectTimer - dt);
 
     const move = clamp(moving, 0, 1);
@@ -535,26 +553,31 @@ export function createViewmodel(kind = 'rifle', {
       else flashAge = Math.min(flashLife, flashAge + dt);
     }
 
-    if (reload > 0) {
-      fold = ramp(0, 0.25, reload) * (1 - ramp(0.66, 0.98, reload));
-      reach = ramp(0.045, 0.20, reload) * (1 - ramp(0.76, 0.97, reload));
-      drop = ramp(0.20, 0.46, reload) * (1 - ramp(0.51, 0.74, reload));
+    const { fold, drop, impulse, pressure } = handoff.update(dt, reload);
+    // Keep the same orientation on the first frame of a cancelled inspection.
+    // Blend out even if a new action starts before the animation finishes.
+    if (inspectTimer > 0) {
+      inspectBeat = 1 - inspectTimer / INSPECT_DURATION;
+      const envelope = ramp(0, .18, inspectBeat) * (1 - ramp(.80, 1, inspectBeat));
+      inspectBlend = Math.min(inspectBlend + 10 * dt, envelope);
     } else {
-      // A cancelled reload still reseats the cell before the support hand lets go.
-      fold = dampVal(fold, 0, 17);
-      drop = Math.max(0, drop - dt * 10);
-      if (!drop) reach = Math.max(0, reach - dt * 12);
+      inspectBlend = dampVal(inspectBlend, 0, 21);
+      if (inspectBlend < .0001) inspectBlend = 0;
     }
+    const insEnv = inspectBlend;
+    const insRoll = insEnv * (-.33 + Math.sin(inspectBeat * Math.PI * 2) * .26);
+    const insYaw = insEnv * (.48 + Math.sin(inspectBeat * Math.PI) * .22);
+    const highProfile = sniper && currentWeaponStyle !== 'luminous';
+    const insPitch = insEnv * (highProfile ? .045 : .13);
 
+    // Only the render rig absorbs the impact. Leave the real camera untouched.
+    landing = armSpring.update(dt, grounded);
+    load = Math.min(1, pressure + Math.max(0, kick) * 1.65 + Math.max(0, landing) * .7 + run * .26);
     poseHands();
 
-    // Smooth weapon showcase tilt during inspect (F key).
-    const insT = inspectTimer > 0 ? 1 - inspectTimer / INSPECT_DURATION : 0;
-    const insEnv = inspectTimer > 0 ? ramp(0, 0.18, insT) * (1 - ramp(0.80, 1.0, insT)) : 0;
-    const insRoll = insEnv * (-0.52 + Math.sin(insT * Math.PI * 2) * 0.18);
-    const insYaw = insEnv * (0.46 + Math.sin(insT * Math.PI) * 0.16);
-    const insPitch = insEnv * 0.12;
-
+    // Frame the handoff in the lower third. The prop variants have different
+    // rest depths, so allow extra room for a contact close to the camera.
+    const pullBack = .217 + Math.max(0, cellRest.z + .20) * rigScale;
     const hipX = (sniper ? 0.365 : 0.315) * clamp(aspect / 1.45, 0.58, 1.06);
     const motion = (1 - sightBlend * 0.82) * stride;
     const draw = (1 - clamp(equip, 0, 1)) ** 2.6;
@@ -564,15 +587,15 @@ export function createViewmodel(kind = 'rifle', {
     const bob = Math.cos(phase * 2);
 
     rig.position.set(
-      mix(hipX, 0, sightBlend) - insEnv * 0.11 + motion * sin * 0.009 - swayX * (0.28 - sightBlend * 0.21) + run * 0.045 + draw * 0.10 + stow * 0.13,
-      mix(sniper ? -0.360 : -0.308, -sightY * rigScale, sightBlend) + insEnv * 0.045 + motion * bob * 0.005 + Math.sin(phase * 0.57) * 0.002 * (1 - sightBlend)
-        - (1 - raised) * 0.66 - run * 0.043 - lower * 0.016 - fold * 0.055 - swayY * 0.28 - draw * 0.26 - belowFrame * 0.38 - stow * 0.70 + settle * 0.010,
-      mix(sniper ? -0.845 : -0.785, -0.725, sightBlend) + insEnv * 0.10 + kick * 0.086 + run * 0.032 + fold * 0.11 + draw * 0.12 + stow * 0.07,
+      mix(hipX, 0, sightBlend) - insEnv * .044 + fold * (sniper ? .106 : .04) + motion * sin * 0.009 - swayX * (0.28 - sightBlend * 0.21) + run * 0.045 + draw * 0.10 + stow * 0.13,
+      mix(sniper ? -0.360 : -0.308, -sightY * rigScale, sightBlend) + insEnv * (highProfile ? .015 : .098) + motion * bob * 0.005 + Math.sin(phase * 0.57) * 0.002 * (1 - sightBlend)
+        - (1 - raised) * 0.66 - run * 0.043 - lower * 0.016 + fold * .229 + drop * .103 + impulse * .016 - landing * .018 - swayY * 0.28 - draw * 0.26 - belowFrame * 0.38 - stow * 0.70 + settle * 0.010,
+      mix(sniper ? -0.845 : -0.785, -0.725, sightBlend) + insEnv * 0.10 + kick * 0.086 + run * 0.032 - fold * pullBack + draw * 0.12 + stow * 0.07,
     );
     rig.rotation.set(
-      mix(0.035, 0, sightBlend) + insPitch + kick * 0.105 - swayY * 0.64 - run * 0.095 - fold * 0.19 - (1 - raised) * 0.43 - draw * 0.19 - belowFrame * 0.15 - stow * 0.29 + settle * 0.026,
-      mix(sniper ? 0.168 : 0.086, 0, sightBlend) + insYaw + swayX * (1.1 - sightBlend * 0.7) + run * 0.20 - fold * 0.25 + draw * 0.17 + stow * 0.15,
-      mix(-0.046, 0, sightBlend) + insRoll + motion * sin * 0.013 - swayX * 0.33 + run * 0.13 + fold * 0.56 + draw * 0.30 + stow * 0.18,
+      mix(0.035, 0, sightBlend) + insPitch + kick * 0.105 - swayY * 0.64 - run * 0.095 - fold * .363 - drop * (sniper ? .066 : .03) + impulse * .012 - landing * .032 - (1 - raised) * 0.43 - draw * 0.19 - belowFrame * 0.15 - stow * 0.29 + settle * 0.026,
+      mix(sniper ? 0.168 : 0.086, 0, sightBlend) + insYaw + swayX * (1.1 - sightBlend * 0.7) + run * 0.20 + fold * (.32 + .14 * ramp(.90, 1.68, aspect) - (sniper ? 0.12 : 0)) + draw * 0.17 + stow * 0.15,
+      mix(-0.046, 0, sightBlend) + insRoll + motion * sin * 0.013 - swayX * 0.33 + run * 0.13 + fold * .40 + impulse * .03 + draw * 0.30 + stow * 0.18,
     );
 
     rig.visible = raised > 0.035 && equip > 0 && stow < 1;
@@ -581,17 +604,37 @@ export function createViewmodel(kind = 'rifle', {
   }
 
   function poseHands() {
+    const { fold, drop, reach, returning, tilt, impulse } = handoff.state;
     const socket = weaponBuild.reloadSocket;
-    cell.position.copy(cellRest).addScaledVector(socket.dropOffset, drop);
-    cell.rotation.z = drop * socket.pullTiltZ;
+    cell.position.copy(cellRest).addScaledVector(socket.dropOffset, drop * 0.64);
+    cell.rotation.set(-.14 * tilt, .095 * drop + .12 * tilt, drop * socket.pullTiltZ);
+    cell.position.x -= tilt * .03;
 
     // Align the two actual surfaces in rig space throughout the pull, tilt, and reseat.
     reloadRotation.copy(cell.quaternion).multiply(reloadGripRotation);
-    palmOffset.copy(leftPalmContact.position).applyQuaternion(reloadRotation);
+    palmOffset.copy(leftPalmContact.position).multiplyScalar(handScale).applyQuaternion(reloadRotation);
     leftReload.copy(cellPalmContact.position).applyQuaternion(cell.quaternion).add(cell.position).sub(palmOffset);
     leftMount.position.copy(leftRest).lerp(leftReload, reach);
     leftMount.quaternion.copy(leftRestRotation).slerp(reloadRotation, reach);
-    leftHand.setPose(lerpHandPose(leftBasePose, HAND_POSES.gunReload, reach, handPoseBuf));
+
+    // Take the wrist outward on the way in, then circle back underneath.
+    // Twist, lift and finger spread all go to zero before the cell can move.
+    const release = 4 * reach * (1 - reach);
+    const inspectLift = inspectBlend * ramp(.20, .41, inspectBeat) * (1 - ramp(.57, .79, inspectBeat)) * (1 - reach);
+    // Sweep the free hand alongside the inlay, letting the wrist lead.
+    const sweep = ramp(.32, .66, inspectBeat);
+    const clearance = sniper ? .151 : currentWeaponStyle === 'shadow' ? .164 : .151;
+    leftMount.position.x -= release * (.126 - .029 * returning) + clearance * inspectLift;
+    leftMount.position.y += release * (.005 - .023 * returning) + ((sniper ? .037 : .072) + .032 * sweep) * inspectLift;
+    leftMount.position.z += (.086 + .142 * sweep) * inspectLift;
+    leftMount.quaternion.slerp(inspectRotation, inspectLift);
+    wristEuler.set(
+      release * (.16 - .30 * returning) + .07 * inspectLift,
+      release * (.17 - .24 * returning) + .05 * inspectLift,
+      release * (-.17 + .39 * returning) - .14 * inspectLift,
+    );
+    leftMount.quaternion.multiply(wristRoll.setFromEuler(wristEuler));
+    fingers.pose(rightHand, leftHand, leftBasePose, reach, Math.max(release, inspectLift * .78), load);
 
     // Keep each sleeve attached to its articulated wrist.
     rightHand.root.updateMatrix();
@@ -599,12 +642,19 @@ export function createViewmodel(kind = 'rifle', {
     rightMount.updateMatrix();
     leftMount.updateMatrix();
     wristPos.copy(rightHand.wristMarker.position).applyMatrix4(rightHand.root.matrix).applyMatrix4(rightMount.matrix);
+    // Lower the elbows as the prop rolls into view. Otherwise its rotation
+    // swings the fixed shoulder hints up across the hands.
     shoulderHint.copy(weaponBuild.rightSocket.shoulderHint);
+    shoulderHint.y -= fold * .73 + load * .05 - landing * .08;
+    shoulderHint.x += .06 * load;
     dorsalDir.set(0, 0, 1).applyQuaternion(rightMount.quaternion);
     rightHand.updateSleeve(wristPos, shoulderHint, dorsalDir);
 
     wristPos.copy(leftHand.wristMarker.position).applyMatrix4(leftHand.root.matrix).applyMatrix4(leftMount.matrix);
     shoulderHint.copy(weaponBuild.leftSocket.shoulderHint);
+    shoulderHint.x += reach * .145 - release * .13 - inspectLift * .015 - .27;
+    shoulderHint.y -= reach * .54 + .08 * impulse + load * .035 - landing * .10;
+    shoulderHint.z -= .16 - reach * .08;
     dorsalDir.set(0, 0, 1).applyQuaternion(leftMount.quaternion);
     leftHand.updateSleeve(wristPos, shoulderHint, dorsalDir);
   }
@@ -616,8 +666,8 @@ export function createViewmodel(kind = 'rifle', {
       raised: rig.visible,
       handStyle: currentHandStyle,
       weaponStyle: currentWeaponStyle,
-      reloadGrip: reach,
-      cellExtension: drop,
+      reloadGrip: handoff.state.reach,
+      cellExtension: handoff.state.drop,
       rightWrist: rightHand.wristMarker.getWorldPosition(p).toArray(),
       leftWrist: leftHand.wristMarker.getWorldPosition(p).toArray(),
       palm: leftPalmContact.getWorldPosition(p).toArray(),

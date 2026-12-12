@@ -4,9 +4,9 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { entryFrameTiming, frameHitchLimitMs, openingFrameTiming } from './lan-timing-metrics.mjs';
 
-const period = 1000 / 144;
+const hz144 = 1000 / 144;
 // `stalls` maps a frame index to the number of refreshes that frame misses.
-function frames(count, { stalls = {}, programs = {}, shotAt = -1 } = {}) {
+function frames(count, { period = hz144, stalls = {}, programs = {}, shotAt = -1 } = {}) {
   let t = 0;
   return Array.from({ length: count }, (_, i) => {
     const frame = { t, newPrograms: programs[i] ?? 0, shotTiming: i === shotAt ? { at: t } : undefined };
@@ -15,21 +15,23 @@ function frames(count, { stalls = {}, programs = {}, shotAt = -1 } = {}) {
   });
 }
 
-test('the hitch limit sits between one and two missed refreshes, capped at 25 ms', () => {
-  const limit = frameHitchLimitMs(period);
-  assert.ok(limit > 2 * period && limit < 3 * period);
-  assert.equal(frameHitchLimitMs(1000 / 30), 25);
+test('the hitch limit sits between one and two missed refreshes at any refresh rate', () => {
+  for (const period of [hz144, 1000 / 60, 1000 / 30]) {
+    const limit = frameHitchLimitMs(period);
+    assert.ok(limit > 2 * period && limit < 3 * period, `period ${period}`);
+  }
   assert.equal(frameHitchLimitMs(null), null);
 });
 
-test('match entry passes a smooth start and tolerates one missed refresh', () => {
+test('match entry passes a smooth start and tolerates one missed refresh, also at 60 Hz', () => {
   assert.equal(entryFrameTiming(frames(400)).passed, true);
   const one = entryFrameTiming(frames(400, { stalls: { 0: 1 } }));
-  assert.ok(Math.abs(one.entryMs - 2 * period) < 1e-9);
+  assert.ok(Math.abs(one.entryMs - 2 * hz144) < 1e-9);
   assert.equal(one.passed, true, 'a single missed refresh at entry is within budget');
+  assert.equal(entryFrameTiming(frames(200, { period: 1000 / 60, stalls: { 0: 1 } })).passed, true);
 });
 
-test('match entry fails a long first frame, a two-frame stall inside the first second, or in-match shader links', () => {
+test('match entry fails a long first frame, a two-frame stall, or in-match shader links', () => {
   assert.equal(entryFrameTiming(frames(400, { stalls: { 0: 26 } })).passed, false, 'the pre-fix 187 ms entry');
   const late = entryFrameTiming(frames(400, { stalls: { 30: 2 } }));
   assert.equal(late.passed, false);
@@ -39,8 +41,31 @@ test('match entry fails a long first frame, a two-frame stall inside the first s
   assert.equal(entryFrameTiming(frames(1)).passed, false);
 });
 
-test('first shot uses the same budget', () => {
+test('synchronous work before the first match frame counts toward the entry', () => {
+  // The entry call blocked 200 ms (e.g. creating the audio device) before any frame was recorded.
+  const blocked = entryFrameTiming(frames(400), { blockingMs: [200, 3] });
+  assert.equal(blocked.passed, false);
+  assert.equal(blocked.maxMs, 200);
+  assert.equal(entryFrameTiming(frames(400), { blockingMs: [0.4, 3] }).passed, true);
+});
+
+test('a stall that starts inside the first second is caught even when it ends after it', () => {
+  const sequence = frames(400);
+  const boundary = sequence.findIndex(frame => frame.t > 990);
+  for (const frame of sequence.slice(boundary)) frame.t += 110; // 110 ms gap from ~990 ms to ~1100 ms
+  const straddle = entryFrameTiming(sequence);
+  assert.ok(straddle.maxMs > 100);
+  assert.equal(straddle.passed, false);
+});
+
+test('a baseline of fewer than 60 steady intervals fails instead of trusting a few samples', () => {
+  assert.equal(entryFrameTiming(frames(150)).passed, false, '~1.03 s of frames leaves too few steady intervals');
+  assert.equal(entryFrameTiming(frames(150)).limitMs, null);
+});
+
+test('first shot uses the same budget and needs a steady baseline after the shot', () => {
   assert.equal(openingFrameTiming(frames(300, { shotAt: 20, stalls: { 20: 1 } })).passed, true);
   assert.equal(openingFrameTiming(frames(300, { shotAt: 20, stalls: { 20: 2 } })).passed, false);
   assert.equal(openingFrameTiming(frames(300)).passed, false, 'no shot recorded');
+  assert.equal(openingFrameTiming(frames(300, { shotAt: 280 })).passed, false, 'shot too late for a 400 ms + 60-interval baseline');
 });

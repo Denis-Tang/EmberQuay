@@ -2,18 +2,24 @@ import { HalfFloatType, Vector4, WebGLRenderTarget } from 'three';
 
 // Link every scene material, hidden ones included, through KHR_parallel_shader_compile so the
 // driver compiles them off the main thread; the warmup draw below then only uploads buffers and
-// textures. Variants depend on the bound target (tone mapping, color space), so the HDR target is
-// bound while its variants are requested.
-export async function precompileScene(renderer, scene, camera, { display, hdr }) {
-  const pending = [];
-  if (display) pending.push(renderer.compileAsync(scene, camera));
-  const target = hdr ? new WebGLRenderTarget(1, 1, { type: HalfFloatType }) : null;
-  if (target) {
-    const previous = renderer.getRenderTarget();
-    renderer.setRenderTarget(target);
-    try { pending.push(renderer.compileAsync(scene, camera)); } finally { renderer.setRenderTarget(previous); }
-  }
-  try { await Promise.all(pending); } finally { target?.dispose(); }
+// textures. Variants depend on whether a target is bound (tone mapping, color space), so only the
+// paths the current preset renders are requested: `display` when the world is drawn straight to
+// the canvas, `offscreen` for the composite or mirror targets. The two batches run one after the
+// other because compileAsync tracks a material's latest program only. A batch that never reports
+// completion (e.g. a lost context) stops blocking after `timeoutMs`; the game then links on use.
+export async function precompileScene(renderer, scene, camera, { display, offscreen, timeoutMs = 10000 }) {
+  const settle = promise => {
+    let timer;
+    return Promise.race([promise, new Promise(resolve => { timer = setTimeout(resolve, timeoutMs); })])
+      .finally(() => clearTimeout(timer));
+  };
+  if (display) await settle(renderer.compileAsync(scene, camera));
+  if (!offscreen) return;
+  const target = new WebGLRenderTarget(1, 1, { type: HalfFloatType }), previous = renderer.getRenderTarget();
+  let pending;
+  renderer.setRenderTarget(target);
+  try { pending = renderer.compileAsync(scene, camera); } finally { renderer.setRenderTarget(previous); }
+  try { await settle(pending); } finally { target.dispose(); }
 }
 
 // Draw the actual materials and buffers before the first match. Use a one-pixel
@@ -21,15 +27,19 @@ export async function precompileScene(renderer, scene, camera, { display, hdr })
 // `world` also draws every scene mesh once, hidden or out of view, so that the shader variants,
 // textures and vertex buffers the menu camera never touched are ready before the player turns
 // toward them (a first sight of new content cost 2 programs and a 54 ms GPU world pass in a match).
-// That draw also renders the shadow map once, which links the depth variants used only by shadow
-// updates; every shadow is then marked dirty so the next real frame redraws it without the
-// temporarily revealed objects.
-export function warmCombatRendering(renderer, scene, camera, effects, models, { display, hdr, normalMaterial, world = false }) {
+// `worldDisplay` says whether the world itself is drawn to the canvas (no composite), so the world
+// pass skips the canvas variants the preset never uses. The world pass also renders the shadow map,
+// which links the depth variants used only by shadow updates; once the scene is restored the
+// shadow map is drawn again from the real scene, so no frame (the street mirror renders before the
+// main pass) can sample shadows of the temporarily revealed objects.
+export function warmCombatRendering(renderer, scene, camera, effects, models,
+  { display, hdr, normalMaterial, world = false, worldDisplay = display }) {
   const scissor = renderer.getScissor(new Vector4()), scissorTest = renderer.getScissorTest();
   const target = hdr ? new WebGLRenderTarget(1, 1, { type: HalfFloatType }) : null;
   const background = scene.background, override = scene.overrideMaterial, autoClear = renderer.autoClear;
   const shadowUpdate = renderer.shadowMap.autoUpdate, shadowDirty = renderer.shadowMap.needsUpdate;
   const visible = new Map(), culled = new Map(), layers = new Map(), attached = [], casters = [];
+  let completed = false;
   const layer = 31;
   function reveal(mesh) {
     for (let node = mesh; node; node = node.parent) {
@@ -50,8 +60,8 @@ export function warmCombatRendering(renderer, scene, camera, effects, models, { 
     renderer.autoClear = true;
     renderer.shadowMap.autoUpdate = renderer.shadowMap.needsUpdate = false;
     scene.background = null;
-    function draw(view) {
-      if (display) renderer.render(scene, view);
+    function draw(view, toDisplay = display) {
+      if (toDisplay) renderer.render(scene, view);
       if (!target) return;
       renderer.setRenderTarget(target);
       renderer.render(scene, view);
@@ -71,7 +81,7 @@ export function warmCombatRendering(renderer, scene, camera, effects, models, { 
         for (const light of casters) light.shadow.needsUpdate = true;
         renderer.shadowMap.needsUpdate = true;
       }
-      draw(camera);
+      draw(camera, worldDisplay);
       renderer.shadowMap.needsUpdate = false;
     }
     const effectCamera = camera.clone();
@@ -93,14 +103,21 @@ export function warmCombatRendering(renderer, scene, camera, effects, models, { 
       model.scene.traverseVisible(object => { if (object.geometry) reveal(object); });
       renderer.render(model.scene, model.camera);
     }
+    completed = true;
   } finally {
-    for (const light of casters) light.shadow.needsUpdate = true;
     scene.remove(...attached);
     for (const [object, mask] of layers) object.layers.mask = mask;
     for (const [object, saved] of visible) object.visible = saved;
     for (const [object, saved] of culled) object.frustumCulled = saved;
     scene.background = background;
     scene.overrideMaterial = override;
+    for (const light of casters) light.shadow.needsUpdate = true;
+    if (completed && casters.length) {
+      // Redraw the shadow map from the restored scene through an already linked path.
+      renderer.shadowMap.needsUpdate = true;
+      renderer.setRenderTarget(worldDisplay ? null : target);
+      renderer.render(scene, camera);
+    }
     renderer.autoClear = autoClear;
     renderer.shadowMap.autoUpdate = shadowUpdate;
     renderer.shadowMap.needsUpdate = shadowDirty;

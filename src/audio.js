@@ -9,7 +9,7 @@ export function createAudio() {
   let lastHurt = -Infinity, lastFeedback = -Infinity;
   let stepSide = 1;
   let reloadSounds = [];
-  let parked = null;
+  let parked = null, resuming = false;
 
   function createCanyonImpulse(audioCtx, seconds = 1.45) {
     const rate = audioCtx.sampleRate;
@@ -114,12 +114,20 @@ export function createAudio() {
       }
       return true;
     } catch {
+      // Drop a half-built graph so the next call rebuilds it instead of reporting success.
+      const failed = ctx;
+      ctx = undefined;
+      parked = null;
+      try { failed?.close?.()?.catch?.(() => {}); } catch { /* already unusable */ }
       return false;
     }
   }
 
   async function unlock() {
     if (!prepare()) return false;
+    // Pointer lock can enter the match before resume() settles; until then voices are scheduled
+    // on the paused clock and start the moment it resumes, so the spawn cue is not lost.
+    resuming = true;
     try {
       if (parked) await parked;
       parked = null;
@@ -128,6 +136,8 @@ export function createAudio() {
     } catch {
       // No audio device, or the browser would not unlock outside a user gesture.
       return false;
+    } finally {
+      resuming = false;
     }
   }
 
@@ -141,7 +151,8 @@ export function createAudio() {
   }
 
   function time() {
-    return ctx?.state === 'running' && volume > 0 ? ctx.currentTime : -Infinity;
+    const live = ctx?.state === 'running' || (resuming && ctx?.state === 'suspended');
+    return live && volume > 0 ? ctx.currentTime : -Infinity;
   }
 
   // Give every voice a short attack and tail. The destination is bounded even

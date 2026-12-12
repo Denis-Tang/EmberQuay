@@ -174,6 +174,7 @@ async function boot({district=defaultDistrict,session=null}={}) {
 
   const player={id:'player',name:'你',kills:0,deaths:0,alive:true,hp:100,x:defaultSpawn.x,y:0,z:defaultSpawn.z,yaw:defaultSpawn.yaw,pitch:0,crouch:0};
   let mode='start', pending=null, ready=false, quality='high', config=QUALITY_PRESETS.high;
+  let sceneWarmup=Promise.resolve();
   let duration=ROUND_SECONDS, seq=0, avatarClock=0, fps=0, fpsAccum=0,fpsCount=0,elapsed=0, hudClock=0,warmTime=0;
   let ammo=30, reserve=120, reloadFor=0, shotCool=0, respawnFor=0, shield=0;
   let aim=false, sprint=false, aiming=0, aimZoom=17, packFromScope=false, moveX=0, moveZ=0, dy=0, grounded=true, xKick=0, yKick=0;
@@ -238,6 +239,7 @@ async function boot({district=defaultDistrict,session=null}={}) {
     applyAnisotropy(scene,config.anisotropy);
     for(const model of Object.values(models))applyAnisotropy(model.scene,config.anisotropy);
     resize();
+    if(ready&&mode!=='playing')warmScene();
   }
   changeQuality=(setting)=>{
     if(setting!=='auto'){if(autoTune&&!autoTune.pick)autoTune.cancelled=true;applyQuality(setting);return;}
@@ -1070,13 +1072,17 @@ async function boot({district=defaultDistrict,session=null}={}) {
       probe.poll();
     },
     async start(name,shotDelay=0){
-      if((name==='play'||name==='warm')&&mode!=='playing')await audio.unlock();
+      // Entering times its synchronous work (audio unlock up to its first await, then the round
+      // reset and screen switch): it blocks the page before the first match frame is recorded.
+      const entering=(name==='play'||name==='warm')&&mode!=='playing',blockingMs=[];
+      if(entering){const t=performance.now(),unlocking=audio.unlock();blockingMs.push(performance.now()-t);await unlocking;}
       const now=performance.now();
       if(this.phases.length)this.phases.at(-1).end=now;
       this.phase=name;this.clock=0;this.shotDelay=shotDelay;inputsOff();
       if(name==='play'||name==='warm'){if(mode!=='playing'){resetRound();mode='playing';ui.screen('playing');}}
       else if(name==='pause'){if(mode==='playing')pause();}
-      this.phases.push({name,start:now,end:null});
+      if(entering)blockingMs.push(performance.now()-now);
+      this.phases.push({name,start:now,end:null,blockingMs});
     },
     collect(){
       if(this.phases.length)this.phases.at(-1).end=performance.now();
@@ -1180,18 +1186,27 @@ async function boot({district=defaultDistrict,session=null}={}) {
   const modelList=Object.values(models);
   render();
   if(measureFrames)menuMs=performance.now()-loadingStarted;
-  // Present the menu while the driver links the combat shaders.
-  const hdrScene=Boolean(config.composite||config.reflection);
-  await Promise.all([...modelList.map(model=>renderer.compileAsync(model.scene,model.camera)),
-    precompileScene(renderer,scene,camera,{display:true,hdr:hdrScene})]);
-  if(mode==='error')return;
+  // Link and upload everything the current preset draws while the menu is up (render-warmup.js).
+  // Presets differ in render path (composite, mirror, direct), so a quality change outside a match
+  // warms again; runs are chained so two never interleave.
+  function warmScene(){
+    const run=async()=>{
+      const offscreen=Boolean(config.composite||config.reflection),worldDisplay=!config.composite;
+      await Promise.all([...modelList.map(model=>renderer.compileAsync(model.scene,model.camera)),
+        precompileScene(renderer,scene,camera,{display:worldDisplay,offscreen})]);
+      if(mode==='error'||mode==='playing')return;
+      warmCombatRendering(renderer,scene,camera,[...fx.warmupMeshes,...(remote??bots).flashMeshes],
+        modelList,{display:true,hdr:offscreen,normalMaterial:config.composite?ao.normalMaterial:null,
+          world:true,worldDisplay});
+    };
+    return sceneWarmup=sceneWarmup.then(run,run);
+  }
   // Build the audio graph now; entering the match then only resumes it (see audio.prepare).
   audio.prepare();
   await ui.warmHud({player,enemies:remote?.actors??bots.actors,map:radar});
   if(mode==='error')return;
-  warmCombatRendering(renderer,scene,camera,[...fx.warmupMeshes,...(remote??bots).flashMeshes],
-    modelList,{display:true,hdr:hdrScene,
-      normalMaterial:config.composite?ao.normalMaterial:null,world:true});
+  await warmScene();
+  if(mode==='error')return;
   render();
   if(measureFrames)loadMs=performance.now()-loadingStarted;
   ready=true;

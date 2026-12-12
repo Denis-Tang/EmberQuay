@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import * as server from '../server/index.mjs';
 import { createLanRoom } from '../server/lan-room.mjs';
 import { createMatch } from '../server/match.mjs';
-import { BUTTONS, SUBSTEP } from '../src/lan-movement.js';
+import { BUTTONS, LAN_INPUT_PROTOCOL, SUBSTEP } from '../src/lan-movement.js';
 import { collisionWorld } from '../src/world-kit.js';
 
 const tickMs = 1000 * SUBSTEP;
@@ -50,7 +50,7 @@ test('a stalled room caps catch-up at eight 60 Hz steps and publishes every step
     },
     send() {}, changed() {},
   });
-  const player = room.join({}, { name: 'Host' });
+  const player = room.join({}, { name: 'Host', protocol: LAN_INPUT_PROTOCOL });
   room.receive(player, { type: 'layout', map: 'cyber', layoutVersion: 'test' });
   room.receive(player, { type: 'start' });
   assert.equal(room.nextDue(), tickMs);
@@ -86,7 +86,7 @@ function scheduleFixture(names) {
     },
     send() {}, changed() {},
   });
-  const players = names.map((name, index) => room.join(index === 0 ? host : {}, { name }));
+  const players = names.map((name, index) => room.join(index === 0 ? host : {}, { name, protocol: LAN_INPUT_PROTOCOL }));
   const seqs = players.map(() => 0);
   for (const player of players) room.receive(player, { type: 'layout', map: 'cyber', layoutVersion: 'test' });
   room.receive(players[0], { type: 'start' });

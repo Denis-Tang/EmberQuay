@@ -4,6 +4,8 @@ import {PerspectiveCamera, Vector3} from 'three';
 import {createMatch} from '../server/match.mjs';
 import {BUTTONS, SUBSTEP} from '../src/lan-movement.js';
 import {createLanPredictor} from '../src/lan-predict.js';
+import {createLanShotTimeline} from '../src/lan-shot-timeline.js';
+import {createLanShotPresentation} from '../src/weapon-presentation.js';
 import {collisionWorld} from '../src/world-kit.js';
 
 const bounds = {minX: -250, maxX: 250, minZ: -250, maxZ: 250};
@@ -81,7 +83,6 @@ test('G2b: local fire presents on the input frame and only server hits get confi
   predictor.reset(snapshot(match));
   assert.ok(predictor.advance(input(1, {fire: true}), 1)?.fired, 'no presentation request on the input frame');
   const {lanInputDue} = await import('../src/lan-predict.js');
-  const {createLanShotPresentation} = await import('../src/weapon-presentation.js');
   for (const delay of [0, 33, 100, null]) {
     let now = 0;
     const recorded = [], live = matchFor(), client = createLanPredictor(world);
@@ -127,8 +128,22 @@ test('G2b: local fire presents on the input frame and only server hits get confi
   }
 });
 
-test('shot presentation retires old acknowledged rounds without reviving late feedback', async () => {
-  const {createLanShotPresentation} = await import('../src/weapon-presentation.js');
+test('own shots queued across respawn cannot replay effects or confirm hits from the previous life', () => {
+  const calls = [];
+  const presentation = createLanShotPresentation({
+    predicted: assert.fail, fallback: e => calls.push(['fallback', e.seq]),
+    hit: e => calls.push(['hit', e.seq]), wall: assert.fail,
+  });
+  const timeline = createLanShotTimeline(id, {own: presentation.confirm, hurt: assert.fail});
+  const old = {shooter: id, tick: 1, shooterDeaths: 0, seq: 4, shotIndex: 0, hit: 'bot'};
+  timeline.reset(133);
+  timeline.receive(old, 1);
+  assert.deepEqual(calls, []);
+  timeline.receive({...old, tick: 132, shooterDeaths: 1, seq: 5}, 1);
+  assert.deepEqual(calls, [['fallback', 5], ['hit', 5]]);
+});
+
+test('shot presentation retires old acknowledged rounds without reviving late feedback', () => {
   const calls = [];
   const presentation = createLanShotPresentation({
     predicted: e => calls.push(['predicted', e.seq]), fallback: e => calls.push(['fallback', e.seq]),

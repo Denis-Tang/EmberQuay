@@ -7,10 +7,27 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { WebSocket } from 'ws';
 import { startLanServer } from '../server/index.mjs';
+import { createLanRoom } from '../server/lan-room.mjs';
 import { createMatch } from '../server/match.mjs';
 import { loadLanWorld } from '../server/lan-world.mjs';
 import { loadLanLayout } from '../src/lan-layout.js';
+import { LAN_INPUT_PROTOCOL } from '../src/lan-movement.js';
 import { eyeHeight, playerFits } from '../src/player-collision.js';
+
+for (const protocol of [undefined, -1]) {
+  test(`room rejects ${protocol === undefined ? 'f18772b' : 'mismatched'} input protocol before seating the client`, () => {
+    const replies = [];
+    const room = createLanRoom({ id: '1', worlds: new Map([['cyber', { layoutVersion: 'same' }]]),
+      send(_socket, message) { replies.push(message); }, unicast() {}, changed() {} });
+    const request = { type: 'join', roomId: '1', name: 'Guest', map: 'cyber' };
+    if (protocol !== undefined) request.protocol = protocol;
+    const player = room.join({}, request);
+    assert.deepEqual(replies.map(m => [m.type, m.code]), [['error', 'protocol']]);
+    assert.match(replies[0].message, /房主与本机版本不一致.*更新到相同版本/);
+    assert.equal(player, undefined);
+    assert.equal(room.summary().humans, 0);
+  });
+}
 
 async function serve(t, options = {}) {
   const server = await startLanServer({ ...options, host: '127.0.0.1', port: 0 });
@@ -42,7 +59,7 @@ async function client(url) {
     }
   }
   return {
-    socket, wait, send: msg => socket.send(JSON.stringify(msg)),
+    socket, wait, send: msg => socket.send(JSON.stringify(msg.type === 'join' ? { protocol: LAN_INPUT_PROTOCOL, ...msg } : msg)),
     stop: async () => {
       const closed = once(socket, 'close', { signal: AbortSignal.timeout(3000) });
       socket.terminate();

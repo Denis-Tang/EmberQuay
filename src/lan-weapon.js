@@ -45,7 +45,14 @@ export function shotBloom({precision, scoped, aim, moving, burst, grounded}) {
     moving*(aim ? .00068 : .00100) + (precision ? 0 : burst*.00048) + (grounded ? 0 : .012);
 }
 
-function shotRandom(id, seq, shotIndex) {
+// Rifle seq tracks when a round was processed for ACK retirement. Only the press
+// and its ordinal identify the round. Single-shot weapons fire once per edge.
+export function lanShotIdentity({seq, shotIndex, pressSeq = seq, pressShot = shotIndex}) {
+  return [pressSeq, pressShot];
+}
+
+function shotRandom(id, shot) {
+  const [seq, shotIndex] = lanShotIdentity(shot);
   let seed = 2166136261;
   for (const char of String(id)) seed = Math.imul(seed ^ char.codePointAt(0), 16777619);
   seed ^= Math.imul(seq, 0x9e3779b1) ^ Math.imul(Math.floor(seq/2**32), 0x85ebca6b) ^ Math.imul(shotIndex, 0xc2b2ae35);
@@ -83,11 +90,15 @@ export function stepLanWeapon(p, dt, control, edges, seq) {
   const rifle = weapon === 'rifle', knife = weapon === 'knife', precision = weapon === 'sniper';
   const wantsHeavy = knife && Boolean(edges & HEAVY);
   const wantsFire = Boolean((edges & FIRE) || (rifle && control?.fire) || wantsHeavy);
+  // Only the merged edge uses the earlier look. Held rounds use the current pose.
+  const fireEdge = edges & FIRE ? control.fireEdge : undefined;
+  const heavy = wantsHeavy && !(edges & FIRE);
+  const pressSeq = (heavy ? control.heavySeq : fireEdge?.seq) ?? seq;
   if (!rifle || !wantsFire) p.riflePress = undefined;
   else if ((edges & FIRE) || p.riflePress === undefined) {
     // A held stretch can fire one substep apart on either side when the server
     // fills an empty queue. Keep its press and round identity for presentation.
-    p.riflePress = seq;
+    p.riflePress = fireEdge?.repress ?? pressSeq;
     p.rifleRound = 0;
   }
   if (!control?.fire) {
@@ -101,9 +112,11 @@ export function stepLanWeapon(p, dt, control, edges, seq) {
     beginReload(p);
     return {empty};
   }
-  const heavy = wantsHeavy && !(edges & FIRE);
-  const fired = {seq, shotIndex: p.shotIndex++, weapon, heavy};
-  if (rifle) Object.assign(fired, {pressSeq: p.riflePress, pressShot: p.rifleRound++});
+  const fired = {seq: rifle ? seq : pressSeq, shotIndex: p.shotIndex++, weapon, heavy};
+  if (rifle) {
+    fired.pressSeq = fireEdge?.seq ?? p.riflePress;
+    fired.pressShot = fireEdge?.repress === undefined ? p.rifleRound++ : 0;
+  }
   const scheduled = rifle && control?.fire && mag.cooldown > -dt ? Math.min(0, mag.cooldown) : 0;
   mag.cooldown = scheduled + (heavy ? w.heavyCadence : w.cadence);
   if (knife) {
@@ -116,8 +129,9 @@ export function stepLanWeapon(p, dt, control, edges, seq) {
   p.burst = Math.min(p.burst+1, 18);
   const scoped = precision && aim && p.adsBlend > .68;
   const bloom = shotBloom({precision, scoped, aim, moving: Math.hypot(p.vx, p.vz), burst: p.burst, grounded});
-  const random = shotRandom(p.id, seq, fired.shotIndex);
-  fired.direction = shotDirection(p.yaw, p.pitch, (random()+random()-1)*bloom, (random()+random()-1)*bloom);
+  const random = shotRandom(p.id, fired);
+  const {yaw, pitch} = fireEdge ?? p;
+  fired.direction = shotDirection(yaw, pitch, (random()+random()-1)*bloom, (random()+random()-1)*bloom);
   Object.assign(fired, {aim, scoped, burst: p.burst});
   if (precision) {
     p.aim = false;

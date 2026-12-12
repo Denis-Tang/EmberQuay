@@ -1,5 +1,6 @@
 import { Color, Group, MathUtils } from 'three';
 import { createBotModelKit } from './bot-model.js';
+import { advanceFootstep } from './footsteps.js';
 
 const { damp, clamp } = MathUtils;
 const turn = (from, to) => Math.atan2(Math.sin(to-from),Math.cos(to-from));
@@ -29,7 +30,7 @@ function dyeUniform(root,dye) {
   });
 }
 
-export function createLanActors(scene, kit = createBotModelKit()) {
+export function createLanActors(scene, kit = createBotModelKit(), onStep) {
   const byId = new Map(), models = new Map();
   const pool = new Group();
   pool.visible = false;
@@ -80,6 +81,7 @@ export function createLanActors(scene, kit = createBotModelKit()) {
   }
 
   function reset(a,peer) {
+    a.stepTravel = 0;
     Object.assign(a,{x:peer.x,y:peer.y,z:peer.z,yaw:peer.yaw,flash:0,slash:0,gait:0,fall:0,crouch:peer.crouch??0});
     a.model.root.scale.set(1,1,1);
     a.model.collapse(null,0);
@@ -102,6 +104,11 @@ export function createLanActors(scene, kit = createBotModelKit()) {
       if (movedLife || Math.hypot(p.x-a.x,p.y-a.y,p.z-a.z)>3) reset(a,p);
       const {x,y,z} = p;
       const distance = Math.hypot(x-a.x,z-a.z);
+      if (onStep) {
+        const step = advanceFootstep(a.stepTravel, distance, dt, p);
+        a.stepTravel = step.travel;
+        if (step.speed) onStep(p, step.speed);
+      }
       const targetGait = p.grounded && p.alive ? clamp(distance/Math.max(dt*5.35,1e-6),0,1) : 0;
       a.x=x;a.y=y;a.z=z;a.yaw+=turn(a.yaw,p.yaw)*(1-Math.exp(-dt*22));
       a.hp=p.hp;a.alive=p.alive;a.deaths=p.deaths;

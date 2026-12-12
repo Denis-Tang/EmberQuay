@@ -1,3 +1,5 @@
+import { STEP_RANGE } from './footsteps.js';
+
 const clamp = (value, min, max) => Math.min(max, Math.max(min, value));
 const floor = 0.0001;
 // Five ascending resolutions for the badge tiers. Keep the same three voices
@@ -9,6 +11,7 @@ export function createAudio() {
   let ctx, bus, master, sniperBus, sniperMaster, sniperWetSend, crackCurve, noiseBuffer;
   let volume = 0.58;
   let lastShot = -Infinity, lastEnemy = -Infinity, lastStep = -Infinity;
+  let lastEnemyStep = -Infinity;
   let lastHurt = -Infinity, lastFeedback = -Infinity;
   let stepSide = 1;
   let reloadSounds = [];
@@ -187,7 +190,7 @@ export function createAudio() {
     return source;
   }
 
-  function noise(t, amp, duration, type, frequency, q = 0.8, pan = 0, endFrequency = frequency, attack = 0.002) {
+  function noise(t, amp, duration, type, frequency, q = 0.8, pan = 0, endFrequency = frequency, attack = 0.002, offset) {
     if (amp <= floor) return;
     const source = ctx.createBufferSource();
     source.buffer = noiseBuffer;
@@ -196,7 +199,7 @@ export function createAudio() {
     filter.Q.value = q;
     filter.frequency.setValueAtTime(frequency, t);
     if (endFrequency !== frequency) filter.frequency.exponentialRampToValueAtTime(endFrequency, t + duration);
-    return voice(source, [filter], t, amp, duration, pan, attack, Math.random() * (noiseBuffer.duration - duration - 0.012));
+    return voice(source, [filter], t, amp, duration, pan, attack, offset ?? Math.random() * (noiseBuffer.duration - duration - 0.012));
   }
 
   function tone(t, amp, duration, from, to = from, type = 'sine', pan = 0, attack = 0.003) {
@@ -395,6 +398,20 @@ export function createAudio() {
     tone(t, 0.039 * g, 0.052, 93 * grit, 53, 'sine', p, 0.004);
   }
 
+  function enemyStep(distance, pan, speed) {
+    const t = time();
+    if (!Number.isFinite(t) || t - lastEnemyStep < .06 || !Number.isFinite(distance) ||
+        distance < 0 || distance > STEP_RANGE || !Number.isFinite(pan) || !Number.isFinite(speed) || speed <= 0) return;
+    lastEnemyStep = t;
+    const g = (.62 + .38 * Math.min(1, speed / 5.35)) / (1 + .12 * distance + .008 * distance * distance);
+    const p = clamp(pan, -1, 1) * .84;
+    // Sample the existing noise by audio time without consuming gameplay random draws.
+    const offset = t % 1.4;
+    noise(t, .095 * g, .11, 'lowpass', 430, .52, p, 170, .006, offset);
+    noise(t + .01, .066 * g, .10, 'bandpass', 770, 1.2, p, 340, .009, offset + .12);
+    tone(t, .026 * g, .052, 82, 48, 'sine', p, .004);
+  }
+
   function stopReload() {
     for (const sound of reloadSounds) sound.stop();
     reloadSounds = [];
@@ -486,5 +503,5 @@ export function createAudio() {
     tone(t + 0.13, 0.067, 0.29, 436, 441, 'sine', 0.14, 0.032);
   }
 
-  return { prepare, unlock, shot, enemyShot, playRemoteShot, hit, kill, step, reload, stopReload, equip, slash, remoteSlash, inspectKnife, empty, hurt, spawn, setVolume };
+  return { prepare, unlock, shot, enemyShot, playRemoteShot, hit, kill, step, enemyStep, reload, stopReload, equip, slash, remoteSlash, inspectKnife, empty, hurt, spawn, setVolume };
 }

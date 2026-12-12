@@ -1,6 +1,14 @@
 import assert from 'node:assert/strict';
 import { eyeHeight, playerFits } from '../../src/player-collision.js';
 
+// Use the same exposed lane for Node and the live audio gate. Move a distant
+// bot so rivals already within a second's walk of the 18-unit window keep moving.
+export function audioSite(id, world, actors) {
+  const {x,z,exposed} = shotLane(id, world);
+  const index = actors.findIndex(a => Math.hypot(a.x-x,a.z-z) > 18 + 5.35);
+  return [x,z,Math.PI/2,exposed,z,Math.max(0,index)];
+}
+
 // Keep the recorded westward lanes for replay and nearby AI. New lanes use
 // the same 6.4-unit torso distance, with a second target behind a real wall.
 export function shotLane(id, world) {

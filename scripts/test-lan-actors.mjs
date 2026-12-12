@@ -3,11 +3,46 @@ import test from 'node:test';
 import { Raycaster, Scene, Vector3 } from 'three';
 import { createBotModelKit } from '../src/bot-model.js';
 import { createLanActors } from '../src/lan-actors.js';
+import { createSnapshotBuffer } from '../src/lan-interp.js';
+import { advanceFootstep } from '../src/footsteps.js';
 import { traceLanHitboxes } from '../src/lan-hitboxes.js';
 
 const peer = (id, kind, appearance) => ({
   id, kind, appearance, connected: true, alive: true, deaths: 0,
   x: 0, y: 0, z: 0, yaw: 0, pitch: 0, crouch: 0,
+});
+
+test('LAN footsteps follow interpolated BOT and human travel, excluding self and discontinuities', t => {
+  const steps = [], expected = [];
+  const onStep = (p,speed) => steps.push([p.id,p.x,speed]);
+  const kit = createBotModelKit(), remote = createLanActors(new Scene(), kit, onStep);
+  t.after(() => kit.dispose());
+  const buffer = createSnapshotBuffer({tickMs:100, delayMs:100});
+  const peers = [peer('me','human',0), peer('bot','bot',0), peer('other','human',1)];
+  for (let tick=0; tick<=10; tick++) {
+    const players = peers.map(p => ({...p, grounded:true, x:tick*.45}));
+    buffer.push({matchId:1,tick,players},tick*100);
+  }
+  let x = 0, travel = 0;
+  for (let frame=0; frame<=40; frame++) {
+    const {players} = buffer.sample(100+frame*25);
+    const next = advanceFootstep(travel, players[1].x-x, .025, players[1]);
+    x = players[1].x;
+    travel = next.travel;
+    if (next.speed) expected.push(['bot',x,next.speed],['other',x,next.speed]);
+    remote.update(players,'me',.025);
+  }
+  assert.equal(steps.length, 6, 'three steps per moving remote');
+  assert.deepEqual(steps, expected);
+  const update = props => remote.update([{...peers[1],grounded:true,...props}],'me',.05);
+  update({x:20});
+  update({x:21.4});
+  update({x:22,alive:false,deaths:1});
+  update({x:24,deaths:1});
+  update({x:24.5,deaths:1});
+  update({x:26,deaths:1,grounded:false});
+  update({x:28,deaths:1,crouch:1});
+  assert.equal(steps.length, 6, 'no teleport, respawn, airborne or crouched steps');
 });
 
 test('LAN warmup hides real models, then reuses them for entry, late joins and seat turnover', t => {

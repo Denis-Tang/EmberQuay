@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { createBotModelKit } from './bot-model.js';
+import { advanceFootstep } from './footsteps.js';
 import { eyeHeight } from './player-collision.js';
 import {BOT_SPAWN_SHIELD, SHOT_RANGE, VIEW_RANGE, advanceBotAim, advanceBotBurst, botDamage,
   botFirstShot, botInitialThink, botReaction, botReadyToFire, botShotAligned, botShotError, botStyle, botThink} from './bot-gunner.js';
@@ -181,7 +182,7 @@ function capsuleDistance(px, py, pz, dir, low, high, r) {
   return Math.min(sphereDistance(px, py-low, pz, dir, r), sphereDistance(px, py-high, pz, dir, r));
 }
 
-export function createBots({ scene, map, onShot, onKill, count = 6, seed = 0x454d4245 }) {
+export function createBots({ scene, map, onShot, onKill, onStep, count = 6, seed = 0x454d4245 }) {
   const navigation = buildNavigation(map);
   const models = createBotModelKit();
   const group = new THREE.Group();
@@ -293,7 +294,7 @@ export function createBots({ scene, map, onShot, onKill, count = 6, seed = 0x454
       recoil: 0, flash: 0, clock: random()*TAU, focus: null, memory: null, goal: null, path: [],
       think: botInitialThink(random), aimHead: false, plan: 0, strafe: random() < .5 ? -1 : 1, switchIn: .5,
       shotIn: botFirstShot(random), burst: 0, stuck: 0, respawnIn: 0, deadFor: 0,
-      fallX: 0, fallZ: 0, notice: null,
+      fallX: 0, fallZ: 0, notice: null, stepTravel: 0,
     });
     a.model.root.visible = true;
     a.model.collapse(null, 0);
@@ -474,6 +475,11 @@ export function createBots({ scene, map, onShot, onKill, count = 6, seed = 0x454
     const pitch = target ? Math.atan2(groundY(target)+targetHeight(target,a.aimHead)-a.y-1.34, Math.hypot(a.x-target.x,a.z-target.z)) : 0;
     a.pitch += (pitch-a.pitch)*ease;
     setPose(a,dt);
+    if (onStep) {
+      const step = advanceFootstep(a.stepTravel, moved, dt, a);
+      a.stepTravel = step.travel;
+      if (step.speed) onStep(a, step.speed);
+    }
   }
 
   function shoot(a, player) {

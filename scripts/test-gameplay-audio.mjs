@@ -1,13 +1,15 @@
 // Node-only synthesis/scheduling baseline. This is not PCM or gameplay-route evidence.
 // Run: node --test scripts/test-gameplay-audio.mjs
-import { shotLane } from './fixtures/shot-lane.mjs';
+import { audioSite, shotLane } from './fixtures/shot-lane.mjs';
 import { GATE_MAPS } from './gate-maps.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { Scene } from 'three';
 import { createAudio } from '../src/audio.js';
 import { createBots } from '../src/bots.js';
+import { advanceFootstep, stepSpatial } from '../src/footsteps.js';
 import { loadDistrict } from '../src/districts.js';
+import { loadLanLayout } from '../src/lan-layout.js';
 import { playerFits } from '../src/player-collision.js';
 
 class ClockedAudioContext {
@@ -133,6 +135,56 @@ test('local step synthesis reaches the destination, alternates left/right and ho
   assert.equal(await audio.unlock(), true);
   assert.ok(at(3, a => a.step()).length > 0);
   console.log(`step: ${normal.length} normal voices; 109ms retry ${rapid.length} voices; pan ${slow[0].pan}/${normal[0].pan}; lead envelope ${slow[0].gain.toFixed(4)}/${normal[0].gain.toFixed(4)} (not PCM)`);
+}));
+
+test('footstep cadence uses actual ground travel, preserves overshoot and stops off ground', () => {
+  function count(speed, flags = {}, hz = 60) {
+    let travel = 0, steps = 0;
+    for (let i=0; i<hz; i++) {
+      const next = advanceFootstep(travel, speed/hz, 1/hz, {alive:true, grounded:true, ...flags});
+      travel = next.travel;
+      if (next.speed) steps++;
+    }
+    return steps;
+  }
+  assert.equal(count(0), 0);
+  assert.equal(count(3), 2);
+  assert.equal(count(6), 4);
+  assert.equal(count(6, {}, 15), 4);
+  assert.equal(count(6, {grounded:false}), 0);
+  assert.equal(count(6, {alive:false}), 0);
+  assert.equal(count(6, {crouch:1}), 0);
+});
+
+test('footstep direction follows listener yaw, stays finite and cuts off beyond 18 units', () => {
+  const listener = {x:0,y:0,z:0,yaw:0};
+  assert.deepEqual(stepSpatial(listener,listener), {distance:0,pan:0});
+  assert.deepEqual(stepSpatial(listener,{x:-18,y:0,z:0}), {distance:18,pan:-1});
+  assert.equal(stepSpatial(listener,{x:18.01,y:0,z:0}), null);
+  assert.equal(stepSpatial({...listener,yaw:Math.PI/2},{x:0,y:0,z:-3}).pan, 1);
+  for (let yaw=-4; yaw<=4; yaw+=.1) {
+    const {distance,pan} = stepSpatial({...listener,yaw},{x:3,y:0,z:4});
+    assert.equal(distance,5);
+    assert.ok(Math.abs(pan) <= 1);
+  }
+});
+
+test('enemy steps attenuate, pan and share a cooldown independent of local steps and shots', () => withAudio(async ({audio, at}) => {
+  assert.deepEqual(at(0, a => a.enemyStep(4, 0, 4)), []);
+  assert.equal(await audio.unlock(), true);
+  assert.deepEqual(at(1, a => a.enemyStep(18.01, 1, 4)), []);
+  const near = at(1, a => a.enemyStep(3, -.8, 4));
+  assert.ok(near.length && near.every(v => v.pan < 0));
+  assert.deepEqual(at(1, a => a.enemyStep(2, 1, 4)), []);
+  assert.deepEqual(at(1.059, a => a.enemyStep(2, 1, 4)), []);
+  const local = at(1.059, a => a.step(.89));
+  assert.ok(local[0].gain > near[0].gain && local[0].pan < 0);
+  assert.ok(at(1.06, a => a.enemyShot(5)).length);
+  const far = at(1.061, a => a.enemyStep(18, .8, 4));
+  assert.equal(far.length, near.length);
+  assert.ok(far.every((v, i) => v.pan > 0 && v.gain < near[i].gain));
+  audio.setVolume(0);
+  assert.deepEqual(at(2, a => a.enemyStep(1, 0, 4)), []);
 }));
 
 test('prepare builds the graph at load; the entry click only resumes it, even before a pending suspend settles', async () => {
@@ -314,3 +366,68 @@ for (const id of GATE_MAPS) test(`${id}: real nearby Bot fire and movement`, asy
     console.log(`${id} pure-logic fixture (1.5 s): walking yaw ${yaw}, ${shots.length} nearby AI releases, first ${shots[0].toFixed(3)} s, near travel ${travel.toFixed(2)}u; no gameplay audio claimed.`);
   } finally { bots.dispose(); }
 });
+
+for (const id of GATE_MAPS) test(`${id}: nearby Bot steps during movement outside onShot`, () => withAudio(async ({audio, context}) => {
+  const map = await loadLanLayout(id);
+  const {defaultSpawn} = await loadDistrict(id);
+  const player = {id:'player', ...defaultSpawn, y:0, alive:true, hp:100};
+  const near = a => Math.hypot(a.x-player.x,a.z-player.z) <= 18;
+  let updating = false, shooting = false, travel = 0, steps = 0, shots = 0;
+  const pending = [];
+  const bots = createBots({scene:new Scene(), map,
+    onShot(s) {
+      shooting = true;
+      if (near(s)) {
+        shots++;
+        audio.enemyShot(Math.hypot(s.x-player.x,s.z-player.z));
+      }
+      if (s.hit && s.target === player) {
+        player.hp -= s.damage;
+        if (player.hp <= 0) player.alive = false;
+      }
+      shooting = false;
+    },
+    onStep(actor, speed) {
+      assert.ok(updating && !shooting && actor.alive && Number.isFinite(speed) && speed > 0);
+      const spatial = stepSpatial(player, actor);
+      if (!spatial) return;
+      const {distance,pan} = spatial;
+      assert.ok(distance >= 0 && distance <= 18 && Math.abs(pan) <= 1);
+      const before = context.started.length;
+      audio.enemyStep(distance,pan,speed);
+      if (context.started.length > before) pending.push(actor);
+    },
+  });
+  try {
+    assert.equal(await audio.unlock(), true);
+    bots.reset(player);
+    const [x,z,yaw,tx,tz,index] = audioSite(id,map,bots.actors);
+    Object.assign(player, {x,z,yaw});
+    Object.assign(bots.actors[index], {x:tx,z:tz,yaw,shield:0,shotIn:.52,think:0,aim:1});
+    // Sample the first life every 80 ms as in the isolated gate. Only count
+    // scheduled voices from the very actor that moved in the sampled interval.
+    const sample = () => bots.actors.map(({x,z,alive,deaths}) => ({x,z,alive,deaths}));
+    let prior = sample(), nextSample = .08;
+    for (let tick=1; tick<=6.4*30; tick++) {
+      context.currentTime = tick/30;
+      updating = true;
+      bots.update(1/30,player);
+      updating = false;
+      if (!player.alive) break;
+      if ((tick+1)/30 <= nextSample) continue;
+      for (const [j,a] of bots.actors.entries()) {
+        const b = prior[j];
+        if (!a.alive || !b.alive || a.deaths !== b.deaths || !near(a) || !near(b)) continue;
+        const moved = Math.hypot(a.x-b.x,a.z-b.z);
+        travel += moved;
+        if (moved > .02 && pending.includes(a)) steps++;
+      }
+      pending.length = 0;
+      prior = sample();
+      nextSample += .08;
+    }
+    console.log(`${id} (${context.currentTime.toFixed(2)}s): ${travel.toFixed(2)}u nearby travel, ${steps} steps, ${shots} shots`);
+    assert.ok(travel >= 3 && shots >= 2);
+    assert.ok(steps >= 2, `expected >=2 nearby steps, got ${steps}`);
+  } finally { bots.dispose(); }
+}));

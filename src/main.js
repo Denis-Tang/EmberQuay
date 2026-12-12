@@ -13,6 +13,7 @@ import {eyeHeight,playerFits,stepPlayer} from './player-collision.js';
 import {createEquipMotion,createViewmodel} from './viewmodel.js';
 import * as knifeModel from './knife-viewmodel.js';
 import {createAudio} from './audio.js';
+import {stepSpatial} from './footsteps.js';
 import {createEffects} from './effects.js';
 import {precompileScene,warmCombatRendering} from './render-warmup.js';
 import {createUI} from './ui.js';
@@ -191,8 +192,8 @@ async function boot({district=defaultDistrict,session=null}={}) {
   const canAim=()=>!equipFor&&aimIntent(weapon)&&(weapon==='sniper'||!reloadFor);
   const keys=new Set();
   const held=action=>keys.has(ui.settings.bindings[action]);
-  const bots=session?null:createBots({scene,map,onShot:botShot,onKill,count:6});
-  const remote=session?createLanActors(scene):null;
+  const bots=session?null:createBots({scene,map,onShot:botShot,onKill,onStep:enemyStep,count:6});
+  const remote=session?createLanActors(scene,undefined,enemyStep):null;
   const rows=bots?[player,...bots.actors].map(a=>({name:a.name,isPlayer:a===player,kills:0,deaths:0})):[];
   // LAN shares the HUD and equipment with solo play, using predicted weapon state.
   let lanSampleMode, lanPoseStep=0;
@@ -528,6 +529,11 @@ async function boot({district=defaultDistrict,session=null}={}) {
     ui.killfeed({killer:killer?.name??districtName,victim:victim.name,head,local:killer===player||victim===player});
     if(victim===player){killStreak=0;ui.resetKillBadge?.();}
     if(killer===player)celebrateKill(head,lastHitWeapon,victim.name);
+  }
+  function enemyStep(actor,speed) {
+    if(mode!=='playing'||!player.alive||lanSelf?.staged)return;
+    const spatial=stepSpatial(player,actor);
+    if(spatial)audio.enemyStep(spatial.distance,spatial.pan,speed);
   }
   function botShot({x,y,z,target,hit,damage,from,to,actor}) {
     const dist=Math.hypot(x-player.x,y-eyeHeight(player.crouch)-player.y,z-player.z);

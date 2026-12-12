@@ -7,7 +7,9 @@ import { dirname, resolve } from 'node:path';
 import { gateArgs } from './isolated-gates.mjs';
 import { chromium } from './isolated-browser.mjs';
 import { createServer } from 'vite';
-import { lane, walkYaw } from './isolated-sites.mjs';
+import { walkYaw } from './isolated-sites.mjs';
+import { audioSite } from './fixtures/shot-lane.mjs';
+import { loadLanLayout } from '../src/lan-layout.js';
 
 const {values: {out},maps} = gateArgs({options: {out: {type: 'string'}}});
 assert.ok(out, 'Pass --out <new-dir> (PCM and trace output)');
@@ -240,7 +242,7 @@ async function match(page, origin,map,dir) {
   await page.goto(`${origin}/?verify&map=${map}`,{waitUntil:'domcontentloaded'});
   await page.waitForFunction(() => window.__ember?.snapshot().ready || document.querySelector('.eq-ui[data-screen="error"]'),null,{timeout:45_000});
   assert.equal(await page.evaluate(()=>__ember.snapshot().district),map);
-  const {x,z} = await lane(map);
+  const world = await loadLanLayout(map);
   const layout = await page.evaluate(() => { __ember.freeze(true); return __ember.layout(); });
   await page.getByTestId('quality').selectOption('fast');
   assert.equal(await page.getByTestId('volume').inputValue(),'0.65','fresh profile volume');
@@ -265,9 +267,9 @@ async function match(page, origin,map,dir) {
   const stillStart = await mark();
   await page.waitForTimeout(500);
   const stillEnd = await mark();
-  const site = map==='harbor' ? [-1.75,25.05,Math.PI/2,-8.05,25.05] : [x,z,0,x,z-6.3];
-  const botStart = await page.evaluate(([x,z,yaw,tx,tz]) => {
-    if (!__ember.place(x,z,yaw) || !__ember.target(tx,tz,yaw)) throw Error('Exposed lane fixture no longer safe');
+  const site = audioSite(map,world,stillEnd.actors);
+  const botStart = await page.evaluate(([x,z,yaw,tx,tz,index]) => {
+    if (!__ember.place(x,z,yaw) || !__ember.target(tx,tz,yaw,index)) throw Error('Exposed lane fixture no longer safe');
     const start = __audioProbe.mark();
     __ember.freeze(false);
     return start;
@@ -368,7 +370,7 @@ try {
       report.notes = [`Solo ${map}, real time (no stepped mode). Start click and KeyW are actual browser input.`,
         'match.wav is the unmodified game mix tapped immediately before speaker destination; WAV time zero is firstFrame/rate on the stimulus clock.',
         'Native offline PCM compares 8 vs 40 units, left vs right, and the first 120 ms of near fire vs a normal walk step at the same master level. It is not an in-room audibility measurement.',
-        'Bot footsteps must schedule through enemyStep(distance, pan) or botStep(distance, pan) during bots.update outside the onShot callback. If implementation chooses another route, update this probe before claiming coverage.'];
+        'Bot footsteps must schedule through enemyStep(distance, pan, speed) or botStep(distance, pan) during bots.update outside the onShot callback. If implementation chooses another route, update this probe before claiming coverage.'];
       await writeFile(resolve(dir,'audio.json'),JSON.stringify(report,null,2)+'\n');
       console.log(map, JSON.stringify({...report.results,spatial:report.spatial,errors},null,2));
       assert.ok(!errors.length && report.spatial.pass && Object.values(report.results).every(r => r.status==='pass'),`See ${resolve(dir,'audio.json')}`);

@@ -55,8 +55,10 @@ HUD 设置 `data-testid="crosshair-style"` 的选项值为 `cross` / `dot`。动
 | Bot 近距离左右开枪；与同设置的远处、主音量零做对照 | 枪声确实输出，不以玩家 HP 为唯一开枪证据；近处敌枪应清楚高于普通脚步，远处仍能听出方向而不会与近处同响；静音窗口无持续声音 |
 
 ```bash
-# 本机：只证实合成调度与 AI 场景，不能试听。
-node --test scripts/test-gameplay-audio.mjs scripts/test-lan-actors.mjs
+# 本机纯 Node，检查合成调度、AI 场景和响度判定边界。
+node --test scripts/test-gameplay-audio.mjs scripts/test-lan-actors.mjs scripts/test-audio-levels.mjs
+# 本机无窗口离线渲染，输出目录须为新目录。
+npm run verify:audio-levels -- --out .cache/audio-levels
 # 仅真实隔离 CI/VM：Vite 回环随机端口，真实点击并锁定鼠标，实时采证。
 EMBER_ISOLATED_BROWSER=1 node scripts/verify-gameplay-audio.mjs --out "$evidence/audio"
 ```
@@ -66,4 +68,30 @@ EMBER_ISOLATED_BROWSER=1 node scripts/verify-gameplay-audio.mjs --out "$evidence
 - **自动门槛**：玩家实走 ≥`3` 单位，至少 2 次脚步高于 `−62 dBFS` 且领先停步底噪 ≥`12 dB`，停步位移 ≤`0.06` 单位、底噪 ≤`−75 dBFS`。`18` 单位内至少 2 次真实 Bot 开枪能关联声源调度；与其它声部重叠而无法分离时，独立对局枪声波形标为未验收。Bot 近处实际移动累计 ≥`3` 单位，并至少有 2 次关联的近处远端脚步调度，否则失败。离线枪声以 `8` 对 `40` 单位差 ≥`6 dB`、左右主声道各领先 ≥`4 dB` 为初始门槛；同主音量下，`8` 单位枪声的前 `120ms` RMS 至少比普通脚步高 `6 dB`，避免只验证声像而漏掉枪声太弱的问题。阈值是本项目起点，不是竞品实测。
 - **还需试听**：非零波形只证明浏览器图中有信号，不证明用户扬声器的可辨识度。固定输出设备和音量，试听玩家单走、Bot 单走（独立于枪声）、近/远枪声；蹲走、跑、跳落、贴墙空走及夜汐暂需补真实录音，不能用港区普通步行结果代替。
 
-两个浏览器脚本只关闭自己启动的浏览器与 Vite 服务；归档 `$evidence` 后无须清理已有服务或覆盖旧证据。不开启隔离门禁时不运行浏览器。
+### 宿主机远端脚步响度门禁
+
+[`verify:audio-levels`](../scripts/verify-audio-levels.mjs) 沿用 `bench:gpu` 的无窗口 Chromium 启动方式，不发送鼠标或键盘事件，页面加载前替换 `requestPointerLock`，每次请求都拒绝并计数，出现一次即失败。Playwright 直接提供空白页和工作树里的 `audio.js`、`footsteps.js`，拦截其他请求。全程只用 `OfflineAudioContext`，不加载游戏、不播放到扬声器。
+
+默认生成 `audio-levels.json`，含设置、门槛、锁鼠次数、各样本指标和失败原因。加 `--compare` 时先保存 `before.json`，在同一浏览器内等待最多 200 秒，检测到 `src/audio.js` 内容变更后用新页面复测。退出码由复测判定，任一轮安全检查失败都会中止。`npm run test:regression` 只接入纯 Node 判定测试。
+
+每个样本用独立的 48 kHz 双声道音频图，沿用默认音量 0.58、压缩器、软限幅和主增益。固定 8 组相同的噪声种子，在时钟零点调度。沿用隔离验收的前 120 ms 窗口，合并双声道及各次的平方和后计算 RMS。限幅后的 PCM 再经 1 kHz 高通和 5 kHz 低通，各为两级 Biquad 组成的四阶 Butterworth，得到频段 RMS。声道差取 10 log₁₀(右能量 / 左能量)，峰值取所有 320 ms 渲染中两耳的最大绝对采样值，覆盖尾音。
+
+[`audio-levels.mjs`](../scripts/audio-levels.mjs) 比较 `step(1)`、2/5/10/15/18 米处的 `enemyStep(d, 0, 5.35)` 和 `enemyShot(d, 0)`，另测 5 米脚步 pan 为 ±1。缺失或非有限指标直接失败。
+
+优先保留脚步的远近感，已删除 18 米的绝对电平门槛。默认音量下玩家自身全频约 −57 dBFS，1–5 kHz 约 −62 dBFS。旧门槛要求 18 米频段高于 −60 dBFS，迫使远处脚步比自身更响。上一版 2→18 米全频仅下降 0.77 dB，跨出范围时声音突兀消失。
+
+下表取远端脚步与玩家自身 `step(1)` 的 **1–5 kHz RMS 差值**，区间包含端点。
+
+| 距离 | 频段差 | 理由 |
+|---|---|---|
+| 2 米 | −1 至 +1 dB | 近处鞋跟声与自身接近 |
+| 5 米（居中、左、右分别判定） | ≥ −3 dB | 转向侧方时仍保留近处线索 |
+| 10 米 | −10 至 −6 dB | 拉开中距离与近处的响度 |
+| 15 米 | −15 至 −10 dB | 远处继续衰减 |
+| 18 米 | −20 至 −13 dB | 减轻跨出可听范围时的突变 |
+
+- 居中脚步全频和频段 RMS 均须随距离严格递减，2→15 米频段至少下降 8 dB。5 米左、右声像各自同侧全频领先至少 6 dB。
+- 2 米脚步全频 RMS 不超过自身。每个脚步样本的全频 RMS 均须低于同距离居中敌枪。所有样本峰值须低于 0 dBFS。
+- 可听范围仍为 18 米。分开渲染只能验证电平，实际设备上的距离感、跨界变化和枪声掩蔽仍需试听。
+
+隔离对局脚本只关闭自己启动的浏览器与 Vite 服务。宿主机响度门禁单独运行，无须启动 Vite。

@@ -403,13 +403,18 @@ export function createAudio() {
     if (!Number.isFinite(t) || t - lastEnemyStep < .06 || !Number.isFinite(distance) ||
         distance < 0 || distance > STEP_RANGE || !Number.isFinite(pan) || !Number.isFinite(speed) || speed <= 0) return;
     lastEnemyStep = t;
-    const g = (.62 + .38 * Math.min(1, speed / 5.35)) / (1 + .12 * distance + .008 * distance * distance);
     const p = clamp(pan, -1, 1) * .84;
+    const pace = .62 + .38 * Math.min(1, speed / 5.35);
+    // Match the player's heel band up close, then halve the gain at 8 m.
+    const gain = .66 / (1 + (distance / 8) ** 2.4);
+    // voice() skips the equal-power panner at center, duplicating mono into both ears.
+    const g = gain * pace * (p === 0 ? Math.SQRT1_2 : 1);
     // Sample the existing noise by audio time without consuming gameplay random draws.
     const offset = t % 1.4;
-    noise(t, .095 * g, .11, 'lowpass', 430, .52, p, 170, .006, offset);
-    noise(t + .01, .066 * g, .10, 'bandpass', 770, 1.2, p, 340, .009, offset + .12);
-    tone(t, .026 * g, .052, 82, 48, 'sine', p, .004);
+    // Heel, then sole. Let the low thump recede faster than the directional cues.
+    noise(t, .119 * g, .06, 'bandpass', 2550, 2.4, p, 1800, .003, offset);
+    noise(t + .01, .162 * g, .106, 'bandpass', 1600, 2.3, p, 1050, .008, offset + .12);
+    tone(t, .012 * g / (1 + .08 * distance), .052, 93, 53, 'sine', p, .004);
   }
 
   function stopReload() {

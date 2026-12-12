@@ -28,6 +28,14 @@ test('live snapshots are skipped while a reader is behind; reliable messages sti
   assert.ok(STATE_BACKLOG < MAX_BUFFERED);
 });
 
+test('queuing a join error does not return a player', () => {
+  const peer = socket(0);
+  const room = createLanRoom({ id: '1', send: (socket, message) => deliver(socket, JSON.stringify(message)) });
+  assert.equal(room.join(peer, { name: ' ', protocol: LAN_INPUT_PROTOCOL }), undefined);
+  assert.equal(peer.sent, 1);
+  assert.equal(room.summary().humans, 0);
+});
+
 test('the room marks live frames droppable and the final frame and room reports reliable', () => {
   let now = 0, over = false;
   const sent = [];

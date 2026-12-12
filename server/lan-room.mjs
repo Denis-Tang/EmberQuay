@@ -27,7 +27,10 @@ export function createLanRoom({ id, worlds, seconds, winScore, random, makeMatch
   let phase = 'lobby', map = 'cyber', hostId = null, matchId = null, match = null, finalState = null;
   let tick = 0, nextTickAt = 0, time = null;
 
-  const error = (socket, message, code) => send(socket, { type: 'error', message, code });
+  // A rejected join must return no player even when send() queues the error successfully.
+  function error(socket, message, code) {
+    send(socket, { type: 'error', message, code });
+  }
   function broadcast(message, filter = () => true, droppable = false) {
     const data = JSON.stringify(message);
     for (const p of players.values()) if (p.socket && filter(p)) unicast(p.socket, data, droppable);
@@ -92,8 +95,7 @@ export function createLanRoom({ id, worlds, seconds, winScore, random, makeMatch
   }
   function join(socket, message) {
     if (message.protocol !== LAN_INPUT_PROTOCOL) {
-      error(socket, '房主与本机版本不一致，请更新到相同版本后重新加入。', 'protocol');
-      return;
+      return error(socket, '房主与本机版本不一致，请更新到相同版本后重新加入。', 'protocol');
     }
     expire(now());
     let p;

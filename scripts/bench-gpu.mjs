@@ -1,7 +1,7 @@
 // Headless GPU benchmark. Safe to run on the host desktop: Chromium runs without a window,
 // the page never receives OS mouse/keyboard input, and any pointer-lock request fails the run.
 //
-//   node scripts/bench-gpu.mjs [--maps cyber,harbor] [--quality default|high|balanced|fast]
+//   node scripts/bench-gpu.mjs [--maps all] [--quality default|high|balanced|fast]
 //     [--size 1920x1080] [--runs 3] [--menu 6] [--warm 3] [--play 15] [--pause 5] [--shot-delay 1] [--uncapped] [--out DIR]
 //
 // Output: DIR/bench.json with raw per-frame CPU timings, per-section GPU timer samples,
@@ -12,10 +12,12 @@ import { parseArgs } from 'node:util';
 import { createRequire } from 'node:module';
 import { createServer } from 'vite';
 import { entryFrameTiming, openingFrameTiming } from './lan-timing-metrics.mjs';
+import { gateMaps } from './gate-maps.mjs';
+import { gpuSummary } from './host-gates.mjs';
 
 const { chromium } = createRequire(import.meta.url)('playwright-core');
 const { values: opt } = parseArgs({ options: {
-  maps: { type: 'string', default: 'cyber,harbor' }, quality: { type: 'string', default: 'default' },
+  maps: { type: 'string' }, quality: { type: 'string', default: 'default' },
   size: { type: 'string', default: '1920x1080' }, runs: { type: 'string', default: '3' },
   menu: { type: 'string', default: '6' }, warm: { type: 'string', default: '3' },
   play: { type: 'string', default: '15' }, pause: { type: 'string', default: '5' }, out: { type: 'string' },
@@ -23,7 +25,7 @@ const { values: opt } = parseArgs({ options: {
   uncapped: { type: 'boolean', default: false }, 'shot-delay': { type: 'string', default: '1' },
 } });
 const [width, height] = opt.size.split('x').map(Number);
-const maps = opt.maps.split(',');
+const maps = gateMaps(opt.maps);
 const runs = Number(opt.runs);
 const seconds = { menu: +opt.menu, warm: +opt.warm, play: +opt.play, pause: +opt.pause };
 const out = opt.out ?? `.cache/bench-${new Date().toISOString().replace(/[:.]/g, '-')}`;
@@ -95,6 +97,9 @@ async function runOnce(browser, url, map) {
   try {
     await page.goto(`${url}/?map=${map}&bench`, { waitUntil: 'domcontentloaded' });
     await page.waitForFunction(() => window.__emberBench?.ready(), undefined, { timeout: 60000 });
+    // Never label one map's timings with another map's name.
+    const loaded = await page.evaluate(() => window.__emberBench.district);
+    if (loaded !== map) throw new Error(`requested ${map}, page loaded ${loaded}`);
     const hold = s => page.waitForTimeout(s * 1000);
     for (const phase of ['menu', 'warm', 'play', 'pause']) {
       if (!seconds[phase]) continue;
@@ -116,7 +121,7 @@ const server = await createServer({ cacheDir: 'node_modules/.vite-bench', logLev
 await server.listen();
 const url = new URL(server.resolvedUrls.local[0]).origin;
 let browser;
-const report = { createdAt: new Date().toISOString(), options: { ...opt, width, height }, results: {} };
+const report = { createdAt: new Date().toISOString(), options: { ...opt, maps: maps.join(','), width, height }, results: {} };
 try {
   browser = await chromium.launch({ executablePath, headless: true,
     // --uncapped keeps the GPU saturated so it holds one clock state: per-frame GPU time is then
@@ -154,6 +159,7 @@ try {
   await mkdir(out, { recursive: true });
   await writeFile(`${out}/bench.json`, JSON.stringify(report) + '\n');
   console.log(`evidence: ${out}/bench.json`);
+  console.log(gpuSummary(report.results, seconds.warm || seconds.play));
 } finally {
   await browser?.close();
   await server.close();

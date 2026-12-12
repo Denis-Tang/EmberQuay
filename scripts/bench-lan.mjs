@@ -1,21 +1,19 @@
 import assert from 'node:assert/strict';
+import { existsSync } from 'node:fs';
+import { mkdir, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import { monitorEventLoopDelay } from 'node:perf_hooks';
 import { setTimeout as wait } from 'node:timers/promises';
-import { parseArgs } from 'node:util';
 import WebSocket from 'ws';
 import { startLanServer } from '../server/index.mjs';
 import { TICK_RATE } from '../server/lan-room.mjs';
 import { createMatch } from '../server/match.mjs';
 import { loadLanLayout } from '../src/lan-layout.js';
 import { LAN_INPUT_PROTOCOL } from '../src/lan-movement.js';
+import { benchLanOptions } from './host-gates.mjs';
 
-const { values } = parseArgs({ options:{ seconds:{ type:'string', default:'300' }, map:{ type:'string', default:'cyber' }, rooms:{ type:'string', default:'1' } } });
-const seconds = Number(values.seconds);
-const map = values.map;
-const roomCount = Number(values.rooms);
-if (!Number.isInteger(seconds) || seconds<1 || !['cyber','harbor'].includes(map) || ![1,2].includes(roomCount)) {
-  throw Error('使用 --seconds <正整数> --map <cyber|harbor> --rooms <1|2>');
-}
+const { maps, seconds, roomCount, out } = benchLanOptions(process.argv.slice(2));
+if (out && existsSync(out)) throw new Error(`Refusing to overwrite existing evidence: ${out}`);
 const events = monitorEventLoopDelay({ resolution:10 });
 const costs = [];
 const peers = [];
@@ -53,7 +51,6 @@ try {
   const idleEventLoopP95Ms = events.percentile(95)/1e6;
   events.disable();events.reset();
   const send = (p,msg) => p.client.send(JSON.stringify(msg));
-  const maps = [map, map === 'cyber' ? 'harbor' : 'cyber'].slice(0, roomCount);
   const hosts = [];
   for (const [i, selected] of maps.entries()) {
     const roomId = String(i+1);
@@ -93,8 +90,13 @@ try {
   assert.ok(seq>0&&ticks.every(n=>n>=elapsedMs*TICK_RATE/1000*5/6)&&peers.every(fullRound),
     `no sustained full-room progression: ${ticks} ticks / ${elapsedMs.toFixed(1)}ms, ${seq*peers.length} commands, P95 step ${p95StepMs?.toFixed(3)}ms`);
   assert.ok(p95StepMs<1000/(TICK_RATE*roomCount), `per-room step budget exceeded: ${p95StepMs}ms`);
-  console.log(JSON.stringify({maps,seconds,rooms:roomCount,humans:peers.length,bots:6*roomCount,elapsedMs,commands:seq*peers.length,ticks,samples:samples.length,p95StepMs,
-    idleEventLoopP95Ms,loadedEventLoopP95Ms:events.percentile(95)/1e6,node:process.version},null,2));
+  const report = JSON.stringify({maps,seconds,rooms:roomCount,humans:peers.length,bots:6*roomCount,elapsedMs,commands:seq*peers.length,ticks,samples:samples.length,p95StepMs,
+    idleEventLoopP95Ms,loadedEventLoopP95Ms:events.percentile(95)/1e6,node:process.version},null,2);
+  console.log(report);
+  if (out) {
+    await mkdir(out, { recursive: true });
+    await writeFile(join(out, 'report.json'), report + '\n', { flag: 'wx' });
+  }
 } finally {
   events.disable();clearInterval(inputs);
   for(const p of peers)p.client.terminate();

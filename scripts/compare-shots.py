@@ -1,14 +1,15 @@
 """Compare two capture-quality-shots.mjs directories image by image.
 
-    python scripts/compare-shots.py BASE_DIR CANDIDATE_DIR [--min-ssim 0.97] [--diff-out DIR]
+    python scripts/compare-shots.py BASE_DIR CANDIDATE_DIR [--maps all] [--min-ssim 0.97] [--diff-out DIR]
 
 Reports mean absolute difference (0-255), PSNR and luminance SSIM (8x8 windows) per shot.
 SSIM approximates perceived structural similarity, so it tolerates the small noise changes
 of a cheaper AO or reflection while still flagging missing geometry, lighting or shadows.
-Requires two complete, matching capture manifests. Exits 1 on invalid evidence
-or if any shot falls below --min-ssim. Requires Pillow and NumPy.
+Use --maps cyber,harbor for a two-map comparison. Missing maps fail the run but
+other complete maps are still compared. Exits 1 on invalid evidence or if any
+shot falls below --min-ssim. Requires Node.js, Pillow and NumPy.
 """
-import argparse, json, re, sys
+import argparse, json, re, subprocess, sys
 from pathlib import Path
 import numpy as np
 from PIL import Image
@@ -74,16 +75,41 @@ def read_capture(root):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('base'); ap.add_argument('candidate')
+    ap.add_argument('--maps', default='all')
     ap.add_argument('--min-ssim', type=float, default=0.97)
     ap.add_argument('--diff-out')
     args = ap.parse_args()
     if not np.isfinite(args.min_ssim):
         ap.error('--min-ssim must be finite')
+    # Use the capture gate's registry and parser, including duplicate/unknown ID errors.
+    selection = subprocess.run([
+        'node', '--input-type=module', '-e',
+        "import { GATE_MAPS, gateMaps } from './gate-maps.mjs';"
+        "console.log(JSON.stringify([GATE_MAPS, gateMaps(process.argv[1])]))",
+        '--', args.maps
+    ], cwd=Path(__file__).resolve().parent, capture_output=True, encoding='utf-8')
+    if selection.returncode:
+        raise ValueError(selection.stderr.strip())
+    registered, maps = json.loads(selection.stdout)
     base, cand = Path(args.base), Path(args.candidate)
     quality, size, shots = read_capture(base)
     other_quality, other_size, other = read_capture(cand)
     if (quality, size) != (other_quality, other_size):
         raise ValueError(f'capture mismatch: {quality} {size} vs {other_quality} {other_size}')
+    baseline = {shot[0] for shot in shots.values()}
+    candidate = {shot[0] for shot in other.values()}
+    unknown = (baseline | candidate) - set(registered)
+    if unknown:
+        raise ValueError(f'unknown maps: {sorted(unknown)}')
+    for district in maps:
+        if district not in baseline:
+            print(f'{district} 无基线')
+        if district not in candidate:
+            print(f'{district} 缺少候选截图')
+    common = set(maps) & baseline & candidate
+    failed = len(common) != len(maps)
+    shots = {file: shot for file, shot in shots.items() if shot[0] in common}
+    other = {file: shot for file, shot in other.items() if shot[0] in common}
     if shots.keys() != other.keys():
         raise ValueError(f'unmatched shots: {sorted(shots.keys() ^ other.keys())}')
     for file in shots:
@@ -91,7 +117,6 @@ def main():
             raise ValueError(f'{file}: camera, quality or drawing buffer mismatch')
     if args.diff_out:
         Path(args.diff_out).mkdir(parents=True, exist_ok=False)
-    failed = False
     print(f"{'shot':<22}{'meanAbs':>9}{'PSNR':>8}{'SSIM':>8}")
     for file in shots:
         a, b = Image.open(base / file), Image.open(cand / file)

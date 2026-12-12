@@ -90,16 +90,26 @@ export async function runSmoke({ args, log, lan, updater, windowOptions, pointer
       return 0;
     }
 
+    // The packaged app includes src/ but not scripts/. Exercise each lazy scene
+    // chunk from the web bundle, even if an earlier map failed to initialize.
     for (const map of DISTRICT_IDS) {
       const started = Date.now();
-      await win.loadURL(`${APP_ORIGIN}/?map=${map}`);
-      await waitFor(win.webContents, `document.documentElement.dataset.emberReady === '1'`, 90_000, `${map} ready`);
+      const name = `${map} renders the menu scene`;
+      try {
+        await win.loadURL(`${APP_ORIGIN}/?map=${map}`);
+        const ready = await waitFor(win.webContents, `document.documentElement.dataset.emberReady === '1' ||
+          (document.querySelector('.eq-ui')?.dataset.screen === 'error' && 'error')`, 90_000, `${map} ready`);
+        if (ready === 'error') throw new Error(`${map} scene initialization failed`);
+      } catch (err) {
+        check(name, false, { error: err.message, ms: Date.now() - started });
+        continue;
+      }
       await delay(1500);
       const image = await win.webContents.capturePage();
       writeFileSync(join(out, `menu-${map}.png`), image.toPNG());
       const stats = imageStats(image);
       const selected = await win.webContents.executeJavaScript(`document.querySelector('.eq-ui')?.dataset.district`);
-      check(`${map} renders the menu scene`, selected === map && stats.spread > 12 && stats.width > 0,
+      check(name, selected === map && stats.spread > 12 && stats.width > 0,
         { selected, ...stats, ms: Date.now() - started });
     }
     const gpu = await win.webContents.executeJavaScript(`(() => { const gl = document.createElement('canvas').getContext('webgl2');
@@ -178,7 +188,7 @@ export async function runSmoke({ args, log, lan, updater, windowOptions, pointer
       catch (e) { return e.name; } })()`);
     check('private-network ws:// allowed from app://', mixed === 'allowed', { result: mixed });
 
-    // LAN: host a loopback room in-process and connect the app page to it like a desktop guest.
+    // One guest connection checks app:// transport and selection across all lobby buttons.
     const room = await lan.start('127.0.0.1', 0);
     const preferred = DISTRICT_IDS.at(-1);
     await win.loadURL(`${APP_ORIGIN}/?lan=1&map=${preferred}&server=${encodeURIComponent(room.url)}`);

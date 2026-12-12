@@ -17,7 +17,7 @@ const tests = [
   // art
   'scripts/test-art-catalog.mjs', 'scripts/test-art-space.mjs', 'scripts/test-art-character.mjs',
   'scripts/test-equip-motion.mjs', 'scripts/test-art-score.mjs', 'scripts/test-character-detail.mjs',
-  'scripts/test-map-surfaces.mjs', 'scripts/test-hand-art.mjs', 'scripts/test-hand-motion.mjs', 'scripts/test-districts.mjs',
+  'scripts/test-map-surfaces.mjs', 'scripts/test-hand-art.mjs', 'scripts/test-hand-motion.mjs', 'scripts/test-districts.mjs', 'scripts/test-gate-maps.mjs',
   // gameplay and rendering budgets
   'scripts/test-gameplay-audio.mjs', 'scripts/test-crosshair.mjs', 'scripts/test-render-budget.mjs', 'scripts/test-high-quality-composite.mjs',
   'scripts/test-effects-pools.mjs', 'scripts/test-reflection-pass.mjs', 'scripts/test-2k-load.mjs',

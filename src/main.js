@@ -1175,7 +1175,7 @@ async function boot({district=defaultDistrict,session=null}={}) {
       window.__ember.art=createArtProbe({scene,camera,renderer,map,getView:()=>view(),getActors:()=>bots.actors,render});
     }
   }
-  if(bench)window.__emberBench={start:(name,shotDelay)=>bench.start(name,shotDelay),collect:()=>bench.collect(),quality:value=>changeQuality(value),ready:()=>ready};
+  if(bench)window.__emberBench={start:(name,shotDelay)=>bench.start(name,shotDelay),collect:()=>bench.collect(),quality:value=>changeQuality(value),ready:()=>ready,district};
   if(session){
     if(session.room.phase==='lobby'){returnToLan();return;}
     session.onRoomChange(room=>{

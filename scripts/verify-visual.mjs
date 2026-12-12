@@ -5,22 +5,27 @@
 //   3. Replaces Element.prototype.requestPointerLock before load; any lock attempt fails the run.
 //
 // Usage:
-//   npm run verify:visual -- --out .cache/visual-check [--mode base|full]
+//   npm run verify:visual -- --out .cache/visual-check [--mode base|full] [--maps all]
 import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { parseArgs } from 'node:util';
 import { createRequire } from 'node:module';
 import { createServer } from 'vite';
+import { loadDistrict } from '../src/districts.js';
+import { gateMaps } from './gate-maps.mjs';
+import { visualStaging } from './visual-staging.mjs';
 
 const { chromium } = createRequire(import.meta.url)('playwright-core');
 const { values: opt } = parseArgs({
   options: {
     out: { type: 'string' },
+    maps: { type: 'string' },
     mode: { type: 'string', default: 'full' },
     size: { type: 'string', default: '1280x720' },
   },
 });
+const maps = gateMaps(opt.maps);
 if (!opt.out) throw new Error('--out is required');
 if (existsSync(opt.out)) throw new Error(`refusing to overwrite existing evidence: ${opt.out}`);
 const [width, height] = opt.size.split('x').map(Number);
@@ -211,69 +216,31 @@ try {
   // -------------------------------------------------------------------------
   // 2. In-game Character Proportions, Backdrop Visibility, Sniper Trail & Kill Badges
   // -------------------------------------------------------------------------
-  for (const map of ['cyber', 'harbor']) {
+  for (const map of maps) {
     const { context, page, errors } = await newSafePage(browser);
     await page.goto(`${url}/?map=${map}&verify&stepped`, { waitUntil: 'domcontentloaded' });
     await page.waitForFunction(() => window.__ember?.snapshot().ready, undefined, { timeout: 60000 });
     await page.addStyleTag({ content: '#app > :not(canvas){visibility:hidden!important}' });
 
-    // Character close-up & mid-range in front of real map buildings!
-    const staging = map === 'cyber'
-      ? {
-          camClose: { x: 0.9, y: 1.52, z: 19.6, yaw: 0, pitch: -0.05 },
-          botClose: { x: 0.9, z: 16.0, yaw: 0 },
-          camMid: { x: 0.9, y: 1.58, z: 22.8, yaw: 0, pitch: -0.02 },
-          botMid: { x: 0.9, z: 11.2, yaw: 0 },
+    assert.equal(await page.evaluate(() => __ember.snapshot().district), map);
+    const staging = visualStaging(map, (await loadDistrict(map)).shots);
+    for (const view of ['Close', 'Mid']) {
+      await page.evaluate(({ cam, bot, side, parkSpots, close }) => {
+        if (close) __ember.freeze(true);
+        const count = __ember.snapshot().actors.length;
+        for (let i = 0; i < count; i++) {
+          for (const [px, pz] of parkSpots) {
+            if (__ember.target(px, pz, 0, i, 0)) break;
+          }
         }
-      : {
-          camClose: { x: -1.75, y: 1.52, z: 25.05, yaw: Math.PI / 2, pitch: -0.05 },
-          botClose: { x: -5.4, z: 25.05, yaw: Math.PI / 2 },
-          camMid: { x: -1.75, y: 1.58, z: 25.05, yaw: Math.PI / 2, pitch: -0.02 },
-          botMid: { x: -12.5, z: 25.05, yaw: Math.PI / 2 },
-        };
-
-    // Close front view (park unused bots behind/away from camera first)
-    await page.evaluate(({ cam, bot }) => {
-      __ember.freeze(true);
-      const count = __ember.snapshot().actors.length;
-      const parkSpots = [[-16, -16], [16, -16], [-16, 16], [16, 16], [0, -18], [-12, 0], [12, 0]];
-      for (let i = 0; i < count; i++) {
-        for (const [px, pz] of parkSpots) {
-          if (__ember.target(px, pz, 0, i, 0)) break;
-        }
-      }
-      __ember.target(bot.x, bot.z, bot.yaw, 0, 0);
-      __ember.target(bot.x + (bot.yaw ? 0 : 1.05), bot.z + (bot.yaw ? 1.05 : 0), bot.yaw + 0.75, 1, 1.6);
-      if (typeof __ember.lookAt === 'function') {
-        __ember.lookAt(cam);
-      } else {
-        __ember.inspect('lane', false);
-      }
-      __ember.step(4);
-    }, { cam: staging.camClose, bot: staging.botClose });
-    {
-      const file = `${map}-char-close.png`;
-      await page.locator('canvas.game-canvas').screenshot({ path: `${opt.out}/${file}`, animations: 'disabled' });
-      report.shots.push(file);
-    }
-
-    // Mid-range building backdrop visibility shot (park unused bots away, then stage 2 & 3 cleanly)
-    await page.evaluate(({ cam, bot }) => {
-      const count = __ember.snapshot().actors.length;
-      const parkSpots = [[-16, -16], [16, -16], [-16, 16], [16, 16], [0, -18], [-12, 0], [12, 0]];
-      for (let i = 0; i < count; i++) {
-        for (const [px, pz] of parkSpots) {
-          if (__ember.target(px, pz, 0, i, 0)) break;
-        }
-      }
-      __ember.target(bot.x, bot.z, bot.yaw, 2, 0.8);
-      __ember.target(bot.x + (bot.yaw ? 0 : 1.4), bot.z + (bot.yaw ? 1.4 : 0), bot.yaw - 0.5, 3, 2.2);
-      if (typeof __ember.lookAt === 'function') __ember.lookAt(cam);
-      else __ember.inspect('facade', false);
-      __ember.step(4);
-    }, { cam: staging.camMid, bot: staging.botMid });
-    {
-      const file = `${map}-char-mid.png`;
+        __ember.target(bot.x, bot.z, bot.yaw, close ? 0 : 2, close ? 0 : 0.8);
+        __ember.target(side.x, side.z, side.yaw, close ? 1 : 3, close ? 1.6 : 2.2);
+        if (typeof __ember.lookAt === 'function') __ember.lookAt(cam);
+        else __ember.inspect(close ? 'lane' : 'facade', false);
+        __ember.step(4);
+      }, { cam: staging['cam' + view], bot: staging['bot' + view], side: staging['side' + view],
+        parkSpots: staging.parkSpots, close: view === 'Close' });
+      const file = `${map}-char-${view.toLowerCase()}.png`;
       await page.locator('canvas.game-canvas').screenshot({ path: `${opt.out}/${file}`, animations: 'disabled' });
       report.shots.push(file);
     }

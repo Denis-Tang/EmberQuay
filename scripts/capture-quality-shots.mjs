@@ -1,25 +1,22 @@
 // Headless, fixed-step screenshots of authored camera shots for before/after image comparison.
 // Same safety contract as bench-gpu.mjs: no window, no OS input, pointer lock fails the run.
 //
-//   node scripts/capture-quality-shots.mjs --out DIR [--quality high] [--size 1920x1080] [--maps cyber,harbor]
+//   node scripts/capture-quality-shots.mjs --out DIR [--quality high] [--size 1920x1080] [--maps all]
 // Then: python scripts/compare-shots.py BASE_DIR CANDIDATE_DIR
 import { existsSync } from 'node:fs';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { parseArgs } from 'node:util';
 import { createRequire } from 'node:module';
 import { createServer } from 'vite';
-import { isDistrict } from '../src/districts.js';
+import { gateMaps } from './gate-maps.mjs';
 
 const { chromium } = createRequire(import.meta.url)('playwright-core');
 const { values: opt } = parseArgs({ options: {
   out: { type: 'string' }, quality: { type: 'string', default: 'high' },
-  size: { type: 'string', default: '1920x1080' }, maps: { type: 'string', default: 'cyber,harbor' },
+  size: { type: 'string', default: '1920x1080' }, maps: { type: 'string' },
 } });
 if (!opt.out) throw new Error('--out is required');
-const selectedMaps = opt.maps.split(',');
-if (!selectedMaps.every(isDistrict) || new Set(selectedMaps).size !== selectedMaps.length) {
-  throw new Error('--maps must contain distinct, registered district IDs');
-}
+const selectedMaps = gateMaps(opt.maps);
 if (existsSync(opt.out)) throw new Error(`refusing to overwrite existing evidence: ${opt.out}`);
 const [width, height] = opt.size.split('x').map(Number);
 const executablePath = [process.env.BROWSER_PATH, 'C:/Program Files/Google/Chrome/Application/chrome.exe',

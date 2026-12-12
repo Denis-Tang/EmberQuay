@@ -1,0 +1,122 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { motionMetrics, networkMetrics, fireMetrics } from './lan-smooth-metrics.mjs';
+
+function motion(change = () => {}) {
+  const states = [], a = [], b = [];
+  for (let i = 0; i < 100; i++) {
+    const pos = [i, 0, 0];
+    states.push({ clock: i, life: 0, x: i, z: 0 });
+    a.push({ t: i, serverClock: i, life: 0, cam: pos, predictedStep: 1 });
+    b.push({ t: i + 50, remoteClock: i, remoteLife: { A: 0 }, remote: { A: pos }, remoteMode: 'interp' });
+  }
+  change(a, b, states);
+  return motionMetrics(a, b, states, 'A');
+}
+
+test('smooth: healthy interpolation cannot hide a frozen remote model', () => {
+  const { B } = motion((a, b) => {
+    for (const f of b) f.remote.A = [0, 0, 0];
+  });
+  assert.equal(B.passed, false);
+  assert.equal(B.motion.stalledFrames, 99);
+});
+
+test('smooth: a stopped prediction cannot exclude its own stalled frames', () => {
+  const { A } = motion(a => {
+    for (const i of [10, 30, 50]) Object.assign(a[i], { predictedStep: 0, cam: a[i - 1].cam });
+  });
+  assert.equal(A.passed, false);
+  assert.equal(A.motion.stalledFrames, 3);
+});
+
+test('smooth: normal movement passes and starvation still fails independently', () => {
+  const { A, B } = motion();
+  assert.ok(A.passed && B.passed);
+  assert.equal(motion((a, b) => { b[5].remoteMode = 'starved'; }).B.passed, false);
+  assert.equal(motion((a, b, states) => { states.length = 0; }).B.passed, false);
+});
+
+test('smooth: align fractional remote clocks, ignore wall stops and changes of life', () => {
+  const { A, B } = motion((a, b, states) => {
+    for (let i = 1; i < 100; i++) {
+      b[i].remoteClock = i - .4;
+      if (i < 20) {
+        states[i].x = 0;
+        Object.assign(a[i], { predictedStep: 0, cam: a[0].cam });
+        b[i].remote.A = a[0].cam;
+      }
+      if (i >= 80) states[i].life = a[i].life = b[i].remoteLife.A = 1;
+    }
+  });
+  assert.ok(A.passed && B.passed);
+  assert.equal(B.motion.expectedMovingFrames, 79);
+});
+
+const sent = Array.from({ length: 100 }, (_, i) => [i + 1, i * 10]);
+const packet = (ack, at) => ({ at, ack, tick: ack, bytes: 100 });
+test('ack: one fast ACK out of 100 fails coverage', () => {
+  const m = networkMetrics({ sent, incoming: [packet(1, 7)] }, 0, 1100);
+  assert.equal(m.inputToAckMs.p95, 7);
+  assert.equal(m.passed, false);
+  assert.equal(m.unconfirmedInputs, 99);
+  assert.equal(m.ackCoverage, .01);
+});
+
+test('ack: cumulative first arrival, repeated ACKs, cutoff and late packets', () => {
+  const m = networkMetrics({ sent: sent.slice(0, 5),
+    incoming: [packet(3, 23), packet(3, 26), packet(4, 33), packet(5, 60)] }, 0, 60);
+  assert.deepEqual(m.inputToAckMs, { samples: 4, p50: 3, p95: 23, max: 23 });
+  assert.equal(m.unconfirmedInputs, 1);
+  assert.equal(m.coverageInputs, 4);
+  assert.equal(m.ackCoverage, 1);
+  assert.ok(m.passed);
+});
+
+test('ack: coverage needs mature inputs and cannot override the p95 gate', () => {
+  for (const [at, end] of [[7, 10], [26, 50]]) {
+    assert.equal(networkMetrics({ sent: [[1, 0]], incoming: [packet(1, at)] }, 0, end).passed, false);
+  }
+});
+
+test('ack: exactly 99% coverage passes, 98% fails even with low p95', () => {
+  for (const n of [98, 99]) {
+    const incoming = sent.slice(0, n).map(([seq, at]) => packet(seq, at + 7));
+    assert.equal(networkMetrics({ sent, incoming }, 0, 1100).passed, n === 99);
+  }
+});
+
+function fire(extraAt, confirmed = false, change = () => {}) {
+  const frames = Array.from({ length: 120 }, (_, i) => ({ t: i * 10, fire: i < 40,
+    predictedShots: 0, modelFires: 0, muzzles: [], rounds: [] }));
+  function show(i, shot) {
+    Object.assign(frames[i], { predictedShots: 1, modelFires: 1, muzzles: [[500, 300]],
+      rounds: [['predicted', i + 1, 0, 1, shot]] });
+  }
+  show(0, 0);
+  frames[0].shotTiming = {};
+  frames[1].rounds.push(['confirmed', 1, 0, 1, 0]);
+  show(extraAt, 1);
+  if (confirmed) frames[extraAt + 1].rounds.push(['confirmed', extraAt + 2, 0, 1, 1]);
+  change(frames);
+  return fireMetrics(frames, 1200);
+}
+
+test('fire: two local presentations with one server shot fail', () => {
+  const m = fire(10);
+  assert.ok(m.timing.passed);
+  assert.equal(m.passed, false);
+});
+
+test('fire: matching identities pass, only the in-flight tail may lack confirmation', () => {
+  assert.ok(fire(10, true).passed);
+  assert.ok(fire(118).passed);
+  assert.equal(fire(117).passed, false);
+});
+
+test('fire: extra playback before the press or a duplicate identity fails', () => {
+  assert.equal(fire(10, true, frames => {
+    frames.unshift({ ...frames[0], t: -10, fire: false, shotTiming: null, rounds: [['predicted', 0, 0]] });
+  }).passed, false);
+  assert.equal(fire(10, true, frames => { frames[10].rounds = frames[0].rounds; }).passed, false);
+});

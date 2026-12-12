@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
+import { once } from 'node:events';
 import { test } from 'node:test';
+import { WebSocket } from 'ws';
 import * as server from '../server/index.mjs';
 import { createLanRoom } from '../server/lan-room.mjs';
 import { createMatch } from '../server/match.mjs';
@@ -7,6 +9,33 @@ import { BUTTONS, LAN_INPUT_PROTOCOL, SUBSTEP } from '../src/lan-movement.js';
 import { collisionWorld } from '../src/world-kit.js';
 
 const tickMs = 1000 * SUBSTEP;
+
+test('WebSocket input pumps the real room before any timer wake', { timeout: 10000 }, async t => {
+  const lan = await server.startLanServer({ host: '127.0.0.1', port: 0, botCount: 0 });
+  t.after(lan.close);
+  const socket = new WebSocket(lan.url.replace('http:', 'ws:') + '/ws', { origin: lan.url });
+  const states = [];
+  const barrier = new Promise(resolve => socket.on('message', data => {
+    const msg = JSON.parse(data);
+    if (msg.type === 'room' && msg.phase === 'lobby' && !msg.players[0].ready) {
+      send({ type: 'layout', map: msg.map, layoutVersion: msg.layoutVersion });
+      send({ type: 'start' });
+      send({ type: 'input', seq: 1, active: true, yaw: 0, pitch: 0, weapon: 'rifle',
+        ...Object.fromEntries(BUTTONS.map(button => [button, false])) });
+      // The reply is ordered after the input callback, even if that callback never pumps.
+      send({ type: 'barrier' });
+    }
+    if (msg.type === 'state') states.push(msg);
+    if (msg.type === 'error') resolve(msg);
+  }));
+  function send(msg) { socket.send(JSON.stringify(msg)); }
+  await once(socket, 'open', { signal: AbortSignal.timeout(3000) });
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  send({ type: 'join', name: 'Host' });
+  const error = await barrier;
+  assert.match(error.message, /不支持/);
+  assert.equal(states.at(-1).players[0].ack, 1, 'no timer ran, so only the message pump can publish ACK 1');
+});
 
 test('message and timer wakes step each due room once at the first eligible event', () => {
   let now = 0, pump;

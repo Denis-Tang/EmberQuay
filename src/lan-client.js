@@ -433,6 +433,15 @@ export function openLanLobby(root, { district = 'cyber' } = {}) {
         }
         render();
       } else if (message?.type === 'joined' && joining && message.roomId === joining.roomId && message.id != null) {
+        if (message.protocol !== LAN_INPUT_PROTOCOL) {
+          // Older hosts already assigned a seat. Release it before accepting any room state.
+          joining = null;
+          problem = '房主与本机版本不一致，请双方更新到相同版本后重新加入。';
+          send({ type: 'leave' });
+          ws.close();
+          render();
+          return;
+        }
         id = message.id;
         roomId = selected = message.roomId;
         const acceptedName = typeof message.name === 'string' ? message.name : joining.name ?? resume?.name ?? name.value;

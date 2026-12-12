@@ -261,14 +261,26 @@ async function boot({district=defaultDistrict,session=null}={}) {
   window.addEventListener('resize',resize);
   // Appearance is a client preference in both modes, never part of the LAN input.
   applyStyles=({hand,rifle,sniper,knife})=>{
+    const current=vm.getStyles();
+    if(hand===current.hand&&rifle===current.weapon&&
+      sniper===sniperVM.getStyles().weapon&&knife===knifeVM.getStyles().knife)return;
     vm.setStyles?.({hand,weapon:rifle});
     sniperVM.setStyles?.({hand,weapon:sniper});
     knifeVM.setStyles?.({hand,knife});
     for(const model of Object.values(models))applyAnisotropy(model.scene,config.anisotropy);
+    warmScene?.request();
   };
-  // Hot-apply style changes saved in the 3D Armory showcase window immediately!
+  // The Armory can save during play, when the warmup queue cannot run.
+  let armoryDirty=false;
+  function syncArmory(){
+    if(!armoryDirty||mode==='playing')return;
+    armoryDirty=false;
+    ui.syncStylesFromStorage();
+  }
   window.addEventListener('storage',(e)=>{
-    if(!e.key||e.key==='ember-quay.viewmodel-styles')ui.syncStylesFromStorage?.();
+    if(e.key&&e.key!=='ember-quay.viewmodel-styles')return;
+    armoryDirty=true;
+    syncArmory();
   });
 
   function inputsOff(){
@@ -307,11 +319,13 @@ async function boot({district=defaultDistrict,session=null}={}) {
   function pause() {
     if(mode!=='playing')return;
     mode='pause';inputsOff();ui.screen('pause');
+    syncArmory();
     warmScene.resume();
   }
   function openPack(){
     if(mode!=='playing'||!player.alive||lanSelf?.staged)return;
     packFromScope=scoped();mode='backpack';inputsOff();aim=aiming=sprint=false;syncHud();ui.backpack(true,primary);
+    syncArmory();
     if(document.pointerLockElement)document.exitPointerLock();
   }
   function closePack(kind){
@@ -322,7 +336,7 @@ async function boot({district=defaultDistrict,session=null}={}) {
       }
       equip(kind,packFromScope);
     }
-    ui.backpack(false,primary);mode='pause';ui.screen('pause');warmScene.resume();startInput('resume');
+    ui.backpack(false,primary);mode='pause';ui.screen('pause');startInput('resume');
   }
   function lockFailed() {
     if(!pending)return;
@@ -334,6 +348,7 @@ async function boot({district=defaultDistrict,session=null}={}) {
     if(!renderer.domElement.requestPointerLock) {
       ui.screen(mode,{message:'此浏览器不支持鼠标锁定。请用电脑上的 Chrome 或 Edge 打开。'});return;
     }
+    syncArmory();
     pending=kind;
     audio.unlock();
     try {renderer.domElement.requestPointerLock()?.catch(lockFailed);}catch{lockFailed();}
@@ -416,10 +431,15 @@ async function boot({district=defaultDistrict,session=null}={}) {
       },
     };
   })():null;
-  document.addEventListener('pointerlockchange',()=>{
-    if(document.pointerLockElement===renderer.domElement&&pending)enterPlay(pending);
-    else if(document.pointerLockElement!==renderer.domElement){if(!lanProbe?.active)pause();}
-    else if(session&&(mode==='results'||mode==='error'))document.exitPointerLock();
+  document.addEventListener('pointerlockchange',async()=>{
+    if(document.pointerLockElement!==renderer.domElement){
+      pending=null;
+      if(!lanProbe?.active)pause();
+    }else if(pending){
+      // Request the lock in the user gesture, but keep gameplay paused until the last warm draw.
+      await warmScene.resume();
+      if(pending&&mode!=='error'&&document.pointerLockElement===renderer.domElement)enterPlay(pending);
+    }else if(mode==='error'||(session&&mode==='results'))document.exitPointerLock();
   });
   document.addEventListener('pointerlockerror',lockFailed);
   document.addEventListener('visibilitychange',()=>{
@@ -1223,6 +1243,11 @@ async function boot({district=defaultDistrict,session=null}={}) {
       await precompileScene(renderer,scene,camera,{display:worldDisplay,offscreen,models:modelList,allowed});
       if(allowed())warmCombatRendering(renderer,scene,camera,[...fx.warmupMeshes,...(remote??bots).flashMeshes],
         modelList,{display:true,hdr:offscreen,normalMaterial,world:true,worldDisplay});
+    }catch(error){
+      console.error(error);
+      pending=null;mode='error';
+      if(document.pointerLockElement===renderer.domElement)document.exitPointerLock();
+      ui.screen('error',{message:'画面预热失败，请刷新页面后重试。'});
     }finally{remotePool?.removeFromParent();}
   });
   await warmScene.request();

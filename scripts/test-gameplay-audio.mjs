@@ -69,6 +69,7 @@ async function withAudio(check) {
         const compressor = chain.find(n => n.kind === 'compressor');
         return {
           kind: node.kind,
+          pitches: node.events.frequency.map(e => e.args[0]),
           gain: ramp.args[0],
           pan: chain.find(n => n.kind === 'panner')?.pan.value ?? 0,
           onset,
@@ -83,6 +84,35 @@ async function withAudio(check) {
     else globalThis.AudioContext = previous;
   }
 }
+
+test('hit cues start immediately, separate a double attack, and rearm independently of the badge', () => withAudio(async ({audio, at}) => {
+  assert.equal(await audio.unlock(), true);
+  const body = at(1, a => a.hit());
+  assert.equal(body[0].onset, 1);
+  assert.equal(body.length, 3);
+  assert.deepEqual(at(1.02, a => a.hit()), []);
+  const head = at(1.05, a => a.hit(true));
+  assert.equal(head[0].onset, 1.05);
+  assert.equal(head.length, 3);
+  assert.ok(head.some(v => v.onset >= 1.08 && v.pitches[0] > 1500));
+  assert.ok(body.every(v => v.onset < 1.02));
+  assert.equal(at(1.05, a => a.kill()).length, 3);
+  audio.setVolume(0);
+  assert.deepEqual(at(2, a => { a.hit(true); a.kill(3); }), []);
+}));
+
+test('streak resolution rises for five tiers with a bounded voice and gain budget', () => withAudio(async ({audio, at}) => {
+  assert.equal(await audio.unlock(), true);
+  const cues = Array.from({length: 6}, (_, i) => at(i + 1, a => a.kill(i + 1)));
+  const notes = cues.map(voices => voices[1].pitches.at(-1));
+  assert.ok(notes.slice(1, 5).every((pitch, i) => pitch > notes[i]));
+  assert.equal(notes[4], notes[5]);
+  for (const [i, voices] of cues.entries()) {
+    assert.equal(voices.length, 3);
+    assert.ok(voices.every(v => v.gain <= .1 && v.endAt - (i + 1) < .3 && v.pan === 0));
+    assert.equal(voices[2].onset > voices[1].onset, i > 0);
+  }
+}));
 
 test('local step synthesis reaches the destination, alternates left/right and honors mute', () => withAudio(async ({audio, context, at}) => {
   assert.deepEqual(at(0, a => a.step()), [], 'before unlock');

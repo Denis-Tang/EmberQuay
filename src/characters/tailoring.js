@@ -152,8 +152,14 @@ export function cutUniform(material,bones,palette,variant){
     const k=leg*(.22+.78*rear)*(.012*ridge((y+3.46-.24*Math.sin(legAng+1.4))/.16)+.013*ridge((y+3.91+.20*Math.sin(legAng))/.17));
     const off=s<0?0:2;wrinkles[off].set([e*nx,e*ny,e*nz],i);wrinkles[off+1].set([k*nx,k*ny,k*nz],i);
 
-    const coat=ease(y,1.10,1.25), shoulderYoke=ease(y,4.15,5.10)*(1-sleeve*.45);
-    rgb.copy(pants).lerp(jacket,coat).lerp(yoke,shoulderYoke*.52);
+    const coat=ease(y,1.10,1.25), shoulderYoke=ease(y,4.46-.16*a,4.79-.16*a);
+    rgb.copy(pants).lerp(jacket,coat).lerp(yoke,shoulderYoke*.84);
+    // Bake broad seams and contact shade into the undeformed cloth. These
+    // values follow the skin and survive the LAN uniform's luminance tint.
+    const seam=bell((y-4.46+.16*a)/.095)*ease(a,.66,1.62);
+    const underVest=bell((y-2.32)/.67)*(1-sleeve);
+    const shinBand=bell((y+4.48)/.31)*leg;
+    rgb.multiplyScalar(1-.21*seam-.18*underVest-.22*shinBand);
     const salt=Math.sin(2.6*x+1.7*y+Math.sin(z*3.8+y*.96))*.5+Math.cos(2.3*z-1.37*y+Math.cos(x*2.9))*.5;
     const pigment=ease(salt+.21*Math.sin(5.13*y+4.03*x-z),-.02,.36);
     rgb.multiplyScalar(1-(variant===1||variant===3?.24:.14)*pigment);

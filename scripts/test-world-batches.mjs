@@ -1,5 +1,5 @@
-// Batched world geometry is written into typed arrays; it must equal the former plain-array path
-// (values rounded to float32 once, index width chosen like three's setIndex(Array)).
+// Batched world geometry is written into typed arrays; positions must equal the former plain-array
+// path rounded to float32 once, colors are float32 values packed to 16 bits, and index width is chosen like three's setIndex(Array).
 // Run: node --test scripts/test-world-batches.mjs
 import assert from 'node:assert/strict';
 import test from 'node:test';
@@ -26,8 +26,10 @@ test('a transformed box batch equals the plain-array reference, rounded to float
   }
   assert.ok(geometry.attributes.position.array instanceof Float32Array);
   assert.deepEqual([...geometry.attributes.position.array], [...Float32Array.from(plain)]);
-  const color = new T.Color(0x8a7a66);
-  assert.deepEqual([...geometry.attributes.color.array.slice(0, 3)], [...Float32Array.of(color.r, color.g, color.b)]);
+  // Colors in [0,1] are stored as normalized 16-bit integers, quantized from the float32 batch value.
+  const color = new T.Color(0x8a7a66), stored = geometry.attributes.color;
+  assert.ok(stored.array instanceof Uint16Array && stored.normalized);
+  assert.deepEqual([...stored.array.slice(0, 3)], [...Float32Array.of(color.r, color.g, color.b)].map(v => Math.round(v * 65535)));
   assert.deepEqual([...geometry.index.array], [...reference.index.array]);
 });
 

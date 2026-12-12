@@ -65,8 +65,15 @@ export function signPainter(root,paintTexture=paintMapTexture){
       const texture=paintTexture(width,height,ctx=>specs.forEach(({title,sub,tint,arrow,panel,aspect,diagram},i)=>{
         ctx.save();ctx.translate(i%cols*tw,Math.floor(i/cols)*th);
         ctx.fillStyle=panel;ctx.fillRect(0,0,tw,th);
+        // Brushed face, edge lighting and a recessed lower lip stay in the
+        // wayfinding atlas. Leave the title and route diagram unobstructed.
+        ctx.fillStyle='#ffffff08';
+        for(let y=10;y<th-10;y+=4)ctx.fillRect(15,y,tw-25,1);
+        ctx.fillStyle='#ffffff22';ctx.fillRect(8,8,tw-16,3);
+        ctx.fillStyle='#00000055';ctx.fillRect(8,th-13,tw-16,5);
         ctx.globalAlpha=.55;ctx.strokeStyle=tint;ctx.lineWidth=2;ctx.strokeRect(7,7,tw-14,th-14);ctx.globalAlpha=1;
         ctx.fillStyle=tint;ctx.fillRect(7,7,7,th-14);ctx.fillRect(25,122,32,4);
+        for(let j=0;j<5;j++)ctx.fillRect(tw-30-j*11,16,7,3);
         const r=random(840+i);
         for(let j=0;j<100;j++){
           ctx.fillStyle=j%2?'#ffffff0c':'#00000016';ctx.fillRect(15+r()*476,9+r()*140,.5+r()*7,1+r()*2);

@@ -6,6 +6,7 @@ import {chromium} from './isolated-browser.mjs';
 import {readUnmaskedRenderer,requireHardwareRenderer} from './2k-evidence.mjs';
 import {createServer} from 'vite';
 import {testSites as site} from '../src/cyber-map.js';
+import {districtInfo,DISTRICT_IDS} from '../src/districts.js';
 import {KNIFE_DRAW_TIME} from '../src/knife-viewmodel.js';
 
 const output=process.argv.includes('--capture')?'verification/night-tide':null;
@@ -61,7 +62,7 @@ async function run(pass){
       assert.equal(render.renderReference,pass===2);
       renderers[id]=requireHardwareRenderer(await page.evaluate(readUnmaskedRenderer),`${id} pixel A/B pass ${pass}`);
     };
-    const names={cyber:'夜汐枢纽',harbor:'余烬港'};
+    const names=Object.fromEntries(DISTRICT_IDS.map(id=>[id,districtInfo(id).name]));
     const panel=kind=>page.locator(`[data-eq-panel="${kind}"]`);
     const maps=kind=>panel(kind).getByRole('group',{name:'选择地图'});
     const option=(kind,id)=>maps(kind).getByRole('button',{name:names[id],exact:true});
@@ -75,7 +76,7 @@ async function run(pass){
       assert.ok(state.title.startsWith(names[id]));assert.equal(await page.locator('.eq-brand strong').innerText(),names[id]);
       assert.ok(await maps(kind).getByText('选择地图',{exact:true}).isVisible());
       assert.ok(await panel(kind).getByRole('button',{name:kind==='start'?'开始对局':'再来一局',exact:true}).isVisible());
-      assert.equal(await maps(kind).getByRole('button').count(),2);
+      assert.equal(await maps(kind).getByRole('button').count(),DISTRICT_IDS.length);
       for(const key of Object.keys(names)){
         const button=option(kind,key);
         assert.ok(await button.isVisible());assert.equal(await button.getAttribute('aria-pressed'),String(key===id));

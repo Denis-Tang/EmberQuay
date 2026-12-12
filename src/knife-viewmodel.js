@@ -869,7 +869,7 @@ export function createKnifeViewmodel({ handStyle = DEFAULT_STYLES.hand, knifeSty
   }
 
   function setLighting(district = 'cyber') {
-    const cyber = district !== 'harbor';
+    const cyber = district === 'cyber';
     hemi.color.setHex(cyber ? 0xdff0ff : 0xf6eee4);
     hemi.groundColor.setHex(cyber ? 0x5c526a : 0x9b8976);
     keyLight.color.setHex(cyber ? 0xfff3e2 : 0xffe4c2);

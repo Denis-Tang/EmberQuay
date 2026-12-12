@@ -13,7 +13,7 @@ export function lanInterpolationOptions(tickRate) {
   return {tickMs: 1000/rate, delayMs: rate === LEGACY_TICK_RATE ? LEGACY_DELAY_MS : LAN_INTERPOLATION_DELAY_MS};
 }
 
-export function createSnapshotBuffer({tickMs = 1000/LEGACY_TICK_RATE, delayMs = LEGACY_DELAY_MS, capacity = 16} = {}) {
+export function createSnapshotBuffer({tickMs = 1000/LEGACY_TICK_RATE, delayMs = LEGACY_DELAY_MS, capacity = 16} = {}, loopbackHost = false) {
   if (!Number.isFinite(tickMs) || tickMs <= 0 || !Number.isFinite(delayMs) || delayMs < 0 ||
       !Number.isSafeInteger(capacity) || capacity < 1) throw new RangeError('Invalid snapshot buffer options');
 
@@ -57,8 +57,17 @@ export function createSnapshotBuffer({tickMs = 1000/LEGACY_TICK_RATE, delayMs = 
     const slew = Math.min(1, elapsed*MAX_SLEW);
     offset += Math.max(-slew, Math.min(slew, offsets[0].value-offset));
     lastSampleAt = now;
-    const target = (now-offset-delayMs)/tickMs;
+    let target = (now-offset-delayMs)/tickMs;
     const oldest = snapshots[0], newest = snapshots.at(-1);
+    if (loopbackHost) {
+      // One tick plus 1/4 tick of headroom. Input-driven steps can arrive a
+      // tick earlier than timer-driven ones (e.g. across a death). As we run
+      // out of history, ease into the last pose instead of predicting past it.
+      // The normal 50 ms clock remains the floor during a genuine interruption.
+      const fast = (now-offset)/tickMs-1.25;
+      const reserve = Math.max(0, newest.tick-(lastTick ?? newest.tick))*Math.exp(-4*elapsed/tickMs);
+      target = Math.max(target, Math.min(fast, newest.tick-reserve));
+    }
     // Even a hard offset reset must respect the render clock. Hold if ahead, or
     // catch up at the usual 12% slew rate, starting at the last *displayed* tick.
     const tick = lastTick === undefined ? Math.max(oldest.tick, target)

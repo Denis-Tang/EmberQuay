@@ -28,6 +28,7 @@
     "test:regression": "node scripts/test-regression.mjs",
     "bench:gpu": "node scripts/bench-gpu.mjs",
     "verify:map-switch": "node scripts/verify-map-switch.mjs",
+    "verify:host-parity": "node scripts/verify-host-parity.mjs",
     "bench:lan-timing": "node scripts/bench-lan-timing.mjs",
     "bench:compare": "node scripts/compare-bench.mjs",
     "shots": "node scripts/capture-quality-shots.mjs",

@@ -33,6 +33,7 @@ const {clamp,damp,degToRad}=T.MathUtils;
 const TAU=2*Math.PI;
 const root=document.querySelector('#app');
 const query=new URLSearchParams(location.search);
+const parity=import.meta.env.DEV&&navigator.webdriver===true&&query.has('hostparity')&&window.__hostParity;
 const defaultDistrict=districtInfo(query.get('map')).id;
 let bootDistrict=defaultDistrict;
 const returnToLan=()=>location.reload();
@@ -43,7 +44,7 @@ async function boot({district=defaultDistrict,session=null}={}) {
   const renderReference=verifyMode&&query.has('render-reference');
   // Headless GPU benchmark: scripted input, never requests pointer lock or reads OS input.
   const benchMode=!session&&import.meta.env.DEV&&query.has('bench');
-  const lanProbeMode=(session||window.emberDesktop)&&navigator.webdriver===true&&query.has('lanprobe');
+  const lanProbeMode=(session||window.emberDesktop||parity)&&navigator.webdriver===true&&query.has('lanprobe');
   const measureFrames=benchMode||lanProbeMode;
   let loadingStarted=measureFrames?performance.now():0;
   let loadMs, menuMs, shotTiming;
@@ -283,7 +284,9 @@ async function boot({district=defaultDistrict,session=null}={}) {
   function resetRound() {
     duration=ROUND_SECONDS;player.kills=player.deaths=0;
     for(const a of bots.actors)a.kills=a.deaths=0;
-    fx.reset();spawn(match.defaultSpawn,true);bots.reset(player);syncHud();
+    fx.reset();spawn(match.defaultSpawn,true);bots.reset(player);
+    if(parity)parity.place(player,bots.actors);
+    syncHud();
   }
   function returnToMenu(){
     if(session||mode!=='pause'||pending)return;
@@ -374,6 +377,7 @@ async function boot({district=defaultDistrict,session=null}={}) {
     const view=session.view;
     if(activeCache!==view?.cache){
       const cache=activeCache=view?.cache;
+      if(parity&&cache&&room.matchId)parity.track(cache.snapshots);
       stopRoomMatch();
       // A slow tab can receive another map, a leave or results during an async compile.
       // Finish releasing the old scene before mounting the most recent request.
@@ -568,6 +572,21 @@ async function boot({district=defaultDistrict,session=null}={}) {
       aimMouse=right;
     }
     window.__emberLanProbe={
+      ...(parity&&{
+        ready:()=>ready&&(!session||Boolean(lanSelf&&session.connected&&session.view.host&&session.room.phase==='playing')),
+        async begin(){
+          active=true;
+          let entering;
+          const blockingMs=startBenchMatch(audio,kind=>{entering=beginEntry(kind);});
+          blockingMs.push(await entering);
+          return {district,quality,gpu:gpuName(),viewport:[renderer.domElement.width,renderer.domElement.height],blockingMs};
+        },
+        look(yaw,pitch){
+          const scale=.00176*ui.settings.sensitivity;
+          mouseX=(player.yaw-yaw)/scale;
+          mouseY=(player.pitch-pitch)/scale;
+        },
+      }),
       async enter(){
         if(!ready||!lanSelf||!session.connected||session.room.phase!=='playing')return null;
         await audio.unlock();
@@ -591,9 +610,15 @@ async function boot({district=defaultDistrict,session=null}={}) {
       scopeFired(){scopeFires++;},
       resumeHold(){if(active)applyActions(heldActions);},
       look(rawDt,mouse){if(active)mouseX-=turnRate*rawDt/mouse;},
-      record(now,timing){
-        if(!active||!session)return;
-        frames.push({t:performance.timeOrigin+now,cam:camera.position.toArray(),
+      record(now,timing,renderStarted){
+        if(!active)return;
+        if(parity){
+          parity.record({t:now,renderStarted,...timing,cam:camera.position.toArray(),yaw:camera.rotation.y,
+            life:player.alive&&!lanSelf?.staged?player.deaths:null,position:[player.x,player.z],
+            predictedStep:lanPoseStep,
+            serverClock:lanFrame?.clock,remoteClock:lanView,remoteMode:lanSampleMode,
+            fire:trigger,...lanFireFrame},(remote??bots).actors);
+        }else frames.push({t:performance.timeOrigin+now,cam:camera.position.toArray(),
           predictedStep:lanPoseStep,remoteMode:lanSampleMode,
           serverClock:lanFrame?.clock,remoteClock:lanView,
           fire:trigger,...lanFireFrame,...timing,
@@ -783,6 +808,7 @@ async function boot({district=defaultDistrict,session=null}={}) {
     moveX=motion.vx;dy=motion.vy;moveZ=motion.vz;grounded=motion.grounded;
     if(landing>2.4)audio.step(low?.69:1.06);
     const distance=Math.hypot(player.x-oldX,player.z-oldZ);
+    if(parity)lanPoseStep=distance*SUBSTEP/dt;
     if(grounded){
       stepDist+=distance;
       if(stepDist>(sprint?1.61:aim?1.18:1.45)){audio.step(low?.38:sprint?1.21:aim?.59:.89);stepDist=0;}
@@ -905,6 +931,7 @@ async function boot({district=defaultDistrict,session=null}={}) {
       const lockedAtPress=aimTap&&scopeLocked(equipFor,reloadFor,sniperCooldown);
       equipFor=Math.max(0,equipFor-dt);
       const mouse=0.00176*ui.settings.sensitivity*(aim?(weapon==='sniper'?.30:.72):1);
+      if(parity)lanProbe.look(rawDt,mouse);
       player.yaw=(player.yaw-mouseX*mouse)%TAU;
       player.pitch=clamp(player.pitch-mouseY*mouse,-maxAng,maxAng);
       shield=Math.max(0,shield-dt);player.invulnerable=shield>0;
@@ -942,7 +969,7 @@ async function boot({district=defaultDistrict,session=null}={}) {
     } else {
       aim=sprint=false;
       respawnFor=Math.max(0,respawnFor-dt);
-      if(respawnFor===0){spawn(bots.findSpawn());audio.spawn();ui.notice('已重生');syncHud();}
+      if(respawnFor===0){spawn(bots.findSpawn());if(parity)lanProbe.resumeHold();audio.spawn();ui.notice('已重生');syncHud();}
       poseCamera(dt);
     }
     equipment.update(dt,{moving:clamp(Math.hypot(moveX,moveZ)/5.35,0,1),sprinting:sprint,grounded,aim,
@@ -1283,7 +1310,7 @@ async function boot({district=defaultDistrict,session=null}={}) {
     render();
     const timing=measureFrames?{tickMs:renderStarted-started,renderMs:performance.now()-renderStarted,
       newPrograms:betweenFrames+countPrograms(renderer.info.programs),shotTiming}:undefined;
-    lanProbe?.record(now,timing);
+    lanProbe?.record(now,timing,renderStarted);
     if(calibrating)render();
     bench?.record(now,performance.now()-started,timing);
     requestAnimationFrame(frame);
@@ -1492,7 +1519,7 @@ async function boot({district=defaultDistrict,session=null}={}) {
 async function start() {
   if(query.get('lan')!=='1')return boot();
   const {openLanLobby}=await import('./lan-client.js');
-  const session=await openLanLobby(root,{district:defaultDistrict});
+  const session=await openLanLobby(root,{district:defaultDistrict,owner:parity?.owner});
   return boot({district:session.room?.map??defaultDistrict,session});
 }
 

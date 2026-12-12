@@ -12,7 +12,9 @@ export function roomTransition(previous, room, id) {
   }
   const cache = previous?.matchId === room.matchId ? previous.cache : {
     latest: null, events: [], seq: 0, predictor: null,
-    snapshots: createSnapshotBuffer(lanInterpolationOptions(room.tickRate)),
+    // Only the desktop single room calls this transition. Its owner must have
+    // joined through the private loopback listener, even when friends are online.
+    snapshots: createSnapshotBuffer(lanInterpolationOptions(room.tickRate), host && room.tickRate === 60),
   };
   return { matchId: room.matchId, host, canPause, screen, cache };
 }

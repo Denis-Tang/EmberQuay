@@ -131,7 +131,7 @@ export function createMatch(world, {players = [], botCount = 0, seconds = 300, w
   for (let i = 0, serial = 0; i < botCount; i++) {
     let id;
     do { id = `bot:${++serial}`; } while (roster.has(id));
-    if (!join({id, name: BOT_NAMES[i], appearance: i}, 'bot')) throw new Error('World has no clear bot spawn');
+    if (!join({id, name: BOT_NAMES[i], appearance: i}, 'bot', initialSpawns[players.length+i])) throw new Error('World has no clear bot spawn');
   }
 
   function addPlayer(player) {

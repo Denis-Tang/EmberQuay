@@ -38,6 +38,28 @@ test('online friends prevent pause, reserved seats do not', () => {
   assert.equal(roomTransition(null, loading, 'h').canPause, false);
 });
 
+test('only the desktop owner shortens playout, including while friends are present', () => {
+  const tickMs = 1000 / 60;
+  for (const id of ['h', 'f']) {
+    const { snapshots } = roomTransition(null, playing, id).cache;
+    for (let tick = 0; tick <= 12; tick++) {
+      snapshots.push({ matchId: 'first', tick, clock: tick / 60, players: [] }, tick * tickMs);
+    }
+    const initial = snapshots.sample(200);
+    assert.ok(Math.abs(initial.tick - (id === 'h' ? 10.75 : 9)) < 1e-8);
+    let previous = initial;
+    for (const at of [207, 214, 221, 228, 235, 242, 249]) {
+      const sample = snapshots.sample(at);
+      assert.equal(sample.mode, 'interp');
+      assert.ok(sample.tick > previous.tick && sample.tick <= 12);
+      assert.ok(sample.tick - previous.tick <= 7 * 1.12 / tickMs + 1e-8);
+      previous = sample;
+    }
+    assert.equal(snapshots.sample(257).mode, 'extrap');
+    assert.equal(snapshots.sample(280).mode, 'starved');
+  }
+});
+
 test('only the current match retains input, prediction, snapshots, interpolation and events', () => {
   const state = roomTransition(null, playing, 'f');
   const cache = state.cache;

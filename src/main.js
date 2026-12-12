@@ -43,7 +43,7 @@ async function boot({district=defaultDistrict,session=null}={}) {
   const renderReference=verifyMode&&query.has('render-reference');
   // Headless GPU benchmark: scripted input, never requests pointer lock or reads OS input.
   const benchMode=!session&&import.meta.env.DEV&&query.has('bench');
-  const lanProbeMode=session&&navigator.webdriver===true&&query.has('lanprobe');
+  const lanProbeMode=(session||window.emberDesktop)&&navigator.webdriver===true&&query.has('lanprobe');
   const measureFrames=benchMode||lanProbeMode;
   let loadingStarted=measureFrames?performance.now():0;
   let loadMs, menuMs, shotTiming;
@@ -57,6 +57,7 @@ async function boot({district=defaultDistrict,session=null}={}) {
   const ui=createUI(root,{
     onDistrict:switchDistrict,onMenu:returnToMenu,
     district,lan:Boolean(session),onLobby:()=>{
+      if(session?.single){session.leave();return;}
       if(session?.room.phase==='results'&&session.room.hostId===session.id&&session.requestLobby()){
         lanReturning=true;
         return;
@@ -70,11 +71,11 @@ async function boot({district=defaultDistrict,session=null}={}) {
     onStyles:next=>applyStyles(next),
   });
   audio.setVolume(ui.settings.volume);
-  if(window.emberDesktop)import('./desktop-bridge.js').then(m=>m.installDesktopBridge(window.emberDesktop)).catch(console.error);
+  if(window.emberDesktop)import('./desktop-bridge.js').then(m=>m.installDesktopBridge(window.emberDesktop,openRoom)).catch(console.error);
   function showLoading(){
     const {name,en}=districtInfo(district);
     document.title=name+' · '+en.toLowerCase().replace(/\b[a-z]/g,c=>c.toUpperCase());
-    ui.screen('start',{loading:!session,message:`正在绘制${name}…`});
+    ui.screen('start',{loading:!session||session.single,message:`正在绘制${name}…`});
   }
   showLoading();
   await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
@@ -136,7 +137,7 @@ async function boot({district=defaultDistrict,session=null}={}) {
   }
   async function mountMatch(){
     renderer.domElement.setAttribute('aria-label',`${districtInfo(district).name} 3D 游戏画面`);
-    bindMatch(await createMatchScene(district,{renderReference,effectsRoot,botPool,onShot:botShot,onKill,onStep:enemyStep}));
+    bindMatch(await createMatchScene(district,{renderReference,effectsRoot,botPool:session?null:botPool,onShot:botShot,onKill,onStep:enemyStep}));
     if(vm.scene.environment!==scene.environment)modelList=Object.values(models);
     for(const model of Object.values(models)){
       model.setLighting?.(district);
@@ -144,9 +145,10 @@ async function boot({district=defaultDistrict,session=null}={}) {
       model.scene.environmentIntensity=scene.environment ? .72 : 1;
     }
   }
-  await mountMatch();
-  const predictor=session?createLanPredictor(await loadLanLayout(district)):null;
-  if(bootRoom) {
+  const legacy=session&&!session.single;
+  if(!session?.single)await mountMatch();
+  let predictor=legacy?createLanPredictor(await loadLanLayout(district)):null;
+  if(legacy) {
     // Loading the scene can span the end of a round. A lobby change is not a layout mismatch or a leave.
     if(session.room.matchId!==bootRoom.matchId||session.room.map!==bootRoom.map){returnToLan();return;}
     if(bootRoom.layoutVersion!==layoutVersion(map)) {
@@ -173,7 +175,7 @@ async function boot({district=defaultDistrict,session=null}={}) {
   const rifleAim=()=>weapon==='rifle'&&aimMouse&&!equipFor&&!reloadFor;
   const keys=new Set();
   const held=action=>keys.has(ui.settings.bindings[action]);
-  const remote=session?createLanActors(scene,undefined,enemyStep):null;
+  let roomActors,remote=legacy?createLanActors(scene,undefined,enemyStep):null;
   // LAN shares the HUD and equipment with solo play, using predicted weapon state.
   let lanSampleMode, lanPoseStep=0;
   let lanWeapon='rifle', lanFrame=null, lanSelf=null, lanPeers=[], lanRenderedPeers=[], lanStepTime=0, lanView, lanReload=false, lanEquipFromScope=false;
@@ -181,18 +183,19 @@ async function boot({district=defaultDistrict,session=null}={}) {
   const lanNames=new Map();
   const lanFrom=new T.Vector3(),lanTo=new T.Vector3();
   const lanPendingShots=[];
-  const lanShots=session?createLanShotPresentation({
+  const createShots=()=>createLanShotPresentation({
     predicted:presentLanShot,fallback:presentLanFallback,
     hit:e=>{
       fx.impact(lanTo,side.subVectors(lanFrom,lanTo).normalize(),true);
       if(mode==='playing'){confirmCrosshairHit(e.weapon);ui.impact(e.head);audio.hit(e.head);}
     },
     wall:e=>fx.impact(lanTo,side.fromArray(e.wall),false),
-  }):null;
-  const lanShotTimeline=session?createLanShotTimeline(session.id,{own:confirmLanShot,hurt:showLanHurt}):null;
+  });
+  let lanShots=legacy?createShots():null;
+  let lanShotTimeline=legacy?createLanShotTimeline(session.id,{own:confirmLanShot,hurt:showLanHurt}):null;
   const lanFireFrame={predictedShots:0,modelFires:0,muzzles:[],rounds:[]};
   const crosshairRay=new T.Vector3();
-  const traceAimTargets=session?(o,d,max)=>traceLanHitboxes(lanRenderedPeers,session.id,o,d,max):(o,d,max)=>bots.trace(o,d,max);
+  const traceAimTargets=(o,d,max)=>session?traceLanHitboxes(lanRenderedPeers,session.id,o,d,max):bots.trace(o,d,max);
   let confirmedUntil=0;
   const dir=new T.Vector3(), side=new T.Vector3(), upper=new T.Vector3(), impactPoint=new T.Vector3(), start=new T.Vector3();
   const ejection=new T.Vector3(), velocity=new T.Vector3();
@@ -237,7 +240,7 @@ async function boot({district=defaultDistrict,session=null}={}) {
     applyQuality(autoTune.pick??'high');
     ui.setAutoQuality?.(autoTune.pick);
   };
-  changeQuality(ui.settings.quality);
+  if(match)changeQuality(ui.settings.quality);
   window.addEventListener('resize',resize);
   // Appearance is a client preference in both modes, never part of the LAN input.
   applyStyles=({hand,rifle,sniper,knife})=>{
@@ -267,7 +270,7 @@ async function boot({district=defaultDistrict,session=null}={}) {
   function inputsOff(){
     confirmedUntil=0;ui.setCrosshair('hidden','neutral');
     keys.clear();trigger=fireTap=aimTap=aimMouse=heavyTap=jumpTap=emptyHeld=lanReload=false;mouseX=mouseY=0;
-    if(session){lanStepTime=0;sendLanInput(false);}
+    if(session&&lanSelf){lanStepTime=0;sendLanInput(false);}
   }
   function spawn(p,fresh=false) {
     Object.assign(player,{x:p.x,y:0,z:p.z,yaw:p.yaw??0,pitch:fresh?.007:0,alive:true,hp:100,invulnerable:true,crouch:0});
@@ -289,45 +292,137 @@ async function boot({district=defaultDistrict,session=null}={}) {
     sun.shadow.needsUpdate=true;
     ui.screen('start');
   }
+  let sceneWork = Promise.resolve(), activeCache;
+  async function unmountMatch() {
+    // Let the last preset/style compile finish before releasing any of its materials.
+    const previous=warmScene;
+    warmScene=null;
+    if(previous)await previous.resume();
+    if(!match)return;
+    audio.stopReload();
+    fx.reset();
+    remote?.detach();
+    match.dispose();
+    bindMatch(null);
+    // Removing an environment changes the display programs even if the next map has none.
+    if(vm.scene.environment)modelList=Object.values(models);
+    for(const model of Object.values(models))model.scene.environment=null;
+    if(verifyMode)delete window.__ember.art;
+    renderer.renderLists.dispose();
+  }
+  async function rebuildMatch(next, cache) {
+    district=next;
+    if(measureFrames)loadingStarted=performance.now();
+    ui.setDistrict(district);
+    showLoading();
+    await mountMatch();
+    if(cache){
+      const layout=await loadLanLayout(district);
+      if(cache!==activeCache)return;
+      roomActors??=createLanActors(scene,undefined,enemyStep);
+      remote=roomActors;
+      cache.predictor=createLanPredictor(layout);
+      predictor=cache.predictor;
+      lanShots=createShots();
+      lanShotTimeline=createLanShotTimeline(session.id,{own:confirmLanShot,hurt:showLanHurt});
+    }else remote=null;
+    primary='rifle';
+    duration=ROUND_SECONDS;
+    seq=elapsed=warmTime=avatarClock=hudClock=displayedKills=sniperShots=0;
+    inspection=null;freezeBots=frameOnFire=false;mirrorEnabled=true;
+    spawn(match.defaultSpawn);
+    changeQuality(ui.settings.quality);
+    await prepareMatch(false,cache);
+  }
+  function loadFailed(error){
+    console.error(error);
+    mode='error';
+    if(session?.single)session.menu.error('地图初始化失败。请离开后重试。');
+    else ui.screen('error',{message:'地图初始化失败。请刷新页面后重试。'});
+  }
   async function switchDistrict(next){
     if(session||!ready||pending||(mode!=='start'&&mode!=='results')||!isDistrict(next)||next===district)return;
     ready=false;
     delete document.documentElement.dataset.emberReady;
     mode='start';
-    district=next;
-    if(measureFrames)loadingStarted=performance.now();
-    ui.setDistrict(district);
-    showLoading();
+    ui.screen('start',{loading:true,message:`正在绘制${districtInfo(next).name}…`});
     try{
       const url=new URL(location.href);
-      url.searchParams.set('map',district);
+      url.searchParams.set('map',next);
       history.replaceState(history.state,'',url);
-      // Let the last preset/style compile finish before releasing any of its materials.
-      const previous=warmScene;
-      warmScene=null;
-      await Promise.all([previous.resume(),new Promise(resolve=>requestAnimationFrame(resolve))]);
-      if(mode==='error')return;
       inputsOff();
-      audio.stopReload();
-      fx.reset();
-      match.dispose();
-      bindMatch(null);
-      if(verifyMode)delete window.__ember.art;
-      renderer.renderLists.dispose();
-      await mountMatch();
-      if(mode==='error')return;
-      primary='rifle';
-      duration=ROUND_SECONDS;
-      seq=elapsed=warmTime=avatarClock=hudClock=displayedKills=sniperShots=0;
-      inspection=null;freezeBots=frameOnFire=false;mirrorEnabled=true;
-      spawn(match.defaultSpawn);
-      changeQuality(ui.settings.quality);
-      await prepareMatch();
-    }catch(error){
-      console.error(error);
-      mode='error';
-      ui.screen('error',{message:'地图初始化失败。请刷新页面后重试。'});
+      await Promise.all([unmountMatch(),new Promise(resolve=>requestAnimationFrame(resolve))]);
+      if(mode!=='error')await rebuildMatch(next);
+    }catch(error){loadFailed(error);}
+  }
+  function stopRoomMatch(){
+    ready=false;
+    delete document.documentElement.dataset.emberReady;
+    mode='start';
+    pending=null;
+    if(document.pointerLockElement===renderer.domElement)document.exitPointerLock();
+    lanShotTimeline?.reset();
+    lanShotTimeline=lanShots=predictor=lanFrame=lanSelf=null;
+    lanPeers=[];lanRenderedPeers=[];lanPendingShots.length=0;
+    lanNames.clear();lanCorrection.set(0,0,0);
+    lanView=lanSampleMode=undefined;lanPoseStep=lanStepTime=0;
+    lanWeapon='rifle';lanEquipFromScope=false;
+    inputsOff();
+    ui.screen('start',{loading:true});
+  }
+  function followRoom(room){
+    const view=session.view;
+    if(activeCache!==view?.cache){
+      const cache=activeCache=view?.cache;
+      stopRoomMatch();
+      // A slow tab can receive another map, a leave or results during an async compile.
+      // Finish releasing the old scene before mounting the most recent request.
+      sceneWork=sceneWork.then(async()=>{
+        await unmountMatch();
+        if(!cache||activeCache!==cache||!room.matchId||session.room.phase==='results')return;
+        await rebuildMatch(room.map,cache);
+        if(activeCache!==cache||session.room.phase==='results'||mode==='error')return;
+        const version=layoutVersion(map);
+        if(version!==room.layoutVersion||!session.confirmLayout(version)){
+          session.menu.error('地图版本与房主不一致或连接已断开，无法确认地图。');
+        }
+      }).catch(loadFailed);
+      return;
     }
+    if(!room)return;
+    if(room.phase==='results'){
+      if(ready&&session.latest?.over){
+        lanFrame=session.latest;
+        applyLanState(lanFrame);
+        finish();
+      }
+      return;
+    }
+    if(!ready||!session.latest||room.phase!=='playing')return;
+    if(!lanFrame){
+      lanFrame=session.latest;
+      applyLanState(lanFrame);
+      ui.screen('start',{message:'已同步对局。点击「进入对局」后才会锁定鼠标。'});
+    }
+    if(mode==='pause')ui.screen('pause');
+  }
+  async function openRoom(){
+    if(session||!ready||pending||mode!=='start')return;
+    const {openLanLobby}=await import('./lan-client.js');
+    if(session||!ready||mode!=='start'||root.querySelector('.eq-lan'))return;
+    const onSolo=()=>{
+      if(!session){root.querySelector('.eq-ui').inert=false;return;}
+      activeCache=undefined;
+      stopRoomMatch();
+      session=null;
+      ui.setRoom(null);
+      sceneWork=sceneWork.then(async()=>{
+        await unmountMatch();
+        await rebuildMatch(district);
+      }).catch(loadFailed);
+    };
+    const next=await openLanLobby(root,{district,owner:window.emberDesktop.lan,onSolo});
+    attachRoom(next);
   }
   function rankRows(){
     if(session)return lanPeers.map(({id,name,kills,deaths,kind,connected})=>({name,kills,deaths,connected,isPlayer:id===session.id,
@@ -348,6 +443,7 @@ async function boot({district=defaultDistrict,session=null}={}) {
   function pause() {
     if(mode!=='playing')return;
     mode='pause';inputsOff();ui.screen('pause');
+    if(session?.view?.canPause)session.command('pause');
     syncArmory();
     warmScene.resume();
   }
@@ -373,7 +469,11 @@ async function boot({district=defaultDistrict,session=null}={}) {
     ui.screen(mode,{message:'无法锁定鼠标。请将此标签页切到前台，再点击进入；若仍失败，请用 Chrome 或 Edge。'});
   }
   startInput=(kind)=>{
-    if(!ready||pending||mode==='playing'||(session&&session.room.phase!=='playing'))return;
+    if(!ready||pending||mode==='playing'||(session&&session.room?.phase!=='playing'))return;
+    if(session?.single){
+      if(!lanSelf)return;
+      if(lanProbe?.active){enterPlay(kind);return;}
+    }
     if(!renderer.domElement.requestPointerLock) {
       ui.screen(mode,{message:'此浏览器不支持鼠标锁定。请用电脑上的 Chrome 或 Edge 打开。'});return;
     }
@@ -384,6 +484,7 @@ async function boot({district=defaultDistrict,session=null}={}) {
   };
   function enterPlay(kind) {
     pending=null;
+    if(session?.view?.host&&session.room.paused)session.command('resume');
     if(lanSelf?.staged){
       // Accept controls immediately, but keep the menu and its camera until the real spawn.
       mode='playing';
@@ -451,7 +552,7 @@ async function boot({district=defaultDistrict,session=null}={}) {
       resumeHold(){if(active)applyActions(heldActions);},
       look(rawDt,mouse){if(active)mouseX-=turnRate*rawDt/mouse;},
       record(now,timing){
-        if(!active)return;
+        if(!active||!session)return;
         frames.push({t:performance.timeOrigin+now,cam:camera.position.toArray(),
           predictedStep:lanPoseStep,remoteMode:lanSampleMode,
           serverClock:lanFrame?.clock,remoteClock:lanView,
@@ -475,7 +576,7 @@ async function boot({district=defaultDistrict,session=null}={}) {
       // Request the lock in the user gesture, but keep gameplay paused until the last warm draw.
       await warmScene.resume();
       if(pending&&mode!=='error'&&document.pointerLockElement===renderer.domElement)enterPlay(pending);
-    }else if(mode==='error'||(session&&mode==='results'))document.exitPointerLock();
+    }else if(mode==='error'||session)document.exitPointerLock();
   });
   document.addEventListener('pointerlockerror',lockFailed);
   document.addEventListener('visibilitychange',()=>{
@@ -1095,7 +1196,7 @@ async function boot({district=defaultDistrict,session=null}={}) {
     fpsCount++;fpsAccum+=rawDt;
     if(fpsAccum>=.64){fps=fpsCount/fpsAccum;fpsCount=fpsAccum=0;}
     if(session){
-      lanSimulation(dt,rawDt);
+      if(!session.single||(session.room?.phase==='playing'&&!session.room.paused))lanSimulation(dt,rawDt);
       if(mode==='start'||mode==='results'){warmTime+=dt;placed(mode==='start'?shots.vista:shots.quay,true);}
     }else if(inspection){
       placed(inspection);if(inspection.weapon&&!inspection.hold)view().update(dt,{});
@@ -1114,8 +1215,8 @@ async function boot({district=defaultDistrict,session=null}={}) {
   const rafIntervals=[];
   let lastRaf=0,lastDraw=-Infinity;
   function frame(now) {
-    if(mode==='error'||stepped)return;
-    if(!ready){requestAnimationFrame(frame);return;}
+    if(stepped||(mode==='error'&&!session?.single))return;
+    if(!ready||(session?.single&&(!lanFrame||mode==='error'))){requestAnimationFrame(frame);return;}
     if(lastRaf){rafIntervals.push(now-lastRaf);if(rafIntervals.length>120)rafIntervals.shift();}
     lastRaf=now;
     // Auto-quality calibration (about half a second on the start screen) draws every frame twice:
@@ -1242,37 +1343,45 @@ async function boot({district=defaultDistrict,session=null}={}) {
     window.__emberSwitch={memory:()=>({...renderer.info.memory})};
   }
   if(session){
-    if(session.room.phase==='lobby'){returnToLan();return;}
-    session.onRoomChange(room=>{
-      // Reliable terminal state is sent before room(results). Commit it here,
-      // even if this tab is in the background and rAF is paused.
-      if(room.phase==='results'&&session.latest?.over){
-        const result=session.latest;
-        if(lanFrame!==result){lanFrame=result;applyLanState(result);lanEvents();}
-        finish();
-      }
-      if(room.phase==='lobby'){
+    if(!session.single){
+      if(session.room.phase==='lobby'){returnToLan();return;}
+      session.onRoomChange(room=>{
+        // Reliable terminal state is sent before room(results). Commit it here,
+        // even if this tab is in the background and rAF is paused.
+        if(room.phase==='results'&&session.latest?.over){
+          const result=session.latest;
+          if(lanFrame!==result){lanFrame=result;applyLanState(result);lanEvents();}
+          finish();
+        }
+        if(room.phase==='lobby'){
+          lanShotTimeline.reset();
+          if(lanReturning||mode!=='results'){returnToLan();return;}
+          ui.screen('results',{rows:rankRows(),kills:player.kills,deaths:player.deaths,message:'房主已回到等待区。点击「返回联机房间」加入下一局。'});
+        }
+        if(room.phase==='playing'&&room.matchId!==bootRoom.matchId){
+          lanShotTimeline.reset();
+          returnToLan();
+        }
+      });
+      function disconnected(){
         lanShotTimeline.reset();
-        if(lanReturning||mode!=='results'){returnToLan();return;}
-        ui.screen('results',{rows:rankRows(),kills:player.kills,deaths:player.deaths,message:'房主已回到等待区。点击「返回联机房间」加入下一局。'});
+        pending=null;mode='error';inputsOff();
+        if(document.pointerLockElement===renderer.domElement)document.exitPointerLock();
+        ui.screen('error',{message:'与房主的连接已断开。可返回联机房间重试。'});
       }
-      if(room.phase==='playing'&&room.matchId!==bootRoom.matchId){
-        lanShotTimeline.reset();
-        returnToLan();
-      }
-    });
-    function disconnected(){
-      lanShotTimeline.reset();
-      pending=null;mode='error';inputsOff();
-      if(document.pointerLockElement===renderer.domElement)document.exitPointerLock();
-      ui.screen('error',{message:'与房主的连接已断开。可返回联机房间重试。'});
+      session.onDisconnect(disconnected);
+      if(session.connected===false){disconnected();return;}
+      if(session.latest){lanFrame=session.latest;applyLanState(lanFrame);}
     }
-    session.onDisconnect(disconnected);
-    if(session.connected===false){disconnected();return;}
-    if(session.latest){lanFrame=session.latest;applyLanState(lanFrame);}
+  }
+  function attachRoom(next){
+    session=next;
+    ui.setRoom(next);
+    session.onRoomChange(followRoom);
+    followRoom(session.room);
   }
   let countPrograms;
-  async function prepareMatch(initial=false){
+  async function prepareMatch(initial=false,cache){
     const {shots,ao}=match;
     if(verifyMode&&query.has('art')) {
       const {createArtProbe}=await import('./art-probe.js');
@@ -1285,7 +1394,9 @@ async function boot({district=defaultDistrict,session=null}={}) {
     if(initial)audio.prepare();
     await ui.warmHud({player,enemies:remote?.actors??bots.actors,map:match.radar});
     if(mode==='error')return;
-    const remotePool=remote?.prime(session.latest?.players??[],session.id);
+    const peers=session?.single ? [...(session.room?.players??[]),
+      ...Array.from({length:session.room?.botCount??0},(_,appearance)=>({kind:'bot',appearance}))] : session?.latest?.players;
+    const remotePool=remote?.prime(peers??[],session.id,scene);
     warmScene=createSceneWarmup(()=>mode,()=>config,async({worldDisplay,offscreen},allowed)=>{
       const normalMaterial=worldDisplay?null:ao.normalMaterial;
       // Reattach spare LAN models when a preset change needs different shader variants.
@@ -1304,18 +1415,26 @@ async function boot({district=defaultDistrict,session=null}={}) {
       }finally{remotePool?.removeFromParent();}
     });
     await warmScene.request();
-    if(mode==='error')return;
+    if(cache&&cache!==activeCache)return;
+    if(mode==='error'){
+      session?.menu?.error('画面预热失败，无法确认地图。');
+      return;
+    }
     render();
     if(measureFrames)loadMs=performance.now()-loadingStarted;
     countPrograms=measureFrames?createProgramCounter(renderer.info.programs):null;
     ready=true;
     // DOM-visible readiness for the desktop smoke test and other external drivers.
     document.documentElement.dataset.emberReady='1';
+    if(session?.single){then=performance.now();return;}
     if(session?.latest?.over){lanEvents();finish();}
     else ui.screen('start',session?{message:'已同步进行中的对局。点击「进入对局」后才会锁定鼠标。'}:{});
     then=performance.now();
   }
-  await prepareMatch(true);
+  if(session?.single){
+    audio.prepare();
+    attachRoom(session);
+  }else await prepareMatch(true);
   requestAnimationFrame(frame);
 }
 
@@ -1323,7 +1442,7 @@ async function start() {
   if(query.get('lan')!=='1')return boot();
   const {openLanLobby}=await import('./lan-client.js');
   const session=await openLanLobby(root,{district:defaultDistrict});
-  return boot({district:session.room.map,session});
+  return boot({district:session.room?.map??defaultDistrict,session});
 }
 
 start().catch(error=>{

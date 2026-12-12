@@ -51,17 +51,25 @@ export function createLanActors(scene, kit = createBotModelKit(), onStep) {
     models.get(style).push(model);
   }
 
-  // Once at boot, before warmScene. Bots are fixed for the match. Reserve every other
-  // human seat too, including staged and future joins. Only update creates actors.
-  // Detach the returned group after warming; scene.add takes individual roots out of it.
-  function prime(peers,self) {
+  // Desktop rooms warm before the first snapshot. Reuse parked rigs across maps.
+  function detach() {
+    for (const [id, actor] of byId) remove(id, actor);
+    actors = [];
+    pool.removeFromParent();
+    scene = null;
+  }
+  function prime(peers,self,world = scene) {
+    scene = world;
+    function reserve(style) {
+      if (!models.get(style)?.length) park(style,createModel(style));
+    }
     const freeSeats = new Set(humanDyes.map((_,i) => BOT_UNIFORMS + i));
     for (const peer of peers) {
       const style = uniform(peer);
       freeSeats.delete(style);
-      if (peer.id !== self) park(style,createModel(style));
+      if (peer.id !== self) reserve(style);
     }
-    for (const style of freeSeats) park(style,createModel(style));
+    for (const style of freeSeats) reserve(style);
     scene.add(pool);
     return pool;
   }
@@ -133,7 +141,7 @@ export function createLanActors(scene, kit = createBotModelKit(), onStep) {
     actors=next;
   }
 
-  return { prime, update, flashMeshes:kit.flashMeshes, get actors(){return actors;}, muzzle(id,out){
+  return { prime, detach, update, flashMeshes:kit.flashMeshes, get actors(){return actors;}, muzzle(id,out){
     const actor=byId.get(id);
     if(actor?.alive && actor.model.root.visible) return actor.model.visualMuzzle.getWorldPosition(out);
   } };

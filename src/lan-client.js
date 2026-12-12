@@ -1,3 +1,5 @@
+import { roomTransition } from './room-state.js';
+import { createRoomMenu } from './room-menu.js';
 import { loadLanLayout } from './lan-layout.js';
 import { LAN_INPUT_PROTOCOL } from './lan-movement.js';
 import { createSnapshotBuffer, lanInterpolationOptions } from './lan-interp.js';
@@ -43,7 +45,7 @@ function saveName(name) {
   catch { /* The current connection does not depend on storage. */ }
 }
 
-export function openLanLobby(root, { district = 'cyber' } = {}) {
+export function openLanLobby(root, { district = 'cyber', owner = null, onSolo } = {}) {
   const panel = document.createElement('section');
   panel.className = 'eq-lan';
   panel.setAttribute('aria-labelledby', 'eq-lan-title');
@@ -135,10 +137,12 @@ export function openLanLobby(root, { district = 'cyber' } = {}) {
   endpoint.protocol = origin.protocol === 'https:' ? 'wss:' : 'ws:';
 
   let socket, connection = 'idle', joining = null, problem = '';
-  let resume = savedSession(), id = null, roomId = null, room = null, latest = null;
+  let resume = owner ? null : savedSession(), id = null, roomId = null, room = null;
+  let single = Boolean(owner), view, menu;
+  const emptyCache = () => ({ latest: null, events: [], seq: 0, snapshots: createSnapshotBuffer() });
+  let cache = emptyCache();
   let rooms = null, selected = resume?.roomId ?? ROOM_IDS[0], preselectedMap = district;
-  let pending = null, events = [], seq = 0, handedOff = false, left = false;
-  let snapshots = createSnapshotBuffer();
+  let pending = null, handedOff = false, left = false;
   let layoutCheck = null, layoutProblem = '', rosterKey = '';
   // The DOM limit counts UTF-16 units; the server limit counts Unicode code points.
   name.maxLength = 2 * NAME_LIMIT;
@@ -166,23 +170,39 @@ export function openLanLobby(root, { district = 'cyber' } = {}) {
   const session = {
     get id() { return id; },
     get room() { return room; },
-    get latest() { return latest; },
+    get latest() { return cache.latest; },
+    get single() { return single; },
+    get view() { return view; },
+    get menu() { return menu; },
+    command(type, map) { return send({ type, map, matchId: room.matchId }); },
+    confirmLayout(layoutVersion) {
+      return send({ type: 'layout', map: room.map, matchId: room.matchId, layoutVersion });
+    },
     get connected() { return socketOpen(); },
-    sampleRemote(now) { return snapshots.sample(now); },
+    sampleRemote(now) { return cache.snapshots.sample(now); },
     takeEvents() {
-      const batch = events;
-      events = [];
+      const batch = cache.events;
+      cache.events = [];
       return batch;
     },
     sendInput(fields) {
-      if (id == null || room?.phase !== 'playing' || !send({ ...fields, type: 'input', seq: seq + 1 })) return false;
-      return ++seq;
+      if (id == null || room?.phase !== 'playing' || room.paused || (single && !ownLayoutReady())) return false;
+      if (!send({ ...fields, type: 'input', seq: cache.seq + 1, ...(single && { matchId: room.matchId }) })) return false;
+      return ++cache.seq;
     },
     requestLobby() { return id != null && send({ type: 'lobby' }); },
     leave() {
       if (left) return;
+      if (single && !owner) {
+        send({ type: 'leave' });
+        closeForNavigation();
+        socket = null;
+        returnToJoin('', selectedRoom()?.joinable);
+        return;
+      }
       left = true;
-      saveSession(null);
+      if (!owner) saveSession(null);
+      menu?.dispose();
       if (id != null) send({ type: 'leave' });
       window.removeEventListener('pagehide', closeForNavigation);
       closeForNavigation();
@@ -208,6 +228,7 @@ export function openLanLobby(root, { district = 'cyber' } = {}) {
   const role = player => player.kind === 'bot' ? 'BOT' : player.id === room?.hostId ? '房主' : '玩家';
 
   function renderRoster(summary) {
+    const { latest } = cache;
     const players = room?.players ?? [];
     const online = players.filter(player => player.kind !== 'bot' && player.connected !== false).length;
     const bots = room?.botCount ?? summary?.botCount ?? 0;
@@ -233,7 +254,7 @@ export function openLanLobby(root, { district = 'cyber' } = {}) {
       if (player.kind === 'bot') return row(player.name, role(player), '');
       const connected = player.connected !== false;
       return row(player.name, role(player), [player.id === id && '你', connected ? '在线' : '掉线',
-        connected && room.phase !== 'results' && (player.ready ? '地图已确认' : '地图待确认')].filter(Boolean).join(' · '), connected);
+        connected && room.phase !== 'results' && room.phase !== 'menu' && (player.ready ? '地图已确认' : '地图待确认')].filter(Boolean).join(' · '), connected);
     });
     if (room && bots && !players.some(player => player.kind === 'bot')) rows.push(row(`${bots} 名 AI 对手`, 'BOT', '固定编制'));
     list.replaceChildren(...rows);
@@ -246,7 +267,15 @@ export function openLanLobby(root, { district = 'cyber' } = {}) {
     // Observable by external drivers (desktop smoke test): socket state and whether the room list arrived.
     panel.dataset.connection = connection;
     panel.dataset.rooms = rooms ? 'ready' : 'pending';
-    if (handedOff || left) return;
+    if (left) return;
+    if (single) {
+      menu ??= createRoomMenu(panel, session, { owner, onSolo, send });
+      renderRoster(selectedRoom());
+      menu.render({ connection, joining, summary: selectedRoom(), problem: layoutProblem || problem });
+      return;
+    }
+    if (handedOff) return;
+    test('rooms').hidden = !rooms;
     const open = connection === 'open', busy = connection === 'connecting' || Boolean(joining);
     const summary = selectedRoom(), phase = room?.phase;
     let message;
@@ -300,6 +329,7 @@ export function openLanLobby(root, { district = 'cyber' } = {}) {
   }
 
   function handoff() {
+    const { latest } = cache;
     if (handedOff || left || id == null || room?.phase !== 'playing' || !ownLayoutReady() || !latest || latest.over ||
       latest.matchId !== room.matchId || !latest.players.some(player => player?.id === id && player.connected !== false)) return;
     handedOff = true;
@@ -325,7 +355,19 @@ export function openLanLobby(root, { district = 'cyber' } = {}) {
   }
 
   function receiveRoom(message) {
-    if (id == null || roomId !== message.roomId || !['lobby', 'playing', 'results'].includes(message.phase) || !Array.isArray(message.players)) return;
+    if (id == null || roomId !== message.roomId || !Array.isArray(message.players)) return;
+    if (single) {
+      if (!isDistrict(message.map) || !['menu', 'loading', 'playing', 'results'].includes(message.phase)) return;
+      if (room?.matchId !== message.matchId) problem = layoutProblem = '';
+      room = message;
+      view = roomTransition(view, room, id);
+      cache = view.cache;
+      render();
+      resolve(session);
+      for (const listener of roomListeners) listener(room);
+      return;
+    }
+    if (!['lobby', 'playing', 'results'].includes(message.phase)) return;
     if (room?.map !== message.map || room?.layoutVersion !== message.layoutVersion || room?.phase !== message.phase ||
       (ownLayoutReady() && message.players.some(player => player.id === id && !player.ready))) {
       layoutCheck = null;
@@ -334,17 +376,17 @@ export function openLanLobby(root, { district = 'cyber' } = {}) {
     room = message;
     if (room.phase === 'lobby') {
       // Keep the finished snapshot available to room listeners on return to lobby.
-      if (!latest?.over) latest = null;
-      events = [];
+      if (!cache.latest?.over) cache.latest = null;
+      cache.events = [];
     } else {
-      if (latest?.matchId !== room.matchId) {
-        latest = null;
-        events = [];
+      if (cache.latest?.matchId !== room.matchId) {
+        cache.latest = null;
+        cache.events = [];
       }
       if (pending?.state.matchId === room.matchId) {
-        latest = pending.state;
-        events = pending.events;
-        snapshots = pending.snapshots;
+        cache.latest = pending.state;
+        cache.events = pending.events;
+        cache.snapshots = pending.snapshots;
       }
       pending = null;
     }
@@ -357,6 +399,7 @@ export function openLanLobby(root, { district = 'cyber' } = {}) {
   function receiveState(message) {
     if (id == null || (message.roomId != null && message.roomId !== roomId) || message.matchId == null ||
       !Number.isFinite(message.tick) || !Array.isArray(message.players)) return;
+    if (single && message.matchId !== room?.matchId) return;
     const batch = Array.isArray(message.events) ? message.events.map((event, eventIndex) => ({
       ...event, tick: event.tick ?? message.tick, eventIndex,
     })) : [];
@@ -375,13 +418,21 @@ export function openLanLobby(root, { district = 'cyber' } = {}) {
       pending.snapshots.push(message, receivedAt);
       return;
     }
-    if (latest?.matchId === message.matchId && message.tick <= latest.tick) return;
-    if (latest?.matchId !== message.matchId) {
-      snapshots = createSnapshotBuffer(lanInterpolationOptions(message.tickRate ?? room.tickRate));
+    if (cache.latest?.matchId === message.matchId && message.tick <= cache.latest.tick) return;
+    const first = cache.latest?.matchId !== message.matchId;
+    if (first && !single) {
+      cache.snapshots = createSnapshotBuffer(lanInterpolationOptions(message.tickRate ?? room.tickRate));
     }
-    latest = message;
-    snapshots.push(message, receivedAt);
-    events.push(...batch);
+    cache.latest = message;
+    cache.snapshots.push(message, receivedAt);
+    cache.events.push(...batch);
+    if (single) {
+      if (message.over || first) {
+        render();
+        for (const listener of roomListeners) listener(room);
+      }
+      return;
+    }
     handoff();
     if (room.phase === 'results') render();
   }
@@ -389,7 +440,9 @@ export function openLanLobby(root, { district = 'cyber' } = {}) {
   function requestJoin(request) {
     if (!socketOpen() || joining || id != null) return;
     problem = '';
-    if (send({ type: 'join', protocol: LAN_INPUT_PROTOCOL, ...request })) joining = request;
+    if (send({ type: 'join', protocol: LAN_INPUT_PROTOCOL, ...request })) {
+      joining = { roomId: request.roomId, name: request.name, token: request.token };
+    }
     else problem = '无法发送加入请求，请重试。';
     render();
   }
@@ -398,17 +451,34 @@ export function openLanLobby(root, { district = 'cyber' } = {}) {
     if (resume) requestJoin({ roomId: resume.roomId, token: resume.token });
   }
 
-  function connect() {
+  function returnToJoin(reason, reconnect) {
+    connection = 'closed';
+    problem = reason;
+    id = roomId = room = view = joining = resume = null;
+    if (!owner) saveSession(null);
+    cache = emptyCache();
+    for (const listener of roomListeners) listener(null);
+    render();
+    if (reconnect) connect();
+  }
+
+  async function connect() {
     connection = 'connecting';
     joining = null;
     problem = '';
-    id = roomId = room = latest = pending = layoutCheck = rooms = null;
+    id = roomId = room = view = pending = layoutCheck = rooms = null;
     layoutProblem = '';
-    events = [];
-    seq = 0;
-    let ws;
-    try { ws = new WebSocket(endpoint.href); }
-    catch {
+    cache = emptyCache();
+    let ws, ticket;
+    render();
+    try {
+      if (owner) ticket = await owner.session();
+      if (left) return;
+      const url = ticket ? new URL('/ws', ticket.url) : endpoint;
+      if (ticket) url.protocol = 'ws:';
+      ws = new WebSocket(url.href);
+    } catch (err) {
+      problem = err.message;
       connection = 'closed';
       render();
       return;
@@ -417,7 +487,10 @@ export function openLanLobby(root, { district = 'cyber' } = {}) {
     ws.addEventListener('open', () => {
       if (socket !== ws || left) return;
       connection = 'open';
-      tryResume();
+      if (ticket) {
+        requestJoin({ roomId: '1', name: '房主', map: district, hostToken: ticket.hostToken });
+        ticket = null;
+      } else tryResume();
       render();
     });
     ws.addEventListener('message', event => {
@@ -427,6 +500,10 @@ export function openLanLobby(root, { district = 'cyber' } = {}) {
       catch { return; }
       if (message?.type === 'rooms' && Array.isArray(message.rooms)) {
         const firstList = !rooms;
+        if (firstList && message.rooms.length === 1 && message.rooms[0]?.id === '1' && ['menu', 'loading', 'playing', 'results'].includes(message.rooms[0].phase)) {
+          single = true;
+          selected = '1';
+        }
         rooms = new Map(message.rooms.filter(entry => ROOM_IDS.includes(entry?.id)).map(entry => [entry.id, entry]));
         if (firstList && id == null && !resume && !joining && !selectedRoom()?.joinable) {
           selected = ROOM_IDS.find(key => rooms.get(key)?.joinable) ?? selected;
@@ -452,7 +529,7 @@ export function openLanLobby(root, { district = 'cyber' } = {}) {
           saveSession(resume);
         }
         name.value = acceptedName;
-        if (validName(acceptedName)) saveName(acceptedName);
+        if (!owner && validName(acceptedName)) saveName(acceptedName);
         render();
       } else if (message?.type === 'room') receiveRoom(message);
       else if (message?.type === 'state') receiveState(message);
@@ -473,17 +550,22 @@ export function openLanLobby(root, { district = 'cyber' } = {}) {
         render();
       }
     });
-    ws.addEventListener('close', () => {
+    ws.addEventListener('close', event => {
       if (socket !== ws || left) return;
       socket = null;
       connection = 'closed';
       joining = null;
-      if (handedOff) {
+      if (single) {
+        if (event.code !== 1000 && id && (owner || resume)) {
+          connect();
+          for (const listener of roomListeners) listener(null);
+        } else returnToJoin(event.reason || problem || DISCONNECTED, false);
+      } else if (handedOff) {
         for (const listener of disconnectListeners) listener(DISCONNECTED);
       } else {
-        id = roomId = room = latest = pending = layoutCheck = rooms = null;
+        id = roomId = room = pending = layoutCheck = rooms = null;
         layoutProblem = '';
-        events = [];
+        cache = emptyCache();
         render();
       }
     });
@@ -513,6 +595,7 @@ export function openLanLobby(root, { district = 'cyber' } = {}) {
   });
   for (const [map, button] of mapButtons) {
     button.addEventListener('click', () => {
+      if (single) return menu.select(map);
       if (id == null && selectedRoom()?.phase === 'empty') {
         preselectedMap = map;
         render();
@@ -520,6 +603,7 @@ export function openLanLobby(root, { district = 'cyber' } = {}) {
     });
   }
   start.addEventListener('click', () => {
+    if (single) return menu.start();
     if (isHost() && room.phase === 'results') session.requestLobby();
     else if (canStart()) send({ type: 'start' });
   });
@@ -527,7 +611,7 @@ export function openLanLobby(root, { district = 'cyber' } = {}) {
   resumeButton.addEventListener('click', tryResume);
   leave.addEventListener('click', () => {
     session.leave();
-    location.reload();
+    if (!single) location.reload();
   });
   invite.addEventListener('click', () => invite.select());
   const copyInvite = test('copy-invite');
@@ -542,6 +626,7 @@ export function openLanLobby(root, { district = 'cyber' } = {}) {
   back.addEventListener('click', event => {
     if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
     event.preventDefault();
+    if (single) return menu.back();
     session.leave();
     location.assign(back.href);
   });

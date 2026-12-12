@@ -130,3 +130,18 @@
 @media (max-width: 410px) {
   .eq-lan button.eq-lan-room { grid-template-columns: 1fr; }
 }
+
+.eq-lan[hidden], .eq-host-controls [hidden] { display: none !important; }
+.eq-lan-grid:has(.eq-lan-card[hidden]) { grid-template-columns: minmax(0, 460px); justify-content: center; }
+.eq-host-controls { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; margin-top: 14px; }
+.eq-host-controls > label { cursor: pointer; font-weight: 600; margin: 0; }
+.eq-host-controls > label input { min-height: 0; vertical-align: middle; accent-color: var(--eq-amber); }
+.eq-host-controls > p { color: var(--eq-danger); }
+.eq-host-controls .eq-lan-invite-row { width: 100%; }
+.eq-host-controls .eq-lan-invite-row input {
+  min-width: 0; padding: 10px; background: #17120f; color: var(--eq-amber);
+  border: 1px solid currentColor; font: 600 15px var(--eq-mono);
+}
+.eq-ui .eq-host-controls > button, .eq-ui .eq-lan-invite-row button {
+  border: 1px solid var(--eq-stroke); color: inherit; background: #ffffff12; padding: 6px 12px; cursor: pointer;
+}

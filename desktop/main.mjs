@@ -215,7 +215,8 @@ async function start() {
 
   if (args.smoke || args.smokeUpdate) {
     const { runSmoke } = await import('./smoke.mjs');
-    const code = await runSmoke({ args, log, lan, updater, windowOptions, pointerLockRequests, webRoot });
+    const code = await runSmoke({ args, log, lan, updater, windowOptions, pointerLockRequests, webRoot,
+      registerMain: win => { mainWindow = win; } });
     await lan.close().catch(() => {});
     session.defaultSession.flushStorageData();
     app.exit(code);

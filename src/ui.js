@@ -624,7 +624,7 @@ export function createUI(root, { district = 'cyber', lan = false, onLobby, onDis
       `${lan ? '与同一房间的玩家对战。' : info.description}<span>淘汰得分，阵亡后自动重生。</span>`;
     find('.eq-footer-id').innerHTML = `${info.name} <i></i> ${info.code} / ${info.number}`;
     setText(backpackDialog.querySelector('.eq-eyebrow'), `${info.code} / ${info.number} · FIELD LOADOUT`);
-    if (!lan) test('lan-entry').href = '/?lan=1&map=' + currentDistrict;
+    if (test('lan-entry')) test('lan-entry').href = '/?lan=1&map=' + currentDistrict;
     for (const button of mapButtons) {
       const selected = button.dataset.map === currentDistrict;
       button.setAttribute('aria-pressed', String(selected));
@@ -1010,7 +1010,40 @@ export function createUI(root, { district = 'cyber', lan = false, onLobby, onDis
     ctx.restore();
   }
 
+  let roomSession;
+  function setRoom(session) {
+    roomSession = session;
+    lan = Boolean(session);
+    if (lan) shell.dataset.room = session.view?.host ? 'host' : 'friend';
+    else delete shell.dataset.room;
+    shell.inert = lan;
+    clearFeedback();
+    const pause = find('[data-eq-panel="pause"]');
+    for (const node of shell.querySelectorAll('.eq-district, .eq-lan-entry, [data-eq-action="restart"], [data-eq-action="menu"]')) node.hidden = lan;
+    for (const node of shell.querySelectorAll('[data-eq-action="lobby"]')) node.textContent = '离开房间';
+    test('start').querySelector('span').lastChild.textContent = lan ? ' 进入对局' : ' 开始对局';
+    setText(find('.eq-clock .eq-eyebrow'), lan ? '联机死斗' : '个人死斗');
+    setText(find('.eq-mast-tag strong'), lan ? 'LAN 对战' : '本地对局');
+    setText(find('.eq-mast-tag span'), lan ? 'LOCAL NETWORK' : 'OFFLINE / PC');
+    find('.eq-shortcuts').lastChild.textContent = lan ? ' 对局菜单' : ' 暂停';
+    pause.querySelector('h1').firstChild.textContent = lan ? '对局菜单' : '对局暂停';
+    if (!lan) setText(pause.querySelector('p'), '点击继续对局以重新锁定鼠标。');
+    if (board.classList.contains('eq-board-lan') !== lan) {
+      board.classList.toggle('eq-board-lan', lan);
+      const row = board.querySelector('thead tr');
+      if (lan) row.children[1].insertAdjacentHTML('afterend', '<th scope="col">角色</th>');
+      else row.children[2].remove();
+    }
+  }
+
   function screen(kind, details = {}) {
+    if (roomSession && details.loading) clearFeedback();
+    if (roomSession && (kind === 'pause' || kind === 'start')) {
+      const target = find(`[data-eq-panel="${kind}"]`);
+      if (kind === 'pause') setText(target.querySelector('p'), roomSession.room?.paused
+        ? '对局已暂停。点击继续以恢复对局。' : '联机对局仍在进行。点击继续对局以重新锁定鼠标。');
+      roomSession.menu.mountControls(target);
+    }
     menu.inert = Boolean(details.loading);
     if (kind === 'results') {
       const ranked = rankedRows(details.rows ?? lastState?.rows);
@@ -1327,7 +1360,7 @@ export function createUI(root, { district = 'cyber', lan = false, onLobby, onDis
 
   screen('start');
   return {
-    screen, setDistrict, update, warmHud, setCrosshair, backpack, impact, hurt, killfeed, notice,
+    screen, setRoom, setDistrict, update, warmHud, setCrosshair, backpack, impact, hurt, killfeed, notice,
     showKillBadge, resetKillBadge, syncStylesFromStorage, settings, styles, setAutoQuality,
   };
 }

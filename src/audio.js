@@ -246,9 +246,9 @@ export function createAudio() {
     return sniperVoice(osc, filters, t, amp, duration, pan, attack, { sendWet });
   }
 
-  function shot(precision = false) {
+  function shot(precision = false, distinct = false) {
     const t = time();
-    if (t - lastShot < 0.045 || !Number.isFinite(t)) return;
+    if (!Number.isFinite(t) || (!distinct && t - lastShot < 0.045)) return;
     lastShot = t;
     const isSniper = precision === true || precision === 'sniper';
     const grit = 0.94 + Math.random() * 0.12;

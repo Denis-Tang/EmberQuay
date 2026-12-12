@@ -95,7 +95,7 @@ function http(url, pathname, options = {}) {
   });
 }
 
-const input = (seq, overrides = {}) => ({ type: 'input', seq, forward: false, back: false,
+const input = (seq, overrides = {}) => ({ type: 'input', seq, active: true, forward: false, back: false,
   left: false, right: false, jump: false, crouch: false, sprint: false, fire: false, aim: false,
   yaw: 0, pitch: 0, reload: false, weapon: 'rifle', ...overrides });
 const playerIn = (state, clientId) => state.players.find(({ id }) => id === clientId);
@@ -231,7 +231,7 @@ test('four-player lifecycle, host authority, reconnection, expiry and reliable r
   const lobby = await a.wait('room');
   assert.equal(owner.name, '房主');
   const members = lobby.players.map(({ id, name, connected, ready }) => ({ id, name, connected, ready }));
-  assert.deepEqual({ ...lobby, players: members }, { type: 'room', roomId: '1', botCount: 0, phase: 'lobby', hostId: owner.id, map: 'cyber',
+  assert.deepEqual({ ...lobby, players: members }, { type: 'room', roomId: '1', botCount: 0, tickRate: 60, phase: 'lobby', hostId: owner.id, map: 'cyber',
     players: [{ id: owner.id, name: '房主', connected: true, ready: false }], matchId: null, layoutVersion: lobby.layoutVersion });
   assert.ok(lobby.layoutVersion);
   a.send({ type: 'start' });
@@ -514,6 +514,7 @@ test('active disconnect freezes an airborne player, permits room-bound resume an
   assert.equal(restored.name, parked.name);
   assert.equal(restored.appearance, parked.appearance);
   assert.equal(restored.ammo, parked.ammo);
+  assert.equal(restored.staged, true);
   if (restored.connected !== undefined) assert.equal(restored.connected, true);
   a.send(input(1, { yaw: 1.25 })); // A new connection restarts input sequence numbers.
   await b.wait('state', s => playerIn(s, owner.id)?.yaw === 1.25);
@@ -556,13 +557,13 @@ test('an unconfirmed reconnect receives the final scoreboard but not live gamepl
   assert.ok(playerIn(result, identity.id));
 });
 
-test('a stalled pump catches up with bounded 30 Hz steps and one snapshot per batch', { timeout: 10000 }, async t => {
+test('a stalled pump catches up with 60 Hz steps and publishes all intermediate states', { timeout: 10000 }, async t => {
   const stall = new Int32Array(new SharedArrayBuffer(4));
   let calls = 0;
   const { url } = await serve(t, { seconds: 0.4, botCount: 0, makeMatch(world, options) {
     const match = createMatch(world, options);
     return { ...match, step(dt) {
-      assert.equal(dt, 1 / 30);
+      assert.equal(dt, 1 / 60);
       if (++calls === 1) Atomics.wait(stall, 0, 0, 190);
       match.step(dt);
     } };
@@ -580,10 +581,9 @@ test('a stalled pump catches up with bounded 30 Hz steps and one snapshot per ba
     gaps.push(next.tick - state.tick);
     state = next;
   }
-  assert.equal(state.tick, 12);
-  assert.equal(calls, 12);
-  assert.ok(gaps.some(gap => gap > 1), `no batched catch-up: ${gaps}`);
-  assert.ok(gaps.every(gap => gap >= 1 && gap <= 4), `invalid catch-up batch sizes: ${gaps}`);
+  assert.equal(state.tick, 24);
+  assert.equal(calls, 24);
+  assert.deepEqual(gaps, Array(24).fill(1));
 });
 
 test('a WebSocket knife stab produces a heavy shot and rejects non-boolean heavy input', { timeout: 5000 }, async t => {
@@ -642,11 +642,17 @@ test('real Harbor and Cyber layouts drive networked wall hits, damage, respawn a
     const [origin, destination] = poses.get(map);
     assert.equal(playerIn(initial, shooter.id).x, origin.x);
     assert.equal(playerIn(initial, target.id).z, destination.z);
+    b.send(input(0, {yaw: destination.yaw}));
+    await b.wait('state', s => {
+      const p = playerIn(s, target.id);
+      return !p.staged && (map === 'harbor' || p.shield === 0);
+    });
     a.send(input(100, { yaw: origin.yaw, fire: true, x: 9999, hp: 1, kills: 999, id: target.id }));
     a.send(input(101, { yaw: origin.yaw }));
     a.send(input(100, { yaw: origin.yaw, fire: true }));
     const fired = await b.wait('state', s => s.events.some(e => e.type === 'shot' && e.shooter === shooter.id));
     const shot = fired.events.find(e => e.type === 'shot');
+    assert.ok(fired.events.every(event => event.tick === fired.tick), 'events use their simulation tick');
     assert.equal(playerIn(fired, shooter.id).ammo, 29);
     assert.equal(playerIn(fired, shooter.id).hp, 100);
     assert.equal(playerIn(fired, shooter.id).x, origin.x);
@@ -696,8 +702,12 @@ test('real Harbor and Cyber layouts drive networked wall hits, damage, respawn a
   a.send({ type: 'start' });
   const scoreRound = await b.wait('room', r => r.phase === 'playing');
   await b.wait('state', s => s.tick === 0);
-  a.send(input(0, { yaw: poses.get('cyber')[0].yaw, fire: true }));
-  a.send(input(1, { yaw: poses.get('cyber')[0].yaw }));
+  const [aPose, bPose] = poses.get('cyber');
+  a.send(input(0, {yaw: aPose.yaw}));
+  b.send(input(0, {yaw: bPose.yaw}));
+  await b.wait('state', s => !playerIn(s, target.id).staged && playerIn(s, target.id).shield === 0);
+  a.send(input(1, { yaw: aPose.yaw, fire: true }));
+  a.send(input(2, { yaw: aPose.yaw }));
   const terminal = await b.wait('state', s => s.over);
   assert.equal(terminal.matchId, scoreRound.matchId);
   assert.ok(terminal.time > 0);

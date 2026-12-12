@@ -75,6 +75,7 @@ function carbine(builder,chest){
 export function createBotModelKit(){
   const {builder,material,dispose:disposeParts}=createBotGeometry();const suits=[];
   const flashGeo=new THREE.OctahedronGeometry(.5),amber=new THREE.MeshBasicMaterial({color:0xffbf70,toneMapped:false}),white=new THREE.MeshBasicMaterial({color:0xfff1ce,toneMapped:false});
+  const flashMeshes=[new THREE.Mesh(flashGeo,amber),new THREE.Mesh(flashGeo,white)];
 
   function create(index,{remote=false}={}){
     const i=index%UNIFORMS.length,pal=UNIFORMS[i],tall=1+(((index*7)%5)-2)*.009,frame=.980+(index%3)*.022;
@@ -96,7 +97,7 @@ export function createBotModelKit(){
     const traceChest=node(body,'legacy trace chest'),traceHead=node(traceChest,'legacy trace head'),traceGun=node(traceChest,'legacy trace prop');
     const skull=node(traceHead,'skull hit anchor'),muzzle=node(traceGun,'muzzle trace anchor');
     skull.position.set(0,.128,.028);muzzle.position.copy(flashSocket.position);
-    const flash=new THREE.Mesh(flashGeo,amber),core=new THREE.Mesh(flashGeo,white);flash.position.z=.10;flash.scale.set(.15,.13,.36);core.position.z=.06;core.scale.set(.104,.093,.24);flashSocket.add(flash,core);
+    const [flash,core]=flashMeshes.map(mesh=>mesh.clone());flash.position.z=.10;flash.scale.set(.15,.13,.36);core.position.z=.06;core.scale.set(.104,.093,.24);flashSocket.add(flash,core);
 
     const limbs=[],bones=[waist,chest];
     for(const s of [-1,1]){
@@ -302,8 +303,8 @@ export function createBotModelKit(){
       return {mode:movingPose?'locomotion':'staged',root:worldArray(root),facing:root.getWorldDirection(new THREE.Vector3()).toArray(),
         pelvis:worldArray(waist),left:limb(limbs[0],0),right:limb(limbs[1],1)};
     }
-    pose();return {root,muzzle,skull,pose,collapse,artPose,tall,frame};
+    pose();return {root,muzzle,skull,pose,collapse,artPose,tall,frame,visualMuzzle:flashSocket};
   }
   function dispose(){for(const suit of suits){suit.geometry.dispose();suit.skeleton.dispose();}disposeParts();flashGeo.dispose();amber.dispose();white.dispose();}
-  return {create,dispose};
+  return {create,dispose,flashMeshes};
 }

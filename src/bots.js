@@ -1,12 +1,12 @@
 import * as THREE from 'three';
 import { createBotModelKit } from './bot-model.js';
 import { eyeHeight } from './player-collision.js';
+import {BOT_SPAWN_SHIELD, SHOT_RANGE, VIEW_RANGE, advanceBotAim, advanceBotBurst, botDamage,
+  botFirstShot, botInitialThink, botReaction, botReadyToFire, botShotAligned, botShotError, botStyle, botThink} from './bot-gunner.js';
 
 const NAMES = ['岬鸦', '铁锚', '渡鸫', '砂雀', '白砾', '烟舟', '盐雁', '山鹞'];
 const RADIUS = .34;
 const CELL = 1.25;
-const VIEW_RANGE = 37;
-const SHOT_RANGE = 44;
 const TRAVEL_SPEED = 5.35; // Matches standing, unscoped rifle movement in main.js.
 const TAU = Math.PI * 2;
 const sq = x => x * x;
@@ -194,7 +194,7 @@ export function createBots({ scene, map, onShot, onKill, count = 6, seed = 0x454
     return {
       id: `bot-${index+1}`, name: NAMES[index % NAMES.length] + (index >= NAMES.length ? ` ${Math.floor(index / NAMES.length) + 1}` : ''),
       x: 0, y: 0, z: 0, hp: 0, alive: false, kills: 0, deaths: 0, model,
-      style: { combatSpeed: 3.05 + rand()*.75, range: 8.3 + rand()*5, accuracy: .91 + rand()*.15 },
+      style: botStyle(rand),
       skull: new THREE.Vector3(), fallAxis: new THREE.Vector3(),
     };
   });
@@ -288,11 +288,11 @@ export function createBots({ scene, map, onShot, onKill, count = 6, seed = 0x454
   function spawn(a, player) {
     const p = findSpawn(player);
     Object.assign(a, {
-      x: p.x, y: 0, z: p.z, hp: 100, alive: true, shield: .88, yaw: p.yaw + Math.PI,
+      x: p.x, y: 0, z: p.z, hp: 100, alive: true, shield: BOT_SPAWN_SHIELD, yaw: p.yaw + Math.PI,
       vx: 0, vz: 0, phase: random()*TAU, gait: 0, legYaw: 0, aim: 0, pitch: 0,
       recoil: 0, flash: 0, clock: random()*TAU, focus: null, memory: null, goal: null, path: [],
-      think: .06+random()*.28, aimHead: false, plan: 0, strafe: random() < .5 ? -1 : 1, switchIn: .5,
-      shotIn: .68+random()*.43, burst: 0, stuck: 0, respawnIn: 0, deadFor: 0,
+      think: botInitialThink(random), aimHead: false, plan: 0, strafe: random() < .5 ? -1 : 1, switchIn: .5,
+      shotIn: botFirstShot(random), burst: 0, stuck: 0, respawnIn: 0, deadFor: 0,
       fallX: 0, fallZ: 0, notice: null,
     });
     a.model.root.visible = true;
@@ -361,7 +361,7 @@ export function createBots({ scene, map, onShot, onKill, count = 6, seed = 0x454
     for (const other of actors) consider(other);
     if (best) {
       if (a.focus !== best) {
-        a.shotIn = Math.max(a.shotIn, .28 + random()*.32);
+        a.shotIn = Math.max(a.shotIn, botReaction(random));
         a.burst = 0;
       }
       a.focus = best;
@@ -470,7 +470,7 @@ export function createBots({ scene, map, onShot, onKill, count = 6, seed = 0x454
     a.phase = (a.phase + v*3.55*dt) % TAU;
     const legYaw = v > .15 ? THREE.MathUtils.clamp(offset(a.yaw, Math.atan2(a.vx,a.vz)), -1.2, 1.2) : 0;
     a.legYaw += (legYaw-a.legYaw)*ease;
-    a.aim += ((target ? 1 : 0) - a.aim) * (1-Math.exp(-dt*12));
+    a.aim = advanceBotAim(a.aim, target, dt);
     const pitch = target ? Math.atan2(groundY(target)+targetHeight(target,a.aimHead)-a.y-1.34, Math.hypot(a.x-target.x,a.z-target.z)) : 0;
     a.pitch += (pitch-a.pitch)*ease;
     setPose(a,dt);
@@ -478,22 +478,17 @@ export function createBots({ scene, map, onShot, onKill, count = 6, seed = 0x454
 
   function shoot(a, player) {
     const intended = a.focus;
-    if (!intended?.alive || a.shotIn > 0 || a.shield > 0 || a.aim < .65) return;
+    if (!intended?.alive || !botReadyToFire(a, a.shield)) return;
     const horizontal = Math.sqrt(d2(a, intended));
-    if (horizontal > VIEW_RANGE || Math.abs(offset(a.yaw, Math.atan2(intended.x-a.x,intended.z-a.z))) > .195) return;
+    if (!botShotAligned(horizontal, offset(a.yaw, Math.atan2(intended.x-a.x,intended.z-a.z)))) return;
     const tx = intended.x, ty = groundY(intended)+targetHeight(intended,a.aimHead), tz = intended.z;
     if (!canSee(a.x, a.y+1.53, a.z, tx, ty, tz)) { a.think = 0; a.shotIn = .12; return; }
     const from = a.model.muzzle.getWorldPosition(new THREE.Vector3());
     // Use a safe origin if the animated muzzle extends across a thin piece of cover.
     if (!canSee(a.x, a.y+1.42, a.z, from.x, from.y, from.z)) from.set(a.x,a.y+1.42,a.z);
-    const accuracy = THREE.MathUtils.clamp((.79-horizontal*.014) * a.style.accuracy, .25, .83);
-    const precise = random() < accuracy;
-    const tight = random() < .09;
-    const error = precise ? random() * (.090 + horizontal*.002) : .36 + random()*(.72+horizontal*.014);
-    const scatter = random()*TAU;
     const planar = Math.hypot(tx-from.x,tz-from.z) || 1;
-    const lateral = Math.cos(scatter)*error/planar;
-    const vertical = Math.sin(scatter)*error + (precise && tight && !a.aimHead ? targetHeight(intended,true)-targetHeight(intended,false) : 0);
+    const headLift = a.aimHead ? 0 : targetHeight(intended,true)-targetHeight(intended,false);
+    const {lateral, vertical} = botShotError(horizontal, a.style.accuracy, planar, headLift, random);
     const aimAt = new THREE.Vector3(tx + (tz-from.z)*lateral, ty + vertical, tz - (tx-from.x)*lateral);
     const dir = aimAt.sub(from).normalize();
     const world = map.raycast(from,dir,SHOT_RANGE);
@@ -501,10 +496,8 @@ export function createBots({ scene, map, onShot, onKill, count = 6, seed = 0x454
     const contact = traceActors(from,dir,limit-.005,a,player);
     const target = contact?.actor;
     const hit = !!target && !protectedActor(target);
-    const damage = hit ? (contact.head ? 41 : 19) + Math.floor(random()*7) : 0;
-    if (a.burst <= 0) a.burst = 2 + Math.floor(random()*3);
-    a.burst--;
-    a.shotIn = a.burst ? .16 + random()*.09 : .46 + random()*.63;
+    const damage = hit ? botDamage(contact.head, random) : 0;
+    advanceBotBurst(a, random);
     a.recoil = 1;
     a.flash = .056;
     setPose(a);
@@ -547,7 +540,7 @@ export function createBots({ scene, map, onShot, onKill, count = 6, seed = 0x454
       }
       if (a.think <= 0 || (a.focus && !a.focus.alive)) {
         sense(a,player);
-        a.think = .16 + random()*.15;
+        a.think = botThink(random);
       }
       move(a,dt);
     }
@@ -562,5 +555,5 @@ export function createBots({ scene, map, onShot, onKill, count = 6, seed = 0x454
   }
 
   reset();
-  return { actors, update, trace, hurt, reset, findSpawn, dispose };
+  return { actors, update, trace, hurt, reset, findSpawn, dispose, flashMeshes: models.flashMeshes };
 }

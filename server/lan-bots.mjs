@@ -1,30 +1,32 @@
 import {eyeHeight, playerFits} from '../src/player-collision.js';
+import {VIEW_RANGE, advanceBotAim, advanceBotBurst, botFirstShot, botInitialThink, botReaction,
+  botReadyToFire, botShotAligned, botShotError, botStyle, botThink} from '../src/bot-gunner.js';
 
 export const BOT_NAMES = ['岬鸦', '铁锚', '渡鸫', '砂雀', '白砾', '烟舟'];
 
-const VIEW_RANGE = 37, TAU = 2*Math.PI;
+const TAU = 2*Math.PI;
 const offset = (a, b) => Math.atan2(Math.sin(b-a), Math.cos(b-a));
-const chest = p => p.y+1.26-.55*p.crouch;
 const distanceSq = (a, b) => (a.x-b.x)**2 + (a.z-b.z)**2;
-const present = (p, roster) => p?.connected && p.alive && roster.get(p.id) === p;
+const present = p => p?.connected && p.alive && !p.staged;
+export const chest = p => p.y+(1.31-p.crouch*.55);
+const head = p => p.y+(eyeHeight(p.crouch)-.006);
 
-// Produces private held-state intents. Match owns movement, weapon cadence,
-// wall/actor traces, damage, scores and respawns for bots and humans alike.
+export function canSee(world, x, y, z, tx, ty, tz) {
+  const dx = tx-x, dy = ty-y, dz = tz-z, len = Math.hypot(dx, dy, dz);
+  if (len <= .01) return true;
+  const o = {x, y, z}, d = {x: dx/len, y: dy/len, z: dz/len};
+  const distance = world.raycast ? world.raycast(o, d, len) : world.impact(o, d, len)?.distance ?? len;
+  return distance >= len-.008;
+}
+
 export function createLanBots(world, spawns, random) {
   function reset(p, now) {
-    p.brain = {nextThink: now+random()*.14, lastThink: now, lastX: p.x, lastZ: p.z,
+    p.brain = {style: p.brain?.style ?? botStyle(random),
+      nextThink: now+botInitialThink(random), lastThink: now, lastX: p.x, lastZ: p.z,
       focus: null, goal: null, memory: null, stuckFor: 0,
       side: random() < .5 ? -1 : 1, nextStrafe: now+1+random(),
-      mx: 0, mz: 0, nextBurst: now, burstEnds: now, lateral: 0, vertical: 0,
-      intent: {weapon: 'rifle', yaw: p.yaw, pitch: 0, forward: 0, right: 0, aim: false, fire: false}};
-  }
-
-  function visible(origin, target) {
-    const x = target.x-origin.x, y = chest(target)-origin.y, z = target.z-origin.z;
-    const len = Math.hypot(x, y, z);
-    if (len <= 1e-6) return true;
-    const d = {x: x/len, y: y/len, z: z/len};
-    return world.raycast ? world.raycast(origin, d, len) >= len : !world.impact(origin, d, len);
+      mx: 0, mz: 0, shotIn: botFirstShot(random), burst: 0, aim: 0, aimHead: false,
+      intent: {weapon: 'rifle', yaw: p.yaw, pitch: 0, forward: 0, right: 0, aim: false}};
   }
 
   function patrolGoal(p) {
@@ -61,23 +63,26 @@ export function createLanBots(world, spawns, random) {
   }
 
   function sense(p, b, roster, now) {
-    const origin = {x: p.x, y: p.y+eyeHeight(p.crouch), z: p.z};
-    let target = null, best = Infinity;
+    let target = null, best = Infinity, aimHead = false;
     for (const other of roster.values()) {
-      if (other === p || !other.alive || !other.connected) continue;
+      if (other === p || !present(other)) continue;
       const d = distanceSq(p, other);
-      if (d > VIEW_RANGE**2 || (d > 10**2 && other !== b.focus &&
-          Math.abs(offset(p.yaw, Math.atan2(p.x-other.x, p.z-other.z))) > 1.8)) continue;
-      const score = d*(other === b.focus ? .75 : 1);
-      if (score >= best || !visible(origin, other)) continue;
+      if (d > VIEW_RANGE**2 || (d > 8**2 && other !== b.focus &&
+          Math.abs(offset(p.yaw, Math.atan2(p.x-other.x, p.z-other.z))) > 1.63)) continue;
+      const score = d*(other === b.focus ? .73 : 1) - (other.kind === 'human' ? 5 : 0);
+      if (score >= best) continue;
+      const blockedBody = !canSee(world, p.x, p.y+1.55, p.z, other.x, chest(other), other.z);
+      if (blockedBody && !canSee(world, p.x, p.y+1.55, p.z, other.x, head(other), other.z)) continue;
       target = other;
       best = score;
+      aimHead = blockedBody;
     }
-    if (target !== b.focus) {
-      b.focus = target;
-      b.burstEnds = now;
-      b.nextBurst = now+.24+random()*.28;
+    if (target && target !== b.focus) {
+      b.shotIn = Math.max(b.shotIn, botReaction(random));
+      b.burst = 0;
     }
+    b.focus = target;
+    b.aimHead = aimHead;
     if (now >= b.nextStrafe) { b.side *= -1; b.nextStrafe = now+.8+random(); }
     const moved = (p.x-b.lastX)**2 + (p.z-b.lastZ)**2;
     b.stuckFor = moved < .18**2 ? b.stuckFor+now-b.lastThink : 0;
@@ -98,37 +103,51 @@ export function createLanBots(world, spawns, random) {
       const goal = b.memory ?? b.goal;
       steer(p, b, goal.x-p.x, goal.z-p.z);
     }
-    b.nextThink = now+.14+random()*.10;
+    b.nextThink = now+botThink(random);
   }
 
   function control(p, roster, now, dt) {
     const b = p.brain;
-    if (now >= b.nextThink || (b.focus && !present(b.focus, roster))) sense(p, b, roster, now);
+    b.shotIn -= dt;
+    if (now >= b.nextThink || (b.focus && (!present(b.focus) || roster.get(b.focus.id) !== b.focus))) sense(p, b, roster, now);
     const target = b.focus, c = b.intent;
     let yaw = p.yaw, pitch = 0;
     if (target) {
       const dx = target.x-p.x, dz = target.z-p.z, d = Math.hypot(dx, dz);
-      if (now >= b.nextBurst && !p.reloadFor) {
-        // Aim mostly for the torso. Randomness sets the burst, not damage or a forced hit.
-        const spread = .25+d*.013;
-        b.lateral = (random()-random())*spread;
-        b.vertical = (random()-random())*spread;
-        b.burstEnds = now+.17+random()*.16;
-        b.nextBurst = b.burstEnds+.4+random()*.5;
-      }
-      yaw = Math.atan2(-dx, -dz)+Math.atan2(b.lateral, d);
-      pitch = Math.atan2(chest(target)+b.vertical-p.y-eyeHeight(p.crouch), d);
+      yaw = Math.atan2(-dx, -dz);
+      pitch = Math.atan2((b.aimHead ? head(target) : chest(target))-p.y-eyeHeight(p.crouch), d);
     } else if (b.mx || b.mz) yaw = Math.atan2(-b.mx, -b.mz);
-    c.yaw = p.yaw+offset(p.yaw, yaw)*(1-Math.exp(-(target ? 15 : 9)*dt));
+    c.yaw = p.yaw+offset(p.yaw, yaw)*(1-Math.exp(-dt*(target ? 14 : 10)));
     c.yaw = Math.atan2(Math.sin(c.yaw), Math.cos(c.yaw));
     c.pitch = p.pitch+(pitch-p.pitch)*(1-Math.exp(-15*dt));
+    b.aim = advanceBotAim(b.aim, target, dt);
     c.aim = Boolean(target);
-    c.fire = Boolean(target && now < b.burstEnds && Math.abs(offset(c.yaw, yaw)) < .035 && Math.abs(c.pitch-pitch) < .035);
     const s = Math.sin(c.yaw), cos = Math.cos(c.yaw);
     c.forward = -b.mx*s-b.mz*cos;
     c.right = b.mx*cos-b.mz*s;
     return c;
   }
 
-  return {reset, control};
+  function shoot(p, now, traceShot) {
+    const b = p.brain, target = b.focus;
+    if (!present(target) || !botReadyToFire(b, p.shieldUntil-now)) return;
+    const dx = target.x-p.x, dz = target.z-p.z;
+    const horizontal = Math.hypot(dx, dz);
+    if (!botShotAligned(horizontal, offset(p.yaw, Math.atan2(-dx, -dz)))) return;
+    const ty = b.aimHead ? head(target) : chest(target);
+    if (!canSee(world, p.x, p.y+1.53, p.z, target.x, ty, target.z)) {
+      b.nextThink = now;
+      b.shotIn = .12;
+      return;
+    }
+    const o = {x: p.x, y: p.y+1.42, z: p.z};
+    const lift = b.aimHead ? 0 : head(target)-chest(target);
+    const {lateral, vertical} = botShotError(horizontal, b.style.accuracy, horizontal || 1, lift, random);
+    const x = dx+dz*lateral, y = ty+vertical-o.y, z = dz-dx*lateral;
+    const length = Math.hypot(x, y, z) || 1;
+    traceShot(p, {o, d: {x: x/length, y: y/length, z: z/length}});
+    advanceBotBurst(b, random);
+  }
+
+  return {reset, control, shoot};
 }

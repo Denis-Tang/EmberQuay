@@ -62,10 +62,10 @@ export function createLanActors(scene) {
     a.model.pose({crouch:a.crouch});
   }
 
-  function update(peers,self,dt) {
+  function update(peers,self,dt,shots=[]) {
     const next = [], visible = new Set();
     for (const p of peers) {
-      if (p.id===self || p.connected===false) continue;
+      if (p.id===self || p.connected===false || p.staged) continue;
       visible.add(p.id);
       const style = uniform(p), existing = byId.get(p.id);
       if (existing && existing.style !== style) remove(p.id,existing);
@@ -79,6 +79,9 @@ export function createLanActors(scene) {
       a.hp=p.hp;a.alive=p.alive;a.deaths=p.deaths;
       a.gait=damp(a.gait,targetGait,12,dt);a.crouch=damp(a.crouch,p.crouch??0,14,dt);a.stride+=distance*3.55;a.clock+=dt;
       a.flash=Math.max(0,a.flash-dt);a.slash=Math.max(0,a.slash-dt);
+      const shot=shots.findLast(event=>event.shooter===p.id);
+      if(shot?.weapon==='knife')a.slash=.19;
+      else if(shot)a.flash=.065;
       a.model.root.position.set(x,y,z);
       a.model.root.rotation.y=a.yaw+Math.PI;
       a.model.root.scale.set(1,1,1);
@@ -96,8 +99,8 @@ export function createLanActors(scene) {
     actors=next;
   }
 
-  return { update, get actors(){return actors;}, shot(id,weapon){
-    const a=byId.get(id);
-    if(a){if(weapon==='knife')a.slash=.19;else a.flash=.065;}
+  return { update, flashMeshes:kit.flashMeshes, get actors(){return actors;}, muzzle(id,out){
+    const actor=byId.get(id);
+    if(actor?.alive && actor.model.root.visible) return actor.model.visualMuzzle.getWorldPosition(out);
   } };
 }

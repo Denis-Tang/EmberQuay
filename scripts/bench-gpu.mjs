@@ -2,7 +2,7 @@
 // the page never receives OS mouse/keyboard input, and any pointer-lock request fails the run.
 //
 //   node scripts/bench-gpu.mjs [--maps cyber,harbor] [--quality default|high|balanced|fast]
-//     [--size 1920x1080] [--runs 3] [--menu 6] [--warm 3] [--play 15] [--pause 5] [--uncapped] [--out DIR]
+//     [--size 1920x1080] [--runs 3] [--menu 6] [--warm 3] [--play 15] [--pause 5] [--shot-delay 0] [--uncapped] [--out DIR]
 //
 // Output: DIR/bench.json with raw per-frame CPU timings, per-section GPU timer samples,
 // and a summary per map/phase. Compare two runs with scripts/compare-bench.mjs.
@@ -11,6 +11,7 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import { parseArgs } from 'node:util';
 import { createRequire } from 'node:module';
 import { createServer } from 'vite';
+import { openingFrameTiming } from './lan-timing-metrics.mjs';
 
 const { chromium } = createRequire(import.meta.url)('playwright-core');
 const { values: opt } = parseArgs({ options: {
@@ -18,7 +19,7 @@ const { values: opt } = parseArgs({ options: {
   size: { type: 'string', default: '1920x1080' }, runs: { type: 'string', default: '3' },
   menu: { type: 'string', default: '6' }, warm: { type: 'string', default: '3' },
   play: { type: 'string', default: '15' }, pause: { type: 'string', default: '5' }, out: { type: 'string' },
-  uncapped: { type: 'boolean', default: false },
+  uncapped: { type: 'boolean', default: false }, 'shot-delay': { type: 'string', default: '0' },
 } });
 const [width, height] = opt.size.split('x').map(Number);
 const maps = opt.maps.split(',');
@@ -74,13 +75,14 @@ function summarize(raw) {
 
 async function runOnce(browser, url, map) {
   const context = await browser.newContext({ viewport: { width, height }, deviceScaleFactor: 1 });
-  await context.addInitScript(() => {
+  await context.addInitScript(quality => {
+    if (quality !== 'default') localStorage.setItem('ember-quay.settings', JSON.stringify({ quality }));
     window.__pointerLockAttempts = 0;
     Element.prototype.requestPointerLock = function () {
       window.__pointerLockAttempts++;
       return Promise.reject(new Error('bench: pointer lock is forbidden'));
     };
-  });
+  }, opt.quality);
   const external = [], errors = [];
   await context.route('**/*', route => {
     if (new URL(route.request().url()).origin === url) return route.continue();
@@ -92,11 +94,10 @@ async function runOnce(browser, url, map) {
   try {
     await page.goto(`${url}/?map=${map}&bench`, { waitUntil: 'domcontentloaded' });
     await page.waitForFunction(() => window.__emberBench?.ready(), undefined, { timeout: 60000 });
-    if (opt.quality !== 'default') await page.evaluate(q => window.__emberBench.quality(q), opt.quality);
     const hold = s => page.waitForTimeout(s * 1000);
     for (const phase of ['menu', 'warm', 'play', 'pause']) {
       if (!seconds[phase]) continue;
-      await page.evaluate(name => window.__emberBench.start(name), phase);
+      await page.evaluate(([name, shotDelay]) => window.__emberBench.start(name, shotDelay), [phase, +opt['shot-delay']]);
       await hold(seconds[phase]);
     }
     await hold(.3); // let in-flight timer queries resolve
@@ -128,10 +129,16 @@ try {
       if (!raw.timerQuery) throw new Error('EXT_disjoint_timer_query_webgl2 unavailable; GPU time cannot be measured');
       if (/SwiftShader|llvmpipe|WARP|Basic Render/i.test(raw.gpuName)) throw new Error(`software renderer: ${raw.gpuName}`);
       const summary = summarize(raw);
+      const firstShot = openingFrameTiming(raw.frames.filter(frame => frame.phase === (seconds.warm ? 'warm' : 'play')));
       report.results[map].push({ gpuName: raw.gpuName, quality: raw.quality, viewport: raw.viewport,
-        disjointFrames: raw.gpu.disjointFrames, summary, raw });
+        disjointFrames: raw.gpu.disjointFrames, summary, firstShot, raw });
       console.log(`${map} #${i + 1} ${raw.quality} ${raw.viewport.join('x')} ` + Object.entries(summary).map(([k, s]) =>
         `${k}: ${s.fps}fps gpu ${s.gpuMsPerFrameMean}ms/f ${s.gpuMsPerSecond}ms/s cpu ${s.cpuMsP50}ms`).join(' | '));
+      if (seconds.warm || seconds.play) {
+        console.log(`first shot: ${firstShot.firstShotMs?.toFixed(2) ?? 'n/a'} ms, steady p50 ` +
+          `${firstShot.steadyP50Ms?.toFixed(2) ?? 'n/a'} ms, scene boot ${raw.loadMs.toFixed(1)} ms ` +
+          `(menu ${raw.menuMs.toFixed(1)} ms)`);
+      }
     }
   }
   report.gpuName = report.results[maps[0]][0].gpuName;

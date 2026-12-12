@@ -647,5 +647,6 @@ export function createViewmodel(kind = 'rifle', {
     setLighting,
     artPose,
     artGlow,
+    warmupMeshes: [...flare.children, smoke],
   };
 }

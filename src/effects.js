@@ -118,6 +118,8 @@ export function createEffects(scene, { reference = false } = {}) {
     new THREE.MeshStandardMaterial({ color: 0xb99035, metalness: 0.75, roughness: 0.32 }));
   const decals = pool(30, new THREE.CircleGeometry(1, 8),
     new THREE.MeshBasicMaterial({ color: 0x26231f, transparent: true, opacity: 0.75, depthWrite: false, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -1 }));
+  // Allocate the instance color channel before warming the impact materials.
+  for (const p of [dust, chips]) p.mesh.setColorAt(0, color.set(0xffffff));
   const mistMap = hitMistTexture();
   const mistPoint = new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute([0, 0, 0], 3));
   const hitMist = Array.from({ length: 16 }, () => {
@@ -577,5 +579,8 @@ export function createEffects(scene, { reference = false } = {}) {
     }
   }
 
-  return { tracer, impact, casing, spawnSniperTrail, update, reset, dispose };
+  const trail = sniperTrails[0];
+  const warmupMeshes = [tracers.mesh, dust.mesh, chips.mesh, casings.mesh, decals.mesh, hitMist[0].cloud,
+    ...trail.beamGroup.children, ...trail.shockRings.map(ring => ring.mesh)];
+  return { tracer, impact, casing, spawnSniperTrail, update, reset, dispose, warmupMeshes };
 }

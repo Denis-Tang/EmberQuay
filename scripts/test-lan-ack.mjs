@@ -16,7 +16,7 @@ function start(blocks = []) {
   const world = {bounds, blocks, spawnPoints: [pose], ...collisionWorld(blocks, bounds)};
   const match = createMatch(world, {players: [{id: 'a'}], botCount: 0, initialSpawns: [pose]});
   return {world, match, player: () => match.snapshot().players[0], send(seq, intent) {
-    const control = {seq, ...buttons, yaw: 0, pitch: 0, weapon: 'rifle', heavy: false, ...intent};
+    const control = {seq, ...buttons, active: true, yaw: 0, pitch: 0, weapon: 'rifle', heavy: false, ...intent};
     assert.equal(match.input('a', control), true);
     return control;
   }};
@@ -102,7 +102,7 @@ test('two inputs arriving before a tick apply in order, with one ack per slice',
   assert.equal(player().ack, 1);
 });
 
-test('LAN state serializes the match clock and input forwards only finite numeric views', () => {
+test('LAN serializes the match clock and sanitizes view and active input', () => {
   const {world} = start();
   world.layoutVersion = 'fixture';
   const states = [], inputs = [];
@@ -117,14 +117,17 @@ test('LAN state serializes the match clock and input forwards only finite numeri
   const player = room.join({}, {name: 'A'});
   room.receive(player, {type: 'layout', map: 'cyber', layoutVersion: world.layoutVersion});
   room.receive(player, {type: 'start'});
+  const input = {type: 'input', ...buttons, weapon: 'rifle', yaw: 0, pitch: 0};
+  room.receive(player, {...input, seq: 100, active: 'true'});
   for (const [seq, view] of [0, .125, '0.125', null, NaN, Infinity, undefined].entries()) {
-    room.receive(player, {type: 'input', seq, ...buttons, weapon: 'rifle', yaw: 0, pitch: 0, view});
+    room.receive(player, {...input, seq, view, ...(seq === 0 ? {} : {active: seq > 1})});
   }
-  assert.deepEqual(inputs.map(p => [p.seq, Object.hasOwn(p, 'view'), p.view]), [
-    [0, true, 0], [1, true, .125], ...Array.from({length: 5}, (_, i) => [i+2, false, undefined]),
+  assert.deepEqual(inputs.map(p => [p.seq, Object.hasOwn(p, 'view'), p.view, p.active]), [
+    [0, true, 0, false], [1, true, .125, false], ...Array.from({length: 5}, (_, i) => [i+2, false, undefined, true]),
   ]);
   room.step(room.nextDue());
-  assert.deepEqual(states.map(p => p.clock), [0, 2*SUBSTEP]);
+  assert.deepEqual(states.map(p => [p.clock, p.tickRate]), [[0, 60], [SUBSTEP, 60]]);
+  assert.deepEqual(states.map(s => Boolean(s.players[0].staged)), [true, false]);
 });
 
 test('queue overflow carries jump across weapons but cannot turn a sniper tap into rifle fire', () => {
@@ -140,29 +143,29 @@ test('queue overflow carries jump across weapons but cannot turn a sniper tap in
   assert.ok(!match.drainEvents().some(event => event.type === 'shot'));
 });
 
-test('a queue filled by a 200 ms stall drains to depth two under steady 60 Hz input', () => {
+test('a queue filled by a 200 ms stall drains to one input under steady 60 Hz input', () => {
   const {match, player, send} = start();
   const stalled = Math.round(.2 / SUBSTEP);
   for (let seq = 0; seq < stalled; seq++) send(seq);
   assert.deepEqual(match.inputQueueStats('a'), {depth: 6, overflowDrops: 6, merges: 0});
 
-  for (let slice = 1; slice <= 120; slice++) {
+  for (let slice = 1; slice <= 36; slice++) {
     send(stalled + slice - 1);
     const before = player().ack;
     match.step(SUBSTEP);
-    assert.equal(match.inputQueueStats('a').merges, Math.floor(slice / 30), `slice ${slice}`);
-    if (slice > 1) assert.equal(player().ack - before, slice % 30 === 0 ? 2 : 1);
+    assert.equal(match.inputQueueStats('a').merges, Math.min(5, Math.floor(slice / 6)), `slice ${slice}`);
+    if (slice > 1) assert.equal(player().ack - before, slice <= 30 && slice % 6 === 0 ? 2 : 1);
   }
-  send(stalled + 120);
-  assert.deepEqual(match.inputQueueStats('a'), {depth: 2, overflowDrops: 7, merges: 4});
+  send(stalled + 36);
+  assert.deepEqual(match.inputQueueStats('a'), {depth: 1, overflowDrops: 7, merges: 5});
 });
 
-test('a steady depth-two queue matches one-at-a-time input exactly', () => {
+test('a brief depth-two queue matches one-at-a-time input exactly', () => {
   const single = start(), queued = start();
-  const intents = Array.from({length: 121}, (_, i) => ({yaw: i / 60, forward: true,
-    crouch: i >= 90, jump: i === 15, fire: i % 12 === 2, reload: i === 60}));
+  const intents = Array.from({length: 6}, (_, i) => ({yaw: i / 60, forward: true,
+    crouch: i >= 3, jump: i === 0, fire: i === 2, reload: i === 4}));
   queued.send(0, intents[0]);
-  for (let seq = 0; seq < 120; seq++) {
+  for (let seq = 0; seq < intents.length - 1; seq++) {
     single.send(seq, intents[seq]);
     queued.send(seq + 1, intents[seq + 1]);
     single.match.step(SUBSTEP);
@@ -176,33 +179,31 @@ test('a steady depth-two queue matches one-at-a-time input exactly', () => {
 test('a shallow slice breaks the consecutive deep-queue count', () => {
   const {match, send} = start();
   send(0);
-  send(1);
-  for (let seq = 2; seq <= 30; seq++) {
+  for (let seq = 1; seq <= 5; seq++) {
     send(seq);
     match.step(SUBSTEP);
   }
-  match.step(SUBSTEP); // Depth two before consuming.
-  send(31);
-  send(32);
+  match.step(SUBSTEP); // Depth one before consuming.
+  send(6);
+  send(7);
   match.step(SUBSTEP);
-  assert.deepEqual(match.inputQueueStats('a'), {depth: 2, overflowDrops: 0, merges: 0});
+  assert.deepEqual(match.inputQueueStats('a'), {depth: 1, overflowDrops: 0, merges: 0});
 });
 
 test('a latency merge applies the later control and carries jump and weapon-matched fire', () => {
   for (const weapon of ['rifle', 'sniper']) {
     const {match, player, send} = start();
     send(0);
-    send(1);
-    for (let seq = 2; seq <= 30; seq++) {
-      send(seq, seq === 29 ? {weapon, jump: true, fire: true} : {yaw: .4});
+    for (let seq = 1; seq <= 5; seq++) {
+      send(seq, seq === 5 ? {weapon, jump: true, fire: true} : {yaw: 0});
       match.step(SUBSTEP);
     }
-    assert.equal(player().ack, 28);
-    send(31, {yaw: -.2});
+    assert.equal(player().ack, 4);
+    send(6, {yaw: .4});
     match.step(SUBSTEP);
-    assert.deepEqual(match.inputQueueStats('a'), {depth: 1, overflowDrops: 0, merges: 1});
+    assert.deepEqual(match.inputQueueStats('a'), {depth: 0, overflowDrops: 0, merges: 1});
     assert.deepEqual([player().ack, player().yaw, player().weapon, player().ammo],
-      [30, .4, 'rifle', weapon === 'rifle' ? 29 : 30]);
+      [6, .4, 'rifle', weapon === 'rifle' ? 29 : 30]);
     assert.ok(player().vy > 0 && !player().grounded);
     assert.equal(match.drainEvents().filter(event => event.type === 'shot').length, weapon === 'rifle' ? 1 : 0);
   }

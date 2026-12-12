@@ -1186,6 +1186,7 @@ export function createKnifeViewmodel({ handStyle = DEFAULT_STYLES.hand, knifeSty
     setLighting,
     artPose,
     getCameraKick,
+    warmupMeshes: [trail.mesh, ...thrustFX.group.children],
     dispose,
   };
 }

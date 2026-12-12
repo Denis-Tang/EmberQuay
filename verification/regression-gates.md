@@ -11,13 +11,14 @@
 | 步枪腰射准星、按住开镜只保留枪上瞄具；狙击右键切换；敌人被瞄到、确认命中与隔墙互不混淆 | 准星策略与真实地图射线纳入 `npm run test:regression` | `npm run verify:crosshair -- --out "$evidence/crosshair"`：真实 HUD 可见性、颜色、遮挡及命中，不只核查设置值 |
 | 步枪、狙击及蝴蝶刀：换装、独立弹药、换弹、检视、刀动作、背包；军械库外观、自定义按键和设置持久化 | `test:poses`、`test:replay`（已纳入 `test:regression`） | `npm run verify:loadout -- --out "$evidence/loadout"`，另看军械库、枪上瞄具和三款狙击镜的截图 |
 | `Start-LAN.cmd` 大厅两场同时运行、每场最多 4 真人 + 6 Bot；房主先打、好友中途加入不替换 Bot、保留计时/战绩、重连与角色标记 | `test:lan`（已纳入 `test:regression`） | 构建后 `npm run verify:lan -- --out "$evidence/lan"`；另一台设备打开真实邀请地址并加入、交火 |
+| 联机本地开火、刀挥、弹匣、切枪和换弹预测，服务器确认命中 | `scripts/test-lan-weapon.mjs`（纳入 `test:regression`）逐子步比较真人武器状态与弹道，验证和解、曳光和重复确认 | 构建后 `npm run verify:lan-smooth -- --out "$evidence/lan-smooth" --seconds 30`。宿主机入口检查步枪按下当帧起枪、枪口落在右下区域，并检查两端平滑度与输入确认延迟 |
 | 超采样档保留原 2K 画面；极清按原生分辨率渲染，同样包含抗锯齿、贴图、阴影、环境遮蔽、镜面反射、滤镜、视模和 HUD；自动、均衡、流畅可切换；菜单和暂停时降到 30 FPS | `test:regression` 里的 `test-render-budget.mjs`：每帧遍历场景的次数、AO 和倒影目标的大小、非超采样档不超过设备像素、空闲时的渲染节奏、自动选档规则 | 宿主机 `npm run bench:gpu` + `npm run bench:compare`（真实 GPU 分段计时），`npm run shots` + `compare-shots.py`；2K 实机时序见下文 |
 
-`npm run test:regression` 是宿主命令行门禁；退出非零不可放行。浏览器命令仅在遵守 [隔离规则](../AGENTS.md) 的 CI/VM 中运行；环境本身必须隔离，`EMBER_ISOLATED_BROWSER=1` 并不提供隔离。允许把 Node 和隔离图形门禁分别运行，不允许将「未执行」算作通过。
+`npm run test:regression` 是宿主命令行门禁；退出非零不可放行。浏览器命令按 [隔离规则](../AGENTS.md) 执行，`verify:lan-smooth` 等列明的入口可在宿主机无窗口运行。其余浏览器入口在隔离 CI/VM 中运行，环境本身必须隔离。命令行和图形门禁分别记录实测结果。
 
 公开版的验证范围见[发布说明](../RELEASE_NOTES.md)；历史原始材料不随包分发。正式 CS2 评分仍为 `blocked`。
 
-**已知不属于本轮绿色门禁：** 港区平地跳桶专项单独实跑为 2/3：阻挡、落顶离开正常，从平地跳的脚底峰值 `0.887458` 低于桶顶 `0.950000`；该已知缺口按此前决定保留。专门的动态击杀徽章/连杀、Bot 足音波形仍按[玩法专项](gameplay-feel-acceptance.md)登记，右键重刺仍是单机功能。
+**已知不属于本轮绿色门禁：** 港区平地跳桶专项单独实跑为 2/3：阻挡、落顶离开正常，从平地跳的脚底峰值 `0.887458` 低于桶顶 `0.950000`；该已知缺口按此前决定保留。专门的动态击杀徽章/连杀、Bot 足音波形仍按[玩法专项](gameplay-feel-acceptance.md)登记。
 
 ## 宿主机 GPU 测速（无窗口，不锁鼠标）
 

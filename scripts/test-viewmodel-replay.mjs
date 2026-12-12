@@ -148,12 +148,15 @@ for (const [id, { x, z, exposed }] of Object.entries(arenas)) {
       const yaw = Math.PI / 2;
       const match = createMatch(world, { players: [{ id: 'a' }, { id: 'b' }],
         initialSpawns: [{ x, z, yaw }, { x: exposed, z, yaw: -yaw }], random: randomFrom(191) });
+      const idle = {active: true, forward: false, back: false, left: false, right: false,
+        jump: false, crouch: false, sprint: false, aim: false, fire: false, reload: false};
+      assert.equal(match.input('b', {...idle, seq: 0, weapon: 'rifle', yaw: -yaw, pitch: 0}), true);
+      match.step(1.25);
       const trace = [];
       for (let seq = 1; seq <= 470; seq++) {
         const weapon = seq >= 20 ? 'sniper' : 'rifle';
         assert.equal(match.input('a', {
-          seq, weapon, yaw, pitch: -.065, forward: false, back: false, left: false, right: false,
-          jump: false, crouch: false, sprint: false, aim: weapon === 'sniper', fire: seq === 4 || seq === 100,
+          ...idle, seq, weapon, yaw, pitch: -.065, aim: weapon === 'sniper', fire: seq === 4 || seq === 100,
           reload: seq === 110,
         }), true);
         match.step(dt);

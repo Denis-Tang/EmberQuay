@@ -1,16 +1,15 @@
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
-import { setTimeout as wait } from 'node:timers/promises';
 import { test } from 'node:test';
 import { WebSocket } from 'ws';
 import { startLanServer } from '../server/index.mjs';
-import { createSnapshotBuffer } from '../src/lan-interp.js';
+import { createSnapshotBuffer, lanInterpolationOptions } from '../src/lan-interp.js';
 import { loadLanLayout } from '../src/lan-layout.js';
 import { BUTTONS, SUBSTEP } from '../src/lan-movement.js';
 import { createLanPredictor } from '../src/lan-predict.js';
 
 const idle = Object.fromEntries(BUTTONS.map(button => [button, false]));
-const seconds = 6, renderHz = 144, steps = seconds/SUBSTEP, lead = 2;
+const seconds = 6, renderHz = 144, steps = seconds/SUBSTEP;
 const straightYaw = -Math.PI/2;
 const find = (state, id) => state.players.find(player => player.id === id);
 
@@ -40,7 +39,7 @@ async function connect(t, url) {
 
 function controls(step) {
   const yaw = step <= 120 ? straightYaw : straightYaw*Math.max(0, (144-step)/24);
-  return {...idle, yaw, pitch: 0, weapon: 'rifle', heavy: false,
+  return {...idle, active: true, yaw, pitch: 0, weapon: 'rifle', heavy: false,
     forward: step > 0, right: step > 126 && step <= 259, jump: step === 184,
     crouch: step >= 242 && step < 288, sprint: step >= 300};
 }
@@ -66,52 +65,62 @@ test('live cyber LAN reconciles 60 Hz controls and renders both views at 144 Hz'
   const {matchId} = firstA.message, self = find(firstA.message, aId);
   assert.equal(firstB.message.matchId, matchId);
   assert.ok(find(firstB.message, bId)?.alive);
+  b.send({type: 'input', ...controls(0), yaw: initialSpawns[1].yaw, seq: 0});
 
-  const predictor = createLanPredictor(world), buffer = createSnapshotBuffer({delayTicks: 2});
+  const predictor = createLanPredictor(world), buffer = createSnapshotBuffer(lanInterpolationOptions(firstB.message.tickRate));
   const corrections = [], acks = [self.ack], localSteps = [], remoteSteps = [];
+  const arrivals = [firstB];
+  let sent = 0, localFrame = 0, previousLocal;
   let hitWall = false, jumped = false, crouched = false, sprinted = false;
   predictor.reset(self);
+
+  function sendNext() {
+    const step = ++sent, control = controls(step);
+    a.send({type: 'input', ...control, seq: step});
+    predictor.advance(control, step);
+    while (localFrame / renderHz < step * SUBSTEP) {
+      const alpha = localFrame / (renderHz * SUBSTEP) - (step - 1);
+      const pose = predictor.sample(Math.max(0, alpha));
+      if (localFrame >= 4) localSteps.push(Math.hypot(pose.x-previousLocal.x, pose.y-previousLocal.y, pose.z-previousLocal.z));
+      previousLocal = pose;
+      localFrame++;
+    }
+  }
+
   a.listen(({message}) => {
-    if (message.type !== 'state' || message.matchId !== matchId || acks.at(-1) === lead+steps) return;
+    if (message.type !== 'state' || message.matchId !== matchId || acks.at(-1) === steps) return;
     const p = find(message, aId);
     const {dx, dy, dz} = predictor.reconcile(p);
     corrections.push(Math.hypot(dx, dy, dz));
     acks.push(p.ack);
-    hitWall ||= p.ack-lead > 150 && p.ack-lead < 242 && Math.abs(p.vx) < 1e-9 && p.vz < -1;
+    hitWall ||= p.ack > 150 && p.ack < 242 && Math.abs(p.vx) < 1e-9 && p.vz < -1;
     jumped ||= p.y > .3 && !p.grounded;
     crouched ||= p.crouch === 1;
     sprinted ||= p.sprint;
+    // Pace this reconciliation fixture from the server's 60 Hz acks to keep one input in flight.
+    if (sent > 0 && p.ack === sent && sent < steps) sendNext();
   });
-  buffer.push(firstB.message, firstB.at);
-  b.listen(({message, at}) => {
-    if (message.type === 'state' && message.matchId === matchId) buffer.push(message, at);
+  b.listen(entry => {
+    if (entry.message.type === 'state' && entry.message.matchId === matchId) arrivals.push(entry);
   });
 
-  function send(seq, step) {
-    const control = controls(step);
-    a.send({type: 'input', ...control, seq});
-    predictor.advance(control, seq);
-  }
-  // Two neutral slices absorb normal timer jitter before the six seconds of movement.
-  for (let seq = 1; seq <= lead; seq++) send(seq, 0);
   const start = performance.now();
-  let step = 0, previousLocal, previousRemote;
+  sendNext();
+  const signal = AbortSignal.timeout(10000);
+  while (acks.at(-1) < steps) await once(a.socket, 'message', {signal});
+
+  let arrival = 0, previousRemote;
   for (let frame = 0; frame <= seconds*renderHz; frame++) {
     const time = frame/renderHz, at = start+time*1000;
-    const delay = at-performance.now();
-    if (delay > 0) await wait(delay);
-    const ticks = frame/(renderHz*SUBSTEP), whole = Math.floor(ticks);
-    while (step < whole) { step++; send(lead+step, step); }
-    const pose = predictor.sample(ticks-whole);
-    if (frame >= 4) localSteps.push(Math.hypot(pose.x-previousLocal.x, pose.y-previousLocal.y, pose.z-previousLocal.z));
-    previousLocal = pose;
+    while (arrivals[arrival]?.at <= at) {
+      const entry = arrivals[arrival++];
+      buffer.push(entry.message, entry.at);
+    }
     const peer = find(buffer.sample(at), aId);
     // Constant-speed window after acceleration, before the turn and wall contact.
     if (time >= .6 && time <= 1.85) remoteSteps.push(peer.x-previousRemote.x);
     previousRemote = peer;
   }
-  const signal = AbortSignal.timeout(1500);
-  while (acks.at(-1) < lead+steps) await once(a.socket, 'message', {signal});
 
   const precise = corrections.filter(error => error < .001).length;
   const maxCorrection = Math.max(...corrections);
@@ -121,7 +130,7 @@ test('live cyber LAN reconciles 60 Hz controls and renders both views at 144 Hz'
   t.diagnostic(`ack ${acks[0]} → ${acks.at(-1)}, ${precise}/${corrections.length} corrections <1 mm, max ${(maxCorrection*1000).toFixed(3)} mm`);
   t.diagnostic(`local ${localSteps.length} frames, ${heldFrames} holds; remote ${remoteSteps.length} frames, mean ${(mean*100).toFixed(3)} cm, max deviation ${(deviation*100).toFixed(2)}%`);
   assert.ok(acks.every((ack, i) => !i || ack >= acks[i-1]));
-  assert.equal(acks.at(-1), lead+steps);
+  assert.equal(acks.at(-1), steps);
   assert.ok(precise >= .95*corrections.length && maxCorrection <= .25, 'prediction correction bounds');
   assert.deepEqual({hitWall, jumped, crouched, sprinted}, {hitWall: true, jumped: true, crouched: true, sprinted: true});
   assert.equal(heldFrames, 0);

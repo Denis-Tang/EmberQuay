@@ -5,10 +5,10 @@ import './desktop.css';
 const SCREENS_WITH_NOTICES = new Set(['start', 'results']);
 const esc = value => String(value ?? '').replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
 
-export function installDesktopBridge(desktop, { district }) {
+export function installDesktopBridge(desktop) {
   const shell = document.querySelector('.eq-ui');
   if (!shell) return;
-  const lobbyUrl = server => `app://ember-quay/?lan=1&map=${district}&server=${encodeURIComponent(server)}`;
+  const lobbyUrl = server => `app://ember-quay/?lan=1&map=${shell.dataset.district}&server=${encodeURIComponent(server)}`;
 
   // --- LAN: the browser build links to /?lan=1 on the same server; the app hosts or joins instead.
   const dialog = document.createElement('dialog');

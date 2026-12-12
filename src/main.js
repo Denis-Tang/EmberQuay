@@ -1,14 +1,9 @@
 import * as T from 'three';
-import {GTAOPass} from 'three/addons/postprocessing/GTAOPass.js';
-import {createHighQualityComposite} from './high-quality-composite.js';
+import {createMatchScene} from './match-scene.js';
+import {districtInfo,isDistrict} from './districts.js';
+import {createBotPool} from './bots.js';
 import {QUALITY_PRESETS,createSceneWarmup,drawingScale,estimateRefreshMs,pickAutoQuality,renderDue} from './render-budget.js';
 import {createBenchTrigger,createGpuProbe,createProgramCounter,startBenchMatch} from './perf-probe.js';
-import {createCyberSky} from './cyber-sky.js';
-import {createTransit} from './cyber-transit.js';
-import {createStreetReflection} from './cyber-reflections.js';
-import {districtInfo,loadDistrict} from './districts.js';
-import {highlands,createHighlandSky} from './highland-sky.js';
-import {createBots} from './bots.js';
 import {eyeHeight,playerFits,stepPlayer} from './player-collision.js';
 import {createEquipMotion,createViewmodel} from './viewmodel.js';
 import * as knifeModel from './knife-viewmodel.js';
@@ -50,10 +45,9 @@ async function boot({district=defaultDistrict,session=null}={}) {
   const benchMode=!session&&import.meta.env.DEV&&query.has('bench');
   const lanProbeMode=session&&navigator.webdriver===true&&query.has('lanprobe');
   const measureFrames=benchMode||lanProbeMode;
-  const loadingStarted=measureFrames?performance.now():0;
+  let loadingStarted=measureFrames?performance.now():0;
   let loadMs, menuMs, shotTiming;
-  const cyber=district==='cyber', harbor=district==='harbor', air=highlands[district];
-  const {name:districtName,en}=districtInfo(district);
+  let ready=false;
   bootDistrict=district;
   const audio=createAudio();
   let changeQuality=()=>{};
@@ -61,6 +55,7 @@ async function boot({district=defaultDistrict,session=null}={}) {
   let lanReturning=false;
   let applyStyles=()=>{};
   const ui=createUI(root,{
+    onDistrict:switchDistrict,onMenu:returnToMenu,
     district,lan:Boolean(session),onLobby:()=>{
       if(session?.room.phase==='results'&&session.room.hostId===session.id&&session.requestLobby()){
         lanReturning=true;
@@ -75,9 +70,13 @@ async function boot({district=defaultDistrict,session=null}={}) {
     onStyles:next=>applyStyles(next),
   });
   audio.setVolume(ui.settings.volume);
-  if(window.emberDesktop)import('./desktop-bridge.js').then(m=>m.installDesktopBridge(window.emberDesktop,{district})).catch(console.error);
-  document.title=districtName+' · '+en.toLowerCase().replace(/\b[a-z]/g,c=>c.toUpperCase());
-  ui.screen('start',{message:`正在绘制${districtName}…`});
+  if(window.emberDesktop)import('./desktop-bridge.js').then(m=>m.installDesktopBridge(window.emberDesktop)).catch(console.error);
+  function showLoading(){
+    const {name,en}=districtInfo(district);
+    document.title=name+' · '+en.toLowerCase().replace(/\b[a-z]/g,c=>c.toUpperCase());
+    ui.screen('start',{loading:!session,message:`正在绘制${name}…`});
+  }
+  showLoading();
   await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
 
   let renderer;
@@ -90,7 +89,6 @@ async function boot({district=defaultDistrict,session=null}={}) {
   }
   const probe=benchMode?createGpuProbe(renderer.getContext()):null;
   renderer.domElement.className='game-canvas';
-  renderer.domElement.setAttribute('aria-label',`${districtName} 3D 游戏画面`);
   root.prepend(renderer.domElement);
   renderer.outputColorSpace=T.SRGBColorSpace;
   renderer.toneMapping=T.ACESFilmicToneMapping;
@@ -121,31 +119,32 @@ async function boot({district=defaultDistrict,session=null}={}) {
       }
     });
   }
-  const scene=new T.Scene();
-  scene.background=new T.Color(0xb8c5c5);
-  scene.fog=air?.far?new T.Fog(air.fog,air.near,air.far)
-    :new T.FogExp2(air?.fog??(cyber?0x53647a:0xbdc6be),air?.density??(cyber?.011:.0078));
-  const camera=new T.PerspectiveCamera(65,1,.045,265);
-  camera.rotation.order='YXZ';
-  const sunDirection=new T.Vector3(...(air?.direction??[-.52,.75,.35])).normalize();
-  const sun=new T.DirectionalLight(...(air?.sun??(cyber?[0xbcdcff,2.05]:[0xffebd5,3.85])));
-  sun.position.copy(sunDirection).multiplyScalar(72);
-  sun.castShadow=true;
-  Object.assign(sun.shadow.camera,{left:-48,right:48,top:48,bottom:-48,near:8,far:154});
-  sun.shadow.camera.updateProjectionMatrix();
-  sun.shadow.normalBias=.032;
-  sun.shadow.bias=-.00017;
-  sun.shadow.radius=2.28;
-  sun.shadow.autoUpdate=false;
-  sun.shadow.needsUpdate=true;
-  scene.add(sun,sun.target,new T.HemisphereLight(...(air?.hemi??(cyber?[0xc1d5ff,0x806888,1.4]:[0xc5daee,0xb6a18d,2.04]))));
-  const bounce=new T.DirectionalLight(...(air?.bounce??(cyber?[0xff95af,.85]:[0xffe9cd,.46])));
-  bounce.position.set(24,8,-31);scene.add(bounce);
-  const {createMap,defaultSpawn,shots}=await loadDistrict(district);
-  const landscape=cyber?createTransit(scene):harbor?(await import('./landscape.js')).createLandscape(scene,{sunDirection})
-    :createHighlandSky(scene,district,sunDirection);
-  const env=cyber?createCyberSky(scene):null;
-  const map=createMap(scene);
+  // Page lifetime. Only the effects and actor roots are attached to the active world.
+  const effectsRoot=new T.Group();
+  const fx=createEffects(effectsRoot,{reference:renderReference});
+  const botPool=session?null:createBotPool(6);
+  const vm=createViewmodel('rifle',{handStyle:ui.styles.hand,weaponStyle:ui.styles.rifle});
+  const sniperVM=createViewmodel('sniper',{handStyle:ui.styles.hand,weaponStyle:ui.styles.sniper});
+  const knifeVM=knifeModel.createKnifeViewmodel({handStyle:ui.styles.hand,knifeStyle:ui.styles.knife});
+  const models={rifle:vm,sniper:sniperVM,knife:knifeVM};
+  let modelList=Object.values(models);
+  // Only these bindings are shared by the input handlers, simulation and frame loop.
+  let match,scene,camera,sun,map,player,bots;
+  function bindMatch(next){
+    match=next;
+    ({scene,camera,sun,map,player,bots}=match??{});
+  }
+  async function mountMatch(){
+    renderer.domElement.setAttribute('aria-label',`${districtInfo(district).name} 3D 游戏画面`);
+    bindMatch(await createMatchScene(district,{renderReference,effectsRoot,botPool,onShot:botShot,onKill,onStep:enemyStep}));
+    if(vm.scene.environment!==scene.environment)modelList=Object.values(models);
+    for(const model of Object.values(models)){
+      model.setLighting?.(district);
+      model.scene.environment=scene.environment;
+      model.scene.environmentIntensity=scene.environment ? .72 : 1;
+    }
+  }
+  await mountMatch();
   const predictor=session?createLanPredictor(await loadLanLayout(district)):null;
   if(bootRoom) {
     // Loading the scene can span the end of a round. A lobby change is not a layout mismatch or a leave.
@@ -156,33 +155,14 @@ async function boot({district=defaultDistrict,session=null}={}) {
       return;
     }
   }
-  const streetMirror=cyber?createStreetReflection(scene):null;
   let mirrorEnabled=true;
-  const fx=createEffects(scene,{reference:renderReference});
-  const vm=createViewmodel('rifle',{handStyle:ui.styles.hand,weaponStyle:ui.styles.rifle});
-  const sniperVM=createViewmodel('sniper',{handStyle:ui.styles.hand,weaponStyle:ui.styles.sniper});
-  const knifeVM=knifeModel.createKnifeViewmodel({handStyle:ui.styles.hand,knifeStyle:ui.styles.knife});
-  const models={rifle:vm,sniper:sniperVM,knife:knifeVM};
-  for(const model of Object.values(models)){
-    model.setLighting?.(district);
-    if(env){model.scene.environment=env;model.scene.environmentIntensity=.72;}
-  }
   let weapon='rifle', equipFor=0, slashContact=0, slashDamage=55, lastWheel=-Infinity, killStreak=0, lastHitWeapon='rifle';
   const equipment=createEquipMotion(models,weapon,DRAW_TIME);
   const view=equipment.view;
   let primary='rifle',sniperCooldown=0,sniperShots=0,rezoom=false,aimTap=false;
   const stored={rifle:[30,120],sniper:[5,20]};
   const scoped=()=>weapon==='sniper'&&aim&&aiming>.68&&player.alive;
-  // The map uses a high-clarity geometry AO pass at the 2K high preset;
-  // the viewmodel is composited afterwards, so it doesn't occlude the world.
-  const ao=new GTAOPass(scene,camera,1,1,undefined,{radius:.50,thickness:.80,distanceExponent:1.28,samples:14},
-    {radius:4.1,lumaPhi:8,depthPhi:2.0,normalPhi:2.8,samples:12});
-  ao.blendIntensity=.67;
-  ao.setSceneClipBox(new T.Box3(new T.Vector3(map.bounds.minX-3,-.32,map.bounds.minZ-3),new T.Vector3(map.bounds.maxX+3,cyber?35:21,map.bounds.maxZ+3)));
-  const highComposite=createHighQualityComposite(scene,camera,ao,{reference:renderReference});
-
-  const player={id:'player',name:'你',kills:0,deaths:0,alive:true,hp:100,x:defaultSpawn.x,y:0,z:defaultSpawn.z,yaw:defaultSpawn.yaw,pitch:0,crouch:0};
-  let mode='start', pending=null, ready=false, quality='high', config=QUALITY_PRESETS.high;
+  let mode='start', pending=null, quality='high', config=QUALITY_PRESETS.high;
   let warmScene;
   let duration=ROUND_SECONDS, seq=0, avatarClock=0, fps=0, fpsAccum=0,fpsCount=0,elapsed=0, hudClock=0,warmTime=0;
   let displayedKills=0;
@@ -193,9 +173,7 @@ async function boot({district=defaultDistrict,session=null}={}) {
   const rifleAim=()=>weapon==='rifle'&&aimMouse&&!equipFor&&!reloadFor;
   const keys=new Set();
   const held=action=>keys.has(ui.settings.bindings[action]);
-  const bots=session?null:createBots({scene,map,onShot:botShot,onKill,onStep:enemyStep,count:6});
   const remote=session?createLanActors(scene,undefined,enemyStep):null;
-  const rows=bots?[player,...bots.actors].map(a=>({name:a.name,isPlayer:a===player,kills:0,deaths:0})):[];
   // LAN shares the HUD and equipment with solo play, using predicted weapon state.
   let lanSampleMode, lanPoseStep=0;
   let lanWeapon='rifle', lanFrame=null, lanSelf=null, lanPeers=[], lanRenderedPeers=[], lanStepTime=0, lanView, lanReload=false, lanEquipFromScope=false;
@@ -214,9 +192,8 @@ async function boot({district=defaultDistrict,session=null}={}) {
   const lanShotTimeline=session?createLanShotTimeline(session.id,{own:confirmLanShot,hurt:showLanHurt}):null;
   const lanFireFrame={predictedShots:0,modelFires:0,muzzles:[],rounds:[]};
   const crosshairRay=new T.Vector3();
-  const traceAimTargets=session?(o,d,max)=>traceLanHitboxes(lanRenderedPeers,session.id,o,d,max):bots.trace;
+  const traceAimTargets=session?(o,d,max)=>traceLanHitboxes(lanRenderedPeers,session.id,o,d,max):(o,d,max)=>bots.trace(o,d,max);
   let confirmedUntil=0;
-  const radar={...map.bounds,blocks:map.blocks.filter(b=>b.top>2.1&&b.bottom<.01)};
   const dir=new T.Vector3(), side=new T.Vector3(), upper=new T.Vector3(), impactPoint=new T.Vector3(), start=new T.Vector3();
   const ejection=new T.Vector3(), velocity=new T.Vector3();
   const maxAng=degToRad(86);
@@ -225,6 +202,7 @@ async function boot({district=defaultDistrict,session=null}={}) {
   let stats={calls:0,triangles:0};
 
   function resize() {
+    if(!match)return;
     const w=Math.max(1,root.clientWidth||window.innerWidth), h=Math.max(1,root.clientHeight||window.innerHeight);
     const targetScale=drawingScale({dpr:window.devicePixelRatio||1,width:w,height:h,preset:quality});
     renderer.setPixelRatio(targetScale);
@@ -232,7 +210,7 @@ async function boot({district=defaultDistrict,session=null}={}) {
     camera.aspect=w/h;camera.updateProjectionMatrix();vm.resize(w/h);sniperVM.resize(w/h);knifeVM.resize(w/h);
     if(config.composite){
       const bw=Math.max(1,renderer.domElement.width), bh=Math.max(1,renderer.domElement.height);
-      highComposite.setSize(bw,bh,config.ao.scale);
+      match.highComposite.setSize(bw,bh,config.ao.scale);
     }
   }
   // 'auto' starts on high and, on the start screen, measures the real GPU time of that
@@ -269,6 +247,7 @@ async function boot({district=defaultDistrict,session=null}={}) {
     vm.setStyles?.({hand,weapon:rifle});
     sniperVM.setStyles?.({hand,weapon:sniper});
     knifeVM.setStyles?.({hand,knife});
+    modelList=Object.values(models);
     for(const model of Object.values(models))applyAnisotropy(model.scene,config.anisotropy);
     warmScene?.request();
   };
@@ -301,11 +280,59 @@ async function boot({district=defaultDistrict,session=null}={}) {
   function resetRound() {
     duration=ROUND_SECONDS;player.kills=player.deaths=0;
     for(const a of bots.actors)a.kills=a.deaths=0;
-    fx.reset();spawn(defaultSpawn,true);bots.reset(player);syncHud();
+    fx.reset();spawn(match.defaultSpawn,true);bots.reset(player);syncHud();
+  }
+  function returnToMenu(){
+    if(session||mode!=='pause'||pending)return;
+    mode='start';
+    resetRound();
+    sun.shadow.needsUpdate=true;
+    ui.screen('start');
+  }
+  async function switchDistrict(next){
+    if(session||!ready||pending||(mode!=='start'&&mode!=='results')||!isDistrict(next)||next===district)return;
+    ready=false;
+    delete document.documentElement.dataset.emberReady;
+    mode='start';
+    district=next;
+    if(measureFrames)loadingStarted=performance.now();
+    ui.setDistrict(district);
+    showLoading();
+    try{
+      const url=new URL(location.href);
+      url.searchParams.set('map',district);
+      history.replaceState(history.state,'',url);
+      // Let the last preset/style compile finish before releasing any of its materials.
+      const previous=warmScene;
+      warmScene=null;
+      await Promise.all([previous.resume(),new Promise(resolve=>requestAnimationFrame(resolve))]);
+      if(mode==='error')return;
+      inputsOff();
+      audio.stopReload();
+      fx.reset();
+      match.dispose();
+      bindMatch(null);
+      if(verifyMode)delete window.__ember.art;
+      renderer.renderLists.dispose();
+      await mountMatch();
+      if(mode==='error')return;
+      primary='rifle';
+      duration=ROUND_SECONDS;
+      seq=elapsed=warmTime=avatarClock=hudClock=displayedKills=sniperShots=0;
+      inspection=null;freezeBots=frameOnFire=false;mirrorEnabled=true;
+      spawn(match.defaultSpawn);
+      changeQuality(ui.settings.quality);
+      await prepareMatch();
+    }catch(error){
+      console.error(error);
+      mode='error';
+      ui.screen('error',{message:'地图初始化失败。请刷新页面后重试。'});
+    }
   }
   function rankRows(){
     if(session)return lanPeers.map(({id,name,kills,deaths,kind,connected})=>({name,kills,deaths,connected,isPlayer:id===session.id,
       role:kind==='bot'?'BOT':id===session.room.hostId?'房主':'玩家'}));
+    const {rows}=match;
     rows[0].kills=player.kills;rows[0].deaths=player.deaths;
     for(let i=0;i<bots.actors.length;i++){const a=bots.actors[i];rows[i+1].kills=a.kills;rows[i+1].deaths=a.deaths;}
     return rows;
@@ -588,7 +615,7 @@ async function boot({district=defaultDistrict,session=null}={}) {
       dead:!player.alive,respawn:respawnFor,spread:4+(aim?1:Math.hypot(moveX,moveZ)*1.10)+burst*.36+(grounded?0:6),
       crouched:player.crouch>0,
       sniperCharge:clamp(1-sniperCooldown/SNIPER_CADENCE,0,1),sniperShots,rezoom,elapsed,
-      rows:rankRows(),scores:held('scores'),player,enemies:remote?.actors??bots.actors,map:radar});
+      rows:rankRows(),scores:held('scores'),player,enemies:remote?.actors??bots.actors,map:match.radar});
   }
   function tickHud(dt){
     hudClock+=dt;
@@ -1033,9 +1060,9 @@ async function boot({district=defaultDistrict,session=null}={}) {
     renderer.info.autoReset=false;renderer.info.reset();
     renderer.autoClear=true;
     probe?.begin('reflection');
-    streetMirror?.update(renderer,camera,config.reflection,elapsed,mirrorEnabled,renderReference);
+    match.streetMirror?.update(renderer,camera,config.reflection,elapsed,mirrorEnabled,renderReference);
     probe?.end();
-    if(config.composite)highComposite.render(renderer,probe);
+    if(config.composite)match.highComposite.render(renderer,probe);
     else {probe?.begin('world');renderer.render(scene,camera);probe?.end();}
     if((mode==='playing'&&!lanSelf?.staged&&!inspection&&!scoped())||inspection?.weapon){
       probe?.begin('viewmodel');
@@ -1063,6 +1090,7 @@ async function boot({district=defaultDistrict,session=null}={}) {
   }
   let then=performance.now();
   function tick(dt,rawDt) {
+    const {shots}=match;
     seq++;elapsed+=dt;
     fpsCount++;fpsAccum+=rawDt;
     if(fpsAccum>=.64){fps=fpsCount/fpsAccum;fpsCount=fpsAccum=0;}
@@ -1076,10 +1104,10 @@ async function boot({district=defaultDistrict,session=null}={}) {
       if(seq%config.tick===0)sun.shadow.needsUpdate=true;
     } else if(mode==='start'||mode==='results'){
       warmTime+=dt;
-      placed(mode==='start'?(harbor?{x:.1,z:21.14,y:2.18,yaw:-.157,pitch:.095}:shots.vista):shots.quay,true);
+      placed(mode==='start'?(district==='harbor'?{x:.1,z:21.14,y:2.18,yaw:-.157,pitch:.095}:shots.vista):shots.quay,true);
     }
     if(mode==='playing')syncCrosshair();
-    landscape.update(elapsed);
+    match.landscape.update(elapsed);
   }
   // Menus and pause redraw a 30 FPS backdrop; gameplay renders every display frame
   // (or every other one when the player picks half rate).
@@ -1087,6 +1115,7 @@ async function boot({district=defaultDistrict,session=null}={}) {
   let lastRaf=0,lastDraw=-Infinity;
   function frame(now) {
     if(mode==='error'||stepped)return;
+    if(!ready){requestAnimationFrame(frame);return;}
     if(lastRaf){rafIntervals.push(now-lastRaf);if(rafIntervals.length>120)rafIntervals.shift();}
     lastRaf=now;
     // Auto-quality calibration (about half a second on the start screen) draws every frame twice:
@@ -1174,10 +1203,10 @@ async function boot({district=defaultDistrict,session=null}={}) {
         for(let i=0;i<count;i++)tick(1/120,1/120);
         render();
       },
-      snapshot:()=>({mode,ready,district,seq,cameraY:camera.position.y,cameraAngles:[camera.rotation.x,camera.rotation.y,camera.rotation.z],x:player.x,y:player.y,z:player.z,yaw:player.yaw,pitch:player.pitch,hp:player.hp,weapon,primary,scoped:scoped(),equipFor,ammo,reserve,reloadFor,respawnFor,
+      snapshot:()=>!match?{mode,ready,district}:({mode,ready,district,seq,cameraY:camera.position.y,cameraAngles:[camera.rotation.x,camera.rotation.y,camera.rotation.z],x:player.x,y:player.y,z:player.z,yaw:player.yaw,pitch:player.pitch,hp:player.hp,weapon,primary,scoped:scoped(),equipFor,ammo,reserve,reloadFor,respawnFor,
         crouched:player.crouch>0,grounded,sprinting:sprint,kills:player.kills,deaths:player.deaths,time:duration,fps,quality,fov:camera.fov,photo:inspection?.hold===true,viewport:[renderer.domElement.width,renderer.domElement.height],
         map:map.stat, stats, renderReference, spawnCount:map.spawnPoints.length,actors:bots.actors.map(({x,z,hp,alive,kills,deaths})=>({x,z,hp,alive,kills,deaths}))}),
-      inspect:(name,weapon=false)=>{inspection=name?{...shots[name],weapon}:null;if(inspection&&weapon)view().update(.05,{raise:1});},
+      inspect:(name,weapon=false)=>{inspection=name?{...match.shots[name],weapon}:null;if(inspection&&weapon)view().update(.05,{raise:1});},
       lookAt:(cam,weapon=false)=>{inspection=cam?{x:cam.x,y:cam.y??1.52,z:cam.z,yaw:cam.yaw??0,pitch:cam.pitch??0,fov:cam.fov??65,weapon}:null;},
       demoSniperTrail:(style='luminous')=>{
         const fwd=new T.Vector3(0,0,-1).applyQuaternion(camera.quaternion);
@@ -1190,7 +1219,7 @@ async function boot({district=defaultDistrict,session=null}={}) {
       },
       demoKillBadge:(spec)=>ui.showKillBadge(spec),
       recordShot:()=>{
-        const p=shots.lane;
+        const p=match.shots.lane;
         if(!placePlayer(p.x,p.z,p.yaw,p.pitch-.035))return false;
         inspection=null;frameOnFire=true;return true;
       },
@@ -1207,12 +1236,11 @@ async function boot({district=defaultDistrict,session=null}={}) {
       unlock:()=>document.exitPointerLock(),
       gpu:()=>{const gl=renderer.getContext(),ext=gl.getExtension('WEBGL_debug_renderer_info');return ext?gl.getParameter(ext.UNMASKED_RENDERER_WEBGL):gl.getParameter(gl.RENDERER);},
     };
-    if(query.has('art')) {
-      const {createArtProbe}=await import('./art-probe.js');
-      window.__ember.art=createArtProbe({scene,camera,renderer,map,getView:()=>view(),getActors:()=>bots.actors,render});
-    }
   }
-  if(bench)window.__emberBench={start:(name,shotDelay)=>bench.start(name,shotDelay),collect:()=>bench.collect(),quality:value=>changeQuality(value),ready:()=>ready,district};
+  if(bench)window.__emberBench={start:(name,shotDelay)=>bench.start(name,shotDelay),collect:()=>bench.collect(),quality:value=>changeQuality(value),ready:()=>ready,get district(){return district;}};
+  if(benchMode&&navigator.webdriver===true&&query.has('switchprobe')){
+    window.__emberSwitch={memory:()=>({...renderer.info.memory})};
+  }
   if(session){
     if(session.room.phase==='lobby'){returnToLan();return;}
     session.onRoomChange(room=>{
@@ -1243,41 +1271,51 @@ async function boot({district=defaultDistrict,session=null}={}) {
     if(session.connected===false){disconnected();return;}
     if(session.latest){lanFrame=session.latest;applyLanState(lanFrame);}
   }
-  placed(shots.vista,true);
-  const modelList=Object.values(models);
-  render();
-  if(measureFrames)menuMs=performance.now()-loadingStarted;
-  // Build the audio graph now; entering the match then only resumes it (see audio.prepare).
-  audio.prepare();
-  await ui.warmHud({player,enemies:remote?.actors??bots.actors,map:radar});
-  if(mode==='error')return;
-  const remotePool=remote?.prime(session.latest?.players??[],session.id);
-  warmScene=createSceneWarmup(()=>mode,()=>config,async({worldDisplay,offscreen},allowed)=>{
-    const normalMaterial=worldDisplay?null:ao.normalMaterial;
-    // Reattach spare LAN models when a preset change needs different shader variants.
-    if(remotePool&&!remotePool.parent)scene.add(remotePool);
-    try{
-      await precompileScene(renderer,scene,camera,{display:worldDisplay,offscreen,models:modelList,allowed});
-      if(allowed())warmCombatRendering(renderer,scene,camera,[...fx.warmupMeshes,...(remote??bots).flashMeshes],
-        modelList,{display:true,hdr:offscreen,normalMaterial,world:true,worldDisplay});
-    }catch(error){
-      console.error(error);
-      pending=null;mode='error';
-      if(document.pointerLockElement===renderer.domElement)document.exitPointerLock();
-      ui.screen('error',{message:'画面预热失败，请刷新页面后重试。'});
-    }finally{remotePool?.removeFromParent();}
-  });
-  await warmScene.request();
-  if(mode==='error')return;
-  render();
-  if(measureFrames)loadMs=performance.now()-loadingStarted;
-  const countPrograms=measureFrames?createProgramCounter(renderer.info.programs):null;
-  ready=true;
-  // DOM-visible readiness for the desktop smoke test and other external drivers.
-  document.documentElement.dataset.emberReady='1';
-  if(session?.latest?.over){lanEvents();finish();}
-  else ui.screen('start',session?{message:'已同步进行中的对局。点击「进入对局」后才会锁定鼠标。'}:{});
-  then=performance.now();
+  let countPrograms;
+  async function prepareMatch(initial=false){
+    const {shots,ao}=match;
+    if(verifyMode&&query.has('art')) {
+      const {createArtProbe}=await import('./art-probe.js');
+      window.__ember.art=createArtProbe({scene,camera,renderer,map,getView:()=>view(),getActors:()=>bots.actors,render});
+    }
+    placed(shots.vista,true);
+    render();
+    if(measureFrames)menuMs=performance.now()-loadingStarted;
+    // Build the audio graph once; match entry only resumes it.
+    if(initial)audio.prepare();
+    await ui.warmHud({player,enemies:remote?.actors??bots.actors,map:match.radar});
+    if(mode==='error')return;
+    const remotePool=remote?.prime(session.latest?.players??[],session.id);
+    warmScene=createSceneWarmup(()=>mode,()=>config,async({worldDisplay,offscreen},allowed)=>{
+      const normalMaterial=worldDisplay?null:ao.normalMaterial;
+      // Reattach spare LAN models when a preset change needs different shader variants.
+      if(remotePool&&!remotePool.parent)scene.add(remotePool);
+      try{
+        await precompileScene(renderer,scene,camera,{display:worldDisplay,offscreen,models:modelList,allowed});
+        if(allowed())warmCombatRendering(renderer,scene,camera,[...fx.warmupMeshes,...(remote??bots).flashMeshes],
+          modelList,{display:true,hdr:offscreen,normalMaterial,world:true,worldDisplay});
+        // Reuse display programs until viewmodel styles or the environment change.
+        if(!session&&allowed())modelList=[];
+      }catch(error){
+        console.error(error);
+        pending=null;mode='error';
+        if(document.pointerLockElement===renderer.domElement)document.exitPointerLock();
+        ui.screen('error',{message:'画面预热失败，请刷新页面后重试。'});
+      }finally{remotePool?.removeFromParent();}
+    });
+    await warmScene.request();
+    if(mode==='error')return;
+    render();
+    if(measureFrames)loadMs=performance.now()-loadingStarted;
+    countPrograms=measureFrames?createProgramCounter(renderer.info.programs):null;
+    ready=true;
+    // DOM-visible readiness for the desktop smoke test and other external drivers.
+    document.documentElement.dataset.emberReady='1';
+    if(session?.latest?.over){lanEvents();finish();}
+    else ui.screen('start',session?{message:'已同步进行中的对局。点击「进入对局」后才会锁定鼠标。'}:{});
+    then=performance.now();
+  }
+  await prepareMatch(true);
   requestAnimationFrame(frame);
 }
 

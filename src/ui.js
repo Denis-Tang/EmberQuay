@@ -45,11 +45,11 @@ const districtPrints = {
     <path fill="#a4db70" d="M25 44Q6 43 4 31q14-2 21 13zm2-3q2-14 14-16 0 10-14 16zm53 6q1-13 17-15-4 12-17 15z"/>`,
 };
 
-function districtOption(id, current) {
+function districtOption(id) {
   const { name } = districtInfo(id);
-  return `<button type="button" data-map="${id}" aria-pressed="${current}" aria-label="${name}">
+  return `<button type="button" data-map="${id}" aria-label="${name}">
     <svg aria-hidden="true" viewBox="0 0 120 50" preserveAspectRatio="none">${districtPrints[id]}</svg>
-    ${name}${current ? '<span aria-hidden="true">当前</span>' : ''}
+    ${name}<span aria-hidden="true" hidden>当前</span>
   </button>`;
 }
 
@@ -317,30 +317,27 @@ const clock = (seconds = 0) => {
   return `${String(Math.floor(total / 60)).padStart(2, '0')}:${String(total % 60).padStart(2, '0')}`;
 };
 
-export function createUI(root, { district = 'cyber', lan = false, onLobby, onStart, onResume, onRestart, onQuality, onVolume, onSensitivity, onPrimary, onCloseBackpack, onStyles, onScopeFire } = {}) {
-  const info = districtInfo(district);
-  const currentDistrict = info.id;
-  const [title, subtitle] = info.en.split(' ');
+export function createUI(root, { district = 'cyber', lan = false, onLobby, onDistrict, onMenu, onStart, onResume, onRestart, onQuality, onVolume, onSensitivity, onPrimary, onCloseBackpack, onStyles, onScopeFire } = {}) {
+  let currentDistrict;
   const menuKeyLabel = lan ? '对局菜单' : '暂停';
   const rightClickLabel = '步枪按住瞄准／狙击点击开镜（射击后自动关镜）／持刀重刺';
   const districtPicker = lan ? '' : `<div class="eq-district" data-eq="district" role="group" aria-label="选择地图">
     <strong>选择地图</strong>
     <div class="eq-district-options">
-      ${DISTRICT_IDS.map(id => districtOption(id, id === currentDistrict)).join('')}
+      ${DISTRICT_IDS.map(districtOption).join('')}
     </div>
   </div>`;
   const shell = document.createElement('div');
   shell.className = 'eq-ui';
-  shell.dataset.district = currentDistrict;
   shell.innerHTML = `
     <div class="eq-hud" hidden>
       <div class="eq-hud-shade" aria-hidden="true"></div>
       <div class="eq-scope" data-testid="sniper-scope" aria-hidden="true" hidden></div>
       <div class="eq-damage" aria-hidden="true"><i></i></div>
       <div class="eq-radar">
-        <div class="eq-radar-label"><span>${info.radar}</span><span>N&nbsp; ↑</span></div>
-        <canvas class="eq-radar-canvas" width="176" height="176" aria-label="${info.radar.replace(/图$/, '')}雷达"></canvas>
-        <div class="eq-radar-caption"><i></i> 近距感应 <span>${info.code}·${info.number}</span></div>
+        <div class="eq-radar-label"><span></span><span>N&nbsp; ↑</span></div>
+        <canvas class="eq-radar-canvas" width="176" height="176"></canvas>
+        <div class="eq-radar-caption"><i></i> 近距感应 <span></span></div>
       </div>
       <div class="eq-clock eq-glass">
         <span class="eq-eyebrow">${lan ? '联机死斗' : '个人死斗'}</span>
@@ -393,20 +390,20 @@ export function createUI(root, { district = 'cyber', lan = false, onLobby, onSta
       <div class="eq-menu-frame" aria-hidden="true"></div>
       <div class="eq-menu-scroll">
         <header class="eq-masthead">
-          <div class="eq-brand">${marker}<div><strong>${info.name}</strong><span>${info.en}</span></div></div>
+          <div class="eq-brand">${marker}<div><strong></strong><span></span></div></div>
           <div class="eq-mast-tag"><i></i><div><strong>${lan ? 'LAN 对战' : '本地对局'}</strong><span>${lan ? 'LOCAL NETWORK' : 'OFFLINE&nbsp; / &nbsp;PC'}</span></div></div>
         </header>
 
         <div class="eq-menu-main">
-          <div class="eq-chapter" data-eq="chapter"><span>${info.number}</span><i></i><span>${info.chapter}</span></div>
+          <div class="eq-chapter" data-eq="chapter"></div>
           <div data-eq-panel="start">
-            <h1 class="eq-hero" lang="en" aria-label="${info.en}">${title}<span>${subtitle}<span class="eq-title-stop">.</span></span></h1>
-            <p class="eq-hero-cn"><i></i> ${[...info.name].join(' ')} <span>·</span> ${lan ? '联机死斗' : '单机死斗'}</p>
-            <p class="eq-description">${lan ? '与同一房间的玩家对战。' : info.description}<span>淘汰得分，阵亡后自动重生。</span></p>
+            <h1 class="eq-hero" lang="en"></h1>
+            <p class="eq-hero-cn"></p>
+            <p class="eq-description"></p>
             ${districtPicker}
             <div class="eq-start-actions">
               <button class="eq-button eq-primary" type="button" data-testid="start"><span>${reticle} ${lan ? '进入对局' : '开始对局'}</span>${arrow}</button>
-              ${lan ? '' : `<a class="eq-button eq-lan-entry" data-testid="lan-entry" href="/?lan=1&amp;map=${currentDistrict}">局域网大厅${arrow}</a>`}
+              ${lan ? '' : `<a class="eq-button eq-lan-entry" data-testid="lan-entry">局域网大厅${arrow}</a>`}
             </div>
             ${lan ? '<button class="eq-quiet" type="button" data-eq-action="lobby">离开对局，返回联机房间</button>' : ''}
           </div>
@@ -415,6 +412,7 @@ export function createUI(root, { district = 'cyber', lan = false, onLobby, onSta
             <p class="eq-description">${lan ? '联机对局仍在进行。' : ''}点击继续对局以重新锁定鼠标。</p>
             <button class="eq-button eq-primary" type="button" data-testid="resume"><span>${reticle} 继续对局</span>${arrow}</button>
             ${lan ? '<button class="eq-quiet" type="button" data-eq-action="lobby">返回联机房间</button>' : '<button class="eq-quiet" type="button" data-eq-action="restart">重新开始</button>'}
+            ${lan ? '' : '<button class="eq-quiet" type="button" data-eq-action="menu">返回主菜单</button>'}
           </div>
           <div data-eq-panel="results" hidden>
             <h1 class="eq-section-title">对局结束<span>.</span></h1>
@@ -448,14 +446,14 @@ export function createUI(root, { district = 'cyber', lan = false, onLobby, onSta
 
         <footer class="eq-menu-footer">
           <div class="eq-instructions"><span class="eq-eyebrow">操作指引</span><div>${controlItems.map(([key, label]) => `<span>${Array.isArray(key) ? `<kbd data-bindings="${key.join(' ')}"></kbd>` : `<kbd>${key}</kbd>`} ${label}</span>`).join('')}<span><kbd>右键</kbd> ${lan ? '瞄准' : '瞄准 / 重刺'}</span><span><kbd>Esc</kbd> ${menuKeyLabel}</span></div></div>
-          <span class="eq-footer-id">${info.name} <i></i> ${info.code} / ${info.number}</span>
+          <span class="eq-footer-id"></span>
         </footer>
       </div>
     </div>
 
     <dialog class="eq-backpack eq-glass" data-testid="backpack" aria-labelledby="eq-backpack-title" aria-describedby="eq-backpack-description">
       <header>
-        <div><span class="eq-eyebrow">${info.code} / ${info.number} · FIELD LOADOUT</span><h2 id="eq-backpack-title">对局背包<span>.</span></h2></div>
+        <div><span class="eq-eyebrow"></span><h2 id="eq-backpack-title">对局背包<span>.</span></h2></div>
         <button class="eq-config-button eq-backpack-close" type="button" data-testid="backpack-close" aria-label="关闭背包"><span>关闭</span><kbd>Esc</kbd></button>
       </header>
       <div class="eq-backpack-body">
@@ -507,15 +505,13 @@ export function createUI(root, { district = 'cyber', lan = false, onLobby, onSta
       </footer>
     </dialog>`;
   root.append(shell);
-  for (const button of shell.querySelectorAll('[data-eq="district"] [data-map]')) {
+  const mapButtons = shell.querySelectorAll('[data-eq="district"] [data-map]');
+  for (const button of mapButtons) {
     button.addEventListener('click', () => {
-      const nextDistrict = button.dataset.map;
-      if (nextDistrict === currentDistrict) return;
-      const url = new URL(window.location.href);
-      url.searchParams.set('map', nextDistrict);
-      window.location.assign(url.href);
+      if (button.dataset.map !== currentDistrict) onDistrict?.(button.dataset.map);
     });
   }
+  shell.querySelector('[data-eq-action="menu"]')?.addEventListener('click', onMenu);
 
   const find = (selector) => shell.querySelector(selector);
   const named = (name) => find(`[data-eq="${name}"]`);
@@ -578,8 +574,7 @@ export function createUI(root, { district = 'cyber', lan = false, onLobby, onSta
     ridge: ['#88cfff', '#bcdfff', '#83ceff', '#ff944e', '#f3ffff', '#092338'],
     ruins: ['#ffd2a6', '#ffc095', '#60eddb', '#ff896c', '#ddfffa', '#2f1414'],
     garden: ['#b9fbd3', '#aff8c2', '#7cffbb', '#fd888b', '#ecfffa', '#0e281d'],
-  }[currentDistrict];
-  const [gridInk, wallInk, rangeInk, enemyInk, playerInk, outlineInk] = radarInk;
+  };
   const settings = loadSettings();
   const styles = loadStyles();
   const scopeOverlay = createScopeOverlay(scope, { style: styles.sniper });
@@ -608,6 +603,35 @@ export function createUI(root, { district = 'cyber', lan = false, onLobby, onSta
     scopeSwayX = clamp(scopeSwayX + (event.movementX || 0) * 0.012, -1, 1);
     scopeSwayY = clamp(scopeSwayY + (event.movementY || 0) * 0.012, -1, 1);
   }, { passive: true });
+
+  function setDistrict(id) {
+    const info = districtInfo(id);
+    const [title, subtitle] = info.en.split(' ');
+    currentDistrict = shell.dataset.district = info.id;
+    lastState = null;
+    radarTime = -Infinity;
+    setText(find('.eq-radar-label span'), info.radar);
+    radar.setAttribute('aria-label', info.radar.replace(/图$/, '') + '雷达');
+    setText(find('.eq-radar-caption span'), `${info.code}·${info.number}`);
+    setText(find('.eq-brand strong'), info.name);
+    setText(find('.eq-brand span'), info.en);
+    chapter.innerHTML = `<span>${info.number}</span><i></i><span>${info.chapter}</span>`;
+    const hero = find('.eq-hero');
+    hero.setAttribute('aria-label', info.en);
+    hero.innerHTML = `${title}<span>${subtitle}<span class="eq-title-stop">.</span></span>`;
+    find('.eq-hero-cn').innerHTML = `<i></i> ${[...info.name].join(' ')} <span>·</span> ${lan ? '联机死斗' : '单机死斗'}`;
+    find('[data-eq-panel="start"] .eq-description').innerHTML =
+      `${lan ? '与同一房间的玩家对战。' : info.description}<span>淘汰得分，阵亡后自动重生。</span>`;
+    find('.eq-footer-id').innerHTML = `${info.name} <i></i> ${info.code} / ${info.number}`;
+    setText(backpackDialog.querySelector('.eq-eyebrow'), `${info.code} / ${info.number} · FIELD LOADOUT`);
+    if (!lan) test('lan-entry').href = '/?lan=1&map=' + currentDistrict;
+    for (const button of mapButtons) {
+      const selected = button.dataset.map === currentDistrict;
+      button.setAttribute('aria-pressed', String(selected));
+      button.querySelector('span').hidden = !selected;
+    }
+  }
+  setDistrict(district);
 
   const quality = test('quality');
   quality.value = settings.quality;
@@ -929,6 +953,7 @@ export function createUI(root, { district = 'cyber', lan = false, onLobby, onSta
 
   function paintRadar({ player, enemies = [], map }) {
     if (!radarContext || !player || !map) return;
+    const [gridInk, wallInk, rangeInk, enemyInk, playerInk, outlineInk] = radarInk[currentDistrict];
     const size = radar.width;
     const spanX = map.maxX - map.minX;
     const spanZ = map.maxZ - map.minZ;
@@ -986,6 +1011,7 @@ export function createUI(root, { district = 'cyber', lan = false, onLobby, onSta
   }
 
   function screen(kind, details = {}) {
+    menu.inert = Boolean(details.loading);
     if (kind === 'results') {
       const ranked = rankedRows(details.rows ?? lastState?.rows);
       const index = ranked.findIndex((row) => row.isPlayer);
@@ -1301,7 +1327,7 @@ export function createUI(root, { district = 'cyber', lan = false, onLobby, onSta
 
   screen('start');
   return {
-    screen, update, warmHud, setCrosshair, backpack, impact, hurt, killfeed, notice,
+    screen, setDistrict, update, warmHud, setCrosshair, backpack, impact, hurt, killfeed, notice,
     showKillBadge, resetKillBadge, syncStylesFromStorage, settings, styles, setAutoQuality,
   };
 }

@@ -52,6 +52,10 @@ export function createStreetReflection(scene){
     });
   }
   return {
+    dispose(){
+      plane.dispose(); // Reflector owns its material and render target, not the supplied geometry.
+      plane.geometry.dispose();
+    },
     update(renderer,camera,budget,time,enabled=true,reference=false){
       if(!mirrors.size)return;
       if(typeof budget==='string')budget=QUALITY_PRESETS[budget]?.reflection??null;

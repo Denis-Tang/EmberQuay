@@ -38,6 +38,16 @@ export function createHighQualityComposite(scene, camera, ao, { reference = fals
   }
 
   return {
+    dispose() {
+      hdr.dispose();
+      shaded?.dispose();
+      output?.dispose();
+      composite?.material.dispose();
+      // GTAOPass r187 releases the full-screen quad, targets and noise, but omits these materials.
+      ao.gtaoMaterial.dispose();
+      ao.blendMaterial.dispose();
+      ao.dispose();
+    },
     setSize(width, height, aoScale) {
       hdr.setSize(width, height);
       shaded?.setSize(width, height);

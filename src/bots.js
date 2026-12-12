@@ -182,16 +182,25 @@ function capsuleDistance(px, py, pz, dir, low, high, r) {
   return Math.min(sphereDistance(px, py-low, pz, dir, r), sphereDistance(px, py-high, pz, dir, r));
 }
 
-export function createBots({ scene, map, onShot, onKill, onStep, count = 6, seed = 0x454d4245 }) {
-  const navigation = buildNavigation(map);
+// The rigs survive map changes. Each map still owns its navigation, RNG and actors.
+export function createBotPool(count) {
   const models = createBotModelKit();
   const group = new THREE.Group();
   group.name = 'Ember Quay · Rivals';
-  scene.add(group);
-  const rand = makeRandom(seed);
-  const actors = Array.from({ length: count }, (_, index) => {
+  const rigs = Array.from({ length: count }, (_, index) => {
     const model = models.create(index);
     group.add(model.root);
+    return model;
+  });
+  return { group, rigs, flashMeshes: models.flashMeshes, dispose: models.dispose };
+}
+
+export function createBots({ scene, map, onShot, onKill, onStep, count = 6, seed = 0x454d4245, pool }) {
+  const navigation = buildNavigation(map);
+  const models = pool ?? createBotPool(count);
+  scene.add(models.group);
+  const rand = makeRandom(seed);
+  const actors = models.rigs.map((model, index) => {
     return {
       id: `bot-${index+1}`, name: NAMES[index % NAMES.length] + (index >= NAMES.length ? ` ${Math.floor(index / NAMES.length) + 1}` : ''),
       x: 0, y: 0, z: 0, hp: 0, alive: false, kills: 0, deaths: 0, model,
@@ -556,8 +565,8 @@ export function createBots({ scene, map, onShot, onKill, onStep, count = 6, seed
   function dispose() {
     if (disposed) return;
     disposed = true;
-    group.removeFromParent();
-    models.dispose();
+    models.group.removeFromParent();
+    if (!pool) models.dispose();
   }
 
   reset();

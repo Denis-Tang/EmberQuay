@@ -275,6 +275,14 @@ export function crateStack(kit, x, z, { yaw = 0, seed = 1, level = 2 } = {}) {
 
 const barrelStaves = [[.374, .038], [.389, .088], [.422, .214], [.455, .399], [.457, .561],
   [.424, .764], [.389, .913], [.372, .972]];
+const barrelHoops = [[.391, .111, .058], [.443, .333, .048], [.439, .682, .049], [.395, .881, .058]];
+// Barrels are furniture a player can jump onto: an ordinary standing jump peaks at 0.887 m and
+// lands on tops up to 0.88 m (shared movement code), so the pair is scaled for the larger head to
+// sit at 0.80 m, level with a one-tier crate stack. Each barrel collides up to its own head.
+const BARREL_SCALE = .83, HOOP_RISE = .017;
+const BARREL_RADIUS = Math.max(...barrelStaves.map(([r]) => r), ...barrelHoops.map(([r]) => r + HOOP_RISE));
+const HEAD_Y = .949, HEAD_THICKNESS = .026;
+
 function barrel(p, rng, rotation) {
   p.mesh(lathe([[0, .003], [.349, .003], [.365, .024], ...barrelStaves.map(([r, h]) => [r - .013, h]), [0, .957]], 24), 0x564131, 'wood');
   const step = TAU / 26;
@@ -287,8 +295,8 @@ function barrel(p, rng, rotation) {
         [Math.sin(u) * .457, .54, Math.cos(u) * .457]], .004, 0x7f603f, 'wood', 5, 3);
     }
   }
-  for (const [r, y, h] of [[.391, .111, .058], [.443, .333, .048], [.439, .682, .049], [.395, .881, .058]]) {
-    p.mesh(lathe([[r - .004, y - h / 2], [r + .011, y - h / 2], [r + .017, y - h * .26], [r + .017, y + h * .24],
+  for (const [r, y, h] of barrelHoops) {
+    p.mesh(lathe([[r - .004, y - h / 2], [r + .011, y - h / 2], [r + HOOP_RISE, y - h * .26], [r + HOOP_RISE, y + h * .24],
       [r + .011, y + h / 2], [r - .003, y + h / 2]], 32), 0x50514a, 'metal');
     const a = rotation + y * 5;
     for (const d of [a - .043, a + .043, a + Math.PI])
@@ -300,15 +308,29 @@ function barrel(p, rng, rotation) {
   for (let i = -3; i <= 3; i++) {
     const z = i * .094;
     const w = Math.sqrt(.333 ** 2 - (Math.abs(z) + .045) ** 2) * 2;
-    p.box(0, .949, z, w, .026, .088, pick(rng, oak), 'wood');
+    p.box(0, HEAD_Y, z, w, HEAD_THICKNESS, .088, pick(rng, oak), 'wood');
   }
   p.cyl(.119, .971, -.028, .024, .026, .020, 0x604836, 'wood', 10);
 }
 
+export function wineBarrelLayout(x, z, yaw = 0) {
+  const c = Math.cos(yaw), s = Math.sin(yaw);
+  return [[-.458, .095, 1], [.486, -.109, .92]].map(([dx, dz, scalar]) => {
+    const scale = BARREL_SCALE * scalar;
+    return {
+      x: x + BARREL_SCALE * (c * dx + s * dz),
+      z: z + BARREL_SCALE * (-s * dx + c * dz),
+      scale, radius: BARREL_RADIUS * scale,
+      // Feet rest on the broad wooden head inside the raised rim.
+      top: (HEAD_Y + HEAD_THICKNESS / 2) * scale,
+    };
+  });
+}
+
 export function wineBarrels(kit, x, z, { yaw = 0, seed = 1 } = {}) {
-  const rng = random(seed), c = Math.cos(yaw), s = Math.sin(yaw);
-  for (const [dx, dz, scalar] of [[-.458, .095, 1], [.486, -.109, .92]])
-    barrel(at(kit, x + c * dx + s * dz, z - s * dx + c * dz, yaw + (rng() - .5) * .48, scalar), rng, rng() * TAU);
+  const rng = random(seed);
+  for (const b of wineBarrelLayout(x, z, yaw))
+    barrel(at(kit, b.x, b.z, yaw + (rng() - .5) * .48, b.scale), rng, rng() * TAU);
 }
 
 function chair(p, x, z, heading, painted) {

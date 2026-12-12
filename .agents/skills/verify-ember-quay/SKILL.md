@@ -5,7 +5,7 @@ description: 验收 Ember Quay 的联机房间和对局回归；在宿主机跑�
 
 # Ember Quay 验收入口
 
-先按改动选择路径。对局手感按 [木桶、准星、命中反馈与音频验收](../../../verification/gameplay-feel-acceptance.md) 运行；木桶红灯单独记录，不并入默认回归。联机路径是打开两席位大厅 → 房主先和 Bot 开打 → 好友中途加入（保留 Bot 和计分）或重连 → 对局判定与结算。宿主机走真实服务的 HTTP 与 `/ws` 公开接口，不启动游戏 UI；浏览器路径见 [功能索引](features/browser.md)。
+先按改动选择路径。对局手感按 [木桶、准星、命中反馈与音频验收](../../../verification/gameplay-feel-acceptance.md) 运行。木桶物理已纳入 `npm run test:regression`，浏览器画面单独验收。联机路径是打开两席位大厅 → 房主先和 Bot 开打 → 好友中途加入（保留 Bot 和计分）或重连 → 对局判定与结算。宿主机走真实服务的 HTTP 与 `/ws` 公开接口，不启动游戏 UI；浏览器路径见 [功能索引](features/browser.md)。
 
 ## 宿主机：联机服务回归
 

@@ -1,9 +1,7 @@
-// harbor/prop/west-quay-barrels: large barrel, using the wineBarrels transform.
-const yaw = .09, dx = -.458, dz = .095;
-export const quayBarrelCenter = {
-  x: -23.15 + Math.cos(yaw) * dx + Math.sin(yaw) * dz,
-  z: 28.07 - Math.sin(yaw) * dx + Math.cos(yaw) * dz,
-};
+import { wineBarrelLayout } from '../src/props.js';
+
+// harbor/prop/west-quay-barrels: large barrel.
+export const quayBarrelCenter = wineBarrelLayout(-23.15, 28.07, .09)[0];
 
 export function quayBarrelColliders({ blocks }) {
   const { x, z } = quayBarrelCenter;

@@ -13,12 +13,12 @@ export function createProgramCounter(programs) {
   };
 }
 
-// Same unlock and entry as a click, without pointer lock. No await or presentation
-// opportunity separates them, so report their combined wall time as one blocking span.
-export function startBenchMatch(audio, enterPlay, now = () => performance.now()) {
+// Unlock and entry preparation share one blocking span. The final HUD switch
+// after the full-rate draws is timed separately.
+export function startBenchMatch(audio, beginEntry, now = () => performance.now()) {
   const start = now();
   audio.unlock();
-  enterPlay('new');
+  beginEntry('new');
   return [now() - start];
 }
 
@@ -42,6 +42,7 @@ export function createGpuProbe(gl) {
   let active = null, frame = 0, tag = null, disjointFrames = 0;
   return {
     supported: Boolean(ext),
+    get frameId() { return frame; },
     /** Start a new frame; `meta` is copied onto every sample from this frame. */
     frame(meta) { frame++; tag = meta; },
     begin(name) {

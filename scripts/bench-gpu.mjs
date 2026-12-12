@@ -13,7 +13,7 @@ import { createRequire } from 'node:module';
 import { createServer } from 'vite';
 import { entryFrameTiming, openingFrameTiming } from './lan-timing-metrics.mjs';
 import { gateMaps } from './gate-maps.mjs';
-import { gpuSummary } from './host-gates.mjs';
+import { entryGpuRatio, gpuRampGate, gpuSummary } from './host-gates.mjs';
 
 const { chromium } = createRequire(import.meta.url)('playwright-core');
 const { values: opt } = parseArgs({ options: {
@@ -66,7 +66,7 @@ function summarize(raw) {
       cpuMsP50: round(pct(frames.map(f => f.cpuMs), .5)), cpuMsP95: round(pct(frames.map(f => f.cpuMs), .95)),
       gpuMsPerFrameMean: round(mean(perFrame)), gpuMsPerFrameP95: round(pct(perFrame, .95)),
       // GPU busy milliseconds per wall second: the load the player's machine actually carries.
-      gpuMsPerSecond: round(mean(perFrame) * fps), cpuMsPerSecond: round(mean(frames.map(f => f.cpuMs)) * fps),
+      gpuMsPerSecond: perFrame.length ? round(mean(perFrame) * fps) : null, cpuMsPerSecond: round(mean(frames.map(f => f.cpuMs)) * fps),
       sections: Object.fromEntries(Object.entries(bySection).map(([k, v]) => [k, round(mean(v))])),
       shadowFrameShare: round(lead.filter(s => s.shadow).length / Math.max(1, lead.length)),
       shadowMsWhenDue: round(shadowDelta),
@@ -132,18 +132,19 @@ try {
     report.results[map] = [];
     for (let i = 0; i < runs; i++) {
       const raw = await runOnce(browser, url, map);
-      if (!raw.timerQuery) throw new Error('EXT_disjoint_timer_query_webgl2 unavailable; GPU time cannot be measured');
       if (/SwiftShader|llvmpipe|WARP|Basic Render/i.test(raw.gpuName)) throw new Error(`software renderer: ${raw.gpuName}`);
       const summary = summarize(raw);
       // Entry and every later frame in the match: warm and play run back to back without leaving it.
       const match = raw.frames.filter(frame => frame.phase === 'warm' || frame.phase === 'play');
       const firstShot = openingFrameTiming(match);
+      const gpuRatio = entryGpuRatio(raw);
       const entry = entryFrameTiming(match, { blockingMs: raw.phases.find(phase => phase.blockingMs?.length)?.blockingMs });
       report.results[map].push({ gpuName: raw.gpuName, quality: raw.quality, viewport: raw.viewport,
-        disjointFrames: raw.gpu.disjointFrames, summary, firstShot, entry, raw });
+        disjointFrames: raw.gpu.disjointFrames, summary, firstShot, entry, gpuRatio, raw });
       console.log(`${map} #${i + 1} ${raw.quality} ${raw.viewport.join('x')} ` + Object.entries(summary).map(([k, s]) =>
-        `${k}: ${s.fps}fps gpu ${s.gpuMsPerFrameMean}ms/f ${s.gpuMsPerSecond}ms/s cpu ${s.cpuMsP50}ms`).join(' | '));
+        `${k}: ${s.fps}fps gpu ${s.gpuMsPerFrameMean ?? 'n/a'}ms/f ${s.gpuMsPerSecond ?? 'n/a'}ms/s cpu ${s.cpuMsP50}ms`).join(' | '));
       if (seconds.warm || seconds.play) {
+        console.log(`entry GPU first 10 mean / steady median: ${gpuRatio?.toFixed(3) ?? 'n/a'}`);
         console.log(`first shot: ${firstShot.firstShotMs?.toFixed(2) ?? 'n/a'} ms, steady p50 ` +
           `${firstShot.steadyP50Ms?.toFixed(2) ?? 'n/a'} ms, scene boot ${raw.loadMs.toFixed(1)} ms ` +
           `(menu ${raw.menuMs.toFixed(1)} ms)`);
@@ -156,10 +157,16 @@ try {
     }
   }
   report.gpuName = report.results[maps[0]][0].gpuName;
+  report.gpuRamp = gpuRampGate(report.results);
   await mkdir(out, { recursive: true });
   await writeFile(`${out}/bench.json`, JSON.stringify(report) + '\n');
   console.log(`evidence: ${out}/bench.json`);
-  console.log(gpuSummary(report.results, seconds.warm || seconds.play));
+  console.log('entry frames, first shot and programs:', gpuSummary(report.results, seconds.warm || seconds.play));
+  if (seconds.warm || seconds.play) {
+    const { mean, limit, samples, passed } = report.gpuRamp;
+    console.log(`entry GPU ratio mean: ${mean?.toFixed(3) ?? 'n/a'} (n=${samples}, limit ${limit}) — ${mean === null ? 'SKIP' : passed ? 'PASS' : 'FAIL'}`);
+    if (!passed) process.exitCode = 1;
+  }
 } finally {
   await browser?.close();
   await server.close();

@@ -13,7 +13,7 @@ function block(start) {
   assert.ok(start >= 0 && end > start);
   return main.slice(start, end + 4);
 }
-const functions = ['finish', 'applyLanState', 'lanEvents', 'lanSimulation']
+const functions = ['cancelEntry', 'finish', 'applyLanState', 'lanEvents', 'lanSimulation']
   .map(name => block(main.indexOf(`  function ${name}(`))).join('\n');
 const listeners = block(main.lastIndexOf('  if(session){', main.indexOf('session.onRoomChange(')));
 const shot = tick => ({ type: 'shot', shooter: 'bot', tick, eventIndex: 0 });
@@ -29,12 +29,12 @@ function fixture() {
     takeEvents: () => events.splice(0), sampleRemote: () => ({ players: [], tick: 8 }),
   };
   const timeline = createLanShotTimeline(self.id, { own: assert.fail, hurt: assert.fail });
-  const simulate = runInNewContext(`(function () {
+  const { simulate, startRamp } = runInNewContext(`(function () {
     ${functions}
     ${listeners}
-    return lanSimulation;
+    return { simulate: lanSimulation, startRamp(value) { mode='start'; pending='new'; ramp=value; } };
   })()`, {
-    session, bootRoom: room, lanShotTimeline: timeline, mode: 'playing', lanSelf: null, lanFrame: null,
+    session, bootRoom: room, lanShotTimeline: timeline, mode: 'playing', ramp: null, lanSelf: null, lanFrame: null,
     lanNames: new Map(), lanPendingShots: [], lanShots: { acknowledge: noop }, lanProbe: null,
     player: {}, mouseX: 0, mouseY: 0, reloadFor: 0, lanCorrection: { set: noop, multiplyScalar: noop, x: 0, y: 0, z: 0 },
     predictor: { reset: noop, reconcile: () => ({ snap: true }), sample: () => self },
@@ -44,8 +44,23 @@ function fixture() {
     rankRows: () => [], returnToLan: noop, performance, clamp: MathUtils.clamp, seq: 1, config: { tick: 2 },
   });
   simulate(1 / 60, 1 / 60); // Queues tick 9 behind the rendered tick 8.
-  return { session, timeline, simulate, self };
+  return { session, timeline, simulate, self, startRamp };
 }
+
+test('round end and disconnect cancel an in-flight entry before accepting controls', () => {
+  for (const end of ['results', 'disconnect']) {
+    const { session, startRamp } = fixture();
+    const menu = { inert: true }, resolved = [];
+    startRamp({ menu, resolve: value => resolved.push(value) });
+    if (end === 'disconnect') session.disconnect();
+    else {
+      session.latest = { ...session.latest, over: true };
+      session.change({ ...session.room, phase: 'results' });
+    }
+    assert.equal(menu.inert, false);
+    assert.deepEqual(resolved, [null]);
+  }
+});
 
 test('main.js holds a remote shot until the rendered tick reaches it', () => {
   assert.deepEqual(fixture().timeline.takeThrough(9, []), [shot(9)]);

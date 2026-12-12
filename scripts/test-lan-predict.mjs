@@ -222,7 +222,7 @@ function lanGame(server, predictor) {
   let seq = 0;
   const session = {id: 'self', room: {matchId: 'test'}, latest: server.snapshot(0), connected: true,
     sampleRemote: () => ({players: []}), sendInput(control) { server.enqueue({...control, seq: ++seq}); return seq; }};
-  const game = {session, predictor, player, keys, renderer: {domElement}, document: {pointerLockElement: domElement},
+  const game = {session, predictor, player, keys, ramp: null, renderer: {domElement}, document: {pointerLockElement: domElement},
     lanShotTimeline: createLanShotTimeline(session.id, {own: assert.fail, hurt: assert.fail}),
     lanShots: createLanShotPresentation({predicted: assert.fail, fallback: assert.fail, hit: assert.fail, wall: assert.fail}),
     performance, SUBSTEP, lanInputDue, TAU: 2*Math.PI, maxAng: 1.5, clamp: (x, a, b) => Math.min(b, Math.max(a, x)),
@@ -309,6 +309,35 @@ test('staged frames send active controls without predicted movement or local fir
   assert.deepEqual(shots, []);
   assert.equal(game.lanPoseStep, 0);
   assert.deepEqual(resets, []);
+});
+
+test('host and friend wait through full-rate entry before sending even the first LAN input', async () => {
+  for (const host of [true, false]) {
+    const {game, sent} = stagedGame();
+    const commands = [], draws = [];
+    game.session.view = {host};
+    game.session.room.paused = host;
+    game.session.command = command => commands.push(command);
+    Object.assign(game, {pending: 'new', ramp: null, stepped: false, performance: {now: () => 0},
+      root: {querySelector: () => ({})}, measureFrames: false, then: 0, lastDraw: 0,
+      render: () => draws.push(game.mode), sun: {shadow: {}}});
+    const start = main.indexOf('  function beginEntry(');
+    assert.ok(start >= 0, 'missing entry ramp');
+    new Script(main.slice(start, main.indexOf('  function enterPlay(', start))).runInNewContext(game);
+    const ready = game.beginEntry('new');
+    game.drawEntry(7);
+    game.inputsOff(); // blur during ramp
+    game.drawEntry(67);
+    assert.deepEqual(draws, ['start', 'start']);
+    assert.deepEqual(sent, []);
+    assert.deepEqual(commands, []);
+    assert.deepEqual(game.camera.position.toArray(), [1, 2, 3]);
+    game.drawEntry(105);
+    await ready;
+    assert.deepEqual(commands, host ? ['resume'] : []);
+    assert.equal(sent.length, 1);
+    assert.ok(sent[0].active);
+  }
 });
 
 test('entering a staged match keeps the menu camera and HUD until activation', () => {

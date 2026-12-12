@@ -4,6 +4,7 @@
 // reports were taken on a different GPU or at a different viewport size.
 import { readFile } from 'node:fs/promises';
 import { parseArgs } from 'node:util';
+import { gpuRampGate } from './host-gates.mjs';
 
 const { values, positionals } = parseArgs({ allowPositionals: true,
   options: { 'max-regress': { type: 'string', default: '0.10' } } });
@@ -29,6 +30,11 @@ if (base.gpuName !== cand.gpuName) throw new Error(`different GPUs: ${base.gpuNa
 if (base.options.width !== cand.options.width || base.options.height !== cand.options.height) throw new Error('different window sizes');
 let failed = false;
 console.log(`GPU ${cand.gpuName}; window ${cand.options.width}x${cand.options.height}`);
+const ramp = report => {
+  const { mean, samples } = gpuRampGate(report.results);
+  return `${mean?.toFixed(3) ?? 'n/a'} (n=${samples})`;
+};
+console.log(`Entry GPU first 10 / steady: ${ramp(base)} → ${ramp(cand)}`);
 for (const map of Object.keys(base.results)) {
   if (!cand.results[map]) continue;
   const b = collapse(base.results[map]), c = collapse(cand.results[map]);

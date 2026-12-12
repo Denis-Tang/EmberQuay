@@ -5,7 +5,53 @@ import { playerFits } from '../src/player-collision.js';
 import { createMatch } from '../server/match.mjs';
 import { random } from '../src/world-kit.js';
 import { GATE_MAPS } from './gate-maps.mjs';
-import { benchLanOptions, gpuSummary, runLanMaps } from './host-gates.mjs';
+import { benchLanOptions, entryGpuRatio, gpuRampGate, gpuSummary, runLanMaps } from './host-gates.mjs';
+
+function gpuRun(opening) {
+  const frames = [], samples = [{ phase: 'menu', frame: 20, name: 'world', ms: 200 }];
+  for (let i = 0; i < 250; i++) {
+    const phase = i < 6 ? 'warm' : 'play', frame = i + 30;
+    frames.push({ phase, t: 8000 + i * 1000 / 144, gpuFrame: frame });
+    const ms = opening[i] ?? (i <= 144 ? 6 : [4.8, 5, 5.2][i % 3]);
+    for (const [name, cost] of [['world', ms - 2], ['ao', 1.5], ['viewmodel', .5]]) {
+      samples.push({ phase, frame, name, ms: cost });
+    }
+  }
+  return { frames, gpu: { samples } };
+}
+
+test('entry GPU gate sums passes across warm/play and compares the first ten with steady match frames', () => {
+  const cold = gpuRun([19, 14, 11, 9, 8, 7, 6, 6, 5, 5]);
+  const hot = gpuRun([5, 4, 5, 4, 5, 5, 4, 5, 5, 5]);
+  const ratio = raw => ({ gpuRatio: entryGpuRatio(raw) });
+  assert.equal(ratio(cold).gpuRatio, 1.8);
+  assert.equal(ratio(hot).gpuRatio, .94);
+  assert.equal(gpuRampGate({ cyber: [ratio(cold), ratio(hot)] }).passed, false);
+  assert.equal(gpuRampGate({ cyber: [ratio(hot)] }).passed, true);
+  assert.equal(gpuRampGate({ cyber: [ratio(cold)], harbor: [ratio(hot), ratio(hot)] }).passed, true);
+  assert.equal(gpuRampGate({ cyber: [{ gpuRatio: 1.5 }, { gpuRatio: 1 }] }).passed, true);
+  assert.equal(gpuRampGate({ cyber: [{ gpuRatio: 1.25001 }] }).passed, false);
+});
+
+test('missing GPU timings are n/a, never zero or replaced by later frames', () => {
+  const raw = gpuRun([]);
+  raw.gpu.samples = raw.gpu.samples.filter(s => s.frame !== 30);
+  assert.equal(entryGpuRatio(raw), null);
+  raw.gpu.samples = [];
+  assert.equal(entryGpuRatio(raw), null);
+  const missing = { gpuRatio: null };
+  assert.equal(gpuRampGate({ cyber: [missing] }).mean, null);
+  assert.equal(gpuRampGate({ cyber: [missing] }).passed, true);
+  assert.equal(gpuRampGate({ cyber: [missing, { gpuRatio: 1.8 }] }).passed, false);
+});
+
+test('a baseline bench.json without GPU frame links can be compared from its ordered queries', () => {
+  const raw = gpuRun(Array(10).fill(9));
+  for (const frame of raw.frames) delete frame.gpuFrame;
+  const baseline = gpuRampGate({ cyber: [{ raw }] });
+  assert.equal(baseline.mean, 1.8);
+  assert.equal(baseline.passed, false);
+});
 
 test('LAN load bench takes one registered map and keeps the two-room pairing', () => {
   assert.deepEqual(benchLanOptions([]), { maps: ['cyber'], seconds: 300, roomCount: 1, out: undefined });

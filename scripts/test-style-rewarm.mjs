@@ -10,6 +10,7 @@ import { createKnifeViewmodel } from '../src/knife-viewmodel.js';
 import { DEFAULT_STYLES } from '../src/viewmodel-styles.js';
 import { createSceneWarmup, QUALITY_PRESETS } from '../src/render-budget.js';
 import { precompileScene, warmCombatRendering } from '../src/render-warmup.js';
+import { createBenchTrigger, startBenchMatch } from '../src/perf-probe.js';
 
 // Exercise boot's real style, warmup and resume paths without creating a canvas or taking input.
 const main = readFileSync(new URL('../src/main.js', import.meta.url), 'utf8');
@@ -50,7 +51,12 @@ function game(session) {
       }
     });
   }
+  const menu = {}, draws = [];
   const context = {
+    menu, draws, root: { querySelector: () => menu }, ramp: null, stepped: false, lanSelf: null,
+    performance: { now: () => 0 }, sun: { shadow: {} }, seq: 0, then: 0, lastDraw: 0,
+    render: () => draws.push(context.mode), requestAnimationFrame: noop, measureFrames: false,
+    resetRound() { context.resets++; }, resets: 0, poseCamera: noop,
     document, window: { addEventListener(type, fn) { this[type] = fn; } }, renderer, session, ready: true, pending: null,
     lanProbe: null, inputsOff: noop,
     ui: { styles, screen: noop, backpack: noop }, primary: 'rifle', audio: { unlock: noop },
@@ -68,11 +74,65 @@ function game(session) {
   runInNewContext([
     section('  applyStyles=', '  function inputsOff('),
     section('  function pause(', '  function enterPlay('),
+    section('  function frame(now)', '  // Bench phases:'),
     section("  document.addEventListener('pointerlockchange'", "  document.addEventListener('pointerlockerror'"),
     section('  warmScene=createSceneWarmup(', '  await warmScene.request()'),
   ].join('\n'), context);
   return context;
 }
+
+test('entry draws at 144 Hz before play, without ticking, and cancels on lock loss', async () => {
+  for (const [mode, kind] of [['start', 'new'], ['results', 'new'], ['pause', 'resume']]) {
+    const g = game(null);
+    g.mode = mode;
+    let screen = mode;
+    g.ui.screen = value => { screen = value; };
+    g.startInput(kind);
+    assert.equal(g.document.pointerLockElement, g.renderer.domElement);
+    await g.document.pointerlockchange();
+    assert.equal(g.mode, mode, 'gameplay must wait for the GPU');
+    assert.equal(g.menu.inert, true);
+    for (let i = 1; i <= 10; i++) g.frame(i * 1000 / 144);
+    assert.deepEqual(g.draws, Array(10).fill(mode));
+    assert.equal(screen, 'playing', 'the spawn view must not flash behind the old menu');
+    assert.equal(g.seq, 0);
+    assert.equal(g.resets, kind === 'new' ? 1 : 0);
+    g.document.pointerLockElement = null;
+    await g.document.pointerlockchange();
+    assert.equal(g.ramp, null);
+    assert.equal(g.menu.inert, false);
+    assert.equal(g.mode, mode);
+    assert.equal(screen, mode);
+  }
+});
+
+test('bench awaits one ramp for warm → play or direct play, keeping both entry calls timed', async () => {
+  for (const first of ['warm', 'play']) {
+    const g = game(null);
+    Object.assign(g, { benchMode: true, createBenchTrigger,
+      startBenchMatch: (audio, begin) => startBenchMatch(audio, begin, () => now) });
+    runInNewContext(section('  const bench=benchMode?', "  window.addEventListener('beforeunload'") +
+      'globalThis.api=bench;', g);
+    let now = 0;
+    g.performance.now = () => now;
+    g.audio.unlock = () => { now += 3; };
+    g.enterPlay = () => { now += 4; g.mode = 'playing'; };
+    const entry = g.api.start(first, 1);
+    assert.equal(g.mode, 'start');
+    assert.equal(g.api.phase, null);
+    g.frame(now = 10);
+    g.frame(now = 110);
+    await entry;
+    assert.equal(g.mode, 'playing');
+    assert.equal(g.api.phase, first);
+    assert.ok(g.api.phases[0].start >= 110);
+    assert.deepEqual([...g.api.phases[0].blockingMs], [3, 4]);
+    const trigger = g.api.firing;
+    if (first === 'warm') await g.api.start('play', 1);
+    assert.equal(g.api.firing, trigger);
+    assert.equal(g.resets, 1);
+  }
+});
 
 for (const lan of [false, true]) {
   test(`${lan ? 'LAN' : 'solo'} backpack warms all visible program keys before play resumes`, async t => {
@@ -94,6 +154,8 @@ for (const lan of [false, true]) {
     const duringCompile = g.mode;
     waiting.resolve();
     await resume;
+    assert.equal(g.mode, 'pause');
+    g.frame(105);
     assert.deepEqual({ duringCompile, after: g.mode, missing: g.missingAtEntry },
       { duringCompile: 'pause', after: 'playing', missing: 0 });
 
@@ -129,6 +191,8 @@ test('losing the lock during warmup cancels resume and allows a retry', async ()
   assert.equal(g.pending, null);
   g.startInput('resume');
   await g.document.pointerlockchange();
+  assert.equal(g.mode, 'pause');
+  g.frame(105);
   assert.equal(g.mode, 'playing');
 });
 

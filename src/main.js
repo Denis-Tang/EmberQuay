@@ -165,7 +165,7 @@ async function boot({district=defaultDistrict,session=null}={}) {
   const stored={rifle:[30,120],sniper:[5,20]};
   const scoped=()=>weapon==='sniper'&&aim&&aiming>.68&&player.alive;
   let mode='start', pending=null, quality='high', config=QUALITY_PRESETS.high;
-  let warmScene;
+  let warmScene, ramp=null, entryPrograms=0;
   let duration=ROUND_SECONDS, seq=0, avatarClock=0, fps=0, fpsAccum=0,fpsCount=0,elapsed=0, hudClock=0,warmTime=0;
   let displayedKills=0;
   let ammo=30, reserve=120, reloadFor=0, shotCool=0, respawnFor=0, shield=0;
@@ -257,7 +257,7 @@ async function boot({district=defaultDistrict,session=null}={}) {
   // The Armory can save during play, when the warmup queue cannot run.
   let armoryDirty=false;
   function syncArmory(){
-    if(!armoryDirty||mode==='playing')return;
+    if(!armoryDirty||mode==='playing'||ramp)return;
     armoryDirty=false;
     ui.syncStylesFromStorage();
   }
@@ -270,7 +270,7 @@ async function boot({district=defaultDistrict,session=null}={}) {
   function inputsOff(){
     confirmedUntil=0;ui.setCrosshair('hidden','neutral');
     keys.clear();trigger=fireTap=aimTap=aimMouse=heavyTap=jumpTap=emptyHeld=lanReload=false;mouseX=mouseY=0;
-    if(session&&lanSelf){lanStepTime=0;sendLanInput(false);}
+    if(session&&lanSelf&&!ramp){lanStepTime=0;sendLanInput(false);}
   }
   function spawn(p,fresh=false) {
     Object.assign(player,{x:p.x,y:0,z:p.z,yaw:p.yaw??0,pitch:fresh?.007:0,alive:true,hp:100,invulnerable:true,crouch:0});
@@ -356,10 +356,10 @@ async function boot({district=defaultDistrict,session=null}={}) {
     }catch(error){loadFailed(error);}
   }
   function stopRoomMatch(){
+    cancelEntry();
     ready=false;
     delete document.documentElement.dataset.emberReady;
     mode='start';
-    pending=null;
     if(document.pointerLockElement===renderer.domElement)document.exitPointerLock();
     lanShotTimeline?.reset();
     lanShotTimeline=lanShots=predictor=lanFrame=lanSelf=null;
@@ -404,7 +404,7 @@ async function boot({district=defaultDistrict,session=null}={}) {
       applyLanState(lanFrame);
       ui.screen('start',{message:'已同步对局。点击「进入对局」后才会锁定鼠标。'});
     }
-    if(mode==='pause')ui.screen('pause');
+    if(mode==='pause'&&!ramp)ui.screen('pause');
   }
   async function openRoom(){
     if(session||!ready||pending||mode!=='start')return;
@@ -435,7 +435,7 @@ async function boot({district=defaultDistrict,session=null}={}) {
   function finish() {
     if(session?(mode==='results'||mode==='error'):mode!=='playing')return;
     lanShotTimeline?.reset();
-    mode='results';inputsOff();pending=null;
+    mode='results';inputsOff();cancelEntry();
     warmScene?.resume();
     ui.screen('results',{rows:rankRows(),kills:player.kills,deaths:player.deaths});
     if(document.pointerLockElement===renderer.domElement)document.exitPointerLock();
@@ -465,14 +465,14 @@ async function boot({district=defaultDistrict,session=null}={}) {
   }
   function lockFailed() {
     if(!pending)return;
-    pending=null;
+    cancelEntry();
     ui.screen(mode,{message:'无法锁定鼠标。请将此标签页切到前台，再点击进入；若仍失败，请用 Chrome 或 Edge。'});
   }
   startInput=(kind)=>{
     if(!ready||pending||mode==='playing'||(session&&session.room?.phase!=='playing'))return;
     if(session?.single){
       if(!lanSelf)return;
-      if(lanProbe?.active){enterPlay(kind);return;}
+      if(lanProbe?.active){beginEntry(kind);return;}
     }
     if(!renderer.domElement.requestPointerLock) {
       ui.screen(mode,{message:'此浏览器不支持鼠标锁定。请用电脑上的 Chrome 或 Edge 打开。'});return;
@@ -482,6 +482,47 @@ async function boot({district=defaultDistrict,session=null}={}) {
     audio.unlock();
     try {renderer.domElement.requestPointerLock()?.catch(lockFailed);}catch{lockFailed();}
   };
+  // Keep controls disabled until the last full-rate draw. 100 ms covers
+  // twice the observed ~50 ms clock ramp without requiring GPU timer queries.
+  function beginEntry(kind) {
+    pending=kind;
+    const menu=root.querySelector('.eq-menu');
+    if(kind==='new'&&!session)resetRound();
+    // Staged peers have only a placeholder. Keep the actual first (waiting)
+    // view until the server chooses a spawn in response to the activation.
+    if(!lanSelf?.staged){
+      poseCamera(0);
+      // Switch the HUD with the camera so the spawn never flashes behind the menu.
+      ui.screen('playing');
+    }
+    menu.inert=true;
+    return new Promise(resolve=>{
+      ramp={until:performance.now()+100,draws:0,menu,resolve};
+      if(stepped)requestAnimationFrame(frame);
+    });
+  }
+  function cancelEntry() {
+    pending=null;
+    if(!ramp)return;
+    ramp.menu.inert=false;
+    if(mode==='start'||mode==='pause'||mode==='results')ui.screen(mode);
+    ramp.resolve(null);
+    ramp=null;
+  }
+  function drawEntry(now) {
+    then=lastDraw=now;
+    if(ramp.draws++%config.tick===0)sun.shadow.needsUpdate=true;
+    if(measureFrames)entryPrograms+=countPrograms(renderer.info.programs);
+    render();
+    if(measureFrames)entryPrograms+=countPrograms(renderer.info.programs);
+    if(now<ramp.until)return;
+    const {menu,resolve}=ramp;
+    const start=performance.now();
+    ramp=null;
+    menu.inert=false;
+    enterPlay(pending);
+    resolve(performance.now()-start);
+  }
   function enterPlay(kind) {
     pending=null;
     if(session?.view?.host&&session.room.paused)session.command('resume');
@@ -492,7 +533,6 @@ async function boot({district=defaultDistrict,session=null}={}) {
       return;
     }
     inputsOff();
-    if(kind==='new'&&!session)resetRound();
     mode='playing';
     showPlay(kind);
   }
@@ -532,7 +572,7 @@ async function boot({district=defaultDistrict,session=null}={}) {
         if(!ready||!lanSelf||!session.connected||session.room.phase!=='playing')return null;
         await audio.unlock();
         active=true;turnRate=0;frames.length=0;heldActions=[];
-        enterPlay('new');
+        if(await beginEntry('new')===null)return null;
         return session.id;
       },
       hold(actions){
@@ -570,22 +610,22 @@ async function boot({district=defaultDistrict,session=null}={}) {
   })():null;
   document.addEventListener('pointerlockchange',async()=>{
     if(document.pointerLockElement!==renderer.domElement){
-      pending=null;
+      cancelEntry();
       if(!lanProbe?.active)pause();
     }else if(pending){
       // Request the lock in the user gesture, but keep gameplay paused until the last warm draw.
       await warmScene.resume();
-      if(pending&&mode!=='error'&&document.pointerLockElement===renderer.domElement)enterPlay(pending);
+      if(pending&&mode!=='error'&&document.pointerLockElement===renderer.domElement)beginEntry(pending);
     }else if(mode==='error'||session)document.exitPointerLock();
   });
   document.addEventListener('pointerlockerror',lockFailed);
   document.addEventListener('visibilitychange',()=>{
-    if(document.hidden&&mode==='playing'){pause();if(document.pointerLockElement)document.exitPointerLock();}
+    if(document.hidden&&(mode==='playing'||ramp)){cancelEntry();pause();if(document.pointerLockElement)document.exitPointerLock();}
   });
   window.addEventListener('blur',inputsOff);
   renderer.domElement.addEventListener('contextmenu',e=>e.preventDefault());
   renderer.domElement.addEventListener('webglcontextlost',event=>{
-    event.preventDefault();mode='error';inputsOff();
+    event.preventDefault();mode='error';inputsOff();cancelEntry();
     if(document.pointerLockElement===renderer.domElement)document.exitPointerLock();
     ui.screen('error',{message:'浏览器已释放显卡资源。请刷新页面重新开始。'});
   });
@@ -1165,7 +1205,7 @@ async function boot({district=defaultDistrict,session=null}={}) {
     probe?.end();
     if(config.composite)match.highComposite.render(renderer,probe);
     else {probe?.begin('world');renderer.render(scene,camera);probe?.end();}
-    if((mode==='playing'&&!lanSelf?.staged&&!inspection&&!scoped())||inspection?.weapon){
+    if(((mode==='playing'||ramp)&&!lanSelf?.staged&&!inspection&&!scoped())||inspection?.weapon){
       probe?.begin('viewmodel');
       renderer.autoClear=false;renderer.clearDepth();renderer.render(view().scene,view().camera);
       probe?.end();
@@ -1173,7 +1213,7 @@ async function boot({district=defaultDistrict,session=null}={}) {
     if(tuning){autoTune.probe.end();settleAutoQuality();}
     stats={calls:renderer.info.render.calls,triangles:renderer.info.render.triangles};
   }
-  const autoPending=()=>Boolean(autoTune&&!autoTune.pick&&!autoTune.cancelled&&mode==='start'&&quality==='high');
+  const autoPending=()=>Boolean(!ramp&&autoTune&&!autoTune.pick&&!autoTune.cancelled&&mode==='start'&&quality==='high');
   // Calibration starts only once the display interval is known from undisturbed frames:
   // the doubled calibration draws slow rAF down and would make a slow GPU look like a slow display.
   const autoTuning=()=>autoPending()&&autoTune.refreshMs!=null;
@@ -1215,6 +1255,11 @@ async function boot({district=defaultDistrict,session=null}={}) {
   const rafIntervals=[];
   let lastRaf=0,lastDraw=-Infinity;
   function frame(now) {
+    if(ramp){
+      drawEntry(now);
+      if(!stepped||ramp)requestAnimationFrame(frame);
+      return;
+    }
     if(stepped||(mode==='error'&&!session?.single))return;
     if(!ready||(session?.single&&(!lanFrame||mode==='error'))){requestAnimationFrame(frame);return;}
     if(lastRaf){rafIntervals.push(now-lastRaf);if(rafIntervals.length>120)rafIntervals.shift();}
@@ -1228,7 +1273,8 @@ async function boot({district=defaultDistrict,session=null}={}) {
     lastDraw=now;
     const rawDt=Math.max(1e-4,(now-then)*.001);then=now;
     // Sample before tick too, in case this frame releases a program linked between callbacks.
-    const betweenFrames=measureFrames?countPrograms(renderer.info.programs):0;
+    const betweenFrames=measureFrames?entryPrograms+countPrograms(renderer.info.programs):0;
+    entryPrograms=0;
     bench?.drive(now,rawDt);
     const started=measureFrames?performance.now():0;
     shotTiming=undefined;
@@ -1259,20 +1305,25 @@ async function boot({district=defaultDistrict,session=null}={}) {
       if(ammo===0&&!reloadFor)beginReload();
     },
     record(t,cpuMs,timing){
-      if(this.phase)this.frames.push({phase:this.phase,t,cpuMs,calls:stats.calls,triangles:stats.triangles,...timing});
+      if(this.phase)this.frames.push({phase:this.phase,t,gpuFrame:probe.frameId,cpuMs,calls:stats.calls,triangles:stats.triangles,...timing});
       probe.poll();
     },
-    start(name,shotDelay=0){
-      const now=performance.now();
-      if(this.phases.length)this.phases.at(-1).end=now;
-      this.phase=name;then=now;
+    async start(name,shotDelay=0){
+      if(this.phases.length)this.phases.at(-1).end=performance.now();
       let blockingMs=[];
       if((name==='play'||name==='warm')&&mode!=='playing'){
         // Warm and play share one match clock, even when the delay spans both phases.
         this.firing=createBenchTrigger(shotDelay);
-        blockingMs=startBenchMatch(audio,enterPlay);
+        this.phase=null;
+        let entering;
+        blockingMs=startBenchMatch(audio,kind=>{entering=beginEntry(kind);});
+        const finishMs=await entering;
+        if(finishMs===null)throw new Error('Match entry cancelled');
+        blockingMs.push(finishMs);
       }else if(name==='pause')pause();
       else if(name==='menu')inputsOff();
+      const now=performance.now();
+      this.phase=name;then=now;
       this.phases.push({name,start:now,end:null,blockingMs});
     },
     collect(){
@@ -1365,7 +1416,7 @@ async function boot({district=defaultDistrict,session=null}={}) {
       });
       function disconnected(){
         lanShotTimeline.reset();
-        pending=null;mode='error';inputsOff();
+        mode='error';inputsOff();cancelEntry();
         if(document.pointerLockElement===renderer.domElement)document.exitPointerLock();
         ui.screen('error',{message:'与房主的连接已断开。可返回联机房间重试。'});
       }
@@ -1409,7 +1460,7 @@ async function boot({district=defaultDistrict,session=null}={}) {
         if(!session&&allowed())modelList=[];
       }catch(error){
         console.error(error);
-        pending=null;mode='error';
+        cancelEntry();mode='error';
         if(document.pointerLockElement===renderer.domElement)document.exitPointerLock();
         ui.screen('error',{message:'画面预热失败，请刷新页面后重试。'});
       }finally{remotePool?.removeFromParent();}

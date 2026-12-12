@@ -29,7 +29,7 @@
 | 类别 | 入口 | 覆盖 |
 |---|---|---|
 | 纯 Node 回归 | `npm run test:regression`：布局与碰撞、出生点连通、联机房间/对局/预测/端到端、Bot 移动、静态几何账目、视模回放、音频、射击夹具 | 全部地图 |
-| 宿主机无窗口 | `bench:gpu`（进场帧、首枪帧、对局中新增着色器为 0）、`verify:lan-smooth`（每图独立一轮，并核对服务器回报的地图与布局版本）、`bench-lan.mjs --map`、`shots`、`verify:visual` 角色摆位、`desktop:smoke` 单机加载 | 全部地图 |
+| 宿主机无窗口 | `bench:gpu`（进场帧、首枪帧、跨轮 GPU 比值 ≤1.25、对局中新增着色器为 0）、`verify:lan-smooth`（每图独立一轮，并核对服务器回报的地图与布局版本）、`bench-lan.mjs --map`、`shots`、`verify:visual` 角色摆位、`desktop:smoke` 单机加载 | 全部地图 |
 | 隔离浏览器 | `verify`、`verify:cyber`、`verify:loadout`、`verify:lan`、`verify:lan-world`、`verify:districts`、`verify:2k`、`check:2k-load`、速度/死亡/音频、美术采集与评分、蹲姿采集 | 全部地图（未在隔离环境实跑前标为未验收） |
 | 有意保留单图 | `art:hands`（只评第一人称手部，地图仅作背景）；`desktop:smoke` 联机段（验证桌面通信与大厅，连接一次即可）；`test-harbor-quay-barrel`（港区木桶资产专项） | 代表图 |
 
@@ -47,8 +47,9 @@ npm run shots -- --out .cache/shots-new --quality high
 python scripts/compare-shots.py <基线截图目录> <候选截图目录> --diff-out .cache/shots-diff
 ```
 
-- 测速分「菜单 → 对局预热 → 对局 → 暂停」四段。对局段由脚本驱动：玩家无敌，沿固定节奏移动、转身、开火，6 个带固定随机种子的 Bot 正常交战。GPU 时间来自 `EXT_disjoint_timer_query_webgl2`，按倒影、主世界（含当帧阴影）、AO、合成、视模分段记录。使用软件渲染器或拿不到计时扩展时，测速直接失败。
-- **两种跑法的用途不同。** 跟刷新率同步时，GPU 有余量就会降频，每帧耗时会被高估，只能用来看「每秒 GPU 忙碌毫秒数」。比较两个版本的每帧耗时要用 `--uncapped`。同一种跑法内部，相邻两轮的差异也可能达到 ±10%，所以至少跑两轮，看中位数。
+- 菜单 30 FPS 可能使显卡降频。点击后用对局渲染路径满速绘制 100 ms，再开始可操作的对局，详见[进场机制与对照数据](lan-acceptance.md)。这段静止预热在 `warm` 和 `play` 之前。后两段均驱动玩家移动、转身和开火，6 个固定随机种子的 Bot 正常交战。
+- **进场 GPU 门禁**使用同步刷新、保留菜单停留时间的测试。合并 `warm` 和 `play`，把 `EXT_disjoint_timer_query_webgl2` 对同一帧的倒影、主世界（含阴影）、AO、合成、视模耗时相加。每轮 `gpuRatio` 为开始操作后前 10 帧 GPU 耗时的算术均值除以首秒之后各帧 GPU 耗时的中位数。全部地图的有效轮次等权，`bench.json` 的 `gpuRamp.mean` 必须 ≤1.25。无计时、前十帧有缺失或无有效稳态分母时输出 `n/a`，不拿后续帧补齐。全缺时只跳过这项。软件渲染器仍拒绝，进场与首枪仍各限稳态帧间隔的 2.5 倍（6.90 ms 时为 17.25 ms），整局新增着色器程序须为 0，任一门禁失败退出码为 1。
+- 空闲机器上交替运行原版、候选版，各至少两轮五图。每次用新目录，例如 `npm run bench:gpu -- --maps all --runs 1 --out .cache/entry-1`。在候选版运行 `bench:compare` 可从旧版原始样本回算比值。测降频保留垂直同步，比较稳定满载时每帧成本才使用 `--uncapped`，后者至少两轮看中位数。
 - 测速和截图证明的是这台机器上的 GPU 工作量和画面，不代表其他显卡，也不代表锁鼠后的真实操作手感；后两者仍按下文和隔离浏览器门禁执行。
 
 ## 2K 性能放行标准

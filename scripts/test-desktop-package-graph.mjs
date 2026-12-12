@@ -53,7 +53,9 @@ test('every Node-side module the desktop app can import survives electron-builde
   const graph = nodeImportGraph();
   assert.ok(graph.includes('src/world-kit.js'), 'the LAN server loads real map builders');
   const { files } = JSON.parse(readFileSync(resolve(root, 'package.json'), 'utf8')).build;
-  const missing = graph.filter(droppedByPackager).filter(file => !copiedExplicitly(file, files));
+  // A worktree resolves packages from a parent checkout; the package path is what gets packed.
+  const packed = file => file.slice(Math.max(0, file.lastIndexOf('node_modules/')));
+  const missing = graph.filter(droppedByPackager).map(packed).filter(file => !copiedExplicitly(file, files));
   assert.deepEqual(missing, [], 'add a from/to entry with a filter for each file in package.json build.files');
 });
 

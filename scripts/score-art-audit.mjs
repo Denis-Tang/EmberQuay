@@ -2,9 +2,9 @@ import {createHash} from 'node:crypto';
 import {readFile, realpath, stat, writeFile} from 'node:fs/promises';
 import path from 'node:path';
 import {fileURLToPath, pathToFileURL} from 'node:url';
+import {GATE_MAPS as maps} from './gate-maps.mjs';
 
 export const ENGINE = 'eq-art-audit/1';
-const maps = ['harbor', 'cyber'];
 const dimensions = ['map-detail', 'map-style', 'character-model', 'character-motion', 'weapon-animation', 'weapon-design'];
 const kinds = {
   space: dimensions[1], design: dimensions[0], instance: dimensions[0], surface: dimensions[0],
@@ -502,6 +502,7 @@ export async function scoreAudit({root = defaultRoot, freezeSha256, observations
       const byKind = Object.entries(kinds).filter(([, d]) => d === dimension).map(([kind]) => {
         const units = allUnits.filter(u => u.kind === kind), applicable = local.filter(r => r.kind === kind);
         const gaps = [];
+        if (!allUnits.length) gaps.push(`${map}: 无基线，缺少覆盖清单`);
         if (!units.length) gaps.push(`missing ${kind} denominator`);
         const known = kind === 'uniform' ? Array.from({length: 6}, (_, i) => `uniform-${i}`) : kind === 'weapon' ? ['rifle', 'sniper', 'knife'] : [];
         if (frozen?.scope === 'full') {

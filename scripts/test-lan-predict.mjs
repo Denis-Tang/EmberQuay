@@ -1,9 +1,11 @@
+import { GATE_MAPS } from './gate-maps.mjs';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { Script } from 'node:vm';
 import { Vector3 } from 'three';
 import { createMatch } from '../server/match.mjs';
+import { playerFits } from '../src/player-collision.js';
 import { loadLanWorld } from '../server/lan-world.mjs';
 import { collisionWorld } from '../src/world-kit.js';
 import { BUTTONS, JUMP, SUBSTEP, inputEdges, stepMovement } from '../src/lan-movement.js';
@@ -129,8 +131,19 @@ function simulate(world, spawn, {jitter = false, loss = false} = {}) {
   return corrections;
 }
 
-for (const [id, spawnIndex] of [['cyber', 3], ['harbor', 2]]) {
-  const world = await loadLanWorld(id), spawn = world.spawnPoints[spawnIndex];
+async function predictionWorld(id) {
+  const spawnIndex = {cyber: 3, harbor: 2}[id];
+  const world = await loadLanWorld(id);
+  // Start near the east side so the right strafe meets a wall before crouching.
+  const spawn = spawnIndex === undefined
+    ? world.spawnPoints.filter(p => p.z > 0).sort((a, b) => b.x-a.x)[0]
+    : world.spawnPoints[spawnIndex];
+  assert.ok(spawn && playerFits(world, spawn.x, 0, spawn.z), `${id}: invalid prediction spawn`);
+  return {world, spawn};
+}
+
+for (const id of GATE_MAPS) {
+  const {world, spawn} = await predictionWorld(id);
 
   test(`${id}: predictions reconcile exactly with fixed latency and burst jitter`, () => {
     for (const jitter of [false, true]) {
@@ -180,9 +193,9 @@ for (const [id, spawnIndex] of [['cyber', 3], ['harbor', 2]]) {
   });
 }
 
-test('an empty server queue can correct prediction even when all inputs eventually arrive', async () => {
-  const world = await loadLanWorld('cyber');
-  const server = referenceServer(world, world.spawnPoints[3]), predictor = createLanPredictor(world);
+for (const id of GATE_MAPS) test(`${id}: an empty server queue can correct prediction even when all inputs eventually arrive`, async () => {
+  const {world, spawn} = await predictionWorld(id);
+  const server = referenceServer(world, spawn), predictor = createLanPredictor(world);
   predictor.reset(server.snapshot(0).players[0]);
   const walk = input(0), stop = {...walk, seq: 1, forward: false};
   predictor.advance(walk, 0);
@@ -331,9 +344,9 @@ test('remote timeline preserves protected shots without flesh impacts or hurt', 
   assert.deepEqual(impacts, [true, false]);
 });
 
-test('LAN render frames accumulate input at 60 Hz and cap a stalled frame at six substeps', async () => {
-  const world = await loadLanWorld('cyber');
-  const server = referenceServer(world, world.spawnPoints[3]), predictor = createLanPredictor(world);
+for (const id of GATE_MAPS) test(`${id}: LAN render frames accumulate input at 60 Hz and cap a stalled frame at six substeps`, async () => {
+  const {world, spawn} = await predictionWorld(id);
+  const server = referenceServer(world, spawn), predictor = createLanPredictor(world);
   let alpha;
   const game = lanGame(server, {...predictor, sample(fraction) {
     alpha = fraction;
@@ -352,9 +365,9 @@ test('LAN render frames accumulate input at 60 Hz and cap a stalled frame at six
   near(alpha, 0);
 });
 
-test('a sent neutral pause frame predicts and reconciles within 1 mm when movement resumes two slices later', async () => {
-  const world = await loadLanWorld('cyber');
-  const server = referenceServer(world, world.spawnPoints[3]), predictor = createLanPredictor(world);
+for (const id of GATE_MAPS) test(`${id}: a sent neutral pause frame predicts and reconciles within 1 mm when movement resumes two slices later`, async () => {
+  const {world, spawn} = await predictionWorld(id);
+  const server = referenceServer(world, spawn), predictor = createLanPredictor(world);
   const corrections = [];
   const game = lanGame(server, {...predictor, reconcile(self) {
     const correction = predictor.reconcile(self);

@@ -1,3 +1,6 @@
+import { shotLane } from './fixtures/shot-lane.mjs';
+import { gateMaps } from './gate-maps.mjs';
+import { loadDistrict } from '../src/districts.js';
 import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
 import { mkdir, writeFile } from 'node:fs/promises';
@@ -10,7 +13,8 @@ import { loadLanLayout } from '../src/lan-layout.js';
 import { BODY_RADIUS, eyeHeight, playerFits } from '../src/player-collision.js';
 import { quayBarrelCenter, quayBarrelColliders } from './harbor-quay-fixture.mjs';
 
-const { values: { out, 'fixtures-only': fixturesOnly, 'crosshair-only': crosshairOnly, 'feedback-only': feedbackOnly, quality, size } } = parseArgs({ options: {
+const { values: { out, maps, 'fixtures-only': fixturesOnly, 'crosshair-only': crosshairOnly, 'feedback-only': feedbackOnly, quality, size } } = parseArgs({ options: {
+  ...(process.argv.includes('--fixtures-only') && { maps: { type: 'string' } }),
   out: { type: 'string' }, 'fixtures-only': { type: 'boolean' }, 'crosshair-only': { type: 'boolean' },
   'feedback-only': { type: 'boolean' }, quality: { type: 'string' },
   size: { type: 'string', default: '1120x630' },
@@ -32,10 +36,11 @@ const shots = {
   head: { site: 'exposed', index: 2, pitch: headPitch, head: true },
 };
 
-async function verifyFixtures() {
-  for (const [name, lane] of Object.entries(lanes)) {
+async function verifyFixtures(names = Object.keys(lanes)) {
+  for (const name of names) {
     const map = await loadLanLayout(name);
-    const { defaultSpawn } = name === 'harbor' ? await import('../src/map.js') : await import('../src/cyber-map.js');
+    const lane = lanes[name] ?? shotLane(name, map);
+    const { defaultSpawn } = await loadDistrict(name);
     const bots = createBots({ scene: new Scene(), map });
     try {
       bots.reset({ ...defaultSpawn, alive: true });
@@ -67,7 +72,10 @@ async function verifyFixtures() {
 }
 
 if (fixturesOnly) {
-  await verifyFixtures();
+  for (const name of gateMaps(maps)) {
+    try { await verifyFixtures([name]); }
+    catch (error) { console.error(`FAIL ${name}`, error); process.exitCode = 1; }
+  }
 } else {
   const { chromium } = await import('./isolated-browser.mjs');
   const { createServer } = await import('vite');

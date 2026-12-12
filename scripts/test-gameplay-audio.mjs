@@ -1,11 +1,13 @@
 // Node-only synthesis/scheduling baseline. This is not PCM or gameplay-route evidence.
 // Run: node --test scripts/test-gameplay-audio.mjs
+import { shotLane } from './fixtures/shot-lane.mjs';
+import { GATE_MAPS } from './gate-maps.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { Scene } from 'three';
 import { createAudio } from '../src/audio.js';
 import { createBots } from '../src/bots.js';
-import { createMap, defaultSpawn } from '../src/map.js';
+import { loadDistrict } from '../src/districts.js';
 import { playerFits } from '../src/player-collision.js';
 
 class ClockedAudioContext {
@@ -281,23 +283,25 @@ test('local light/heavy knife audio and the LAN spatial knife cue stay separate'
   assert.ok(at(6, a => a.inspectKnife()).length > 0);
 }));
 
-test('the Harbor fixture can exercise real nearby Bot fire and movement', () => {
+for (const id of GATE_MAPS) test(`${id}: real nearby Bot fire and movement`, async () => {
+  const {createMap, defaultSpawn} = await loadDistrict(id);
   // Build authored collision geometry without a DOM, renderer or texture painter.
   const scene = new Scene();
   const map = createMap(scene,{paintTexture:() => null,batchGeometry:false});
   const yaw = Array.from({length:16},(_,i) => i*Math.PI/8).find(yaw => Array.from({length:37},(_,i) => i*.25)
     .every(d => playerFits(map,defaultSpawn.x-d*Math.sin(yaw),0,defaultSpawn.z-d*Math.cos(yaw))));
   assert.ok(Number.isFinite(yaw),'The real-time walking fixture needs a clear 9-unit lane');
-  const player = {id:'player',x:-1.75,y:0,z:25.05,alive:true,invulnerable:true};
+  const {x,z,exposed} = shotLane(id,map);
+  const player = {id:'player',x,y:0,z,alive:true,invulnerable:true};
   assert.ok(playerFits(map,player.x,0,player.z));
-  assert.equal(map.blocked(-8.05,25.05,.32),false);
+  assert.equal(map.blocked(exposed,z,.32),false);
   const near = a => Math.hypot(a.x-player.x,a.z-player.z)<=18;
   const shots = [];
   let t = 0, travel = 0;
   const bots = createBots({scene,map,onShot:s => { if (near(s)) shots.push(t); }});
   try {
     bots.reset({...player,...defaultSpawn});
-    Object.assign(bots.actors[0],{x:-8.05,z:25.05,y:0,vx:0,vz:0,alive:true,hp:100,shield:0,shotIn:.52,think:0,deadFor:0,aim:1,yaw:Math.PI/2});
+    Object.assign(bots.actors[0],{x:exposed,z,y:0,vx:0,vz:0,alive:true,hp:100,shield:0,shotIn:.52,think:0,deadFor:0,aim:1,yaw:Math.PI/2});
     for (let tick=1;tick<=90;tick++) {
       t = tick/60;
       const prior = bots.actors.map(({x,z,alive,deaths}) => ({x,z,alive,deaths}));
@@ -307,6 +311,6 @@ test('the Harbor fixture can exercise real nearby Bot fire and movement', () => 
       }
     }
     assert.ok(shots.length>=2 && travel>=2.5,'AI did not exercise the fixture');
-    console.log(`Harbor pure-logic fixture (1.5 s): walking yaw ${yaw}, ${shots.length} nearby AI releases, first ${shots[0].toFixed(3)} s, near travel ${travel.toFixed(2)}u; no gameplay audio claimed.`);
+    console.log(`${id} pure-logic fixture (1.5 s): walking yaw ${yaw}, ${shots.length} nearby AI releases, first ${shots[0].toFixed(3)} s, near travel ${travel.toFixed(2)}u; no gameplay audio claimed.`);
   } finally { bots.dispose(); }
 });

@@ -4,14 +4,14 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { request } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { test } from 'node:test';
+import { describe, test } from 'node:test';
 import { WebSocket } from 'ws';
 import { startLanServer } from '../server/index.mjs';
 import { createLanRoom } from '../server/lan-room.mjs';
 import { createMatch } from '../server/match.mjs';
 import { loadLanWorld } from '../server/lan-world.mjs';
 import { loadLanLayout } from '../src/lan-layout.js';
-import { DISTRICT_IDS } from '../src/districts.js';
+import { GATE_MAPS } from './gate-maps.mjs';
 import { LAN_INPUT_PROTOCOL } from '../src/lan-movement.js';
 import { eyeHeight, playerFits } from '../src/player-collision.js';
 
@@ -130,11 +130,11 @@ async function confirmLayouts(host, peers, map) {
 }
 
 // Every socket is a real independent WS client; assertions are based on its own ordered messages.
-for (const [i, map] of DISTRICT_IDS.entries()) {
+for (const [i, map] of GATE_MAPS.entries()) {
   test(`LAN ${map} supports hosting, switching layouts and joining an active game`, { timeout: 15000 }, async t => {
     const { url } = await serve(t);
     const [host, guest] = await Promise.all([client(url), client(url)]);
-    const previous = DISTRICT_IDS[(i + 1) % DISTRICT_IDS.length];
+    const previous = GATE_MAPS[(i + 1) % GATE_MAPS.length];
     const { layoutVersion } = await loadLanLayout(map);
     const owner = await enter(host, '房主', { map: previous });
     const original = await host.wait('room');
@@ -396,7 +396,7 @@ test('discovery lists only two fixed rooms, with isolated maps, host commands an
   const empty = await observer.wait('rooms');
   assert.deepEqual(empty.rooms.map(r => r.id).sort(), ['1', '2']);
   for (const room of empty.rooms) {
-    assert.ok(DISTRICT_IDS.includes(room.map));
+    assert.ok(GATE_MAPS.includes(room.map));
     assert.deepEqual(room, { id: room.id, phase: 'empty', hostName: null, map: room.map,
       time: null, humans: 0, maxPlayers: 4, botCount: 0, joinable: true });
   }
@@ -529,14 +529,22 @@ test('production starts with one human and six bots; late joins check layout and
   assert.match((await spare.wait('error')).message, /已满/);
 });
 
-test('active disconnect freezes an airborne player, permits room-bound resume and expires after eight seconds', { timeout: 20000 }, async t => {
-  // Fix the spawn draw to use Cyber's clear default starting lane for the airborne probe.
+// Independent loopback servers can share the eight-second wait.
+describe('airborne reconnect', { concurrency: true }, () => {
+  for (const map of GATE_MAPS) {
+    test(`${map}: active disconnect freezes an airborne player, permits room-bound resume and expires after eight seconds`,
+      { timeout: 20000 }, t => airborneReconnect(t, map));
+  }
+});
+
+async function airborneReconnect(t, map) {
+  // Fix the spawn draw to use the district's default starting lane.
   const { url } = await serve(t, { seconds: 30, botCount: 0, random: () => 0 });
   let a = await client(url);
   const b = await client(url);
-  const owner = await enter(a, '断线房主', { roomId: '2', map: 'cyber' });
+  const owner = await enter(a, '断线房主', { roomId: '2', map });
   const guest = await enter(b, '留在对局', { roomId: '2' });
-  const ready = await confirmLayouts(a, [a, b], 'cyber');
+  const ready = await confirmLayouts(a, [a, b], map);
   a.send({ type: 'start' });
   const playing = await b.wait('room', r => r.phase === 'playing');
   await b.wait('state', s => s.tick === 0);
@@ -560,10 +568,10 @@ test('active disconnect freezes an airborne player, permits room-bound resume an
   assert.match((await a.wait('error')).message, /失效|无效|房间/);
   assert.deepEqual(await enter(a, undefined, { roomId: '2', token: owner.token }), owner);
   assert.equal((await a.wait('room', r => r.phase === 'playing')).matchId, playing.matchId);
-  a.send({ type: 'layout', map: 'harbor', layoutVersion: ready.layoutVersion });
+  a.send({ type: 'layout', map: map === 'cyber' ? 'harbor' : 'cyber', layoutVersion: ready.layoutVersion });
   await a.wait('error', e => e.code === 'layout-map');
   assert.ok(frames.every(m => m.type !== 'state'), 'resume must also confirm the current local layout');
-  a.send({ type: 'layout', map: 'cyber', layoutVersion: ready.layoutVersion });
+  a.send({ type: 'layout', map, layoutVersion: ready.layoutVersion });
   const resumed = await a.wait('state');
   const restored = playerIn(resumed, owner.id);
   assert.equal(resumed.matchId, playing.matchId);
@@ -589,7 +597,7 @@ test('active disconnect freezes an airborne player, permits room-bound resume an
   const retry = await client(url);
   retry.send({ type: 'join', roomId: '2', token: owner.token });
   assert.match((await retry.wait('error')).message, /失效/);
-});
+}
 
 test('an unconfirmed reconnect receives the final scoreboard but not live gameplay frames', { timeout: 10000 }, async t => {
   const { url } = await serve(t, { seconds: 1, botCount: 0 });
@@ -676,33 +684,48 @@ function twoPoses(world, blocked) {
   assert.fail(`No ${blocked ? 'blocked' : 'clear'} real spawn pair in ${world.layoutVersion}`);
 }
 
-test('real Harbor and Cyber layouts drive networked wall hits, damage, respawn and sequenced movement', { timeout: 15000 }, async t => {
-  const maps = ['harbor', 'cyber'];
-  const layouts = new Map(await Promise.all(maps.map(async map => [map, await loadLanWorld(map)])));
-  const poses = new Map(maps.map(map => [map, twoPoses(layouts.get(map), map === 'harbor')]));
-  let scoreEndsRound = false;
-  const { url } = await serve(t, { botCount: 0, random: () => 0, matchOptions: map => ({
-    initialSpawns: poses.get(map), seconds: map === 'harbor' ? 1.4 : 4,
+// Keep the original Harbor -> Cyber switch. On every additional layout run both
+// scenarios in the same room, including the final score-limited rematch.
+describe('networked rounds', { concurrency: true }, () => {
+  for (const clearMap of GATE_MAPS.filter(id => id !== 'harbor')) {
+    const blockedMap = clearMap === 'cyber' ? 'harbor' : clearMap;
+    const label = clearMap === 'cyber' ? 'Harbor and Cyber layouts' : `${clearMap} spawn pairs`;
+    test(`real ${label} drive networked wall hits, damage, respawn and sequenced movement`, { timeout: 15000 },
+      t => networkRounds(t, blockedMap, clearMap));
+  }
+});
+
+async function networkRounds(t, blockedMap, clearMap) {
+  const covered = await loadLanWorld(blockedMap), open = await loadLanWorld(clearMap);
+  const blockedPoses = twoPoses(covered, true), clearPoses = twoPoses(open, false);
+  let blocked = true, scoreEndsRound = false;
+  // A wall stops the first shot even during protection. A clear round needs
+  // 1.25 s of spawn protection, 2.18 s to respawn, then time to move.
+  const { url } = await serve(t, { botCount: 0, random: () => 0, matchOptions: () => ({
+    initialSpawns: blocked ? blockedPoses : clearPoses, seconds: blocked ? 1.4 : 4,
     winScore: scoreEndsRound ? 1 : undefined,
   }) });
   const [a, b] = await Promise.all(Array.from({ length: 2 }, () => client(url)));
   const shooter = await enter(a, '测试甲'), target = await enter(b, '测试乙');
   const rounds = [];
-  for (const map of maps) {
-    a.send({ type: 'map', map });
-    assert.equal((await b.wait('room', r => r.phase === 'lobby' && r.map === map)).layoutVersion, layouts.get(map).layoutVersion);
+  for (const map of [blockedMap, clearMap]) {
+    if (blocked || map !== blockedMap) {
+      a.send({ type: 'map', map });
+      const lobby = await b.wait('room', r => r.phase === 'lobby' && r.map === map);
+      assert.equal(lobby.layoutVersion, (blocked ? covered : open).layoutVersion);
+    }
     await confirmLayouts(a, [a, b], map);
     a.send({ type: 'start' });
     const playing = await b.wait('room', r => r.phase === 'playing');
     rounds.push(playing.matchId);
     const initial = await b.wait('state', s => s.tick === 0);
-    const [origin, destination] = poses.get(map);
+    const [origin, destination] = blocked ? blockedPoses : clearPoses;
     assert.equal(playerIn(initial, shooter.id).x, origin.x);
     assert.equal(playerIn(initial, target.id).z, destination.z);
     b.send(input(0, {yaw: destination.yaw}));
     await b.wait('state', s => {
       const p = playerIn(s, target.id);
-      return !p.staged && (map === 'harbor' || p.shield === 0);
+      return !p.staged && (blocked || p.shield === 0);
     });
     a.send(input(100, { yaw: origin.yaw, fire: true, x: 9999, hp: 1, kills: 999, id: target.id }));
     a.send(input(101, { yaw: origin.yaw }));
@@ -713,7 +736,7 @@ test('real Harbor and Cyber layouts drive networked wall hits, damage, respawn a
     assert.equal(playerIn(fired, shooter.id).ammo, 29);
     assert.equal(playerIn(fired, shooter.id).hp, 100);
     assert.equal(playerIn(fired, shooter.id).x, origin.x);
-    if (map === 'harbor') {
+    if (blocked) {
       assert.ok(shot.wall?.length === 3);
       assert.equal(shot.hit, null);
       assert.equal(playerIn(fired, target.id).hp, 100);
@@ -737,16 +760,17 @@ test('real Harbor and Cyber layouts drive networked wall hits, damage, respawn a
       });
       const p = playerIn(moved, shooter.id);
       assert.ok(Math.abs(p.yaw-before.yaw) < 1e-8);
-      assert.ok(playerFits(layouts.get(map), p.x, p.y, p.z, p.crouch));
+      assert.ok(playerFits(open, p.x, p.y, p.z, p.crouch));
     }
     const final = await b.wait('state', s => s.over);
     assert.equal(final.matchId, playing.matchId);
     assert.equal(playerIn(final, shooter.id).ammo, 29);
-    assert.equal(playerIn(final, shooter.id).kills, Number(map === 'cyber'));
+    assert.equal(playerIn(final, shooter.id).kills, Number(!blocked));
     assert.equal((await a.wait('room', r => r.phase === 'results')).map, map);
     a.send({ type: 'lobby' });
     const lobby = await b.wait('room', r => r.phase === 'lobby');
     assert.ok(lobby.players.every(p => p.ready === false), 'players in the previous results screen are not yet ready');
+    blocked = false;
   }
   assert.notEqual(rounds[0], rounds[1]);
 
@@ -755,11 +779,11 @@ test('real Harbor and Cyber layouts drive networked wall hits, damage, respawn a
   scoreEndsRound = true;
   a.send({ type: 'start' });
   assert.match((await a.wait('error')).message, /确认.*地图/);
-  await confirmLayouts(a, [a, b], 'cyber');
+  await confirmLayouts(a, [a, b], clearMap);
   a.send({ type: 'start' });
   const scoreRound = await b.wait('room', r => r.phase === 'playing');
   await b.wait('state', s => s.tick === 0);
-  const [aPose, bPose] = poses.get('cyber');
+  const [aPose, bPose] = clearPoses;
   a.send(input(0, {yaw: aPose.yaw}));
   b.send(input(0, {yaw: bPose.yaw}));
   await b.wait('state', s => !playerIn(s, target.id).staged && playerIn(s, target.id).shield === 0);
@@ -774,4 +798,4 @@ test('real Harbor and Cyber layouts drive networked wall hits, damage, respawn a
   await enter(late, '终局游客');
   await late.wait('room', r => r.phase === 'results');
   assert.deepEqual(await late.wait('state'), terminal);
-});
+}

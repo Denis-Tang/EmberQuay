@@ -1,3 +1,4 @@
+import { GATE_MAPS } from './gate-maps.mjs';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { check2kLoad } from './check-2k-load.mjs';
@@ -9,14 +10,21 @@ const capture = () => {
     candidate: { seconds: 12, fps: 120, cpuMsPerSecond: 200, gpuMsPerSecond: 370 },
   });
   return { setup: { machine: 'fixture', gpu: 'fixture', driver: 'fixture', browser: 'fixture', sampler: 'fixture',
-    preset: 'high', viewport: [2560, 1440], targetFps: 120 }, maps: { harbor: [pair(), pair(), pair()], cyber: [pair(), pair(), pair()] } };
+    preset: 'high', viewport: [2560, 1440], targetFps: 120 }, maps: Object.fromEntries(GATE_MAPS.map(map => [map, [pair(), pair(), pair()]])) };
 };
 
 test('2K load gate accepts half-work at matched cadence, not just a better reading on one processor', () => {
   const samples = capture();
-  assert.deepEqual(check2kLoad(samples).harbor[0], { cpuRatio: .5, gpuRatio: .5 });
-  samples.maps.cyber[2].candidate.gpuMsPerSecond = 371;
-  assert.throws(() => check2kLoad(samples), /must both be ≤0.5/);
+  const report = check2kLoad(samples);
+  for (const map of GATE_MAPS) {
+    assert.deepEqual(report[map]?.[0], { cpuRatio: .5, gpuRatio: .5 }, map);
+    const slow = capture();
+    slow.maps[map][2].candidate.gpuMsPerSecond = 371;
+    assert.throws(() => check2kLoad(slow), /must both be ≤0.5/, map);
+    const missing = capture();
+    delete missing.maps[map];
+    assert.throws(() => check2kLoad(missing), /need at least three matched captures/, map);
+  }
 });
 
 test('2K load gate rejects lower cadence or absent hardware evidence', () => {
@@ -34,8 +42,8 @@ test('2K load gate rejects lower cadence or absent hardware evidence', () => {
   assert.doesNotThrow(() => check2kLoad(comparable), 'load can be compared below the independent 120 FPS gate');
 });
 
-const liveCapture = () => {
-  const state = (t, overrides) => ({ t, seq: t / 8, ready: true, district: 'cyber', mode: 'playing', hp: 100, respawnFor: 0,
+const liveCapture = (district = 'cyber') => {
+  const state = (t, overrides) => ({ t, seq: t / 8, ready: true, district, mode: 'playing', hp: 100, respawnFor: 0,
     deaths: 0, photo: false, locked: true, visible: true, focused: true, moving: true, quality: 'high', viewport: [2560, 1440],
     actors: 6, renderReference: false, weapon: 'rifle', reloadFor: 0, equipFor: 0, reserve: 120,
     ammo: 30 - 2 * Math.floor(t / 2240), x: 0, z: 22, yaw: 0, ...overrides });
@@ -49,10 +57,10 @@ const liveCapture = () => {
 };
 const summarize = evidence => summarize2kWindow(evidence, { map: 'cyber', reference: false });
 
-test('2K live gate uses six proven phases and reports only in-window rAF with UTC endpoints', () => {
-  const evidence = liveCapture();
+for (const map of GATE_MAPS) test(`${map}: 2K live gate uses six proven phases and reports only in-window rAF with UTC endpoints`, () => {
+  const evidence = liveCapture(map);
   evidence.frames[0].hp = 0; // Outside the input window.
-  const report = summarize(evidence);
+  const report = summarize2kWindow(evidence, { map, reference: false });
   assert.equal(report.fps, 125);
   assert.equal(report.actions.length, 6);
   assert.ok(report.actions.every(({ shots }) => shots === 2));

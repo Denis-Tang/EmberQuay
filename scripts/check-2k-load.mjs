@@ -1,3 +1,4 @@
+import { GATE_MAPS } from './gate-maps.mjs';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
@@ -12,9 +13,9 @@ export function check2kLoad({ setup, maps }) {
   assert.deepEqual(setup.viewport, [2560, 1440]);
   assert.ok(Number.isFinite(setup.targetFps) && setup.targetFps > 0, 'missing common fixed-rate target');
   const report = {};
-  for (const map of ['harbor', 'cyber']) {
+  for (const map of GATE_MAPS) {
     const pairs = maps?.[map];
-    assert.ok(Array.isArray(pairs) && pairs.length >= 3, `${map}: need at least three matched captures`);
+    assert.ok(Array.isArray(pairs) && pairs.length >= 3, `${map}: need at least three matched captures (无基线或配对样本不足)`);
     report[map] = pairs.map(({ reference, candidate }, i) => {
       const label = `${map} #${i + 1}`;
       for (const sample of [reference, candidate]) {

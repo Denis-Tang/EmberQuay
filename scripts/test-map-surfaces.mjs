@@ -1,10 +1,10 @@
+import { GATE_MAPS } from './gate-maps.mjs';
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {CylinderGeometry,IcosahedronGeometry,RedFormat,Scene,Texture} from 'three';
 import {worldKit} from '../src/world-kit.js';
 import {artSceneCatalogChecks} from '../src/art-catalog.js';
-import {createMap as createHarbor} from '../src/map.js';
-import {createMap as createCyber} from '../src/cyber-map.js';
+import {loadDistrict} from '../src/districts.js';
 
 test('projected templates retain every face, split normal and linear color',()=>{
   const k=worldKit(new Scene());
@@ -61,20 +61,28 @@ test('single-channel contact splats match the full texel scan, including overlap
 
 // Count the shared worldKit batches, excluding independent sign atlases and
 // instanced lights. Buffer sizes are input data, not GPU timings or total VRAM.
-for(const [id,createMap] of [['harbor',createHarbor],['cyber',createCyber]]){
-  test(`${id}: static geometry budget and art submission ledger`, t=>{
+for(const id of GATE_MAPS){
+  test(`${id}: static geometry buffers and art submission ledger`, async t=>{
+    const {createMap}=await loadDistrict(id);
     const original=Object.getOwnPropertyDescriptor(globalThis,'location');
     Object.defineProperty(globalThis,'location',{configurable:true,value:{search:'?verify&art'}});
     t.after(()=>original?Object.defineProperty(globalThis,'location',original):Reflect.deleteProperty(globalThis,'location'));
     const scene=new Scene();
-    createMap(scene,{paintTexture:(width,height)=>new Texture({width,height})});
+    const {stat}=createMap(scene,{paintTexture:(width,height)=>new Texture({width,height})});
     const checks=artSceneCatalogChecks(scene);
     assert.ok(checks.length>0);
     for(const check of checks)assert.deepEqual(check.errors,[]);
-    let batches=0,vertices=0,triangles=0,bytes=0;
+    let batches=0,vertices=0,triangles=0,bytes=0,extras=0,extraTriangles=0;
     scene.traverse(mesh=>{
       const name=mesh.material?.name;
-      if(!name?.startsWith('World / ')&&name!=='Night Tide / rain-polished station paving'&&name!=='Night Tide / precast panels')return;
+      if(!name?.startsWith('World / ')&&name!=='Night Tide / rain-polished station paving'&&name!=='Night Tide / precast panels'){
+        if(mesh.isMesh){
+          extras++;
+          const g=mesh.geometry;
+          extraTriangles+=(g.index?.count??g.attributes.position.count)/3*(mesh.isInstancedMesh?mesh.count:1);
+        }
+        return;
+      }
       const {attributes,index}=mesh.geometry;
       batches++;
       vertices+=attributes.position.count;
@@ -85,10 +93,17 @@ for(const [id,createMap] of [['harbor',createHarbor],['cyber',createCyber]]){
       assert.ok(attributes.normal.normalized&&attributes.color.normalized);
     });
     t.diagnostic(`${batches} batches, ${triangles} triangles, ${vertices} vertices, ${bytes} bytes including indices`);
-    const harbor=id==='harbor';
-    assert.equal(batches,harbor?191:68,'every static world batch must be accounted for');
-    assert.equal(triangles,harbor?1933536:101204,'preserve the complete surface geometry');
-    assert.ok(bytes<=(harbor?96_000_000:4_500_000),'static geometry budget exceeded');
+    const budget={harbor:[191,1933536,96_000_000],cyber:[68,101204,4_500_000]}[id];
+    if(budget){
+      assert.equal(batches,budget[0],'every static world batch must be accounted for');
+      assert.equal(triangles,budget[1],'preserve the complete surface geometry');
+      assert.ok(bytes<=budget[2],'static geometry budget exceeded');
+    }else{
+      t.diagnostic(`${id}: 无基线，静态批次、三角形和总字节预算未评定`);
+      assert.ok(batches>0&&triangles>0);
+      assert.equal(batches+extras,stat.batches);
+      assert.equal(triangles+extraTriangles,stat.triangles);
+    }
     // Keep room for extra UVs and 32-bit indices on the larger batches.
     assert.ok(bytes/vertices<32,`static buffers cost ${bytes/vertices} bytes per vertex`);
   });

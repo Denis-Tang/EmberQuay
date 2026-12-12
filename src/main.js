@@ -1,8 +1,8 @@
 import * as T from 'three';
 import {GTAOPass} from 'three/addons/postprocessing/GTAOPass.js';
 import {createHighQualityComposite} from './high-quality-composite.js';
-import {QUALITY_PRESETS,drawingScale,estimateRefreshMs,pickAutoQuality,renderDue} from './render-budget.js';
-import {createGpuProbe} from './perf-probe.js';
+import {QUALITY_PRESETS,createSceneWarmup,drawingScale,estimateRefreshMs,pickAutoQuality,renderDue} from './render-budget.js';
+import {createBenchTrigger,createGpuProbe,createProgramCounter,startBenchMatch} from './perf-probe.js';
 import {createCyberSky} from './cyber-sky.js';
 import {createTransit} from './cyber-transit.js';
 import {createStreetReflection} from './cyber-reflections.js';
@@ -174,7 +174,7 @@ async function boot({district=defaultDistrict,session=null}={}) {
 
   const player={id:'player',name:'你',kills:0,deaths:0,alive:true,hp:100,x:defaultSpawn.x,y:0,z:defaultSpawn.z,yaw:defaultSpawn.yaw,pitch:0,crouch:0};
   let mode='start', pending=null, ready=false, quality='high', config=QUALITY_PRESETS.high;
-  let sceneWarmup=Promise.resolve();
+  let warmScene;
   let duration=ROUND_SECONDS, seq=0, avatarClock=0, fps=0, fpsAccum=0,fpsCount=0,elapsed=0, hudClock=0,warmTime=0;
   let ammo=30, reserve=120, reloadFor=0, shotCool=0, respawnFor=0, shield=0;
   let aim=false, sprint=false, aiming=0, aimZoom=17, packFromScope=false, moveX=0, moveZ=0, dy=0, grounded=true, xKick=0, yKick=0;
@@ -239,7 +239,7 @@ async function boot({district=defaultDistrict,session=null}={}) {
     applyAnisotropy(scene,config.anisotropy);
     for(const model of Object.values(models))applyAnisotropy(model.scene,config.anisotropy);
     resize();
-    if(ready&&mode!=='playing')warmScene();
+    warmScene?.request();
   }
   changeQuality=(setting)=>{
     if(setting!=='auto'){if(autoTune&&!autoTune.pick)autoTune.cancelled=true;applyQuality(setting);return;}
@@ -293,12 +293,14 @@ async function boot({district=defaultDistrict,session=null}={}) {
     if(session?(mode==='results'||mode==='error'):mode!=='playing')return;
     lanShotTimeline?.reset();
     mode='results';inputsOff();pending=null;
+    warmScene?.resume();
     ui.screen('results',{rows:rankRows(),kills:player.kills,deaths:player.deaths});
     if(document.pointerLockElement===renderer.domElement)document.exitPointerLock();
   }
   function pause() {
     if(mode!=='playing')return;
     mode='pause';inputsOff();ui.screen('pause');
+    warmScene.resume();
   }
   function openPack(){
     if(mode!=='playing'||!player.alive||lanSelf?.staged)return;
@@ -313,7 +315,7 @@ async function boot({district=defaultDistrict,session=null}={}) {
       }
       equip(kind,packFromScope);
     }
-    ui.backpack(false,primary);mode='pause';ui.screen('pause');startInput('resume');
+    ui.backpack(false,primary);mode='pause';ui.screen('pause');warmScene.resume();startInput('resume');
   }
   function lockFailed() {
     if(!pending)return;
@@ -1049,15 +1051,16 @@ async function boot({district=defaultDistrict,session=null}={}) {
       refreshMs:estimateRefreshMs(rafIntervals)??1000/60})){requestAnimationFrame(frame);return;}
     lastDraw=now;
     const rawDt=Math.max(1e-4,(now-then)*.001);then=now;
-    bench?.drive(rawDt);
+    // Sample before tick too, in case this frame releases a program linked between callbacks.
+    const betweenFrames=measureFrames?countPrograms(renderer.info.programs):0;
+    bench?.drive(now,rawDt);
     const started=measureFrames?performance.now():0;
-    const programs=measureFrames?renderer.info.programs.length:0;
     shotTiming=undefined;
     tick(Math.min(.052,rawDt),rawDt);
     const renderStarted=measureFrames?performance.now():0;
     render();
     const timing=measureFrames?{tickMs:renderStarted-started,renderMs:performance.now()-renderStarted,
-      newPrograms:renderer.info.programs.length-programs,shotTiming}:undefined;
+      newPrograms:betweenFrames+countPrograms(renderer.info.programs),shotTiming}:undefined;
     lanProbe?.record(now,timing);
     if(calibrating)render();
     bench?.record(now,performance.now()-started,timing);
@@ -1070,14 +1073,12 @@ async function boot({district=defaultDistrict,session=null}={}) {
     return ext?gl.getParameter(ext.UNMASKED_RENDERER_WEBGL):gl.getParameter(gl.RENDERER);
   }
   const bench=benchMode?{
-    phase:null,clock:0,frames:[],phases:[],
-    drive(rawDt){
+    phase:null,frames:[],phases:[],
+    drive(now,rawDt){
       if((this.phase!=='play'&&this.phase!=='warm')||mode!=='playing')return;
-      this.clock+=rawDt;
       keys.add(ui.settings.bindings.forward);
       mouseX+=900*rawDt;
-      const firingClock=this.clock-this.shotDelay;
-      trigger=firingClock>=0&&firingClock%3<1;
+      trigger=this.firing(now);
       shield=99;reserve=120;
       if(ammo===0&&!reloadFor)beginReload();
     },
@@ -1085,17 +1086,17 @@ async function boot({district=defaultDistrict,session=null}={}) {
       if(this.phase)this.frames.push({phase:this.phase,t,cpuMs,calls:stats.calls,triangles:stats.triangles,...timing});
       probe.poll();
     },
-    async start(name,shotDelay=0){
-      // Entering times its synchronous work (audio unlock up to its first await, then the round
-      // reset and screen switch): it blocks the page before the first match frame is recorded.
-      const entering=(name==='play'||name==='warm')&&mode!=='playing',blockingMs=[];
-      if(entering){const t=performance.now(),unlocking=audio.unlock();blockingMs.push(performance.now()-t);await unlocking;}
+    start(name,shotDelay=0){
       const now=performance.now();
       if(this.phases.length)this.phases.at(-1).end=now;
-      this.phase=name;this.clock=0;this.shotDelay=shotDelay;inputsOff();
-      if(name==='play'||name==='warm'){if(mode!=='playing'){resetRound();mode='playing';ui.screen('playing');}}
-      else if(name==='pause'){if(mode==='playing')pause();}
-      if(entering)blockingMs.push(performance.now()-now);
+      this.phase=name;then=now;
+      let blockingMs=[];
+      if((name==='play'||name==='warm')&&mode!=='playing'){
+        // Warm and play share one match clock, even when the delay spans both phases.
+        this.firing=createBenchTrigger(shotDelay);
+        blockingMs=startBenchMatch(audio,enterPlay);
+      }else if(name==='pause')pause();
+      else if(name==='menu')inputsOff();
       this.phases.push({name,start:now,end:null,blockingMs});
     },
     collect(){
@@ -1200,34 +1201,26 @@ async function boot({district=defaultDistrict,session=null}={}) {
   const modelList=Object.values(models);
   render();
   if(measureFrames)menuMs=performance.now()-loadingStarted;
-  // Link and upload everything the current preset draws while the menu is up (render-warmup.js).
-  // Presets differ in render path (composite, mirror, direct), so a quality change outside a match
-  // warms again; runs are chained so two never interleave.
-  function warmScene(){
-    const run=async()=>{
-      // Reattach spare LAN models when a preset change needs different shader variants.
-      if(remotePool&&!remotePool.parent)scene.add(remotePool);
-      const offscreen=Boolean(config.composite||config.reflection),worldDisplay=!config.composite;
-      await Promise.all([...modelList.map(model=>renderer.compileAsync(model.scene,model.camera)),
-        precompileScene(renderer,scene,camera,{display:worldDisplay,offscreen})]);
-      if(mode==='error'||mode==='playing')return;
-      warmCombatRendering(renderer,scene,camera,[...fx.warmupMeshes,...(remote??bots).flashMeshes],
-        modelList,{display:true,hdr:offscreen,normalMaterial:config.composite?ao.normalMaterial:null,
-          world:true,worldDisplay});
-    };
-    sceneWarmup=sceneWarmup.then(run,run);
-    if(remotePool)sceneWarmup=sceneWarmup.finally(()=>remotePool.removeFromParent());
-    return sceneWarmup;
-  }
   // Build the audio graph now; entering the match then only resumes it (see audio.prepare).
   audio.prepare();
   await ui.warmHud({player,enemies:remote?.actors??bots.actors,map:radar});
   if(mode==='error')return;
   const remotePool=remote?.prime(session.latest?.players??[],session.id);
-  await warmScene();
+  warmScene=createSceneWarmup(()=>mode,()=>config,async({worldDisplay,offscreen},allowed)=>{
+    const normalMaterial=worldDisplay?null:ao.normalMaterial;
+    // Reattach spare LAN models when a preset change needs different shader variants.
+    if(remotePool&&!remotePool.parent)scene.add(remotePool);
+    try{
+      await precompileScene(renderer,scene,camera,{display:worldDisplay,offscreen,models:modelList,allowed});
+      if(allowed())warmCombatRendering(renderer,scene,camera,[...fx.warmupMeshes,...(remote??bots).flashMeshes],
+        modelList,{display:true,hdr:offscreen,normalMaterial,world:true,worldDisplay});
+    }finally{remotePool?.removeFromParent();}
+  });
+  await warmScene.request();
   if(mode==='error')return;
   render();
   if(measureFrames)loadMs=performance.now()-loadingStarted;
+  const countPrograms=measureFrames?createProgramCounter(renderer.info.programs):null;
   ready=true;
   // DOM-visible readiness for the desktop smoke test and other external drivers.
   document.documentElement.dataset.emberReady='1';

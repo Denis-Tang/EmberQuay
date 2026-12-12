@@ -142,10 +142,10 @@ try {
         console.log(`first shot: ${firstShot.firstShotMs?.toFixed(2) ?? 'n/a'} ms, steady p50 ` +
           `${firstShot.steadyP50Ms?.toFixed(2) ?? 'n/a'} ms, scene boot ${raw.loadMs.toFixed(1)} ms ` +
           `(menu ${raw.menuMs.toFixed(1)} ms)`);
-        console.log(`match entry: ${entry.entryMs?.toFixed(2) ?? 'n/a'} ms, slowest in first 1 s ${entry.maxMs?.toFixed(2) ?? 'n/a'} ms ` +
-          `(entry call blocked ${entry.blockingMs?.map(ms => ms.toFixed(2)).join(' + ') || 'n/a'} ms), ` +
-          `limit ${entry.limitMs?.toFixed(2) ?? 'n/a'} ms, shaders linked in match ${entry.newPrograms} — ` +
-          `${entry.passed && firstShot.passed ? 'PASS' : 'FAIL'} (entry and first shot within one missed frame, no in-match shader links)`);
+        console.log(`match entry: ${entry.entryMs?.toFixed(2) ?? 'n/a'} ms, max entry stall ${entry.maxMs?.toFixed(2) ?? 'n/a'} ms ` +
+          `(entry call blocked ${entry.blockingMs?.map(ms => ms.toFixed(2)).join(', ') || 'n/a'} ms), ` +
+          `limit ${entry.limitMs?.toFixed(2) ?? 'n/a'} ms, new programs in match ${entry.newPrograms} — ` +
+          `${entry.passed && firstShot.passed ? 'PASS' : 'FAIL'} (entry and first shot within 2.5x steady intervals, no new programs)`);
         if (!entry.passed || !firstShot.passed) process.exitCode = 1;
       }
     }

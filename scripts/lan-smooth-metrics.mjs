@@ -69,25 +69,47 @@ export function motionMetrics(aFrames, bFrames, states, id) {
   return { A, B };
 }
 
-export function networkMetrics({ sent, incoming }, start, end) {
+// The server drops a dead player's inputs without advancing its ACK (server/match.mjs input()),
+// so an input sent while dead is first covered by the ACK after respawn, seconds later. Such
+// inputs, and those sent within DEATH_MARGIN_MS of a death, are excluded from latency and coverage
+// but still retire in sequence. `frames` carry `t` and `life` (null while dead or staged).
+const DEATH_MARGIN_MS = 50;
+export function liveInputFilter(frames) {
+  if (!frames?.length) return () => true;
+  const lifeAt = at => {
+    let lo = 0, hi = frames.length - 1;
+    if (at < frames[0].t) return undefined;
+    while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (frames[mid].t <= at) lo = mid; else hi = mid - 1; }
+    return frames[lo].life;
+  };
+  return at => { const life = lifeAt(at); return life != null && lifeAt(at + DEATH_MARGIN_MS) === life; };
+}
+
+export function networkMetrics({ sent, incoming }, start, end, live = () => true) {
   const included = incoming.filter(({ at }) => at >= start && at < end);
   const arrivals = included.filter(({ tick }) => tick !== undefined).map(({ at }) => at);
-  const inputs = sent.filter(([, at]) => at >= start && at < end);
-  const coverageInputs = inputs.filter(([, at]) => at <= end - ackP95LimitMs).length;
+  const inputs = sent.filter(([, at]) => at >= start && at < end).map(([seq, at]) => [seq, at, live(at)]);
+  const counted = inputs.filter(([, , alive]) => alive);
+  const coverageInputs = counted.filter(([, at]) => at <= end - ackP95LimitMs).length;
   const acknowledgements = [];
   // Sent sequences increase on this socket. A cumulative ACK retires a prefix exactly once.
-  let next = 0;
+  let next = 0, confirmed = 0, covered = 0;
   for (const { at, ack } of included) {
     if (!Number.isSafeInteger(ack)) continue;
     while (next < inputs.length && inputs[next][0] <= ack && inputs[next][1] <= at) {
-      acknowledgements.push(at - inputs[next++][1]);
+      const [, sentAt, alive] = inputs[next++];
+      if (!alive) continue;
+      acknowledgements.push(at - sentAt);
+      confirmed++;
+      if (sentAt <= end - ackP95LimitMs) covered++;
     }
   }
   const inputToAckMs = timingDistribution(acknowledgements);
-  const ackCoverage = coverageInputs ? Math.min(next, coverageInputs) / coverageInputs : null;
+  const ackCoverage = coverageInputs ? covered / coverageInputs : null;
   return {
     stateArrivalMs: timingDistribution(timingIntervals(arrivals)),
-    inputToAckMs, sentInputs: inputs.length, unconfirmedInputs: inputs.length - next, coverageInputs, ackCoverage,
+    inputToAckMs, sentInputs: inputs.length, deadInputs: inputs.length - counted.length,
+    unconfirmedInputs: counted.length - confirmed, coverageInputs, ackCoverage,
     passed: inputToAckMs.samples > 0 && inputToAckMs.p95 <= ackP95LimitMs &&
       ackCoverage !== null && ackCoverage >= ackCoverageLimit,
     downlinkBytesPerSecond: included.reduce((sum, packet) => sum + packet.bytes, 0) * 1000 / (end - start),

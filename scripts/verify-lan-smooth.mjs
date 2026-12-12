@@ -11,7 +11,7 @@ import { createMatch } from '../server/match.mjs';
 import { LAN_INTERPOLATION_DELAY_MS as remoteDelayMs } from '../src/lan-interp.js';
 import { random } from '../src/world-kit.js';
 import { formatTiming, intervals as timingIntervals, timingDistribution } from './lan-timing-metrics.mjs';
-import { ackCoverageLimit, ackP95LimitMs, fireMetrics, motionMetrics, networkMetrics,
+import { ackCoverageLimit, ackP95LimitMs, fireMetrics, liveInputFilter, motionMetrics, networkMetrics,
   stallShareLimit, stepEpsilonMeters, viewport } from './lan-smooth-metrics.mjs';
 
 const { values } = parseArgs({ options: { out: { type: 'string' }, seconds: { type: 'string', default: '8' } } });
@@ -266,7 +266,7 @@ try {
     `  "tickRate": ${arrivalPackets[0]?.tickRate ?? 'null'},\n  "arrivals": [\n    ${arrivalPairs.join(',\n    ')}\n  ]\n}\n`);
   const timing = {
     roomStepMs: timingDistribution(timingIntervals(stepTimes)),
-    A: networkMetrics(network[0], start, end),
+    A: networkMetrics(network[0], start, end, liveInputFilter(aFrames)),
     B: networkMetrics(network[1], start, end),
   };
   const windows = movementWindows(intervals, end);
@@ -333,7 +333,7 @@ try {
   console.log(`Room step intervals: ${formatTiming(timing.roomStepMs)}`);
   console.log(`A state arrival intervals: ${formatTiming(timing.A.stateArrivalMs)}`);
   console.log(`A input → ack: ${formatTiming(timing.A.inputToAckMs)} / ${timing.A.sentInputs} sent, ` +
-    `${timing.A.unconfirmedInputs} unconfirmed, coverage ${timing.A.ackCoverage === null ? 'n/a' : percent(timing.A.ackCoverage)} ` +
+    `${timing.A.deadInputs} sent while dead (excluded), ${timing.A.unconfirmedInputs} unconfirmed, coverage ${timing.A.ackCoverage === null ? 'n/a' : percent(timing.A.ackCoverage)} ` +
     `(${timing.A.coverageInputs} eligible)`);
   for (const label of ['A', 'B']) console.log(`${label} downlink payload: ${(timing[label].downlinkBytesPerSecond / 1024).toFixed(1)} KiB/s`);
   console.log(`A fire: ${fire.pressed ? 'press seen' : 'no press'}, ${fire.predicted} predicted, ${fire.fallback} fallback, ` +

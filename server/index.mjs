@@ -17,8 +17,25 @@ const TIMER_LEAD_MS = process.platform === 'win32' ? 10 : 0;
 const MIN_TIMER_MS = 2;
 const RECONNECT_MS = 8_000;
 const HEARTBEAT_MS = 5_000;
-// Scene startup can stall a browser's receive loop while snapshots continue at 60 Hz.
-const MAX_BUFFERED = 1024 * 1024;
+// A browser stops reading while it builds the match scene (or while a tab is stalled), but the
+// room keeps publishing 60 Hz snapshots of ~5 KB. Each live snapshot supersedes the previous one,
+// so while a reader is behind by STATE_BACKLOG its snapshots are skipped; reliable messages (room,
+// results, errors) still queue, and only a backlog past MAX_BUFFERED drops the connection.
+// Measured: a 1 MiB hard limit alone disconnected both verify:lan-smooth clients during load.
+export const STATE_BACKLOG = 256 * 1024;
+export const MAX_BUFFERED = 4 * 1024 * 1024;
+
+/** Send one encoded message; returns whether it was queued. `droppable` marks a live snapshot. */
+export function deliver(socket, data, droppable = false) {
+  if (socket.readyState !== WebSocket.OPEN) return false;
+  if (socket.bufferedAmount > MAX_BUFFERED) {
+    socket.terminate();
+    return false;
+  }
+  if (droppable && socket.bufferedAmount > STATE_BACKLOG) return false;
+  socket.send(data);
+  return true;
+}
 const DEFAULT_HOST = '127.0.0.1';
 const DEFAULT_PORT = 4173;
 
@@ -73,11 +90,7 @@ export async function startLanServer({
     serveLanHttp(resolve(staticRoot), authority => authorities.has(authority)));
   const wss = new WebSocketServer({ noServer: true, maxPayload: 4096, perMessageDeflate: false });
 
-  function unicast(socket, data) {
-    if (socket.readyState !== WebSocket.OPEN) return;
-    if (socket.bufferedAmount > MAX_BUFFERED) socket.terminate();
-    else socket.send(data);
-  }
+  const unicast = deliver;
   const send = (socket, message) => unicast(socket, JSON.stringify(message));
   const error = (socket, message) => send(socket, { type: 'error', message });
   const rooms = new Map(ROOM_IDS.map(id => [id, createLanRoom({ id, worlds, seconds, winScore, random,

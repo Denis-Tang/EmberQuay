@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { motionMetrics, networkMetrics, fireMetrics } from './lan-smooth-metrics.mjs';
+import { motionMetrics, networkMetrics, fireMetrics, liveInputFilter } from './lan-smooth-metrics.mjs';
 
 function motion(change = () => {}) {
   const states = [], a = [], b = [];
@@ -119,4 +119,21 @@ test('fire: extra playback before the press or a duplicate identity fails', () =
     frames.unshift({ ...frames[0], t: -10, fire: false, shotTiming: null, rounds: [['predicted', 0, 0]] });
   }).passed, false);
   assert.equal(fire(10, true, frames => { frames[10].rounds = frames[0].rounds; }).passed, false);
+});
+
+test('ack: inputs sent while dead are excluded, but a slow ACK while alive still fails', () => {
+  // A dies at 300 ms and respawns at 2500 ms; the server ignores its inputs meanwhile.
+  const frames = Array.from({ length: 300 }, (_, i) => ({ t: i * 10, life: i * 10 < 300 ? 0 : i * 10 < 2500 ? null : 1 }));
+  const live = liveInputFilter(frames);
+  const inputs = Array.from({ length: 180 }, (_, i) => [i + 1, i * 16]);
+  const acks = inputs.map(([seq, at]) => at < 250 || at >= 2500 ? packet(seq, at + 8) : null).filter(Boolean);
+  acks.push(packet(inputs.findLast(([, at]) => at < 2500)[0], 2508)); // first ACK after respawn covers the dead stretch
+  acks.sort((a, b) => a.at - b.at);
+  const blind = networkMetrics({ sent: inputs, incoming: acks }, 0, 2900);
+  assert.ok(blind.inputToAckMs.max > 2000 && !blind.passed, 'without the filter the dead stretch reads as a 2 s delay');
+  const m = networkMetrics({ sent: inputs, incoming: acks }, 0, 2900, live);
+  assert.ok(m.deadInputs > 100);
+  assert.ok(m.inputToAckMs.max <= 8 && m.passed);
+  const slow = acks.map(p => ({ ...p, at: p.at + 40 }));
+  assert.equal(networkMetrics({ sent: inputs, incoming: slow }, 0, 2900, live).passed, false, 'live inputs keep the 25 ms bound');
 });

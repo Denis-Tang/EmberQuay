@@ -28,9 +28,9 @@ export function createLanRoom({ id, worlds, seconds, winScore, random, makeMatch
   let tick = 0, nextTickAt = 0, time = null;
 
   const error = (socket, message, code) => send(socket, { type: 'error', message, code });
-  function broadcast(message, filter = () => true) {
+  function broadcast(message, filter = () => true, droppable = false) {
     const data = JSON.stringify(message);
-    for (const p of players.values()) if (p.socket && filter(p)) unicast(p.socket, data);
+    for (const p of players.values()) if (p.socket && filter(p)) unicast(p.socket, data, droppable);
   }
   function roomChanged() {
     broadcast({ type: 'room', roomId: id, phase, hostId, map, matchId, botCount, tickRate: TICK_RATE,
@@ -153,7 +153,8 @@ export function createLanRoom({ id, worlds, seconds, winScore, random, makeMatch
     time = snapshot.time;
     if (state.over) finalState = state;
     // Everyone in this room can see settlement, but live frames require layout confirmation.
-    broadcast(state, p => state.over || (p.ready && p.admitted));
+    // Live frames may be skipped for a reader that is behind; the final frame may not.
+    broadcast(state, p => state.over || (p.ready && p.admitted), !state.over);
     if (state.over) {
       phase = 'results';
       roomChanged();

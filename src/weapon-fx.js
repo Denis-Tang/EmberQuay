@@ -1390,6 +1390,7 @@ export function createConicalMuzzleFlash({
   });
 
   const outerCone = new THREE.Mesh(makeConeGeometry(0.062, 0.002, 1.0, 32, 14), makeConeMat(1, 1.08));
+  outerCone.name = 'MainFlameCone';
   outerCone.renderOrder = 6;
   group.add(outerCone);
 

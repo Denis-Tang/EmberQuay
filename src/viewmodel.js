@@ -117,7 +117,7 @@ export function createViewmodel(kind = 'rifle', {
   const inlayGlow = { value: 1 };
 
   const nozzle = new THREE.Object3D();
-  const BORE_HOLD = 0.2, BORE_RELEASE = 0.22, BORE_MAX_TURN = 0.5;
+  const BORE_HOLD = 0.2, BORE_RELEASE = 0.22, BORE_SOFT_TURN = 0.3, BORE_MAX_TURN = 0.55;
   const boreMuzzle = new THREE.Vector3(), boreDir = new THREE.Vector3(), boreWant = new THREE.Vector3();
   const boreTurn = new THREE.Quaternion(), boreFull = new THREE.Quaternion(), boreIdentity = new THREE.Quaternion();
   const smoothstep01 = t => t * t * (3 - 2 * t);
@@ -574,8 +574,14 @@ export function createViewmodel(kind = 'rifle', {
       mix(-0.042, 0, sightBlend) + insRoll + motion * sin * 0.013 - swayX * 0.33 + run * 0.13 + rigRoll + draw * 0.30 + stow * 0.18,
     );
 
-    // Reload, inspection and weapon changes move the rig far from the firing pose: release now.
-    if (reload > 0 || inspectTimer > 0 || stow > 0 || equip < 0.98) boreLock = Math.min(boreLock, BORE_RELEASE);
+    // A reload or weapon change swings the gun far within the flame's life (the rifle reload
+    // needs ~0.54 rad to stay on centre): end the main flame there; sparks carry on.
+    if (reload > 0 || stow > 0 || equip < 0.98) flashAge = Math.max(flashAge, flashLife);
+    // Those, inspection, sprinting and death move the rig away from the firing pose:
+    // keep the lock while the main flame burns, then release.
+    if (reload > 0 || inspectTimer > 0 || stow > 0 || equip < 0.98 || raise < 0.5 || sprinting) {
+      boreLock = Math.min(boreLock, BORE_RELEASE + Math.max(0, flashLife - flashAge));
+    }
     boreLock = Math.max(0, boreLock - dt);
     aimBore(boreLock >= BORE_RELEASE ? 1 : smoothstep01(boreLock / BORE_RELEASE));
 
@@ -604,9 +610,13 @@ export function createViewmodel(kind = 'rifle', {
     const radial = Math.min(0, boreDir.x * ux + boreDir.y * uy), forward = -boreDir.z;
     if (!(forward > 0)) return;
     boreWant.set(ux * radial, uy * radial, -forward).normalize();
-    if (boreDir.angleTo(boreWant) > BORE_MAX_TURN) return;
+    // Large turns only arise far from the hip pose (e.g. firing out of an inspection): fade the
+    // lock out between BORE_SOFT_TURN and BORE_MAX_TURN so it never switches on in one frame.
+    const turn = boreDir.angleTo(boreWant);
+    const fade = 1 - smoothstep01(clamp((turn - BORE_SOFT_TURN) / (BORE_MAX_TURN - BORE_SOFT_TURN), 0, 1));
+    if (!(fade > 0)) return;
     boreFull.setFromUnitVectors(boreDir, boreWant);
-    boreTurn.slerpQuaternions(boreIdentity, boreFull, weight);
+    boreTurn.slerpQuaternions(boreIdentity, boreFull, weight * fade);
     rig.position.sub(boreMuzzle).applyQuaternion(boreTurn).add(boreMuzzle);
     rig.quaternion.premultiply(boreTurn);
   }

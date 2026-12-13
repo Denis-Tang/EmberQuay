@@ -17,7 +17,7 @@ import {createGuestCameras} from './lan-cameras.js';
 import {receiveView} from './lan-video.js';
 import {createLanShotTimeline} from './lan-shot-timeline.js';
 import {loadLanLayout} from './lan-layout.js';
-import {LAN_WEAPONS,SUBSTEP} from './lan-movement.js';
+import {LAN_WEAPONS,PITCH_LIMIT as maxAng,SUBSTEP} from './lan-movement.js';
 import {gameplayFov,SCOPE_VISIBLE_AT,scopeLocked,stepSniperScope} from './sniper-scope.js';
 import {createLanPredictor,lanInputDue} from './lan-predict.js';
 import {rifleCooldown,shotBloom} from './lan-weapon.js';
@@ -31,7 +31,7 @@ const ROUND_SECONDS=300, WIN_SCORE=30, RESPAWN_SECONDS=2.18, DEATH_FALL_SECONDS=
 const guns={rifle:{capacity:30,spare:120,reload:1.2},sniper:{capacity:5,spare:20,reload:2.0}};
 const DRAW_TIME={rifle:.34,sniper:.56,knife:knifeModel.KNIFE_DRAW_TIME}, KNIFE_REACH=1.85;
 const SNIPER_CADENCE=LAN_WEAPONS.sniper.cadence;
-const {clamp,damp,degToRad}=T.MathUtils;
+const {clamp,damp}=T.MathUtils;
 const TAU=2*Math.PI;
 const root=document.querySelector('#app');
 const query=new URLSearchParams(location.search);
@@ -222,7 +222,6 @@ async function boot({district=defaultDistrict,session=null}={}) {
   let confirmedUntil=0;
   const dir=new T.Vector3(), side=new T.Vector3(), upper=new T.Vector3(), impactPoint=new T.Vector3(), start=new T.Vector3();
   const ejection=new T.Vector3(), velocity=new T.Vector3();
-  const maxAng=degToRad(86);
   const stepped=verifyMode&&query.has('stepped');
   let inspection=null, freezeBots=false, frameOnFire=false;
   let stats={calls:0,triangles:0};
@@ -681,7 +680,7 @@ async function boot({district=defaultDistrict,session=null}={}) {
       get active(){return active;},
       scopeFired(){scopeFires++;},
       resumeHold(){if(active)applyActions(heldActions);},
-      look(rawDt,mouse){if(active)mouseX-=turnRate*rawDt/mouse;},
+      look(rawDt,mouse){if(active&&turnRate)moveMouse(-turnRate*rawDt/mouse,0);},
       record(now,timing,renderStarted){
         if(!active)return;
         if(parity){
@@ -727,9 +726,25 @@ async function boot({district=defaultDistrict,session=null}={}) {
     if(document.pointerLockElement===surface)document.exitPointerLock();
     ui.screen('error',{message:'浏览器已释放显卡资源。请刷新页面重新开始。'});
   });
+  function mouseScale() {
+    return .00176*ui.settings.sensitivity*(aim?(weapon==='sniper'?.30:.72):1);
+  }
+  let lastVideoLook=-Infinity;
+  function moveMouse(dx,dy) {
+    mouseX+=dx;mouseY+=dy;
+    if(!session?.video||!player.alive||lanSelf?.staged||(!dx&&!dy))return;
+    // Preview this turn before the next 60 Hz input. Keep high-polling mice
+    // below the socket limit and leave the accumulated motion for simulation.
+    const now=performance.now();
+    if(now-lastVideoLook<8)return;
+    lastVideoLook=now;
+    const scale=mouseScale();
+    const look=cameraLook(player.yaw-mouseX*scale,clamp(player.pitch-mouseY*scale,-maxAng,maxAng));
+    session.signal(session.room.hostId,'look',look);
+  }
   document.addEventListener('mousemove',event=>{
     if(mode!=='playing'||(!lanProbe?.active&&document.pointerLockElement!==surface))return;
-    mouseX+=event.movementX;mouseY+=event.movementY;
+    moveMouse(event.movementX,event.movementY);
   });
   document.addEventListener('mousedown',event=>{
     if(mode!=='playing'||(!lanProbe?.active&&document.pointerLockElement!==surface))return;
@@ -892,9 +907,9 @@ async function boot({district=defaultDistrict,session=null}={}) {
     avatarClock+=dt*gait*(sprint?8.1:6.4);
     eyeMotion=damp(eyeMotion,gait,11,dt);
   }
-  function cameraLook() {
-    return {yaw:player.yaw+xKick,
-      pitch:clamp(player.pitch+yKick+Math.sin(elapsed*39)*aimWobble*(1-aiming*.4),-maxAng,maxAng)};
+  function cameraLook(yaw=player.yaw,pitch=player.pitch) {
+    return {yaw:yaw+xKick,
+      pitch:clamp(pitch+yKick+Math.sin(elapsed*39)*aimWobble*(1-aiming*.4),-maxAng,maxAng)};
   }
   function poseCamera(dt,look) {
     const alive=player.alive;
@@ -1010,7 +1025,7 @@ async function boot({district=defaultDistrict,session=null}={}) {
     if(player.alive) {
       const lockedAtPress=aimTap&&scopeLocked(equipFor,reloadFor,sniperCooldown);
       equipFor=Math.max(0,equipFor-dt);
-      const mouse=0.00176*ui.settings.sensitivity*(aim?(weapon==='sniper'?.30:.72):1);
+      const mouse=mouseScale();
       if(parity)lanProbe.look(rawDt,mouse);
       player.yaw=(player.yaw-mouseX*mouse)%TAU;
       player.pitch=clamp(player.pitch-mouseY*mouse,-maxAng,maxAng);
@@ -1256,7 +1271,7 @@ async function boot({district=defaultDistrict,session=null}={}) {
     aim=canAct&&weapon===lanWeapon&&(weapon==='sniper'?aim:rifleAim());
     let look;
     if(canAct) {
-      const mouse=.00176*ui.settings.sensitivity*(aim?(weapon==='sniper'?.30:.72):1);
+      const mouse=mouseScale();
       lanProbe?.look(rawDt,mouse);
       player.yaw=(player.yaw-mouseX*mouse)%TAU;
       player.pitch=clamp(player.pitch-mouseY*mouse,-maxAng,maxAng);

@@ -229,7 +229,7 @@ export function openLanLobby(root, { district = 'cyber', owner = null, onSolo } 
     signal(to, kind, data) {
       if (!video || room?.phase !== 'playing') return false;
       const message = { type: 'video', matchId: room.matchId, to, kind,
-        ...(kind === 'styles' || kind === 'playback' ? { [kind]: data } : { sdp: data }) };
+        ...(kind === 'styles' || kind === 'playback' || kind === 'look' ? { [kind]: data } : { sdp: data }) };
       // Keep the regular socket's input limit even on multi-adapter hosts.
       return new TextEncoder().encode(JSON.stringify(message)).length <= 4096 && send(message);
     },

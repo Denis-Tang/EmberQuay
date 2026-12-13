@@ -213,7 +213,7 @@ for (const id of GATE_MAPS) test(`${id}: an empty server queue can correct predi
 
 // Run the game loop's LAN functions with a reference server and no renderer.
 const main = readFileSync(new URL('../src/main.js', import.meta.url), 'utf8');
-const lanLoop = new Script('"use strict";\n'+['inputsOff', 'enterPlay', 'showPlay', 'cameraLook', 'decayRecoil', 'lanControl', 'sendLanInput',
+const lanLoop = new Script('"use strict";\n'+['inputsOff', 'enterPlay', 'showPlay', 'mouseScale', 'moveMouse', 'cameraLook', 'decayRecoil', 'lanControl', 'sendLanInput',
   'syncLanWeapon', 'applyLanState', 'presentRemoteShot', 'lanSimulation']
   .map(name => main.match(new RegExp(`^  function ${name}\\([^]*?^  }`, 'm'))[0]).join('\n'));
 
@@ -236,7 +236,7 @@ function lanGame(server, predictor) {
     xKick: 0, yKick: 0, aimWobble: 0, burst: 0, lanPendingShots: [],
     aiming: 0, eyeMotion: 0, stepDist: 0, sniperCooldown: 0, rezoom: false, aimTap: false, lanEquipFromScope: false,
     trigger: false, fireTap: false, aimMouse: false, heavyTap: false, jumpTap: false, emptyHeld: false, lanReload: false,
-    mouseX: 0, mouseY: 0, lanProbe: null};
+    mouseX: 0, mouseY: 0, lastVideoLook: -Infinity, lanProbe: null};
   lanLoop.runInNewContext(game);
   return game;
 }
@@ -576,6 +576,37 @@ function loopbackGame() {
   game.session.view = {host: true};
   return {game, server, predictor};
 }
+
+test('streaming previews a turn before the tick and consumes all mouse motion exactly once', () => {
+  const {game, server} = loopbackGame();
+  const looks = [];
+  game.session.video = true;
+  game.session.view.host = false;
+  game.session.room.hostId = 'owner';
+  game.session.signal = (to,kind,look) => looks.push({to,kind,...look});
+  game.applyLanState(game.session.latest);
+  let now = 100;
+  game.performance = {now: () => now};
+  game.moveMouse(80,-20);
+  assert.deepEqual(looks, [{to:'owner',kind:'look',yaw:-80*.00176,pitch:20*.00176}]);
+  assert.equal(server.depth, 0);
+  near(game.player.yaw, 0);
+  for (let i=0; i<5; i++) { now++; game.moveMouse(-5,1); }
+  assert.equal(looks.length, 1);
+  now+=4;
+  game.moveMouse(-100,20);
+  assert.equal(looks.length, 2);
+  near(looks[1].yaw, 45*.00176);
+  game.lanSimulation(SUBSTEP, SUBSTEP);
+  assert.equal(server.depth, 1);
+  near(game.player.yaw, looks[1].yaw);
+  near(game.player.pitch, looks[1].pitch);
+  assert.equal(game.mouseX, 0);
+  now+=20;
+  game.session.video = false;
+  game.moveMouse(9,1);
+  assert.equal(looks.length, 2);
+});
 
 test('loopback host renders movement on the first frame at every send phase without spending an input', () => {
   for (let phase = 0; phase < 16; phase++) {

@@ -382,9 +382,28 @@ test('only the desktop owner offers video, with seat-bound answers and match bou
   assert.deepEqual(await host.wait('video'), {
     type:'video', matchId:loading.matchId, from:one.id, kind:'playback', fps:58, qhd:true,
   });
+  // No preview from a staged or stale seat. Its sender cannot choose the
+  // camera, the recipient or which authoritative input ends the preview.
+  const turn = {...signal(two.id,'look'), from:two.id, afterSeq:999, look:{yaw:1, pitch:.2}};
+  a.send(turn);
+  a.send(input(loading.matchId,1));
+  await host.wait('state',s=>s.players.some(p=>p.id===one.id&&p.ack===1));
+  a.send({...turn,matchId:'old'});
+  a.send({...turn,look:{yaw:'1',pitch:.2}});
+  a.send({...turn,look:{yaw:1,pitch:2}});
+  a.send(turn);
+  assert.deepEqual(await host.wait('video'), {
+    type:'video', matchId:loading.matchId, from:one.id, kind:'look', afterSeq:1, yaw:1, pitch:.2,
+  });
+  const unchanged = await host.wait('state',s=>s.players.some(p=>p.id===one.id&&p.ack===1));
+  assert.equal(unchanged.players.find(p=>p.id===one.id).yaw,0);
   assert.equal(toB.length,1);
   a.send(signal(two.id,'stop'));
   const roster = await host.wait('room',r=>r.phase==='playing'&&r.players.some(p=>p.id===one.id&&!p.video));
+  a.send(turn);
+  a.send(input(loading.matchId,2));
+  await host.wait('state',s=>s.players.some(p=>p.id===one.id&&p.ack===2));
+  assert.equal(toHost.filter(m=>m.kind==='look').length,1);
   assert.equal(roster.players.find(p=>p.id===two.id).video,true);
   assert.equal(roster.players.find(p=>p.id===one.id).ready,true);
 });

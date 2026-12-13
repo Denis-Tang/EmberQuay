@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { createFriends } from './friends.mjs';
 import { normalizeStyles } from '../src/viewmodel-styles.js';
-import { BUTTONS, LAN_INPUT_PROTOCOL, SUBSTEP, validInputButtons } from '../src/lan-movement.js';
+import { BUTTONS, LAN_INPUT_PROTOCOL, PITCH_LIMIT, SUBSTEP, validInputButtons, yawAngle } from '../src/lan-movement.js';
 
 const MAX_PLAYERS = 4;
 const MAX_NAME = 24;
@@ -309,6 +309,16 @@ export function createLanRoom({ id, worlds, seconds, winScore, random, makeMatch
     const other = players.get(owner ? message.to : hostId);
     if (!other?.socket || other === p || !other.video || !p.ready || !other.ready) return;
     const { kind, sdp } = message;
+    if (!owner && kind === 'look') {
+      const { yaw, pitch } = message.look ?? {};
+      if (!Number.isFinite(yaw) || !Number.isFinite(pitch) || Math.abs(pitch) > PITCH_LIMIT ||
+          paused || !p.admitted || match.liveInputDepth(p.id) === undefined) return;
+      // The next input on this same ordered socket supersedes the preview.
+      // Never queue a stale angle behind a backlog or add a simulation step.
+      unicast(other.socket, JSON.stringify({ type: 'video', matchId, from: p.id, kind,
+        afterSeq: p.lastSeq, yaw: yawAngle(yaw), pitch }), true);
+      return;
+    }
     if (!owner && kind === 'playback') {
       const { fps, qhd } = message.playback ?? {};
       if (Number.isInteger(fps) && fps >= 0 && fps <= 240 && typeof qhd === 'boolean') {

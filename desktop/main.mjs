@@ -15,6 +15,11 @@ import { createLogger } from './log.mjs';
 import { APP_ORIGIN, parseDesktopArgs, parseInvite, resolveWebPath, roomPolicy } from './paths.mjs';
 import { createUpdater } from './updater.mjs';
 
+// Ask for immediate playout and drain the sender queue within three 60 Hz
+// frames. The guest's jitterBufferTarget alone still allows a long queue.
+app.commandLine.appendSwitch('force-fieldtrials',
+  'WebRTC-ForceSendPlayoutDelay/min_ms:0,max_ms:0/WebRTC-Video-Pacing/max_delay:50ms/');
+
 const here = dirname(fileURLToPath(import.meta.url));
 const args = parseDesktopArgs(process.argv);
 

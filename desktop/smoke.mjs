@@ -96,6 +96,7 @@ async function roomPage(win, url) {
         this.addEventListener('message', event => {
           const m = JSON.parse(event.data);
           if (m.type === 'joined') trace.issued = Boolean(m.friendKey);
+          if (m.type === 'video' && m.kind === 'look') trace.turnMatch = m.matchId;
           if (m.type === 'room') {
             trace.room = m;
             if (m.phase === 'loading') trace.loads.push(m.matchId);
@@ -318,13 +319,35 @@ async function exerciseRoom(win, options, out, lan, report, check) {
         webgl:trace.webgl,locks:trace.locks};
     })()`)));
     const rates=(start,end,key)=>end.map((s,i)=>Math.round((s[key]-start[i][key])*10000/(s.at-start[i].at))/10);
+    // Only the last leg of latency. These two timestamps share the receiver's
+    // clock, unlike the estimated capture time from a different machine.
+    const playbackDelay=()=>friend.run(`new Promise(resolve=>{
+      const v=${video}, delays=[];
+      let id;
+      function sample(_, {receiveTime,expectedDisplayTime}) {
+        if(Number.isFinite(receiveTime))delays.push(expectedDisplayTime-receiveTime);
+        id=v.requestVideoFrameCallback(sample);
+      }
+      __emberLanProbe.turn(.9);
+      id=v.requestVideoFrameCallback(sample);
+      setTimeout(()=>{
+        __emberLanProbe.turn(0);
+        v.cancelVideoFrameCallback(id);
+        delays.sort((a,b)=>a-b);
+        const ms=q=>Math.round(delays[Math.floor(delays.length*q)]);
+        resolve({frames:delays.length,medianMs:ms(.5),p95Ms:ms(.95)});
+      },4000);
+    })`);
     for (const name of ['Guest','ArcTwo','ArcThree']) {
       const start=await samples();
-      await delay(4000);
+      const playback=viewers.length===1 ? await playbackDelay() : await delay(4000);
       const end=await samples(), hostLoad=await hostSample();
       check('room render sample',hostLoad.fps>0,{guests:viewers.length,hostLoad,fps:rates(start,end,'frames'),total:rates(start,end,'total')});
       if (viewers.length===1) {
         const {height,hud}=end[0];
+        check('owner receives live camera turns',await host.run('trace.turnMatch===trace.match'));
+        check('guest receive-to-display median below two 60 Hz frames',
+          playback.frames>=12 && playback.medianMs<2000/60,playback);
         check('first guest receives full HD and reports the decoded size', height>=1080 && hud.includes(height+'p'),
           {height,hud});
       }

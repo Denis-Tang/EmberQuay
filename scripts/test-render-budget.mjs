@@ -9,6 +9,20 @@ import { createHighQualityComposite } from '../src/high-quality-composite.js';
 import { IDLE_FPS, QUALITY_PRESETS, createSceneWarmup, drawingScale, estimateRefreshMs, pickAutoQuality, renderDue } from '../src/render-budget.js';
 import { createVideoBudget } from '../src/lan-video-budget.js';
 import { lanVideoAnswer } from '../src/lan-video.js';
+import { guestLook } from '../src/lan-cameras.js';
+
+test('camera preview ends at a newer ACK, death, respawn, staged entry, or timeout', () => {
+  const self = {ack:8, alive:true, deaths:2, yaw:0, pitch:0};
+  const preview = {afterSeq:9, at:500, life:2, yaw:.4, pitch:-.1};
+  assert.equal(guestLook(self,null,510),self);
+  assert.equal(guestLook(self,preview,510),preview);
+  assert.equal(guestLook({...self,ack:9},preview,540),preview);
+  for (const change of [{ack:10},{alive:false},{deaths:3},{staged:true}]) {
+    const p = {...self,...change};
+    assert.equal(guestLook(p,preview,560),p);
+  }
+  assert.equal(guestLook(self,preview,600),self);
+});
 
 test('LAN cameras use spare capacity per viewer, tolerate hitches and respect the display size', () => {
   const large = createVideoBudget(), small = createVideoBudget();

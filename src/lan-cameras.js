@@ -10,6 +10,13 @@ import {gameplayFov,SCOPE_VISIBLE_AT} from './sniper-scope.js';
 import {precompileScene} from './render-warmup.js';
 import {sendView} from './lan-video.js';
 
+// A preview changes only this camera's orientation. Stop using it as soon
+// as a newer input is simulated, or if the client stopped sending inputs.
+export function guestLook(p, preview, now) {
+  return preview && p.alive && !p.staged && p.deaths === preview.life &&
+    p.ack <= preview.afterSeq && now - preview.at < 100 ? preview : p;
+}
+
 // Guests share the host's scene and have separate canvas tracks. Capture
 // directly from each WebGL canvas, never a window or the desktop.
 export function createGuestCameras(session, refreshMs) {
@@ -84,7 +91,8 @@ export function createGuestCameras(session, refreshMs) {
     camera.fov = gameplayFov(seat.zoom,seat.ads,p.sprint);
     camera.updateProjectionMatrix();
     camera.position.set(p.x,p.y+eyeHeight(p.crouch),p.z);
-    camera.rotation.set(p.pitch,p.yaw,0,'YXZ');
+    const look = guestLook(p,seat.look,now);
+    camera.rotation.set(look.pitch,look.yaw,0,'YXZ');
     renderer.autoClear = true;
     renderer.render(scene,camera);
     if (p.alive && !p.staged && !(p.weapon==='sniper' && p.aim && seat.ads>SCOPE_VISIBLE_AT)) {
@@ -158,7 +166,10 @@ export function createGuestCameras(session, refreshMs) {
   session.onVideo(message=>{
     const seat=seats.get(message.from);
     if(!seat)return;
-    if(message.kind==='styles'){
+    if(message.kind==='look'){
+      const p=session.latest?.players.find(p=>p.id===message.from);
+      if(p?.alive&&!p.staged)seat.look={...message,life:p.deaths,at:performance.now()};
+    }else if(message.kind==='styles'){
       seat.styles=message.styles;
       for(const [id,model] of seat.models){
         model.setStyles({hand:seat.styles.hand,weapon:seat.styles[id],knife:seat.styles.knife});

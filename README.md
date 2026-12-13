@@ -1,6 +1,6 @@
 # 余烬港 · Ember Quay
 
-**《余烬港》是一款免费的第一人称射击游戏，可以单人对战 6 个 AI，也能和朋友在局域网里同场对战。** 本工作区版本提供六张地图，默认进入弧光夜市。已发布的 Windows 安装包所含功能以对应版本的发布说明为准。
+**《余烬港》是一款免费的第一人称射击游戏，可以单人对战 6 个 AI，也能和朋友在局域网里同场对战。** 1.3.0 提供六张地图，默认进入弧光夜市。各版本的变化见[发布说明](RELEASE_NOTES.md)。
 
 [![最新版本](https://img.shields.io/github/v/release/Denis-Tang/EmberQuay?label=%E4%B8%8B%E8%BD%BD)](https://github.com/Denis-Tang/EmberQuay/releases/latest)
 [![许可](https://img.shields.io/github/license/Denis-Tang/EmberQuay?label=%E8%AE%B8%E5%8F%AF)](LICENSE)

@@ -2,6 +2,7 @@ import * as T from 'three';
 import { frontage } from './facades.js';
 import { signPainter } from './cyber-props.js';
 import { collisionWorld, random, worldKit } from './world-kit.js';
+import { eyeHeight } from './player-collision.js';
 
 const TAU = 2 * Math.PI;
 const canopyBase = 6.55;
@@ -28,11 +29,11 @@ function blade(profile) {
 const frond = blade([[0,0,.025],[.24,.57,.16],[.63,.78,.19],[1,.41,.008]]);
 const petal = blade([[0,0,.045],[.25,.17,.21],[.54,.46,.29],[.83,.62,.20],[1,.94,.012]]);
 
-function rosette(k, rng, x, y, z, scale, count = 9) {
+function rosette(k, rng, x, y, z, scale, count = 9, ceiling = Infinity) {
   const offset = rng() * TAU;
   for (let j = 0; j < count; j++) {
     const size = scale * (.62 + rng() * .48);
-    k.mesh(frond, x,y,z, size, size * (.58 + rng()), size, 0, offset + j * 2.4, 0,
+    k.mesh(frond, x,y,z, size, Math.min(ceiling, size * (.58 + rng())), size, 0, offset + j * 2.4, 0,
       leaves[Math.floor(rng() * leaves.length)], 'leaf');
   }
 }
@@ -80,7 +81,7 @@ function centerpiece(k,rng) {
   k.cyl(0,2.92,0,.35,.65,4.14,0x297452,'leaf');
   for (let i = 0; i < 9; i++) {
     const a = i * TAU / 9;
-    k.rod(Math.sin(a)*1.6,1,Math.cos(a)*1.6,0,4.9,0,.19,0x5a913b,'leaf');
+    k.rod(Math.sin(a)*.32,1,Math.cos(a)*.32,Math.sin(a)*1.55,4.9,Math.cos(a)*1.55,.17,0x5a913b,'leaf');
     k.mesh(frond,0,2.35+i*.21,0,3.4,2.9,3.5,0,a,0,leaves[i%6],'leaf');
   }
   bloom(k,0,4.82,0,4.65,corals);
@@ -106,7 +107,7 @@ function centerpiece(k,rng) {
   }
   for (let j = 0; j < 24; j++) {
     const a = TAU*j/24;
-    rosette(k,rng,2.05*Math.sin(a),.99,2.05*Math.cos(a),1.08);
+    rosette(k,rng,2.05*Math.sin(a),1.03,2.05*Math.cos(a),.56,9,.5);
   }
 }
 
@@ -117,10 +118,13 @@ function gardenBed(k,rng,x,z,w,d,h) {
   k.box(x,h-.035,z,w,.07,d,ivory,'stone');
   k.box(x,h+.003,z,w-.3,.016,d-.3,0x204934,'leaf');
   const nx = Math.ceil(w), nz = Math.ceil(d);
+  // The planter rim defines cover. Keep each plant inside that footprint and
+  // below the lowest eye level that can see over the rim, including crouch.
+  const clearance = eyeHeight(h < eyeHeight(1) ? 1 : 0) - h - .025;
   for (let i=0;i<nx;i++) for (let j=0;j<nz;j++) {
-    const bx = x + ((i+.5)/nx-.5)*w, bz = z + ((j+.5)/nz-.5)*d;
-    rosette(k,rng,bx,h,bz,.56+rng()*.27,8);
-    if (rng()<.29) bloom(k,bx,h+.31,bz,.28+rng()*.18, x>0 ? sunset : corals);
+    const bx = x + (i/(nx-1)-.5)*(w-1.18), bz = z + (j/(nz-1)-.5)*(d-1.18);
+    rosette(k,rng,bx,h,bz,.37+rng()*.15,8,clearance);
+    if (rng()<.29) bloom(k,bx,h+clearance*.2,bz,clearance*(.48+rng()*.2), x>0 ? sunset : corals);
   }
 }
 

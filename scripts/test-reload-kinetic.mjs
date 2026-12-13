@@ -95,21 +95,19 @@ test('Beat 5 bolt-slap animates left hand and ChargingHandle while preserving pa
         const leftSleeve = vm.scene.getObjectByName('Left sleeve');
         const rightSleeve = vm.scene.getObjectByName('Right sleeve');
 
-        // Contact lasts through 74%. The last 39% of the curve now runs
-        // over the last 25% of the action, with the same slap and kick peaks.
-        const finalBeat = t => .75 + (t - .61) * .25 / .39;
-        vm.update(dt, { reload: finalBeat(0.71) });
+        // Verify Beat 5 slap peak (0.71) lifts left wrist toward receiver with mag seated.
+        vm.update(dt, { reload: 0.71 });
         const slap = vm.artPose();
         assert.equal(slap.cellExtension, 0, `${label} mag must be seated during Beat 5 slap`);
         assert.ok(slap.leftWrist[1] > rest.leftWrist[1] + 0.04, `${label} left hand failed to lift for bolt slap`);
         assert.ok(dist(leftSleeve.localToWorld(new THREE.Vector3(0, 1, 0)).toArray(), slap.leftWrist) < 1e-10, `${label} left sleeve detached on slap`);
         assert.ok(dist(rightSleeve.localToWorld(new THREE.Vector3(0, 1, 0)).toArray(), slap.rightWrist) < 1e-10, `${label} right sleeve detached on slap`);
 
-        // Verify rifle ChargingHandle physically kicks back on Beat 5 impact (kinetic 0.735) and resets to 0 on idle.
+        // Verify rifle ChargingHandle physically kicks back on Beat 5 impact (0.735) and resets to 0 on idle.
         if (kind === 'rifle') {
           const ch = vm.scene.getObjectByName('ChargingHandle');
           assert.ok(ch, `${label} missing ChargingHandle group`);
-          vm.update(dt, { reload: finalBeat(0.735) });
+          vm.update(dt, { reload: 0.735 });
           assert.ok(ch.position.z > 0.008, `${label} ChargingHandle did not kick on bolt slap: z=${ch.position.z}`);
           vm.reset();
           vm.update(0);
@@ -122,6 +120,7 @@ test('Beat 5 bolt-slap animates left hand and ChargingHandle while preserving pa
 
 test('reload audio mechanical cues align tightly to 5-beat kinetic timings over 1.2s rifle reload', async () => {
   const started = [];
+  let rifleCount = 0;
   class MockCtx {
     state = 'running';
     currentTime = 1.0;
@@ -160,16 +159,21 @@ test('reload audio mechanical cues align tightly to 5-beat kinetic timings over 
     const audio = createAudio();
     assert.equal(await audio.unlock(), true);
     audio.reload();
+    rifleCount = started.length;
+    audio.reload(2.0);
   } finally {
     if (prev === undefined) delete globalThis.AudioContext;
     else globalThis.AudioContext = prev;
   }
 
-  // Same time tolerances around the cues retimed for the extended handoff.
-  const onsets = started.map((s) => s.dt);
+  const onsets = started.slice(0, rifleCount).map((s) => s.dt);
+  // The 2.0 s sniper reload stretches the same beats so the slap cue lands on the slap pose.
+  const sniper = started.slice(rifleCount).map((s) => s.dt);
+  const sniperBeats = [0, .18, .45, .70, .85].map(t => t * 2 / 1.2);
+  for (const beat of sniperBeats) assert.ok(sniper.some((t) => Math.abs(t - beat) <= .02), `missing sniper cue near ${beat} in ${sniper}`);
   assert.ok(onsets.some((t) => t >= 0.00 && t <= 0.02), `missing Beat 1 cue in ${onsets}`);
-  assert.ok(onsets.some((t) => t >= 0.235 && t <= 0.265), `missing Beat 2 mag-out cue in ${onsets}`);
-  assert.ok(onsets.some((t) => t >= 0.598 && t <= 0.638), `missing Beat 3 fetch cue in ${onsets}`);
-  assert.ok(onsets.some((t) => t >= 0.856 && t <= 0.896), `missing Beat 4 mag-slam cue (~0.876s) in ${onsets}`);
-  assert.ok(onsets.some((t) => t >= 0.957 && t <= 0.997), `missing Beat 5 bolt-slap cue (~0.977s) in ${onsets}`);
+  assert.ok(onsets.some((t) => t >= 0.17 && t <= 0.20), `missing Beat 2 mag-out cue in ${onsets}`);
+  assert.ok(onsets.some((t) => t >= 0.43 && t <= 0.47), `missing Beat 3 fetch cue in ${onsets}`);
+  assert.ok(onsets.some((t) => t >= 0.68 && t <= 0.72), `missing Beat 4 mag-slam cue (~0.70s) in ${onsets}`);
+  assert.ok(onsets.some((t) => t >= 0.83 && t <= 0.87), `missing Beat 5 bolt-slap cue (~0.85s) in ${onsets}`);
 });

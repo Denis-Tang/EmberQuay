@@ -1,7 +1,7 @@
 // Visual choreography for the first-person glove rig. Poses live in bone
 // space, independent of the camera and of the simulation's action timers.
 import { MathUtils } from 'three';
-import { evalKineticReload, kineticProgress } from './reload-kinetics.js';
+import { evalKineticReload, magazineHold, boltSlap } from './reload-kinetics.js';
 import { HAND_POSES, lerpHandPose } from './viewmodel-hands.js';
 
 const { lerp } = MathUtils;
@@ -78,7 +78,7 @@ export function createFingerMotion() {
 // can straddle the change of parent from the moving prop back to the palm.
 // Snapshot once so 60 Hz, 120 Hz and split equip ticks follow the same path.
 export function createHandoff() {
-  const rest = { fold: 0, reach: 0, drop: 0, returning: 0, tilt: 0, impulse: 0, pressure: 0,
+  const rest = { fold: 0, reach: 0, drop: 0, returning: 0, impulse: 0, pressure: 0,
     magSwapArc: 0, slapWeight: 0, slapStrike: 0, boltKick: 0,
     rigX: 0, rigY: 0, rigZ: 0, rigPitch: 0, rigYaw: 0, rigRoll: 0 };
   const offsets = ['rigX', 'rigY', 'rigZ', 'rigPitch', 'rigYaw', 'rigRoll', 'slapWeight', 'slapStrike', 'boltKick'];
@@ -91,16 +91,17 @@ export function createHandoff() {
   function update(dt, progress, options) {
     if (progress > 0) {
       age = -1;
-      const motion = evalKineticReload(kineticProgress(progress), options);
+      const motion = evalKineticReload(progress, options);
       for (const key of offsets) state[key] = motion[key];
       state.fold = motion.cant;
-      state.reach = progress < .2 ? ramp(.025, .2, progress) : motion.reach;
+      state.reach = motion.reach;
       state.drop = motion.drop;
       state.magSwapArc = motion.magSwapArc;
-      state.returning = ramp(.3, .68, progress);
-      state.tilt = state.drop * (pulse(.23, .475, .70, progress) - 1.5 * ramp(.46, .70, progress));
+      const { grab, pull, extended, insert, seated } = magazineHold;
+      state.returning = ramp(extended, seated, progress);
       state.impulse = motion.impulses.slamImp - motion.impulses.pullImp;
-      state.pressure = .45 * pulse(.14, .22, .4, progress) + .45 * state.drop + .85 * pulse(.62, .72, .81, progress);
+      state.pressure = .45 * pulse(grab, pull, extended, progress) + .45 * state.drop
+        + .85 * pulse(insert, seated, boltSlap.released, progress);
     } else if (age >= 0 || state.fold || state.reach || state.rigY) {
       if (age < 0) {
         Object.assign(from, state);
@@ -112,7 +113,6 @@ export function createHandoff() {
       const seat = seatTime > 0 ? 1 - ramp(0, seatTime, age) : 0;
       const release = 1 - ramp(seatTime, duration, age);
       state.drop = from.drop * seat;
-      state.tilt = from.tilt * seat;
       state.magSwapArc = from.magSwapArc * seat;
       const recover = 1 - ramp(0, duration, age);
       state.fold = from.fold * recover;

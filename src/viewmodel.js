@@ -238,12 +238,13 @@ export function createViewmodel(kind = 'rifle', {
         .addScaledVector(_bx, -0.004);
     } else {
       leftBasePose = HAND_POSES.gunLeftHandguard;
-      const lFwd = new THREE.Vector3(.85, -.11, -.52).normalize();
+      // Return under the wider sniper rail without curling the fingertips through it.
+      const lFwd = sniper ? new THREE.Vector3(.85, -.27, -.64) : new THREE.Vector3(.85, -.11, -.52);
       const lDors = new THREE.Vector3(-.3, -.93, .0).normalize();
       quatFromForwardAndDorsal(lFwd, lDors, leftRestRotation);
       leftRest.copy(ls.palmTarget)
-        .addScaledVector(_bz, 0.037)
-        .addScaledVector(_by, -0.010);
+        .addScaledVector(_bz, sniper ? .039 : .037)
+        .addScaledVector(_by, sniper ? -.020 : -.010);
     }
     quatFromForwardAndDorsal(
       new THREE.Vector3(.59, .58, -.56), new THREE.Vector3(-.81, .06, .54), inspectRotation,
@@ -255,8 +256,8 @@ export function createViewmodel(kind = 'rifle', {
     quatFromForwardAndDorsal(relFwd, relDors, reloadGripRotation);
 
     // Beat 5 bolt-release palm slap orientation (open palm facing +X onto left receiver flank).
-    const slapFwd = new THREE.Vector3(0.18, 0.62, -0.76).normalize();
-    const slapDors = new THREE.Vector3(-0.96, 0.14, -0.24).normalize();
+    const slapFwd = new THREE.Vector3(-0.20, 0.62, -0.76).normalize();
+    const slapDors = new THREE.Vector3(-0.96, -0.34, 0.04).normalize();
     quatFromForwardAndDorsal(slapFwd, slapDors, boltSlapRotation);
   }
 
@@ -514,8 +515,7 @@ export function createViewmodel(kind = 'rifle', {
     const hipPitch = sniper ? 0.035 : collinearAim.pitch;
     const hipYaw = sniper ? 0.168 : collinearAim.yaw;
 
-    // MERGE-DECISION: keep the lower-third framing and clear the center
-    // with the larger hands, while applying all four kinetic impulses.
+    // Keep the full extraction stroke in view with the larger gloves.
     const bullpup = !sniper && currentWeaponStyle === 'shadow';
     const motionOptions = reload > 0 ? {
       isSniper: sniper,
@@ -564,7 +564,7 @@ export function createViewmodel(kind = 'rifle', {
       mix(hipX, 0, sightBlend) - insEnv * .044 + rigX + motion * sin * 0.009 - swayX * (0.28 - sightBlend * 0.21) + run * 0.045 + draw * 0.10 + stow * 0.13,
       mix(hipY, -sightY * rigScale, sightBlend) + insEnv * (highProfile ? .015 : .098) + motion * bob * 0.005 + Math.sin(phase * 0.57) * 0.002 * (1 - sightBlend)
         - (1 - raised) * 0.66 - run * 0.043 - lower * 0.016 + rigY + drop * .103 - landing * .018 - swayY * 0.28 - draw * 0.26 - belowFrame * 0.38 - stow * 0.70 + settle * 0.010,
-      mix(hipZ, -0.725, sightBlend) + insEnv * 0.10 + kick * 0.086 + run * 0.032 + rigZ + draw * 0.12 + stow * 0.07,
+      mix(hipZ, -0.725, sightBlend) + insEnv * 0.10 + kick * 0.086 + run * 0.032 + rigZ - drop * .14 + draw * 0.12 + stow * 0.07,
     );
     rig.rotation.set(
       mix(hipPitch, 0, sightBlend) + insPitch + kick * 0.105 - swayY * 0.64 - run * 0.095 + rigPitch - drop * (sniper ? .066 : .03) - landing * .032 - (1 - raised) * 0.43 - draw * 0.19 - belowFrame * 0.15 - stow * 0.29 + settle * 0.026,
@@ -578,14 +578,12 @@ export function createViewmodel(kind = 'rifle', {
   }
 
   function poseHands() {
-    const { fold, drop, reach, returning, tilt, impulse, magSwapArc, slapWeight, slapStrike, boltKick } = handoff.state;
+    const { fold, drop, reach, returning, impulse, magSwapArc, slapWeight, slapStrike, boltKick } = handoff.state;
     const socket = weaponBuild.reloadSocket;
-    cell.position.copy(cellRest).addScaledVector(socket.dropOffset, drop * 0.64);
-    cell.rotation.set(-.14 * tilt, .095 * drop + .12 * tilt, drop * socket.pullTiltZ);
-    cell.position.x -= tilt * .03;
+    cell.position.copy(cellRest).addScaledVector(socket.dropOffset, drop);
     cell.position.x += magSwapArc * .048;
     cell.position.z -= magSwapArc * .028;
-    cell.rotation.z += magSwapArc * .16;
+    cell.rotation.z = drop * socket.pullTiltZ + magSwapArc * .16;
     if (weaponBuild.chargingHandle) weaponBuild.chargingHandle.position.z = boltKick;
 
     // Align the two actual surfaces in rig space throughout the pull, tilt, and reseat.
@@ -618,12 +616,18 @@ export function createViewmodel(kind = 'rifle', {
     if (slapWeight > 1e-4 && drop === 0) {
       const target = weaponBuild.boltSlapTarget;
       const windX = slapStrike < 0 ? slapStrike * 0.11 : -0.026 * (1 - slapStrike);
+      // Offset the scaled palm pads from the contact target at peak.
       boltSlapPos.set(
-        (target ? target.x : -0.084) + windX,
+        (target ? target.x - .0125 : -.1221) + windX,
         (target ? target.y : 0.032) - 0.006,
         (target ? target.z : -0.14) + boltKick * 0.65,
       );
       leftMount.position.lerp(boltSlapPos, slapWeight);
+      // Curve around the side on approach, then down under the fore-end on return.
+      const arc = 4 * slapWeight * (1 - slapWeight);
+      leftMount.position.x -= .09 * arc;
+      leftMount.position.y -= .092 * arc * (1 - reach);
+      if (weaponBuild.leftSocket.mode === 'foregrip') leftMount.position.z -= .11 * arc * (1 - reach);
       leftMount.quaternion.slerp(boltSlapRotation, slapWeight);
     }
 
@@ -644,7 +648,7 @@ export function createViewmodel(kind = 'rifle', {
     wristPos.copy(leftHand.wristMarker.position).applyMatrix4(leftHand.root.matrix).applyMatrix4(leftMount.matrix);
     shoulderHint.copy(weaponBuild.leftSocket.shoulderHint);
     shoulderHint.x += reach * .145 - release * .13 - inspectLift * .015 - .27;
-    shoulderHint.y -= reach * .54 + .08 * impulse + load * .035 - landing * .10;
+    shoulderHint.y -= slapWeight * (2 - slapWeight) * .75 + reach * .54 + .08 * impulse + load * .035 - landing * .10;
     shoulderHint.z -= .16 - reach * .08;
     dorsalDir.set(0, 0, 1).applyQuaternion(leftMount.quaternion);
     leftHand.updateSleeve(wristPos, shoulderHint, dorsalDir);

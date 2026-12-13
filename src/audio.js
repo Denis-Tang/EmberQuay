@@ -1,4 +1,3 @@
-import { reloadCues } from './reload-kinetics.js';
 import { STEP_RANGE } from './footsteps.js';
 
 const clamp = (value, min, max) => Math.min(max, Math.max(min, value));
@@ -422,25 +421,26 @@ export function createAudio() {
     for (const sound of reloadSounds) sound.stop();
     reloadSounds = [];
   }
+  // Beats are authored on the 1.2 s rifle reload. Longer reloads stretch the onsets, not the sounds.
   function reload(duration = 1.2) {
+    const k = duration > 0 ? duration / 1.2 : 1;
     const t = time();
     if (!Number.isFinite(t)) return;
     stopReload();
-    const [latch, draw, slam, slap] = reloadCues.map(p => t + duration * p);
     reloadSounds = [
       // Beat 1 (0.00s): crisp cant & support-hand grab rustle
       noise(t, 0.14, 0.15, 'bandpass', 1240, 1.1, 0.25, 930, 0.018),
-      // Beat 2: latch break + mag extraction snap
-      noise(latch, 0.21, 0.077, 'bandpass', 1980, 1.8, 0.31, 810),
-      tone(latch + .005, 0.07, 0.056, 406, 258, 'triangle', 0.22),
-      // Beat 3: fresh magazine pouch draw
-      noise(draw, 0.11, 0.165, 'bandpass', 1470, 1.2, -0.16, 2080, 0.018),
-      // Beat 4: high-acceleration mag slam & magwell lock clunk
-      noise(slam, 0.24, 0.125, 'bandpass', 2030, 1.38, 0.17, 610),
-      tone(slam + .004, 0.092, 0.076, 242, 118, 'triangle', 0.13),
-      // Beat 5: palm slap onto bolt-release / charging handle metallic snap
-      noise(slap, 0.15, 0.085, 'bandpass', 3150, 1.35, 0.25, 1340),
-      tone(slap + .003, 0.058, 0.044, 2860, 1420, 'triangle', 0.22, 0.0015),
+      // Beat 2 (0.18s / 15%): latch break + mag extraction snap
+      noise(t + 0.18 * k, 0.21, 0.077, 'bandpass', 1980, 1.8, 0.31, 810),
+      tone(t + 0.185 * k, 0.07, 0.056, 406, 258, 'triangle', 0.22),
+      // Beat 3 (0.45s / 37.5%): fresh magazine pouch draw
+      noise(t + 0.45 * k, 0.11, 0.165, 'bandpass', 1470, 1.2, -0.16, 2080, 0.018),
+      // Beat 4 (0.70s / 58.3%): high-acceleration mag slam & magwell lock clunk
+      noise(t + 0.70 * k, 0.24, 0.125, 'bandpass', 2030, 1.38, 0.17, 610),
+      tone(t + 0.704 * k, 0.092, 0.076, 242, 118, 'triangle', 0.13),
+      // Beat 5 (0.85s / 70.8%): palm slap onto bolt-release / charging handle metallic snap
+      noise(t + 0.85 * k, 0.15, 0.085, 'bandpass', 3150, 1.35, 0.25, 1340),
+      tone(t + 0.853 * k, 0.058, 0.044, 2860, 1420, 'triangle', 0.22, 0.0015),
     ];
   }
   function equip(weapon) {

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {Raycaster, Vector3} from 'three';
+import {Box3, Raycaster, Vector3} from 'three';
+import {magazineHold, boltSlap} from '../src/reload-kinetics.js';
 import {createArmSpring} from '../src/hand-motion.js';
 import {createEquipMotion, createViewmodel} from '../src/viewmodel.js';
 import {STYLE_IDS} from '../src/viewmodel-styles.js';
@@ -44,7 +45,7 @@ function play(kind, style, path, hz) {
     return {driver, read: () => readers[driver.snapshot().kind](), kind: () => driver.snapshot().kind};
   }
   const active = build(), control = build();
-  active.driver.update(0, {reload: .5});
+  active.driver.update(0, {reload: magazineHold.extended});
   const start = active.read();
   assert.equal(start.extension, 1);
   assert.equal(start.grip, 1);
@@ -107,7 +108,7 @@ test('reset immediately restores the initial hand pose and clears in-flight reco
   for (const kind of Object.keys(times)) for (const style of STYLE_IDS) {
     const make = () => createViewmodel(kind, {weaponStyle: style, handStyle: style});
     const actual = make(), idle = make(), sample = observe(actual), reference = observe(idle);
-    actual.update(1 / 60, {reload: .5});
+    actual.update(1 / 60, {reload: magazineHold.extended});
     for (let i = 0; i < 4; i++) actual.update(1 / 120);
     actual.reset();
     compare(sample(), reference(), 'stale transforms immediately after reset');
@@ -131,11 +132,14 @@ test('all five finger pads follow the solid prop through catch, travel and retur
     for (const weapon of STYLE_IDS) for (const hand of STYLE_IDS) {
       model.setStyles({ hand, weapon });
       const cell = model.rig.getObjectByName('Reload cell');
-      const solid = [];
-      cell.traverse(o => { if (o.isMesh && !o.material.transparent) solid.push(o); });
-      for (const reload of [.20, .375, .50, .625, .72, .74]) {
+      const solid = solidMeshes(cell);
+      const {grab, seated} = magazineHold;
+      for (let step = 0; step <= 9; step++) {
+        const reload = grab + (seated - grab) * (step / 9);
         model.update(1/120, { reload });
-        model.scene.updateMatrixWorld(true);
+        const pose = model.artPose();
+        assert.equal(pose.reloadGrip, 1);
+        if (step === 9) assert.equal(pose.cellExtension, 0);
         for (const name of ['Index', 'Middle', 'Ring', 'Pinky', 'Thumb']) {
           const end = model.rig.getObjectByName('Left' + name + 'Tip').parent;
           const pad = end.children.find(o => o.isMesh);
@@ -160,7 +164,69 @@ test('all five finger pads follow the solid prop through catch, travel and retur
       }
     }
   }
-  t.diagnostic(count + ' finger-pad samples, signed gap ' + min.toFixed(6) + ' to ' + max.toFixed(6));
+  t.diagnostic(`${count} finger-pad samples, signed gap ${min.toFixed(6)} to ${max.toFixed(6)}, ` +
+    `max |gap| ${(1000 * Math.max(-min, max)).toFixed(6)} mm`);
+});
+
+function solidMeshes(group) {
+  const meshes = [];
+  group.traverse(o => {
+    if (o.isMesh && !o.material.transparent) meshes.push(o);
+  });
+  assert.ok(meshes.length);
+  return meshes;
+}
+
+test('slap and return keep the cell seated and the left hand outside the solid model', t => {
+  const {start, released, peak, end} = boltSlap;
+  const samples = [released, peak, peak + .025];
+  for (let i = 1; i <= 27; i++) samples.push(start + (end - start) * (i / 27));
+  const steps = [...new Set(samples)].sort((a, b) => a - b);
+  const ray = new Raycaster(), p = new Vector3(), across = new Vector3(), hits = [];
+  const bounds = new Box3();
+  // Enter the same opaque mesh from both sides. A finger wrapped around
+  // the far side is outside it. Allow only 1e-6 scene units for roundoff.
+  function hitsBeforeVertex(mesh, side) {
+    ray.ray.origin.copy(p).addScaledVector(across, -.25 * side);
+    ray.ray.direction.copy(across).multiplyScalar(side);
+    hits.length = 0;
+    ray.intersectObject(mesh, false, hits);
+    return hits.length && hits[0].distance < .25 - epsilon;
+  }
+  let count = 0;
+  for (const kind of Object.keys(times)) {
+    const model = createViewmodel(kind);
+    for (const weapon of STYLE_IDS) for (const hand of STYLE_IDS) {
+      model.setStyles({hand, weapon});
+      const cell = model.rig.getObjectByName('Reload cell');
+      const solids = solidMeshes(cell.parent).map(mesh => ({mesh, box: new Box3()}));
+      const glove = solidMeshes(model.rig.getObjectByName('LeftHandMount'));
+      for (const reload of steps) {
+        model.update(1/120, {reload});
+        const pose = model.artPose();
+        const label = [kind, weapon, hand, reload].join(' ');
+        assert.equal(pose.cellExtension, 0, label);
+        if (reload >= released) assert.equal(pose.reloadGrip, 0, label);
+        across.set(1, 0, 0).transformDirection(cell.matrixWorld);
+        for (const {mesh, box} of solids) box.setFromObject(mesh);
+        for (const part of glove) {
+          bounds.setFromObject(part);
+          const pos = part.geometry.attributes.position;
+          for (const {mesh, box} of solids) {
+            if (!bounds.intersectsBox(box)) continue;
+            for (let i = 0; i < pos.count; i++) {
+              p.fromBufferAttribute(pos, i).applyMatrix4(part.matrixWorld);
+              if (box.containsPoint(p) && hitsBeforeVertex(mesh, 1) && hitsBeforeVertex(mesh, -1)) {
+                assert.fail(`${label} ${part.name || part.parent.name} inside ${mesh.name || mesh.parent.name}`);
+              }
+            }
+          }
+        }
+        count++;
+      }
+    }
+  }
+  t.diagnostic(count + ' seated slap and return poses');
 });
 
 test('inspection reveals the hand, survives immediate toggles and fades back to idle', () => {

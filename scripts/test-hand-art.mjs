@@ -3,6 +3,7 @@ import test from 'node:test';
 import * as THREE from 'three';
 import { createArticulatedHand, HAND_POSES } from '../src/viewmodel-hands.js';
 import { STYLE_IDS } from '../src/viewmodel-styles.js';
+import { magazineHold } from '../src/reload-kinetics.js';
 import { createViewmodel } from '../src/viewmodel.js';
 
 test('curled finger joints keep a rounded dorsal surface and half-glove nails face outward', () => {
@@ -89,11 +90,13 @@ test('handoff opens the fingers and keeps the support palm in view without cover
       model.reset();
       model.update(0);
       const rest = Math.abs(joint.rotation.x);
-      model.update(0, { reload: 0.1225 });
+      // Fingers fan open on approach. Sample the first quarter before the grip closes.
+      const { approach, grab, extended, seated } = magazineHold;
+      model.update(0, { reload: THREE.MathUtils.lerp(approach, grab, .25) });
       assert.ok(Math.abs(joint.rotation.x) < rest - 0.15);
       for (const aspect of [16 / 9, 3 / 4]) {
         model.resize(aspect);
-        for (const reload of [0.2, 0.5, 0.74]) {
+        for (const reload of [grab, 0.2, extended, 0.5, seated, 0.74]) {
           const label = [kind, weaponStyle, hand, aspect, reload].join(' ');
           model.update(1 / 120, { reload });
           model.scene.updateMatrixWorld(true);

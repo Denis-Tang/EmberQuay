@@ -3,19 +3,12 @@ import * as THREE from 'three';
 const clamp = THREE.MathUtils.clamp;
 const mix = THREE.MathUtils.lerp;
 
-// MERGE-DECISION: main requires full extension halfway through the action
-// and fingertip contact through 74%. Share the remap with audio so the
-// five beats still coincide at either gameplay duration.
-const beats = [[0, 0], [.5, .36], [.75, .61], [1, 1]];
-function remap(value, from, to) {
-  for (let i = 1; i < beats.length; i++) {
-    const a = beats[i - 1], b = beats[i];
-    if (value <= b[from]) return mix(a[to], b[to], seg(value, a[from], b[from]));
-  }
-  return 1;
-}
-export const kineticProgress = progress => remap(progress, 0, 1);
-export const reloadCues = [.15, .375, .59, .71].map(t => remap(t, 1, 0));
+// Normalized animation time. Full grip begins at grab and lasts through seating.
+export const magazineHold = {
+  approach: 0.02, grab: 0.14, pull: 0.19, extended: 0.36, insert: 0.49, seated: 0.59,
+};
+export const boltSlap = { start: 0.61, released: 0.70, peak: 0.71, strikeEnd: 0.77, end: 0.88 };
+const { grab, pull, extended, insert, seated } = magazineHold;
 
 function seg(p, a, b) {
   return clamp((p - a) / Math.max(1e-5, b - a), 0, 1);
@@ -51,6 +44,7 @@ export function dampedImpulse(p, t0, freq = 42, damp = 15) {
 // Preserves EmberQuay's strict invariant: whenever drop > 0, reach === 1 so left palm stays locked to cellPalmContact.
 export function evalKineticReload(p, { isBullpup = false, isSniper = false, framing } = {}) {
   const t = clamp(p, 0, 1);
+  const { start, released, peak, end } = boltSlap;
   if (t <= 0) {
     return {
       cant: 0,
@@ -76,27 +70,27 @@ export function evalKineticReload(p, { isBullpup = false, isSniper = false, fram
   const cantOut = easeOutBack(seg(t, 0.76, 0.97), 1.35);
   const cant = t < 0.76 ? cantIn : (1 - cantOut);
 
-  // Left hand snaps onto magazine (0.02..0.14), stays 100% locked while drop > 0 (0.14..0.61),
+  // Left hand snaps onto magazine (0.02..0.14), stays locked until release (0.14..0.61),
   // then releases sharply into Beat 5 bolt-slap and returns cleanly to foregrip/handguard.
   let reach = 0;
-  if (t < 0.14) reach = easeOutCubic(seg(t, 0.02, 0.14));
-  else if (t <= 0.61) reach = 1;
-  else reach = 1 - easeOutCubic(seg(t, 0.61, 0.70));
+  if (t < grab) reach = easeOutCubic(seg(t, magazineHold.approach, grab));
+  else if (t <= start) reach = 1;
+  else reach = 1 - easeOutCubic(seg(t, start, released));
 
   // Beats 2-4: Latch break -> accelerating yank -> low swap arc -> high-acceleration slam!
   let drop = 0;
   let magSwapArc = 0;
-  if (t >= 0.15 && t < 0.19) {
-    drop = 0.07 * easeOutCubic(seg(t, 0.15, 0.19));
-  } else if (t >= 0.19 && t < 0.36) {
-    drop = mix(0.07, 1.0, easeInPow(seg(t, 0.19, 0.36), 2.2));
-    magSwapArc = -0.35 * easeInPow(seg(t, 0.22, 0.36), 1.8);
-  } else if (t >= 0.36 && t < 0.49) {
-    const u = seg(t, 0.36, 0.49);
+  if (t >= 0.15 && t < pull) {
+    drop = 0.07 * easeOutCubic(seg(t, 0.15, pull));
+  } else if (t >= pull && t < extended) {
+    drop = mix(0.07, 1.0, easeInPow(seg(t, pull, extended), 2.2));
+    magSwapArc = -0.35 * easeInPow(seg(t, 0.22, extended), 1.8);
+  } else if (t >= extended && t < insert) {
+    const u = seg(t, extended, insert);
     drop = mix(1.0, 0.91, u * u);
     magSwapArc = mix(-0.35, 0.45, easeOutCubic(u));
-  } else if (t >= 0.49 && t < 0.59) {
-    const u = seg(t, 0.49, 0.59);
+  } else if (t >= insert && t < seated) {
+    const u = seg(t, insert, seated);
     drop = 0.91 * (1 - easeInPow(u, 2.7));
     magSwapArc = 0.45 * (1 - easeOutCubic(u));
   }
@@ -104,20 +98,20 @@ export function evalKineticReload(p, { isBullpup = false, isSniper = false, fram
   // Beat 5: Left-hand tactical bolt-release / charging-handle palm slap (peaks sharply at 0.71).
   let slapWeight = 0;
   let slapStrike = 0;
-  if (t >= 0.61 && t < 0.71) {
-    const u = seg(t, 0.61, 0.71);
+  if (t >= start && t < peak) {
+    const u = seg(t, start, peak);
     slapWeight = easeOutCubic(u);
-    slapStrike = -0.35 * Math.sin(Math.PI * seg(t, 0.61, 0.68)) + easeInPow(seg(t, 0.67, 0.71), 2.5);
-  } else if (t >= 0.71 && t < 0.88) {
-    const u = seg(t, 0.71, 0.88);
+    slapStrike = -0.35 * Math.sin(Math.PI * seg(t, start, 0.68)) + easeInPow(seg(t, 0.67, peak), 2.5);
+  } else if (t >= peak && t < end) {
+    const u = seg(t, peak, end);
     slapWeight = 1 - easeOutCubic(u);
-    slapStrike = Math.max(0, 1 - seg(t, 0.71, 0.77));
+    slapStrike = Math.max(0, 1 - seg(t, peak, boltSlap.strikeEnd));
   }
 
   // Four damped physical reaction impulses on the weapon rig.
-  const pullImp = dampedImpulse(t, 0.19, 34, 15);
-  const slamImp = dampedImpulse(t, 0.59, 46, 14);
-  const slapImp = dampedImpulse(t, 0.71, 50, 16);
+  const pullImp = dampedImpulse(t, pull, 34, 15);
+  const slamImp = dampedImpulse(t, seated, 46, 14);
+  const slapImp = dampedImpulse(t, peak, 50, 16);
   const settleImp = dampedImpulse(t, 0.90, 32, 18);
   const fetchPoise = Math.sin(Math.PI * seg(t, 0.30, 0.58));
 

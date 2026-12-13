@@ -26,6 +26,7 @@ npm run preview   # 在本机预览 dist/
 | `src/render-budget.js` | 画质档位、渲染分辨率、空闲降帧、自动选档（纯函数，可在 Node 中测试） |
 | `src/map.js` | 余烬港地图 |
 | `src/districts.js` | 浏览器、服务端与桌面自检共用的地图注册表，按需加载场景 |
+| `src/arcade-map.js`、`src/arcade-market.js` | 弧光夜市的碰撞、出生与美术。两张原创广告位于 `public/arcade/`，由 Antigravity 按本图主题生成 |
 | `src/ridge-map.js`、`src/ruins-map.js`、`src/garden-map.js` | 雪岭观测站、赤岩遗迹和云端温室。各自定义场景、镜头与碰撞布局 |
 | `src/highland-sky.js` | 三张日景新图独立的光照、空气透视与程序云层 |
 | `src/cyber-map.js`、`src/cyber-*.js` | 夜汐枢纽地图：布局、建筑、道具、霓虹、湿地倒影 |
@@ -35,6 +36,7 @@ npm run preview   # 在本机预览 dist/
 | `src/audio.js`、`src/effects.js`、`src/weapon-fx.js` | 合成音效与游戏内特效 |
 | `src/controls.js`、`src/ui.js`、`src/style.css` | 设置、键位、菜单、HUD、战绩与雷达 |
 | `src/lan-client.js`、`src/lan-actors.js` | 联机大厅、网络状态、远端玩家 |
+| `src/lan-cameras.js`、`src/lan-video.js`、`src/lan-video-budget.js` | 房主多视角、局域网 WebRTC 协商、来宾解码与本机回退、逐路[画质调节](../desktop/README.md#房主渲染) |
 | `server/` | 局域网服务：HTTP/WebSocket、房间、服务器权威的对局逻辑 |
 | `desktop/` | Windows 桌面程序（Electron）：单实例、自动更新、内置开房 |
 | `scripts/` | 测试、测速、截图、验收脚本 |
@@ -42,7 +44,11 @@ npm run preview   # 在本机预览 dist/
 
 单机和联机使用同一套地图与碰撞数据。联机时，伤害、比分和重生由服务器判定。
 
-浏览器可通过 `?map=cyber`、`?map=harbor`、`?map=ridge`、`?map=ruins`、`?map=garden` 直达。五图选单、出生点与连通性取证见[地图验收记录](../verification/art-and-feedback.md#新增地图)。
+运行 `npm run model:ffa` 离线生成[个人竞技地图模型](FFA.md)的中文报告和逐局数据。只检查空间与移动时用 `node scripts/ffa-space.mjs`。灰盒仅用于分析，不出现在游戏选图列表中。
+
+浏览器可通过 `?map=arcade`、`?map=cyber`、`?map=harbor`、`?map=ridge`、`?map=ruins`、`?map=garden` 直达。前五张地图的选单、出生点与连通性取证见[地图验收记录](../verification/art-and-feedback.md#新增地图)。
+
+新图在 `src/districts.js` 注册后自动纳入 [个人竞技门禁](FFA.md#确定性门禁)。开发时可用 `npm run gate:ffa -- --maps arcade` 单独检查。`npm run build`、`npm run dist:win` 和 `npm run test:regression` 都要求全部注册地图通过。开发预览与离屏自检仍可单独运行。GPU 时序需要单独在目标机器测量。
 
 ## 测试
 
@@ -93,7 +99,7 @@ node scripts/start-lan.mjs --host 127.0.0.1 --port 0         # 只监听本机�
 npm run test:lan                                             # 联机规则与真实 WebSocket 回环测试
 ```
 
-服务提供 `GET /healthz` 健康检查。跨设备验收要求见 [联机验收契约](../verification/lan-acceptance.md)。
+这些命令启动双房间服务，朋友在本地绘制 3D。要让房主承担渲染，请从[桌面版](../desktop/README.md)开启邀请。服务提供 `GET /healthz` 健康检查。跨设备验收要求见 [联机验收契约](../verification/lan-acceptance.md)。
 
 ## 桌面程序
 

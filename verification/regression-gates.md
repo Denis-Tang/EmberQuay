@@ -6,7 +6,7 @@
 
 | 必须保留 | 自动验收入口 | 不能用命令行通过代替的实测 |
 |---|---|---|
-| 五张地图、出生点、地图选择、遮挡判伤；走跑蹲、跳跃落地、碰撞、准星对准目标 | `npm run test:regression`：五图布局指纹、射击夹具、固定步进、碰撞 | `npm run verify:cyber`、`npm run verify:lan-world`，实际选图和地图/角色可见 |
+| 全部注册地图、出生点、地图选择、遮挡判伤、走跑蹲、跳跃落地、碰撞、准星对准目标 | `npm run test:regression` 检查布局指纹、射击夹具、固定步进、碰撞和个人竞技门禁 | `npm run verify:cyber`、`npm run verify:lan-world`，实际选图和地图/角色可见 |
 | 单机六个 Bot、伤害 / 爆头 / 淘汰、血量和弹药、重生、暂停、结算重开；移动、按键设置、音量、命中及击杀音效 | 对局逻辑、姿态重放、`scripts/test-gameplay-audio.mjs` | `npm run verify`；戴耳机另验方向与音量，合成节点不是试听 |
 | 步枪腰射准星、按住开镜只保留枪上瞄具；狙击右键切换；敌人被瞄到、确认命中与隔墙互不混淆 | 准星策略与真实地图射线纳入 `npm run test:regression` | `npm run verify:crosshair -- --out "$evidence/crosshair"`：真实 HUD 可见性、颜色、遮挡及命中，不只核查设置值 |
 | 步枪、狙击及蝴蝶刀：换装、独立弹药、换弹、检视、刀动作、背包；军械库外观、自定义按键和设置持久化 | `test:poses`、`test:replay`（已纳入 `test:regression`） | `npm run verify:loadout -- --out "$evidence/loadout"`，另看军械库、枪上瞄具和三款狙击镜的截图 |
@@ -24,7 +24,7 @@
 
 ## 地图覆盖
 
-地图清单只有一个来源：`src/districts.js` 的 `DISTRICT_IDS`（cyber、harbor、ridge、ruins、garden）。门禁通过 `scripts/gate-maps.mjs` 读取：**结果依赖地图内容的门禁默认覆盖全部地图**，`--maps a,b` 只用于缩小范围，未知或重复的地图 id 直接报错，不会悄悄改测别的图。新增地图时不需要逐个修改门禁。
+地图清单来自 `src/districts.js` 的 `DISTRICT_IDS`。门禁通过 `scripts/gate-maps.mjs` 读取，**结果依赖地图内容的门禁默认覆盖全部地图**。`--maps a,b` 只用于缩小范围，未知或重复的地图 id 直接报错。新增地图时不需要逐个修改门禁。`npm run gate:ffa` 的确定性要求见[个人竞技门禁](../docs/FFA.md#确定性门禁)，全图检查已纳入生产构建和主回归。
 
 | 类别 | 入口 | 覆盖 |
 |---|---|---|
@@ -33,7 +33,7 @@
 | 隔离浏览器 | `verify`、`verify:cyber`、`verify:loadout`、`verify:lan`、`verify:lan-world`、`verify:districts`、`verify:2k`、`check:2k-load`、速度/死亡/音频、美术采集与评分、蹲姿采集 | 全部地图（未在隔离环境实跑前标为未验收） |
 | 有意保留单图 | `art:hands`（只评第一人称手部，地图仅作背景）；`desktop:smoke` 联机段（验证桌面通信与大厅，连接一次即可）；`test-harbor-quay-barrel`（港区木桶资产专项） | 代表图 |
 
-老两图（cyber、harbor）原有的镜头、站位、预算与阈值保持不变；新三图的站位从地图自身的出生点和镜头数据推导，并在 Node 中校验能站立、不在几何体内、射线符合预期。**没有历史基线的项目一律报"无基线"且不计为通过**，不自造阈值：新三图的静态几何总预算、Bot 行为与旧版本逐帧对比、截图对比基线，以及五图的美术评分基线。
+老两图（cyber、harbor）原有的镜头、站位、预算与阈值保持不变。其他地图的站位从各自的出生点和镜头数据推导，并在 Node 中校验能站立、不在几何体内、射线符合预期。**没有历史基线的对比项目一律报「无基线」且不计为通过**，包括 Bot 行为与旧版逐帧对比、截图和美术评分。个人竞技门禁的统一静态预算单独检查。
 
 已知未覆盖：Bot 脚步声尚未实现（音频门禁会报 missing）；蹲姿采集只有夜汐有"仅蹲姿可进入"的点位，其余四图会报 blocked；`verify:visual` 中余烬港中景 Bot 的原有站位不合法，为保留截图基线暂未修改。
 
@@ -49,7 +49,7 @@ python scripts/compare-shots.py <基线截图目录> <候选截图目录> --diff
 
 - 菜单 30 FPS 可能使显卡降频。点击后用对局渲染路径满速绘制 100 ms，再开始可操作的对局，详见[进场机制与对照数据](lan-acceptance.md)。这段静止预热在 `warm` 和 `play` 之前。后两段均驱动玩家移动、转身和开火，6 个固定随机种子的 Bot 正常交战。
 - **进场 GPU 门禁**使用同步刷新、保留菜单停留时间的测试。合并 `warm` 和 `play`，把 `EXT_disjoint_timer_query_webgl2` 对同一帧的倒影、主世界（含阴影）、AO、合成、视模耗时相加。每轮 `gpuRatio` 为开始操作后前 10 帧 GPU 耗时的算术均值除以首秒之后各帧 GPU 耗时的中位数。全部地图的有效轮次等权，`bench.json` 的 `gpuRamp.mean` 必须 ≤1.25。无计时、前十帧有缺失或无有效稳态分母时输出 `n/a`，不拿后续帧补齐。全缺时只跳过这项。软件渲染器仍拒绝，进场与首枪仍各限稳态帧间隔的 2.5 倍（6.90 ms 时为 17.25 ms），整局新增着色器程序须为 0，任一门禁失败退出码为 1。
-- 空闲机器上交替运行原版、候选版，各至少两轮五图。每次用新目录，例如 `npm run bench:gpu -- --maps all --runs 1 --out .cache/entry-1`。在候选版运行 `bench:compare` 可从旧版原始样本回算比值。测降频保留垂直同步，比较稳定满载时每帧成本才使用 `--uncapped`，后者至少两轮看中位数。
+- 空闲机器上交替运行原版、候选版，各至少两轮全部共有地图。每次用新目录，例如 `npm run bench:gpu -- --maps all --runs 1 --out .cache/entry-1`。在候选版运行 `bench:compare` 可从旧版原始样本回算比值。测降频保留垂直同步，比较稳定满载时每帧成本才使用 `--uncapped`，后者至少两轮看中位数。
 - 测速和截图证明的是这台机器上的 GPU 工作量和画面，不代表其他显卡，也不代表锁鼠后的真实操作手感；后两者仍按下文和隔离浏览器门禁执行。
 
 ## 2K 性能放行标准

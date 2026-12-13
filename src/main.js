@@ -758,7 +758,7 @@ async function boot({district=defaultDistrict,session=null}={}) {
   }
   function beginReload(){
     if(!player.alive||weapon==='knife'||equipFor>0||reloadFor>0||ammo===guns[primary].capacity||reserve===0)return false;
-    reloadFor=guns[primary].reload;burst=0;audio.reload();return true;
+    reloadFor=guns[primary].reload;burst=0;audio.reload(reloadFor);return true;
   }
   function currentCrosshair() {
     return crosshairMode(weapon,aim,scoped(),mode!=='playing'||!player.alive||sprint||held('scores'));
@@ -1029,7 +1029,7 @@ async function boot({district=defaultDistrict,session=null}={}) {
       hudClock=.045;
     }
     if(reloadFor>0&&!state.reloadFor)audio.stopReload();
-    if(!reloadFor&&state.reloadFor>0&&mode==='playing')audio.reload();
+    if(!reloadFor&&state.reloadFor>0&&mode==='playing')audio.reload(guns[state.weapon].reload);
     if(ammo!==mag.ammo||reserve!==mag.reserve||Boolean(reloadFor)!==Boolean(state.reloadFor)||
       Boolean(equipFor)!==Boolean(state.equipFor))hudClock=.045;
     primary=state.primary??(weapon==='knife'?primary:weapon);

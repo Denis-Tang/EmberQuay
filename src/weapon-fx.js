@@ -3,13 +3,18 @@ import * as THREE from 'three';
 const UP = new THREE.Vector3(0, 1, 0);
 
 // Procedural AAA studio-lit viewmodel surface shader:
-// surface 0 = fine composite/leather grain, 1 = directional brushed metal,
-// 2 = 2x2 diagonal carbon-fiber twill weave, 3 = tactical ripstop weave,
-// 4 = forged Damascus ripple steel, 5 = organic skin subtle subsurface warmth.
+// surface 0 = fine pebbled leather / composite grain, 1 = directional brushed metal,
+// 2 = fine 2x2 diagonal carbon-fiber twill weave, 3 = tactical ripstop weave,
+// 4 = forged Damascus ripple steel, 5 = organic human skin (pores + joint creases + wrap SSS),
+// 6 = anatomical layered fingernail (cuticle, lunula, rosy nail bed, creamy free edge),
+// 7 = diamond anti-slip rubber grip stippling, 8 = woven athletic grip cloth tape,
+// 9 = satin pearl ceramic / micro-matte composite.
 export function studioFinish(color, roughness, metalness = 0, {
   surface = 0,
   strength = 0.16,
+  bump = 0,
   clearcoat = 0,
+  clearcoatRoughness = 0.14,
   reflection = 0.32,
   rimTint = 0x8be9ff,
   warmTint = 0xffcfa0,
@@ -18,81 +23,247 @@ export function studioFinish(color, roughness, metalness = 0, {
 } = {}) {
   const base = { color, roughness, metalness, emissive, emissiveIntensity };
   const material = clearcoat > 0
-    ? new THREE.MeshPhysicalMaterial({ ...base, clearcoat, clearcoatRoughness: 0.14 })
+    ? new THREE.MeshPhysicalMaterial({ ...base, clearcoat, clearcoatRoughness })
     : new THREE.MeshStandardMaterial(base);
 
+  material.customProgramCacheKey = () => `eq-studio-finish-v2-${clearcoat > 0 ? 'phys' : 'std'}`;
+
   material.onBeforeCompile = (shader) => {
-    shader.uniforms.eqSurf = { value: new THREE.Vector3(surface, strength, reflection) };
+    shader.uniforms.eqSurf = { value: new THREE.Vector4(surface, strength, reflection, bump) };
     shader.uniforms.eqRim = { value: new THREE.Color(rimTint) };
     shader.uniforms.eqWarm = { value: new THREE.Color(warmTint) };
     shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', '#include <common>\nvarying vec3 eqLocalPos;\nvarying vec3 eqLocalNrm;')
-      .replace('#include <begin_vertex>', '#include <begin_vertex>\neqLocalPos = position;\neqLocalNrm = normal;');
+      .replace('#include <common>', '#include <common>\nvarying vec3 eqLocalPos;\nvarying vec3 eqLocalNrm;\nvarying vec2 eqSurfUv;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\neqLocalPos = position;\neqLocalNrm = normal;\neqSurfUv = uv;');
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <common>', `#include <common>
         varying vec3 eqLocalPos;
         varying vec3 eqLocalNrm;
-        uniform vec3 eqSurf;
+        varying vec2 eqSurfUv;
+        uniform vec4 eqSurf;
         uniform vec3 eqRim;
         uniform vec3 eqWarm;
+
         float eqHash3(vec3 p) {
           p = fract(p * vec3(0.1031, 0.1030, 0.0973));
           p += dot(p, p.yxz + 33.33);
           return fract((p.x + p.y) * p.z);
         }
+
+        float eqValueNoise3(vec3 p) {
+          vec3 i = floor(p);
+          vec3 f = fract(p);
+          f = f * f * (3.0 - 2.0 * f);
+          float n000 = eqHash3(i + vec3(0.0, 0.0, 0.0));
+          float n100 = eqHash3(i + vec3(1.0, 0.0, 0.0));
+          float n010 = eqHash3(i + vec3(0.0, 1.0, 0.0));
+          float n110 = eqHash3(i + vec3(1.0, 1.0, 0.0));
+          float n001 = eqHash3(i + vec3(0.0, 0.0, 1.0));
+          float n101 = eqHash3(i + vec3(1.0, 0.0, 1.0));
+          float n011 = eqHash3(i + vec3(0.0, 1.0, 1.0));
+          float n111 = eqHash3(i + vec3(1.0, 1.0, 1.0));
+          float nx00 = mix(n000, n100, f.x);
+          float nx10 = mix(n010, n110, f.x);
+          float nx01 = mix(n001, n101, f.x);
+          float nx11 = mix(n011, n111, f.x);
+          return mix(mix(nx00, nx10, f.y), mix(nx01, nx11, f.y), f.z);
+        }
+
+        float eqFineLeather(vec3 p) {
+          float n1 = eqValueNoise3(p * 680.0);
+          float n2 = eqValueNoise3(p * 1350.0 + 13.7);
+          float n3 = eqValueNoise3(p * 260.0 + 4.1);
+          float pebble = smoothstep(0.22, 0.78, n1) - 0.5;
+          float pore = (n2 - 0.5) * 0.45;
+          float supple = (n3 - 0.5) * 0.35;
+          float aa = 1.0 - smoothstep(0.45, 1.45, length(fwidth(p) * 680.0));
+          return (pebble * 0.65 + pore * 0.35) * aa + supple;
+        }
+
         float eqWeave(vec2 p) {
           vec2 w = cos(p * 6.2831853);
-          vec2 fade = 1.0 - smoothstep(vec2(0.18), vec2(0.65), fwidth(p));
+          vec2 fade = 1.0 - smoothstep(vec2(0.22), vec2(0.72), fwidth(p));
           w *= fade;
           return 0.38 * (w.x + w.y) + 0.24 * w.x * w.y;
         }
-        float eqSurfacePattern() {
+
+        vec2 eqCarbonTwill2D(vec2 p) {
+          float aa = 1.0 - smoothstep(0.25, 0.85, length(fwidth(p)));
+          vec2 cell = floor(p);
+          vec2 f = fract(p);
+          float diag = mod(cell.x + cell.y, 4.0);
+          float isWarp = step(diag, 1.5);
+          float tow = isWarp > 0.5
+            ? sin(f.x * 3.14159) * (0.86 + 0.14 * sin(f.y * 3.14159))
+            : sin(f.y * 3.14159) * (0.86 + 0.14 * sin(f.x * 3.14159));
+          float h = (tow - 0.62) * aa;
+          float orient = (isWarp * 2.0 - 1.0) * aa;
+          return vec2(h, orient);
+        }
+
+        float eqDiamondGrip2D(vec2 p) {
+          float aa = 1.0 - smoothstep(0.25, 0.80, length(fwidth(p)));
+          vec2 q = vec2(p.x + p.y, p.x - p.y);
+          vec2 f = abs(fract(q) - 0.5) * 2.0;
+          float pyr = 1.0 - max(f.x, f.y);
+          return (smoothstep(0.18, 0.82, pyr) - 0.45) * aa;
+        }
+
+        vec2 eqSurfaceEval() {
           vec3 p = eqLocalPos;
-          vec3 m = sin(p * 58.0 + sin(p.yzx * 31.0));
-          float fleck = eqHash3(floor(p * 420.0)) - 0.5;
-          fleck *= 1.0 - smoothstep(0.38, 1.15, length(fwidth(p) * 420.0));
+          vec3 n = normalize(eqLocalNrm);
+          vec3 ax = abs(n);
+          ax = pow(ax, vec3(3.0));
+          ax /= max(1e-4, ax.x + ax.y + ax.z);
           float mode = eqSurf.x;
+
+          if (mode > 8.5) {
+            float micro = (eqValueNoise3(p * 820.0) - 0.5) * 0.14;
+            float aa = 1.0 - smoothstep(0.45, 1.4, length(fwidth(p) * 820.0));
+            return vec2(micro * aa, micro * aa * 0.25);
+          }
+          if (mode > 7.5) {
+            vec2 tp = vec2(eqSurfUv.x * 96.0, eqSurfUv.y * 54.0);
+            float w = eqWeave(tp);
+            float wrapBand = sin(eqSurfUv.y * 18.85 + eqSurfUv.x * 6.283) * 0.22;
+            float fuzz = (eqValueNoise3(p * 620.0) - 0.5) * 0.28;
+            return vec2(w * 0.30 + wrapBand * 0.18 + fuzz * 0.25, w * 0.35 + wrapBand * 0.45);
+          }
+          if (mode > 6.5) {
+            float g = ax.x * eqDiamondGrip2D(p.yz * 430.0)
+                    + ax.y * eqDiamondGrip2D(p.zx * 430.0)
+                    + ax.z * eqDiamondGrip2D(p.xy * 430.0);
+            float micro = (eqValueNoise3(p * 780.0) - 0.5) * 0.18;
+            return vec2(g * 0.36 + micro, g * 0.65 + micro * 0.2);
+          }
+          if (mode > 5.5) {
+            float stria = sin(eqSurfUv.x * 160.0 + eqValueNoise3(p * 320.0) * 1.4) * 0.06;
+            float aa = 1.0 - smoothstep(0.45, 1.5, fwidth(eqSurfUv.x * 160.0));
+            return vec2(stria * aa, stria * aa * 0.30);
+          }
           if (mode > 4.5) {
-            // Natural skin micro-grain + knuckle creases.
-            return 0.35 * fleck + 0.18 * sin(p.y * 190.0 + m.x * 2.0) * (1.0 - smoothstep(0.6, 2.0, fwidth(p.y * 190.0)));
+            float pores = (eqValueNoise3(p * 950.0) - 0.5) * 0.32 + (eqValueNoise3(p * 420.0) - 0.5) * 0.24;
+            float poreAa = 1.0 - smoothstep(0.45, 1.35, length(fwidth(p) * 850.0));
+            pores *= poreAa;
+            float mottle = (eqValueNoise3(p * 115.0 + 7.2) - 0.5) * 0.16;
+            float dorsalMask = smoothstep(0.15, 0.78, n.z);
+            float c1 = exp(-pow((eqSurfUv.y - 0.07) / 0.016, 2.0));
+            float c2 = exp(-pow((eqSurfUv.y - 0.13) / 0.014, 2.0)) * 0.75;
+            float c3 = exp(-pow((eqSurfUv.y - 0.90) / 0.016, 2.0)) * 0.68;
+            float c4 = exp(-pow((eqSurfUv.y - 0.95) / 0.013, 2.0)) * 0.52;
+            float lateralFade = 1.0 - smoothstep(0.45, 0.92, abs(n.x));
+            float dorsalCrease = -(c1 + c2 + c3 + c4) * dorsalMask * lateralFade;
+            float volarMask = smoothstep(-0.15, -0.72, n.z);
+            float volarCrease = -exp(-pow((eqSurfUv.y - 0.08) / 0.018, 2.0)) * volarMask * 0.65;
+            float pat = pores * 0.24 + mottle + (dorsalCrease * 0.22 + volarCrease * 0.18);
+            float h = pores * 0.28 + dorsalCrease * 0.72 + volarCrease * 0.55;
+            return vec2(pat, h);
           }
           if (mode > 3.5) {
-            // Forged Damascus steel flowing layers.
+            vec3 m = sin(p * 58.0 + sin(p.yzx * 31.0));
             float wave = sin(p.y * 230.0 + 3.4 * sin(p.x * 165.0 + p.z * 90.0) + 1.4 * m.z);
-            return wave * 0.65 + 0.25 * fleck;
+            float fleck = (eqHash3(floor(p * 420.0)) - 0.5) * (1.0 - smoothstep(0.38, 1.15, length(fwidth(p) * 420.0)));
+            return vec2(wave * 0.65 + 0.25 * fleck, wave * 0.30);
+          }
+          if (mode > 2.5) {
+            vec3 th = p * vec3(380.0, 440.0, 380.0);
+            float w = dot(ax, vec3(eqWeave(th.yz), eqWeave(th.zx), eqWeave(th.xy)));
+            vec2 rGrid = abs(fract(p.xy * 115.0 + p.z * 35.0) - 0.5);
+            float ripAa = 1.0 - smoothstep(0.25, 0.80, length(fwidth(p.xy * 115.0)));
+            float rip = (1.0 - smoothstep(0.04, 0.11, min(rGrid.x, rGrid.y))) * 0.28 * ripAa;
+            float macro = (eqValueNoise3(p * 120.0) - 0.5) * 0.20;
+            return vec2(w * 0.35 + rip * 0.26 + macro, w * 0.48 + rip * 0.42);
           }
           if (mode > 1.5) {
-            vec3 ax = abs(normalize(eqLocalNrm));
-            ax *= ax;
-            vec3 th = p * (mode < 2.5 ? vec3(210.0, 210.0, 235.0) : vec3(140.0, 210.0, 155.0));
-            if (mode < 2.5) th.y += th.z * 0.65 + th.x * 0.45;
-            return dot(ax, vec3(eqWeave(th.yz), eqWeave(th.zx), eqWeave(th.xy))) + 0.22 * fleck;
+            vec2 cYZ = eqCarbonTwill2D(p.yz * 520.0);
+            vec2 cZX = eqCarbonTwill2D(p.zx * 520.0);
+            vec2 cXY = eqCarbonTwill2D(p.xy * 520.0);
+            vec2 c = ax.x * cYZ + ax.y * cZX + ax.z * cXY;
+            return vec2(c.x * 0.32 + c.y * 0.28, c.x * 0.42);
           }
-          float g = 0.48 * fleck + 0.26 * m.x * m.y * m.z;
           if (mode > 0.5) {
-            float cut = 380.0 * (p.z + 0.28 * p.y + 0.15 * p.x) + 1.4 * m.y;
-            g += 0.32 * sin(cut) * (1.0 - smoothstep(0.7, 2.2, fwidth(cut)));
+            float m = eqValueNoise3(p * 180.0);
+            float cut = 920.0 * (p.x * 0.88 + 0.18 * p.y + 0.12 * p.z) + 2.2 * m;
+            float cutAa = 1.0 - smoothstep(0.65, 2.1, fwidth(cut));
+            float brush = sin(cut) * cutAa;
+            float micro = (eqValueNoise3(p * 520.0) - 0.5) * 0.26;
+            return vec2(brush * 0.22 + micro * 0.20, brush * 0.24 + micro * 0.12);
           }
-          return g;
+          float grain = eqFineLeather(p);
+          return vec2(grain * 0.42, grain * 0.52);
         }`)
       .replace('#include <color_fragment>', `#include <color_fragment>
-        float eqPat = eqSurfacePattern() * eqSurf.y;
-        diffuseColor.rgb *= 1.0 + eqPat;`)
+        vec2 eqEval = eqSurfaceEval();
+        float eqPat = eqEval.x * eqSurf.y;
+        float eqBumpH = eqEval.y;
+        float eqMode = eqSurf.x;
+        if (eqMode > 5.5 && eqMode < 6.5) {
+          float u = eqSurfUv.x;
+          float v = eqSurfUv.y;
+          float uCenter = abs(u - 0.5) * 2.0;
+          float cuticle = 1.0 - smoothstep(0.0, 0.14, v);
+          float lunulaRadius = length(vec2(uCenter * 0.88, (v - 0.04) * 3.5));
+          float lunula = (1.0 - smoothstep(0.52, 0.88, lunulaRadius)) * smoothstep(0.03, 0.12, v);
+          float freeStart = 0.74 + 0.06 * uCenter * uCenter;
+          float freeEdge = smoothstep(freeStart, freeStart + 0.10, v);
+          float sideShade = smoothstep(0.70, 1.0, uCenter) * 0.18;
+          vec3 bedCol = diffuseColor.rgb * vec3(1.03, 0.84, 0.80);
+          vec3 lunulaCol = vec3(0.96, 0.90, 0.86);
+          vec3 freeCol = vec3(0.95, 0.92, 0.85);
+          vec3 col = mix(bedCol, lunulaCol, lunula * 0.68);
+          col = mix(col, freeCol, freeEdge * 0.82);
+          col *= (1.0 - cuticle * 0.24 - sideShade);
+          diffuseColor.rgb = col * (1.0 + eqPat);
+        } else if (eqMode > 4.5 && eqMode < 5.5) {
+          float jointFlush = exp(-pow((eqSurfUv.y - 0.10) / 0.14, 2.0)) * 0.42
+                           + smoothstep(0.65, 0.98, eqSurfUv.y) * 0.52;
+          float dorsal = smoothstep(-0.2, 0.7, eqLocalNrm.z);
+          vec3 warmFlush = vec3(1.05, 0.88, 0.83);
+          vec3 volarTint = vec3(1.04, 0.97, 0.94);
+          diffuseColor.rgb *= mix(volarTint, vec3(1.0), dorsal);
+          diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * warmFlush, clamp(jointFlush * 0.45, 0.0, 0.52));
+          diffuseColor.rgb *= (1.0 + eqPat);
+        } else {
+          diffuseColor.rgb *= (1.0 + eqPat);
+        }`)
       .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
-        roughnessFactor = clamp(roughnessFactor - eqPat * 0.32, 0.12, 0.98);`)
+        if (eqSurf.x > 4.5 && eqSurf.x < 5.5) {
+          roughnessFactor = clamp(roughnessFactor - eqPat * 0.22 + max(0.0, -eqBumpH) * 0.10, 0.38, 0.84);
+        } else if (eqSurf.x > 5.5 && eqSurf.x < 6.5) {
+          roughnessFactor = clamp(roughnessFactor + smoothstep(0.75, 0.95, eqSurfUv.y) * 0.18, 0.14, 0.48);
+        } else {
+          roughnessFactor = clamp(roughnessFactor - eqPat * 0.30, 0.10, 0.98);
+        }`)
+      .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
+        if (eqSurf.w > 0.001) {
+          vec3 eqPdx = dFdx(vViewPosition);
+          vec3 eqPdy = dFdy(vViewPosition);
+          float eqHdx = dFdx(eqBumpH);
+          float eqHdy = dFdy(eqBumpH);
+          vec3 eqR1 = cross(eqPdy, normal);
+          vec3 eqR2 = cross(normal, eqPdx);
+          float eqDet = dot(eqPdx, eqR1);
+          if (abs(eqDet) > 1e-10) {
+            vec3 eqGrad = sign(eqDet) * (eqHdx * eqR1 + eqHdy * eqR2);
+            normal = normalize(abs(eqDet) * normal - (eqSurf.w * 0.00055) * eqGrad);
+          }
+        }`)
       .replace('#include <lights_fragment_end>', `#include <lights_fragment_end>
         vec3 eqRefl = reflect(-geometryViewDir, geometryNormal);
         float eqNdotV = clamp(dot(geometryNormal, geometryViewDir), 0.0, 1.0);
-        float eqFresnel = pow(1.0 - eqNdotV, 3.1);
+        float eqFresnel = pow(1.0 - eqNdotV, 3.0);
         float eqSoft = (dot(eqRefl, normalize(vec3(0.32, 0.78, 0.54))) - 0.30) * 3.4;
         float eqSpecBand = exp(-eqSoft * eqSoft);
         float eqRimCool = pow(max(0.0, dot(eqRefl, normalize(vec3(-0.84, 0.26, 0.48)))), 6.0);
         float eqRimWarm = pow(max(0.0, dot(eqRefl, normalize(vec3(0.75, -0.18, 0.63)))), 5.0);
-        vec3 eqStudio = vec3(0.14, 0.17, 0.22) + eqSpecBand * vec3(0.88, 0.94, 1.0)
-          + eqRimCool * eqRim * 0.85 + eqRimWarm * eqWarm * 0.42;
-        reflectedLight.indirectSpecular += (material.specularColor * eqSurf.z * (0.45 + 0.85 * eqFresnel)) * eqStudio;
-        if (eqSurf.x > 4.5) {
-          reflectedLight.directDiffuse += vec3(0.12, 0.045, 0.032) * eqFresnel;
+        vec3 eqStudio = vec3(0.13, 0.16, 0.21) + eqSpecBand * vec3(0.88, 0.94, 1.0)
+          + eqRimCool * eqRim * 0.78 + eqRimWarm * eqWarm * 0.38;
+        reflectedLight.indirectSpecular += (material.specularColor * eqSurf.z * (0.40 + 0.85 * eqFresnel)) * eqStudio;
+        if (eqSurf.x > 4.5 && eqSurf.x < 5.5) {
+          float eqSssRim = pow(1.0 - eqNdotV, 2.1);
+          float eqKeyWrap = clamp(dot(geometryNormal, normalize(vec3(-0.45, 0.72, 0.52))) * 0.5 + 0.5, 0.0, 1.0);
+          float eqTerminator = exp(-pow((eqKeyWrap - 0.46) * 4.2, 2.0));
+          reflectedLight.directDiffuse += diffuseColor.rgb * (vec3(0.36, 0.12, 0.07) * eqTerminator * 0.48 + vec3(0.26, 0.09, 0.055) * eqSssRim * 0.52);
         }`);
   };
   return material;
@@ -923,4 +1094,643 @@ export function disposeObject3D(root) {
   });
   for (const g of geos) g.dispose();
   for (const m of mats) m.dispose();
+}
+
+// CF-inspired precision recessed guide-line luminous shader:
+// Razor-thin glowing guide track with directional light pulses racing forward toward the muzzle.
+// Exposes both `clock` and `enabled` uniforms for full artGlow test compatibility.
+export function cfGuideLineMaterial(clock, overload, {
+  colorA = 0x26d8ff,
+  colorB = 0x7ef7ff,
+  colorCore = 0xf4ffff,
+  speed = 1.65,
+  intensity = 1.55,
+} = {}) {
+  return new THREE.ShaderMaterial({
+    uniforms: {
+      clock,
+      uOverload: overload,
+      enabled: { value: 1 },
+      cA: { value: new THREE.Color(colorA) },
+      cB: { value: new THREE.Color(colorB) },
+      cCore: { value: new THREE.Color(colorCore) },
+      uSpeed: { value: speed },
+      uIntensity: { value: intensity },
+    },
+    transparent: true,
+    depthWrite: false,
+    toneMapped: false,
+    blending: THREE.AdditiveBlending,
+    side: THREE.DoubleSide,
+    vertexShader: `
+      varying vec2 vUv;
+      void main() {
+        vUv = uv;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: `
+      varying vec2 vUv;
+      uniform float clock, uOverload, enabled, uSpeed, uIntensity;
+      uniform vec3 cA, cB, cCore;
+      void main() {
+        if (enabled < 0.5) discard;
+        float u = vUv.x;
+        float v = abs(vUv.y * 2.0 - 1.0);
+
+        float coreLine = exp(-v * v * 16.0);
+        float rimGlow = (1.0 - smoothstep(0.18, 1.0, v)) * 0.34;
+
+        float spd = uSpeed * (1.0 + uOverload * 1.45);
+        float p1 = fract(u * 1.15 - clock * 0.55 * spd);
+        float head1 = exp(-pow((p1 - 0.16) * 24.0, 2.0));
+        float tail1 = exp(-pow((p1 - 0.32) * 7.5, 2.0)) * smoothstep(0.06, 0.20, p1) * 0.55;
+
+        float p2 = fract(u * 1.95 - clock * 0.85 * spd + 0.52);
+        float head2 = exp(-pow((p2 - 0.14) * 30.0, 2.0)) * 0.72;
+
+        vec3 trackCol = mix(cA, cB, smoothstep(0.0, 1.0, fract(u * 0.55)));
+        float pulse = head1 * 1.35 + tail1 + head2 + uOverload * 0.85;
+        vec3 col = mix(trackCol, cCore, clamp((head1 * 0.82 + head2 * 0.55 + uOverload * 0.45) * coreLine, 0.0, 1.0));
+
+        float alpha = (rimGlow + coreLine * (0.42 + pulse * 0.85)) * smoothstep(0.0, 0.03, u) * (1.0 - smoothstep(0.97, 1.0, u));
+        gl_FragColor = vec4(col * uIntensity * (0.85 + 0.45 * pulse), clamp(alpha, 0.0, 0.98));
+        #include <colorspace_fragment>
+      }
+    `,
+  });
+}
+
+// V3 Multi-stage dynamic coaxial conical muzzle flash system:
+// Vertex-displaced fluted petal cone + internal 3-fin volumetric cross-core +
+// fast Stage-1 bore-exit starburst crown + asymmetric compensator side jets +
+// Stage-3 bore detachment & turbulent dissolve + 10 velocity-stretched coaxial sparks +
+// anti-repeat full-auto morphological variation (zero copy-paste during spray).
+export function createConicalMuzzleFlash({
+  flashTime,
+  flashEnergy,
+  flashSeed,
+  flashInnerColor,
+  flashOuterColor,
+}) {
+  const group = new THREE.Group();
+  group.name = 'ConicalMuzzleFlash';
+  group.visible = false;
+
+  const uPetals = { value: 4.0 };
+  const uStyleMode = { value: 1.0 }; // 0=tactical, 1=luminous, 2=shadow
+  const uSprayHeat = { value: 0.0 };
+
+  const NOISE_GLSL = `
+    float hash21(vec2 p) {
+      p = fract(p * vec2(234.34, 435.345));
+      p += dot(p, p + 34.23);
+      return fract(p.x * p.y);
+    }
+    float vnoise(vec2 p) {
+      vec2 i = floor(p);
+      vec2 f = fract(p);
+      f = f * f * (3.0 - 2.0 * f);
+      float a = hash21(i);
+      float b = hash21(i + vec2(1.0, 0.0));
+      float c = hash21(i + vec2(0.0, 1.0));
+      float d = hash21(i + vec2(1.0, 1.0));
+      return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+    }
+    float fbm2(vec2 p) {
+      return vnoise(p) * 0.64 + vnoise(p * 2.13 + vec2(17.1, 9.7)) * 0.36;
+    }
+  `;
+
+  function makeConeGeometry(rBase, rTip, length = 1, radialSegs = 32, heightSegs = 14) {
+    const geo = new THREE.CylinderGeometry(rTip, rBase, length, radialSegs, heightSegs, true);
+    geo.translate(0, length * 0.5, 0);
+    geo.rotateX(-Math.PI * 0.5);
+    return geo;
+  }
+
+  function makeConeMat(layerMode, gain) {
+    return new THREE.ShaderMaterial({
+      uniforms: {
+        age: flashTime,
+        energy: flashEnergy,
+        seed: flashSeed,
+        cInner: flashInnerColor,
+        cOuter: flashOuterColor,
+        layerMode: { value: layerMode },
+        gain: { value: gain },
+        uPetals,
+        uStyleMode,
+        uSprayHeat,
+      },
+      transparent: true,
+      depthWrite: false,
+      toneMapped: false,
+      blending: THREE.AdditiveBlending,
+      side: THREE.DoubleSide,
+      vertexShader: `
+        varying vec2 vUv;
+        varying vec3 vNrm, vView;
+        varying float vLobe;
+        uniform float age, seed, layerMode, uPetals, uStyleMode;
+        void main() {
+          vUv = uv;
+          float t = uv.y;
+          float ang = uv.x * 6.2831853;
+          vec3 p = position;
+
+          float bulge = 1.0 + 0.16 * sin(clamp(t * 1.5, 0.0, 1.0) * 3.14159) * (1.0 - t);
+          float petalWave = cos(ang * uPetals + seed * 6.28318 + t * 2.4);
+          float subWave = sin(ang * (uPetals * 2.0 + 1.0) - seed * 4.7 - t * 7.2);
+          float flutter = sin(t * 19.0 - age * 44.0 + ang * 2.0 + seed * 9.0);
+          float lobeAmp = layerMode > 0.5 ? (layerMode > 1.5 ? 0.14 : 0.22) : 0.08;
+          float radialMod = bulge * (1.0 + lobeAmp * (petalWave * 0.72 + subWave * 0.28) * sin(t * 3.14159)
+                            + 0.055 * flutter * t);
+
+          float agePinch = mix(1.06, 0.54, smoothstep(0.08, 0.85, age));
+          p.xy *= radialMod * agePinch;
+          vLobe = 0.5 + 0.5 * petalWave;
+
+          vec4 mv = modelViewMatrix * vec4(p, 1.0);
+          vNrm = normalize(normalMatrix * normal);
+          vView = normalize(-mv.xyz);
+          gl_Position = projectionMatrix * mv;
+        }
+      `,
+      fragmentShader: `
+        varying vec2 vUv;
+        varying vec3 vNrm, vView;
+        varying float vLobe;
+        uniform float age, energy, seed, layerMode, gain, uPetals, uStyleMode, uSprayHeat;
+        uniform vec3 cInner, cOuter;
+        ${NOISE_GLSL}
+        void main() {
+          float t = vUv.y;
+          float ang = vUv.x * 6.2831853;
+          float facing = pow(abs(dot(normalize(vNrm), normalize(vView))), layerMode < 0.5 ? 0.85 : 1.42);
+
+          float detachStart = layerMode > 1.5 ? 0.14 : (layerMode < 0.5 ? 0.22 : 0.28);
+          float detach = smoothstep(detachStart, 0.92, age) * (layerMode > 1.5 ? 0.82 : 0.62);
+          float baseFade = smoothstep(detach, detach + 0.15, t);
+
+          vec2 nUv = vec2(vUv.x * uPetals * 1.6 + seed * 3.1, t * 5.2 - age * 6.8);
+          float turb = fbm2(nUv);
+          float fineStreaks = 0.45 + 0.55 * sin(ang * uPetals * 2.0 + seed * 7.3 + turb * 3.6 - age * 14.0);
+
+          float tipLimit = 1.0 - (1.0 - vLobe) * (layerMode > 0.5 ? 0.26 : 0.12) - (1.0 - turb) * 0.18;
+          float tipFade = pow(clamp((tipLimit - t) / max(0.16, tipLimit), 0.0, 1.0), layerMode < 0.5 ? 1.15 : 0.95);
+
+          float machFreq = uStyleMode > 0.5 && uStyleMode < 1.5 ? 22.0 : 15.0;
+          float machWave = pow(0.5 + 0.5 * sin(t * machFreq - age * 40.0 + seed * 2.0), 3.0);
+          float machGain = uStyleMode > 0.5 && uStyleMode < 1.5 ? (0.72 + 0.52 * machWave) : (0.84 + 0.28 * machWave);
+
+          float erode = smoothstep(0.36, 0.98, age) * 0.72;
+          float dissolve = smoothstep(erode, erode + 0.28, turb * 0.74 + fineStreaks * 0.38 * (1.0 - t * 0.25));
+
+          float sideEnv = layerMode > 1.5 ? (1.0 - smoothstep(0.22, 0.55, age)) : 1.0;
+
+          float alpha = baseFade * tipFade * facing * dissolve * machGain * sideEnv * energy * gain;
+          alpha *= (0.68 + 0.42 * fineStreaks);
+          if (alpha < 0.008) discard;
+
+          float heatBase = (1.0 - t * 0.92) * (layerMode < 0.5 ? 1.05 : 0.44) * (1.0 - age * 0.58);
+          float heat = clamp(heatBase + machWave * 0.16 + uSprayHeat * 0.08, 0.0, 1.0);
+          vec3 col = mix(cOuter, cInner, smoothstep(0.25, 0.96, heat));
+          float boost = (layerMode < 0.5 ? 1.65 : 1.38) * (1.0 + uSprayHeat * 0.14);
+          gl_FragColor = vec4(col * boost, clamp(alpha, 0.0, 0.96));
+          #include <colorspace_fragment>
+        }
+      `,
+    });
+  }
+
+  function makeAxialFinsGeometry(maxRadius = 0.068, length = 0.98) {
+    const positions = [];
+    const uvs = [];
+    const indices = [];
+    const segs = 12;
+    let vBase = 0;
+    for (let k = 0; k < 3; k++) {
+      const a = (k * Math.PI) / 3;
+      const ca = Math.cos(a);
+      const sa = Math.sin(a);
+      for (let i = 0; i <= segs; i++) {
+        const t = i / segs;
+        const z = -t * length;
+        const profileR = maxRadius * Math.pow(1 - t, 1.15) * (0.72 + 0.42 * Math.sin(Math.min(1, t * 1.55) * Math.PI));
+        positions.push(-ca * profileR, -sa * profileR, z, ca * profileR, sa * profileR, z);
+        uvs.push(0, t, 1, t);
+        if (i < segs) {
+          const r0 = vBase + i * 2;
+          indices.push(r0, r0 + 1, r0 + 2, r0 + 2, r0 + 1, r0 + 3);
+        }
+      }
+      vBase += (segs + 1) * 2;
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+    geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+    geo.setIndex(indices);
+    return geo;
+  }
+
+  const finMat = new THREE.ShaderMaterial({
+    uniforms: {
+      age: flashTime,
+      energy: flashEnergy,
+      seed: flashSeed,
+      cInner: flashInnerColor,
+      cOuter: flashOuterColor,
+      uStyleMode,
+      uSprayHeat,
+    },
+    transparent: true,
+    depthWrite: false,
+    toneMapped: false,
+    blending: THREE.AdditiveBlending,
+    side: THREE.DoubleSide,
+    vertexShader: `
+      varying vec2 vUv;
+      void main() {
+        vUv = uv;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: `
+      varying vec2 vUv;
+      uniform float age, energy, seed, uStyleMode, uSprayHeat;
+      uniform vec3 cInner, cOuter;
+      ${NOISE_GLSL}
+      void main() {
+        float t = vUv.y;
+        float radial = abs(vUv.x * 2.0 - 1.0);
+
+        float detach = smoothstep(0.22, 0.90, age) * 0.60;
+        float baseFade = smoothstep(detach, detach + 0.13, t);
+
+        float turb = fbm2(vec2(radial * 2.8 + seed * 4.3, t * 6.2 - age * 8.4));
+        float serratedEdge = 1.0 - smoothstep(0.14, 0.72 + 0.28 * turb, radial);
+
+        float spine = exp(-radial * radial * 12.0) * (1.0 - t * 0.68);
+        float machNode = pow(0.5 + 0.5 * sin(t * 22.0 - age * 42.0 + seed), 3.0);
+        float tipFade = pow(max(0.0, 1.0 - t), 1.05);
+
+        float erode = smoothstep(0.38, 0.96, age) * 0.68;
+        float dissolve = smoothstep(erode, erode + 0.26, turb * 0.70 + (1.0 - radial) * 0.45);
+
+        float alpha = baseFade * tipFade * (serratedEdge * 0.78 + spine * (0.85 + 0.42 * machNode)) * dissolve * energy;
+        if (alpha < 0.008) discard;
+
+        float heat = clamp((1.0 - radial * 0.95) * (1.0 - t * 0.80) * (1.0 - age * 0.52) + machNode * 0.20 + uSprayHeat * 0.08, 0.0, 1.0);
+        vec3 col = mix(cOuter, cInner, smoothstep(0.28, 0.92, heat));
+        gl_FragColor = vec4(col * 1.48, clamp(alpha * 0.92, 0.0, 0.96));
+        #include <colorspace_fragment>
+      }
+    `,
+  });
+
+  const outerCone = new THREE.Mesh(makeConeGeometry(0.062, 0.002, 1.0, 32, 14), makeConeMat(1, 1.08));
+  outerCone.renderOrder = 6;
+  group.add(outerCone);
+
+  const innerCone = new THREE.Mesh(makeConeGeometry(0.028, 0.001, 0.82, 20, 8), makeConeMat(0, 1.18));
+  innerCone.renderOrder = 7;
+  group.add(innerCone);
+
+  const axialFins = new THREE.Mesh(makeAxialFinsGeometry(0.068, 0.98), finMat);
+  axialFins.renderOrder = 7;
+  group.add(axialFins);
+
+  const sideCones = [];
+  for (const s of [-1, 1]) {
+    const sc = new THREE.Mesh(makeConeGeometry(0.020, 0.002, 0.14, 14, 4), makeConeMat(2, 0.72));
+    sc.position.set(s * 0.008, 0, -0.018);
+    sc.rotation.y = s * -0.78;
+    sc.renderOrder = 6;
+    group.add(sc);
+    sideCones.push(sc);
+  }
+
+  const crownMat = new THREE.ShaderMaterial({
+    uniforms: {
+      age: flashTime,
+      energy: flashEnergy,
+      seed: flashSeed,
+      cInner: flashInnerColor,
+      cOuter: flashOuterColor,
+      uPetals,
+      uStyleMode,
+    },
+    transparent: true,
+    depthWrite: false,
+    toneMapped: false,
+    blending: THREE.AdditiveBlending,
+    side: THREE.DoubleSide,
+    vertexShader: `varying vec2 vP; void main(){ vP = uv * 2.0 - 1.0; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
+    fragmentShader: `
+      varying vec2 vP;
+      uniform float age, energy, seed, uPetals, uStyleMode;
+      uniform vec3 cInner, cOuter;
+      void main() {
+        float r = length(vP);
+        if (r > 1.0) discard;
+        float ang = atan(vP.y, vP.x);
+
+        float crownEnv = pow(max(0.0, 1.0 - smoothstep(0.02, 0.42, age)), 1.75);
+        float rays = pow(0.5 + 0.5 * cos(ang * uPetals + seed * 6.28318), 3.6);
+        float subRays = pow(0.5 + 0.5 * cos(ang * (uPetals + 2.0) - seed * 4.1), 5.5) * 0.52;
+        float starReach = 0.20 + (rays * 0.62 + subRays * 0.30) * mix(0.60, 1.04, smoothstep(0.0, 0.12, age));
+        float star = (1.0 - smoothstep(0.03, starReach, r)) * crownEnv;
+
+        float core = exp(-r * r * 22.0) * pow(max(0.0, 1.0 - smoothstep(0.0, 0.44, age)), 1.5);
+
+        float ringR = mix(0.18, 0.62, smoothstep(0.0, 0.44, age));
+        float ringBreak = 0.45 + 0.55 * sin(ang * uPetals * 2.0 + seed * 5.0);
+        float ring = exp(-pow((r - ringR) / 0.065, 2.0)) * (1.0 - smoothstep(0.12, 0.44, age)) * ringBreak * 0.42;
+
+        float a = (star * 0.94 + core * 1.15 + ring) * energy * (1.0 - smoothstep(0.84, 1.0, r));
+        if (a < 0.008) discard;
+        vec3 col = mix(cOuter, cInner, clamp(core * 1.05 + star * 0.38, 0.0, 1.0));
+        gl_FragColor = vec4(col * 1.55, clamp(a, 0.0, 0.96));
+        #include <colorspace_fragment>
+      }
+    `,
+  });
+  const shockRing = new THREE.Mesh(new THREE.PlaneGeometry(0.24, 0.24), crownMat);
+  shockRing.position.set(0, 0, -0.020);
+  shockRing.renderOrder = 7;
+  group.add(shockRing);
+
+  const SPARK_COUNT = 10;
+  const sparkGeoCross = (() => {
+    const p1 = new THREE.PlaneGeometry(0.0115, 1.0);
+    p1.rotateX(Math.PI * 0.5);
+    const p2 = new THREE.PlaneGeometry(0.0115, 1.0);
+    p2.rotateX(Math.PI * 0.5);
+    p2.rotateZ(Math.PI * 0.5);
+    const pos1 = p1.attributes.position.array;
+    const pos2 = p2.attributes.position.array;
+    const uv1 = p1.attributes.uv.array;
+    const uv2 = p2.attributes.uv.array;
+    const idx1 = p1.index.array;
+    const idx2 = p2.index.array;
+    const pos = new Float32Array(pos1.length + pos2.length);
+    pos.set(pos1, 0);
+    pos.set(pos2, pos1.length);
+    const uv = new Float32Array(uv1.length + uv2.length);
+    uv.set(uv1, 0);
+    uv.set(uv2, uv1.length);
+    const idx = new Uint16Array(idx1.length + idx2.length);
+    idx.set(idx1, 0);
+    for (let i = 0; i < idx2.length; i++) idx[idx1.length + i] = idx2[i] + 4;
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    g.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+    g.setIndex(new THREE.BufferAttribute(idx, 1));
+    p1.dispose();
+    p2.dispose();
+    return g;
+  })();
+
+  const sparkStateAttr = new THREE.InstancedBufferAttribute(new Float32Array(SPARK_COUNT * 2), 2).setUsage(THREE.DynamicDrawUsage);
+  sparkGeoCross.setAttribute('aSpark', sparkStateAttr);
+  const sparkMat = new THREE.ShaderMaterial({
+    uniforms: { cInner: flashInnerColor, cOuter: flashOuterColor },
+    transparent: true,
+    depthWrite: false,
+    toneMapped: false,
+    blending: THREE.AdditiveBlending,
+    side: THREE.DoubleSide,
+    vertexShader: `
+      attribute vec2 aSpark;
+      varying vec2 vUv;
+      varying vec2 vSpark;
+      void main() {
+        vUv = uv;
+        vSpark = aSpark;
+        gl_Position = projectionMatrix * modelViewMatrix * instanceMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: `
+      varying vec2 vUv;
+      varying vec2 vSpark;
+      uniform vec3 cInner, cOuter;
+      void main() {
+        float lifeAlpha = vSpark.x;
+        if (lifeAlpha < 0.01) discard;
+        float across = abs(vUv.x * 2.0 - 1.0);
+        float along = vUv.y;
+        float core = exp(-across * across * 5.2);
+        float tail = smoothstep(0.0, 0.72, along) * (1.0 - smoothstep(0.90, 1.0, along));
+        float a = core * tail * lifeAlpha;
+        if (a < 0.01) discard;
+        vec3 col = mix(cOuter, cInner, clamp(along * 0.72 + vSpark.y * 0.42, 0.0, 1.0));
+        gl_FragColor = vec4(col * 2.45, clamp(a, 0.0, 0.98));
+        #include <colorspace_fragment>
+      }
+    `,
+  });
+  const sparkMesh = new THREE.InstancedMesh(sparkGeoCross, sparkMat, SPARK_COUNT);
+  sparkMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+  sparkMesh.frustumCulled = false;
+  sparkMesh.renderOrder = 8;
+  group.add(sparkMesh);
+
+  const sparks = Array.from({ length: SPARK_COUNT }, () => ({
+    age: 1,
+    life: 0.16,
+    dir: new THREE.Vector3(0, 0, -1),
+    speed: 6,
+    drag: 8,
+    seed: 0,
+    gravY: -0.6,
+  }));
+  const _m = new THREE.Matrix4();
+  const _q = new THREE.Quaternion();
+  const _p = new THREE.Vector3();
+  const _s = new THREE.Vector3();
+  const _v = new THREE.Vector3();
+  const _up = new THREE.Vector3(0, 0, -1);
+
+  let shotIndex = 0;
+  let lastRoll = 0;
+  let lastPetals = 4;
+  let shotLenMul = 1.0;
+  let shotRadMul = 1.0;
+  let sideLeftMul = 1.0;
+  let sideRightMul = 1.0;
+  let rollRad = 0;
+  let lastStyle = 'luminous';
+
+  function nextRand(rng) {
+    return rng ? rng() : Math.random();
+  }
+
+  function ignite({ style = 'luminous', sprayHeat = 0, rng = null } = {}) {
+    shotIndex += 1;
+    lastStyle = style;
+    uStyleMode.value = style === 'tactical' ? 0.0 : style === 'shadow' ? 2.0 : 1.0;
+    uSprayHeat.value = THREE.MathUtils.clamp(sprayHeat, 0, 1);
+
+    const choices = [3, 4, 5].filter((p) => p !== lastPetals);
+    lastPetals = choices[Math.floor(nextRand(rng) * choices.length) % choices.length];
+    uPetals.value = lastPetals;
+
+    rollRad = (lastRoll + THREE.MathUtils.lerp(1.02, 2.25, nextRand(rng))) % (Math.PI * 2);
+    lastRoll = rollRad;
+
+    const arch = shotIndex % 3;
+    const styleLen = style === 'shadow' ? 0.94 : style === 'tactical' ? 1.12 : 1.18;
+    const styleRad = style === 'shadow' ? 0.78 : style === 'tactical' ? 1.00 : 0.94;
+    if (arch === 0) {
+      shotLenMul = styleLen * THREE.MathUtils.lerp(1.14, 1.28, nextRand(rng));
+      shotRadMul = styleRad * THREE.MathUtils.lerp(0.82, 0.92, nextRand(rng));
+    } else if (arch === 1) {
+      shotLenMul = styleLen * THREE.MathUtils.lerp(0.90, 1.02, nextRand(rng));
+      shotRadMul = styleRad * THREE.MathUtils.lerp(1.04, 1.16, nextRand(rng));
+    } else {
+      shotLenMul = styleLen * THREE.MathUtils.lerp(1.00, 1.16, nextRand(rng));
+      shotRadMul = styleRad * THREE.MathUtils.lerp(0.90, 1.04, nextRand(rng));
+    }
+    sideLeftMul = THREE.MathUtils.lerp(0.72, 1.28, nextRand(rng));
+    sideRightMul = THREE.MathUtils.lerp(0.72, 1.28, nextRand(rng));
+
+    const spawnBatch = sprayHeat > 0.2 ? 6 : SPARK_COUNT;
+    const offset = (shotIndex * 5) % SPARK_COUNT;
+    for (let k = 0; k < spawnBatch; k++) {
+      const sp = sparks[(offset + k) % SPARK_COUNT];
+      const theta = nextRand(rng) * Math.PI * 2;
+      const spread = THREE.MathUtils.lerp(0.035, style === 'shadow' ? 0.13 : 0.165, Math.pow(nextRand(rng), 0.7));
+      sp.dir.set(Math.cos(theta) * spread, Math.sin(theta) * spread, -1).normalize();
+      sp.speed = THREE.MathUtils.lerp(5.2, 11.2, nextRand(rng)) * (1 + sprayHeat * 0.16);
+      sp.drag = THREE.MathUtils.lerp(6.2, 10.5, nextRand(rng));
+      sp.life = THREE.MathUtils.lerp(0.135, 0.215, nextRand(rng));
+      sp.age = 0;
+      sp.seed = nextRand(rng);
+      sp.gravY = style === 'tactical' ? -1.35 : -0.32;
+    }
+
+    return { petals: lastPetals, rollRad, shotLenMul, shotRadMul };
+  }
+
+  function updateVisual(age, energy, dt = 0, {
+    baseLength = 1.14,
+    baseRadius = 0.94,
+  } = {}) {
+    const flameAlive = age < 1 && energy > 0.002;
+    const snapOut = THREE.MathUtils.smoothstep(age, 0.0, 0.10);
+    const forwardSurge = 0.78 + 0.42 * snapOut + 0.16 * THREE.MathUtils.smoothstep(age, 0.25, 0.85);
+    const radCurve = 1.12 - 0.40 * THREE.MathUtils.smoothstep(age, 0.06, 0.78);
+
+    outerCone.visible = flameAlive;
+    innerCone.visible = flameAlive;
+    axialFins.visible = flameAlive;
+    shockRing.visible = flameAlive && age < 0.48;
+
+    if (flameAlive) {
+      const len = baseLength * shotLenMul * forwardSurge;
+      const rad = baseRadius * shotRadMul * radCurve;
+      outerCone.scale.set(rad, rad, len);
+      innerCone.scale.set(rad * 0.90, rad * 0.90, len * 0.92);
+      axialFins.scale.set(rad * 0.96, rad * 0.96, len * 0.98);
+
+      const sideAlive = age < 0.56;
+      const sideStretch = 0.70 + 0.52 * THREE.MathUtils.smoothstep(age, 0.0, 0.10);
+      sideCones[0].visible = sideAlive && lastStyle !== 'shadow';
+      sideCones[1].visible = sideAlive && lastStyle !== 'shadow';
+      sideCones[0].scale.set(rad * 0.85, rad * 0.85, sideStretch * sideLeftMul);
+      sideCones[1].scale.set(rad * 0.85, rad * 0.85, sideStretch * sideRightMul);
+
+      const crownScale = (0.85 + 0.48 * THREE.MathUtils.smoothstep(age, 0.0, 0.16)) * shotRadMul;
+      shockRing.scale.setScalar(crownScale);
+    } else {
+      sideCones[0].visible = false;
+      sideCones[1].visible = false;
+    }
+
+    let aliveSparks = 0;
+    for (let i = 0; i < SPARK_COUNT; i++) {
+      const sp = sparks[i];
+      if (dt > 0 && sp.age < sp.life) sp.age = Math.min(sp.life, sp.age + dt);
+      const t = sp.age;
+      if (t >= sp.life) {
+        sparkStateAttr.setXY(i, 0, 0);
+        _m.makeScale(0, 0, 0);
+        sparkMesh.setMatrixAt(i, _m);
+        continue;
+      }
+      aliveSparks += 1;
+      const u = t / sp.life;
+      const dist = (sp.speed / sp.drag) * (1 - Math.exp(-sp.drag * t));
+      const instSpeed = sp.speed * Math.exp(-sp.drag * t);
+      _p.copy(sp.dir).multiplyScalar(dist);
+      _p.y += 0.5 * sp.gravY * t * t;
+      _p.z -= 0.04;
+
+      _v.copy(sp.dir).multiplyScalar(instSpeed);
+      _v.y += sp.gravY * t;
+      if (_v.lengthSq() > 1e-6) _v.normalize();
+      else _v.copy(sp.dir);
+
+      _q.setFromUnitVectors(_up, _v);
+      const streakLen = THREE.MathUtils.clamp(0.065 + instSpeed * 0.024, 0.045, 0.26);
+      const flicker = 0.76 + 0.24 * Math.sin(t * 95.0 + sp.seed * 31.4);
+      const lifeAlpha = (1 - THREE.MathUtils.smoothstep(u, 0.32, 1.0)) * flicker;
+      _s.set(1.0 - 0.28 * u, 1.0 - 0.28 * u, streakLen);
+      _m.compose(_p, _q, _s);
+      sparkMesh.setMatrixAt(i, _m);
+      sparkStateAttr.setXY(i, lifeAlpha, 1 - u);
+    }
+    sparkMesh.visible = aliveSparks > 0;
+    sparkMesh.instanceMatrix.needsUpdate = true;
+    sparkStateAttr.needsUpdate = true;
+
+    group.visible = flameAlive || aliveSparks > 0;
+    return { flameAlive, aliveSparks };
+  }
+
+  function resetSparks() {
+    for (let i = 0; i < SPARK_COUNT; i++) {
+      sparks[i].age = sparks[i].life;
+      sparkStateAttr.setXY(i, 0, 0);
+      _m.makeScale(0, 0, 0);
+      sparkMesh.setMatrixAt(i, _m);
+    }
+    sparkMesh.visible = false;
+    sparkMesh.instanceMatrix.needsUpdate = true;
+    sparkStateAttr.needsUpdate = true;
+  }
+
+  function setCoaxialRoll(angle = rollRad) {
+    group.rotation.set(0, 0, angle);
+  }
+
+  return {
+    group,
+    outerCone,
+    innerCone,
+    axialFins,
+    sideCones,
+    shockRing,
+    sparkMesh,
+    ignite,
+    updateVisual,
+    resetSparks,
+    setCoaxialRoll,
+    getState: () => ({ petals: lastPetals, rollRad, shotLenMul, shotRadMul }),
+  };
+}
+
+// Solves exact hip-fire (pitch, yaw) for Euler 'YXZ' so the barrel bore axis intersects
+// the screen center ray at (0, 0, -convergeDist), keeping receiver -> CF guide lines ->
+// barrel -> coaxial conical muzzle flash -> center crosshair strictly collinear (0 deg kink).
+export function computeCollinearHipAim(hipX, hipY, hipZ, muzzleY, rigScale = 0.92, convergeDist = 3.6) {
+  const dx = -hipX;
+  const dy = -(hipY + muzzleY * rigScale);
+  const dz = -convergeDist - hipZ;
+  const len = Math.hypot(dx, dy, dz) || 1;
+  return {
+    pitch: Math.asin(THREE.MathUtils.clamp(dy / len, -0.5, 0.5)),
+    yaw: Math.atan2(-dx, -dz),
+  };
 }

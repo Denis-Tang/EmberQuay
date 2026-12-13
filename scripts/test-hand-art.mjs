@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import test from 'node:test';
 import * as THREE from 'three';
 import { createArticulatedHand, HAND_POSES } from '../src/viewmodel-hands.js';
@@ -36,10 +37,12 @@ test('curled finger joints keep a rounded dorsal surface and half-glove nails fa
   }
 });
 
-test('both hands and sleeves stay within the original mesh and triangle counts', t => {
-  // Combined pre-change totals in the first-person rig. Mesh counts are
-  // submission estimates, not an assertion about a specific GPU.
-  const budgets = { tactical: [72, 11272], luminous: [97, 11074], shadow: [90, 12888] };
+test('agy hands and sleeves baseline fails on any increase in meshes or triangles', t => {
+  // bench-hands: c4d658e vs restored agy af0110e, 3 alternating runs each on
+  // Cyber + Harbor, high 1920x1080, RTX 4060 Laptop. Valid viewmodel samples
+  // rose from 0.52–0.57 to 0.60–0.67 ms. Frame GPU stayed within noise
+  // (Harbor 5.12–5.19 vs 5.08–5.11 ms), CPU at most +0.2 ms. Keep full detail.
+  const budgets = { tactical: [122, 47128], luminous: [177, 43922], shadow: [136, 47744] };
   for (const style of STYLE_IDS) {
     let meshes = 0, triangles = 0;
     for (const side of ['left', 'right']) {
@@ -109,4 +112,51 @@ test('handoff opens the fingers and keeps the support palm in view without cover
       }
     }
   }
+});
+
+test('walking reload clears the center between handoff marks, including the seating impulse', () => {
+  const center = new THREE.Vector2();
+  for (const [kind, duration] of [['rifle', 1.2], ['sniper', 2]]) for (const weaponStyle of STYLE_IDS) {
+    const model = createViewmodel(kind, { weaponStyle });
+    model.camera.updateMatrixWorld();
+    for (const aspect of [16 / 9, 3 / 4]) {
+      model.resize(aspect);
+      model.reset();
+      for (let tick = 1; tick <= duration * 120; tick++) {
+        const reload = tick / (duration * 120);
+        model.update(1 / 120, { reload, moving: 1 });
+        model.scene.updateMatrixWorld(true);
+        assert.ok(!firstOpaque(model, center), [kind, weaponStyle, aspect, reload].join(' '));
+      }
+    }
+  }
+});
+
+test('idle, aim, inspection and fire match af0110e position and rotation exactly', async t => {
+  // Compare the two viewmodel modules in memory with identical dependencies.
+  const base = new URL('../src/viewmodel.js', import.meta.url);
+  const source = execFileSync('git', ['show', 'af0110e:src/viewmodel.js'], { encoding: 'utf8' })
+    .replace(/from '([^']+)'/g, (_, id) =>
+      `from '${id.startsWith('.') ? new URL(id, base).href : import.meta.resolve(id)}'`);
+  const baseline = await import('data:text/javascript;base64,' + Buffer.from(source).toString('base64'));
+  let samples = 0;
+  for (const kind of ['rifle', 'sniper']) for (const weaponStyle of STYLE_IDS) for (const handStyle of STYLE_IDS) {
+    const models = [baseline.createViewmodel, createViewmodel].map(build => build(kind, { weaponStyle, handStyle }));
+    const [before, after] = models.map(m => m.rig);
+    for (const aspect of [16 / 9, 3 / 4]) for (const action of ['idle', 'aim', 'inspect', 'fire']) {
+      for (const model of models) {
+        model.resize(aspect);
+        model.reset();
+        if (action === 'inspect') model.inspect();
+        if (action === 'fire') model.fire();
+      }
+      for (let tick = 0; tick <= (action === 'inspect' ? 324 : 120); tick++) {
+        for (const model of models) model.update(tick ? 1 / 120 : 0, { aim: action === 'aim', moving: tick > 60 ? .5 : 0 });
+        assert.ok(before.position.equals(after.position) && before.rotation.equals(after.rotation),
+          [kind, weaponStyle, handStyle, aspect, action, tick].join(' '));
+        samples++;
+      }
+    }
+  }
+  t.diagnostic(`${samples} identical non-reload poses`);
 });

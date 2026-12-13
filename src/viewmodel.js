@@ -512,13 +512,20 @@ export function createViewmodel(kind = 'rifle', {
     const hipPitch = sniper ? 0.035 : collinearAim.pitch;
     const hipYaw = sniper ? 0.168 : collinearAim.yaw;
 
-    // Use the original high-workspace framing for each variant.
+    const bullpup = !sniper && currentWeaponStyle === 'shadow';
     const motionOptions = reload > 0 ? {
       isSniper: sniper,
-      isBullpup: !sniper && currentWeaponStyle === 'shadow',
+      isBullpup: bullpup,
     } : undefined;
-    const { pressure, rigX, rigY, rigZ, rigPitch, rigYaw, rigRoll } =
-      handoff.update(dt, reload, motionOptions);
+    const motionState = handoff.update(dt, reload, motionOptions);
+    const { pressure, fold, drop, slapWeight, rigYaw, rigRoll } = motionState;
+    // Move the entire display with the cant, including its cancellation fade.
+    // Back off during extraction to keep the palm above the bottom edge.
+    // The rear magazine needs extra lateral clearance from the sleeve in portrait.
+    const rigX = motionState.rigX + (bullpup ? .18 * fold + .14 * drop : .065 * fold);
+    const rigY = motionState.rigY - .10 * fold - (bullpup ? .14 * slapWeight : 0);
+    const rigZ = motionState.rigZ - (sniper ? .23 : .13) * fold - .29 * drop;
+    const rigPitch = motionState.rigPitch - (bullpup ? 0 : .15 * fold);
 
     // Keep the same orientation on the first frame of a cancelled inspection.
     // Blend out even if a new action starts before the animation finishes.

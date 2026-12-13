@@ -244,8 +244,11 @@ function addReceiverControls(body, { darkMetal, titanium, accentMat, zShift = 0,
 
   const chZ = isBullpup ? -0.26 : -0.14 + zShift;
   box(body, darkMetal, 0.006, 0.014, 0.088, -halfW - 0.001, 0.036, chZ - 0.01, 0.0015);
-  box(body, titanium, 0.024, 0.011, 0.014, -halfW - 0.012, 0.036, chZ - 0.028, 0.0022);
-  box(body, accentMat, 0.006, 0.014, 0.016, -halfW - 0.023, 0.036, chZ - 0.028, 0.0015);
+  const chargingHandle = new THREE.Group();
+  chargingHandle.name = 'ChargingHandle';
+  body.add(chargingHandle);
+  box(chargingHandle, titanium, 0.024, 0.011, 0.014, -halfW - 0.012, 0.036, chZ - 0.028, 0.0022);
+  box(chargingHandle, accentMat, 0.006, 0.014, 0.016, -halfW - 0.023, 0.036, chZ - 0.028, 0.0015);
 
   for (const s of [-1, 1]) {
     for (const pz of [0.15 + zShift, -0.14 + zShift]) {
@@ -256,6 +259,10 @@ function addReceiverControls(body, { darkMetal, titanium, accentMat, zShift = 0,
       box(body, titanium, 0.006, 0.016, 0.024, s * (halfW + 0.001), -0.056, -0.155, 0.0015);
     }
   }
+  return {
+    chargingHandle,
+    boltSlapTarget: new THREE.Vector3(-halfW - 0.038, 0.036, chZ - 0.024),
+  };
 }
 
 // Hero assault-rifle magazine builder: contoured waffle-rib body, recessed witness windows exposing
@@ -395,7 +402,7 @@ function buildRifleTactical(body, clock, animated, overload) {
     addTopGuideTrack(body, grooveMat, guideMat, 0.075, [[s * 0.028, 0.18], [s * 0.028, -0.74]], 0.0028);
   }
 
-  addReceiverControls(body, { darkMetal, titanium: gunmetal, accentMat: copper, halfW: 0.044 });
+  const receiverControls = addReceiverControls(body, { darkMetal, titanium: gunmetal, accentMat: copper, halfW: 0.044 });
 
   box(body, darkMetal, 0.012, 0.028, 0.048, -0.044, -0.026, 0.140, 0.0025);
   const counterPanel = mesh(body, new THREE.PlaneGeometry(0.038, 0.020), holoPanelMaterial(clock, 0xffa638, 0), -0.051, -0.026, 0.140);
@@ -501,6 +508,7 @@ function buildRifleTactical(body, clock, animated, overload) {
     rightSocket,
     leftSocket,
     reloadSocket,
+    ...receiverControls,
     flashColors: { inner: 0xfff0c0, outer: 0xff6e1e, light: 0xffaa56 },
     animated,
   };
@@ -564,7 +572,7 @@ function buildRifleLuminous(body, clock, animated, overload) {
     addTopGuideTrack(body, grooveMat, guideMat, 0.076, [[s * 0.026, 0.16], [s * 0.024, -0.78]], 0.0030);
   }
 
-  addReceiverControls(body, { darkMetal: titanium, titanium: chrome, accentMat: chrome, halfW: 0.046 });
+  const receiverControls = addReceiverControls(body, { darkMetal: titanium, titanium: chrome, accentMat: chrome, halfW: 0.046 });
 
   box(body, titanium, 0.044, 0.012, 0.88, 0, 0.078, -0.24, 0.002);
   for (let i = 0; i < 16; i++) {
@@ -655,6 +663,7 @@ function buildRifleLuminous(body, clock, animated, overload) {
     rightSocket,
     leftSocket,
     reloadSocket,
+    ...receiverControls,
     flashColors: { inner: 0xf4ffff, outer: 0x24dcff, light: 0x45e8ff },
     animated,
   };
@@ -709,7 +718,7 @@ function buildRifleShadow(body, clock, animated, overload) {
     addTopGuideTrack(body, grooveMat, guideMat, 0.075, [[s * 0.026, 0.24], [s * 0.026, -0.64]], 0.0028);
   }
 
-  addReceiverControls(body, { darkMetal: obsidian, titanium, accentMat: bronze, zShift: -0.11, halfW: 0.045, isBullpup: true });
+  const receiverControls = addReceiverControls(body, { darkMetal: obsidian, titanium, accentMat: bronze, zShift: -0.11, halfW: 0.045, isBullpup: true });
 
   box(body, obsidian, 0.028, 0.030, 0.094, -0.058, 0.028, -0.58, 0.003);
   addGlowTube(body, [-0.062, 0.028, -0.625], [-0.062, 0.028, -0.645], 0.0030, 0.0072, redCore, redAura, 8);
@@ -782,6 +791,7 @@ function buildRifleShadow(body, clock, animated, overload) {
     rightSocket,
     leftSocket,
     reloadSocket,
+    ...receiverControls,
     flashColors: { inner: 0xffecd0, outer: 0xff2838, light: 0xff5a48 },
     animated,
   };

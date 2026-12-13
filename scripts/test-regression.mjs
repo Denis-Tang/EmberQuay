@@ -3,8 +3,8 @@
 import { spawnSync } from 'node:child_process';
 
 const tests = [
-  // poses, hand & rifle craft
-  'scripts/test-player-collision.mjs', 'scripts/test-knife-pose.mjs', 'scripts/test-viewmodels.mjs', 'scripts/test-hand-craft.mjs', 'scripts/test-rifle-craft.mjs',
+  // poses, hand, rifle & reload craft
+  'scripts/test-player-collision.mjs', 'scripts/test-knife-pose.mjs', 'scripts/test-viewmodels.mjs', 'scripts/test-hand-craft.mjs', 'scripts/test-rifle-craft.mjs', 'scripts/test-reload-kinetic.mjs',
   // replay
   'scripts/test-viewmodel-replay.mjs',
   // lan

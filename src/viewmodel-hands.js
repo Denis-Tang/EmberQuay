@@ -788,6 +788,14 @@ export const HAND_POSES = Object.freeze({
     Pinky:  { mcp: 1.00, pip: 1.12, dip: 0.62, splay: -0.08 },
     Thumb:  { cmcX: 0.44, cmcY: 0.14, cmcZ: 0.10, mcp: 0.30, ip: 0.22 },
   },
+  // Left hand firm open palm-blade slap onto receiver bolt release / charging handle (Beat 5).
+  gunBoltSlap: {
+    Index:  { mcp: 0.18, pip: 0.22, dip: 0.14, splay:  0.02 },
+    Middle: { mcp: 0.16, pip: 0.20, dip: 0.12, splay:  0.00 },
+    Ring:   { mcp: 0.20, pip: 0.24, dip: 0.14, splay: -0.02 },
+    Pinky:  { mcp: 0.24, pip: 0.28, dip: 0.16, splay: -0.04 },
+    Thumb:  { cmcX: 0.30, cmcY: 0.18, cmcZ: 0.04, mcp: 0.18, ip: 0.12 },
+  },
   // Left hand balanced combat pose during butterfly knife usage.
   knifeLeftIdle: {
     Index:  { mcp: 0.30, pip: 0.38, dip: 0.20, splay:  0.10 },

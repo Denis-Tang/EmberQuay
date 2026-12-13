@@ -3,6 +3,7 @@ import { createArticulatedHand, HAND_POSES, lerpHandPose } from './viewmodel-han
 import { buildWeaponModel } from './viewmodel-weapons.js';
 import { DEFAULT_STYLES } from './viewmodel-styles.js';
 import { computeCollinearHipAim, createConicalMuzzleFlash } from './weapon-fx.js';
+import { evalKineticReload } from './reload-kinetics.js';
 
 const clamp = THREE.MathUtils.clamp;
 const mix = THREE.MathUtils.lerp;
@@ -181,12 +182,17 @@ export function createViewmodel(kind = 'rifle', {
   const reloadGripRotation = new THREE.Quaternion();
   const reloadRotation = new THREE.Quaternion();
   const leftRestRotation = new THREE.Quaternion();
+  const boltSlapRotation = new THREE.Quaternion();
+  const leftBaseRot = new THREE.Quaternion();
   const palmOffset = new THREE.Vector3();
   const wristPos = new THREE.Vector3();
   const shoulderHint = new THREE.Vector3();
   const dorsalDir = new THREE.Vector3();
   const leftReload = new THREE.Vector3();
+  const leftBasePos = new THREE.Vector3();
+  const boltSlapPos = new THREE.Vector3();
   const handPoseBuf = {};
+  const handPoseSlapBuf = {};
   let leftBasePose = HAND_POSES.gunLeftHandguard;
 
   const _bx = new THREE.Vector3();
@@ -241,6 +247,11 @@ export function createViewmodel(kind = 'rifle', {
     const relFwd = new THREE.Vector3(0.28, 0.24, -0.93).normalize();
     const relDors = new THREE.Vector3(-0.92, -0.18, -0.34).normalize();
     quatFromForwardAndDorsal(relFwd, relDors, reloadGripRotation);
+
+    // Beat 5 bolt-release palm slap orientation (open palm facing +X onto left receiver flank).
+    const slapFwd = new THREE.Vector3(0.18, 0.62, -0.76).normalize();
+    const slapDors = new THREE.Vector3(-0.96, 0.14, -0.24).normalize();
+    quatFromForwardAndDorsal(slapFwd, slapDors, boltSlapRotation);
   }
 
   function rebuildWeapon(style) {
@@ -324,7 +335,8 @@ export function createViewmodel(kind = 'rifle', {
   let flashAge = 1, flashLife = 0.078, falloff = 1.22, sprayHeat = 0;
   let freshFlash = false;
   let stride = 0, run = 0, sightBlend = 0, swayX = 0, swayY = 0, raised = 1, lower = 0;
-  let fold = 0, drop = 0, reach = 0;
+  let fold = 0, drop = 0, reach = 0, magSwapArc = 0, slapWeight = 0, slapStrike = 0, boltKick = 0;
+  let reloadRigX = 0, reloadRigY = 0, reloadRigZ = 0, reloadRigPitch = 0, reloadRigYaw = 0, reloadRigRoll = 0;
   let inspectTimer = 0;
   let aspect = camera.aspect;
 
@@ -391,7 +403,10 @@ export function createViewmodel(kind = 'rifle', {
   }
 
   function reset() {
-    kick = kickVelocity = stride = run = sightBlend = swayX = swayY = lower = fold = drop = reach = inspectTimer = sprayHeat = 0;
+    kick = kickVelocity = stride = run = sightBlend = swayX = swayY = lower = 0;
+    fold = drop = reach = magSwapArc = slapWeight = slapStrike = boltKick = 0;
+    reloadRigX = reloadRigY = reloadRigZ = reloadRigPitch = reloadRigYaw = reloadRigRoll = 0;
+    inspectTimer = sprayHeat = 0;
     raised = 1;
     freshFlash = false;
     flashAge = flashLife;
@@ -480,14 +495,39 @@ export function createViewmodel(kind = 'rifle', {
     }
 
     if (reload > 0) {
-      fold = ramp(0, 0.25, reload) * (1 - ramp(0.66, 0.98, reload));
-      reach = ramp(0.045, 0.20, reload) * (1 - ramp(0.76, 0.97, reload));
-      drop = ramp(0.20, 0.46, reload) * (1 - ramp(0.51, 0.74, reload));
+      const k = evalKineticReload(reload, {
+        isBullpup: !sniper && currentWeaponStyle === 'shadow',
+        isSniper: sniper,
+      });
+      fold = k.cant;
+      reach = k.reach;
+      drop = k.drop;
+      magSwapArc = k.magSwapArc;
+      slapWeight = k.slapWeight;
+      slapStrike = k.slapStrike;
+      boltKick = k.boltKick;
+      reloadRigX = k.rigX;
+      reloadRigY = k.rigY;
+      reloadRigZ = k.rigZ;
+      reloadRigPitch = k.rigPitch;
+      reloadRigYaw = k.rigYaw;
+      reloadRigRoll = k.rigRoll;
     } else {
       // A cancelled reload still reseats the cell before the support hand lets go.
-      fold = dampVal(fold, 0, 17);
+      const snapZero = (v) => (Math.abs(v) < 1e-5 ? 0 : v);
+      fold = snapZero(dampVal(fold, 0, 18));
       drop = Math.max(0, drop - dt * 10);
       if (!drop) reach = Math.max(0, reach - dt * 12);
+      magSwapArc = snapZero(dampVal(magSwapArc, 0, 18));
+      slapWeight = snapZero(dampVal(slapWeight, 0, 20));
+      slapStrike = snapZero(dampVal(slapStrike, 0, 20));
+      boltKick = snapZero(dampVal(boltKick, 0, 22));
+      reloadRigX = snapZero(dampVal(reloadRigX, 0, 18));
+      reloadRigY = snapZero(dampVal(reloadRigY, 0, 18));
+      reloadRigZ = snapZero(dampVal(reloadRigZ, 0, 18));
+      reloadRigPitch = snapZero(dampVal(reloadRigPitch, 0, 18));
+      reloadRigYaw = snapZero(dampVal(reloadRigYaw, 0, 18));
+      reloadRigRoll = snapZero(dampVal(reloadRigRoll, 0, 18));
     }
 
     poseHands();
@@ -514,15 +554,15 @@ export function createViewmodel(kind = 'rifle', {
     const bob = Math.cos(phase * 2);
 
     rig.position.set(
-      mix(hipX, 0, sightBlend) - insEnv * 0.11 + motion * sin * 0.009 - swayX * (0.28 - sightBlend * 0.21) + run * 0.045 + draw * 0.10 + stow * 0.13,
-      mix(hipY, -sightY * rigScale, sightBlend) + insEnv * 0.045 + motion * bob * 0.005 + Math.sin(phase * 0.57) * 0.002 * (1 - sightBlend)
-        - (1 - raised) * 0.66 - run * 0.043 - lower * 0.016 - fold * 0.055 - swayY * 0.28 - draw * 0.26 - belowFrame * 0.38 - stow * 0.70 + settle * 0.010,
-      mix(hipZ, -0.725, sightBlend) + insEnv * 0.10 + kick * 0.086 + run * 0.032 + fold * 0.11 + draw * 0.12 + stow * 0.07,
+      mix(hipX, 0, sightBlend) + reloadRigX - insEnv * 0.11 + motion * sin * 0.009 - swayX * (0.28 - sightBlend * 0.21) + run * 0.045 + draw * 0.10 + stow * 0.13,
+      mix(hipY, -sightY * rigScale, sightBlend) + reloadRigY + insEnv * 0.045 + motion * bob * 0.005 + Math.sin(phase * 0.57) * 0.002 * (1 - sightBlend)
+        - (1 - raised) * 0.66 - run * 0.043 - lower * 0.016 - swayY * 0.28 - draw * 0.26 - belowFrame * 0.38 - stow * 0.70 + settle * 0.010,
+      mix(hipZ, -0.725, sightBlend) + reloadRigZ + insEnv * 0.10 + kick * 0.086 + run * 0.032 + draw * 0.12 + stow * 0.07,
     );
     rig.rotation.set(
-      mix(hipPitch, 0, sightBlend) + insPitch + kick * 0.105 - swayY * 0.64 - run * 0.095 - fold * 0.19 - (1 - raised) * 0.43 - draw * 0.19 - belowFrame * 0.15 - stow * 0.29 + settle * 0.026,
-      mix(hipYaw, 0, sightBlend) + insYaw + swayX * (1.1 - sightBlend * 0.7) + run * 0.20 - fold * 0.25 + draw * 0.17 + stow * 0.15,
-      mix(-0.042, 0, sightBlend) + insRoll + motion * sin * 0.013 - swayX * 0.33 + run * 0.13 + fold * 0.56 + draw * 0.30 + stow * 0.18,
+      mix(hipPitch, 0, sightBlend) + reloadRigPitch + insPitch + kick * 0.105 - swayY * 0.64 - run * 0.095 - (1 - raised) * 0.43 - draw * 0.19 - belowFrame * 0.15 - stow * 0.29 + settle * 0.026,
+      mix(hipYaw, 0, sightBlend) + reloadRigYaw + insYaw + swayX * (1.1 - sightBlend * 0.7) + run * 0.20 + draw * 0.17 + stow * 0.15,
+      mix(-0.042, 0, sightBlend) + reloadRigRoll + insRoll + motion * sin * 0.013 - swayX * 0.33 + run * 0.13 + draw * 0.30 + stow * 0.18,
     );
 
     rig.visible = raised > 0.035 && equip > 0 && stow < 1;
@@ -533,15 +573,36 @@ export function createViewmodel(kind = 'rifle', {
   function poseHands() {
     const socket = weaponBuild.reloadSocket;
     cell.position.copy(cellRest).addScaledVector(socket.dropOffset, drop);
-    cell.rotation.z = drop * socket.pullTiltZ;
+    cell.position.x += magSwapArc * 0.048;
+    cell.position.z -= magSwapArc * 0.028;
+    cell.rotation.z = drop * socket.pullTiltZ + magSwapArc * 0.16;
+    if (weaponBuild.chargingHandle) weaponBuild.chargingHandle.position.z = boltKick;
 
     // Align the two actual surfaces in rig space throughout the pull, tilt, and reseat.
     reloadRotation.copy(cell.quaternion).multiply(reloadGripRotation);
     palmOffset.copy(leftPalmContact.position).applyQuaternion(reloadRotation);
     leftReload.copy(cellPalmContact.position).applyQuaternion(cell.quaternion).add(cell.position).sub(palmOffset);
-    leftMount.position.copy(leftRest).lerp(leftReload, reach);
-    leftMount.quaternion.copy(leftRestRotation).slerp(reloadRotation, reach);
-    leftHand.setPose(lerpHandPose(leftBasePose, HAND_POSES.gunReload, reach, handPoseBuf));
+    leftBasePos.copy(leftRest).lerp(leftReload, reach);
+    leftBaseRot.copy(leftRestRotation).slerp(reloadRotation, reach);
+    lerpHandPose(leftBasePose, HAND_POSES.gunReload, reach, handPoseBuf);
+
+    // Beat 5: crisp left-hand bolt-release / charging-handle palm slap (only once magazine is seated).
+    if (slapWeight > 1e-4 && drop === 0) {
+      const target = weaponBuild.boltSlapTarget;
+      const windX = slapStrike < 0 ? slapStrike * 0.11 : -0.026 * (1 - slapStrike);
+      boltSlapPos.set(
+        (target ? target.x : -0.084) + windX,
+        (target ? target.y : 0.032) - 0.006,
+        (target ? target.z : -0.14) + boltKick * 0.65,
+      );
+      leftMount.position.copy(leftBasePos).lerp(boltSlapPos, slapWeight);
+      leftMount.quaternion.copy(leftBaseRot).slerp(boltSlapRotation, slapWeight);
+      leftHand.setPose(lerpHandPose(handPoseBuf, HAND_POSES.gunBoltSlap, slapWeight, handPoseSlapBuf));
+    } else {
+      leftMount.position.copy(leftBasePos);
+      leftMount.quaternion.copy(leftBaseRot);
+      leftHand.setPose(handPoseBuf);
+    }
 
     // Keep each sleeve attached to its articulated wrist.
     rightHand.root.updateMatrix();

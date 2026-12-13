@@ -48,7 +48,7 @@ function lobby() {
   return { ready, socket, sent, error: nodes.get('.eq-lan-error') };
 }
 
-for (const protocol of [undefined, LAN_INPUT_PROTOCOL + 1]) {
+for (const protocol of [undefined, 2, LAN_INPUT_PROTOCOL + 1]) {
   test(`reject ${protocol === undefined ? 'v1.2.1' : 'mismatched'} host before layout confirmation`, async () => {
     const { socket, sent, error } = lobby();
     // git show v1.2.1:server/lan-room.mjs — join() sends joined, then roomChanged() broadcasts room.

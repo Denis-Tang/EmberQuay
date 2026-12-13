@@ -22,6 +22,11 @@ test('cadence counts intervals, preserves missed presses and rejects a wider tai
   for (const change of [{ mean: 91 }, { p5: 79 }, { p95: 101 }, { count: 29 }]) {
     assert.ok(!cadencePass(full, { ...full, ...change }));
   }
+  // One frame of slack: the magazine may end one frame late, never more.
+  assert.ok(cadencePass(full, { ...full, mean: 90 + 6.8 / 29, p95: 106.8 }, 6.9));
+  for (const change of [{ mean: 90 + 7 / 29 }, { p95: 107 }, { p5: 72 }]) {
+    assert.ok(!cadencePass(full, { ...full, ...change }, 6.9));
+  }
   assert.equal(cadence([], [1]).rate, null);
 });
 

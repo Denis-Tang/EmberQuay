@@ -127,7 +127,8 @@ export function installParity({ origin, ticket, spawns, quality, feel }) {
         probe.hold(['forward']);
       }
     },
-    complete: () => feel ? start && frames.at(-1).t - start >= 20200
+    // Allow three ticks for the last measured inputs to cross the proxy and be acknowledged.
+    complete: () => feel ? start && frames.at(-1).t - start >= 20250
       : frames.length && frames.at(-1).t - frames[0].t >= 8000,
     collect: () => ({ frames, arrivals, samples, move, shot, hit, events, presses, origin: performance.timeOrigin }),
   };

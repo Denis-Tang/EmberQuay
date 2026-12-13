@@ -1,7 +1,12 @@
-import {EPS, FIRE, HEAVY, LAN_WEAPONS, beginReload} from './lan-movement.js';
+import {EPS, FIRE, HEAVY, LAN_WEAPONS, beginReload, yawAngle} from './lan-movement.js';
 
 const weapons = Object.keys(LAN_WEAPONS);
 const KNIFE_CONTACT = .09, KNIFE_HEAVY_CONTACT = .23;
+
+export function rifleCooldown(left, dt, held) {
+  // Only a deadline crossed inside this frame contributes to the next round.
+  return LAN_WEAPONS.rifle.cadence + (held && left > -dt ? Math.min(0, left) : 0);
+}
 
 export function newLanLoadout() {
   return Object.fromEntries(weapons.map(weapon => {
@@ -66,7 +71,7 @@ function shotRandom(id, shot) {
 
 // Run after stepMovement. A knife starts presenting at the press and resolves against
 // the contact step's aim and targets. Both steps carry the initiating input's identity.
-export function stepLanWeapon(p, dt, control, edges, seq, scope) {
+export function stepLanWeapon(p, dt, control, edges, seq, scope, start) {
   if (seq !== p.shotSeq) {
     p.shotSeq = seq;
     p.shotIndex = 0;
@@ -118,8 +123,8 @@ export function stepLanWeapon(p, dt, control, edges, seq, scope) {
     fired.pressSeq = fireEdge?.seq ?? p.riflePress;
     fired.pressShot = fireEdge?.repress === undefined ? p.rifleRound++ : 0;
   }
-  const scheduled = rifle && control?.fire && mag.cooldown > -dt ? Math.min(0, mag.cooldown) : 0;
-  mag.cooldown = scheduled + (heavy ? w.heavyCadence : w.cadence);
+  mag.cooldown = rifle ? rifleCooldown(mag.cooldown, dt, control?.fire) : heavy ? w.heavyCadence : w.cadence;
+  if (rifle) fired.shotOffset = mag.cooldown-w.cadence;
   if (knife) {
     p.slash = fired;
     p.slashFor = heavy ? KNIFE_HEAVY_CONTACT : KNIFE_CONTACT;
@@ -131,7 +136,12 @@ export function stepLanWeapon(p, dt, control, edges, seq, scope) {
   const scoped = precision && aim && p.adsBlend > .68;
   const bloom = shotBloom({precision, scoped, aim, moving: Math.hypot(p.vx, p.vz), burst: p.burst, grounded});
   const random = shotRandom(p.id, fired);
-  const {yaw, pitch} = fireEdge ?? p;
+  let {yaw, pitch} = fireEdge ?? p;
+  if (start && fired.shotOffset < 0 && !(edges & FIRE)) {
+    const t = 1+fired.shotOffset/dt;
+    yaw = start.yaw+yawAngle(yaw-start.yaw)*t;
+    pitch = start.pitch+(pitch-start.pitch)*t;
+  }
   fired.direction = shotDirection(yaw, pitch, (random()+random()-1)*bloom, (random()+random()-1)*bloom);
   Object.assign(fired, {aim, scoped, burst: p.burst});
   return {fired, contact: fired};

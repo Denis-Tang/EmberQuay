@@ -227,7 +227,7 @@ function lanGame(server, predictor) {
     lanShots: createLanShotPresentation({predicted: assert.fail, fallback: assert.fail, hit: assert.fail, wall: assert.fail}),
     performance, SUBSTEP, lanInputDue, TAU: 2*Math.PI, maxAng: 1.5, clamp: (x, a, b) => Math.min(b, Math.max(a, x)),
     damp: (a, b, rate, dt) => b+(a-b)*Math.exp(-rate*dt), held: key => keys.has(key), rifleAim: () => false,
-    lanNames: new Map(), lanCorrection: new Vector3(), lanStepTime: 0, lanWeapon: 'rifle', weapon: 'rifle', mode: 'playing',
+    lanNames: new Map(), lanCorrection: new Vector3(), then: 0, lanStepTime: 0, lanWeapon: 'rifle', weapon: 'rifle', mode: 'playing',
     ui: {setCrosshair: noop, settings: {sensitivity: 1}}, audio: {step: noop}, equipment: {reset: noop, update: noop},
     remote: {update: noop}, fx: {update: noop}, poseCamera: noop, lanEvents: noop, tickHud: noop, config: {tick: 2},
     seq: 1, confirmedUntil: 0, lanFrame: null, lanSelf: null, lanPeers: [], lanRenderedPeers: [], lanView: undefined, lanSampleMode: undefined, lanPoseStep: 0,

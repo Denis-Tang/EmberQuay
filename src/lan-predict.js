@@ -1,4 +1,4 @@
-import { SUBSTEP, inputEdges, stepMovement } from './lan-movement.js';
+import { EPS, LAN_WEAPONS, SUBSTEP, inputEdges, stepMovement } from './lan-movement.js';
 import { stepLanWeapon, unpackLanWeapons } from './lan-weapon.js';
 
 const HISTORY_LIMIT = Math.round(2/SUBSTEP);
@@ -12,7 +12,7 @@ export function lanInputDue(accumulated, weaponEdge) {
 
 export function createLanPredictor(world) {
   const history = [], before = {x: 0, y: 0, z: 0, crouch: 0};
-  let authoritative, previousControl, predictWeapons;
+  let authoritative, previousControl, predictWeapons, hold;
   let state = {...before, alive: false, grounded: false};
 
   function rememberPose() {
@@ -38,15 +38,17 @@ export function createLanPredictor(world) {
     adopt(authoritative);
     history.length = 0;
     previousControl = undefined;
+    hold = undefined;
   }
 
   function step(control, edges, seq) {
     rememberPose();
+    const start = {yaw: state.yaw, pitch: state.pitch};
     const scope = stepMovement(world, state, SUBSTEP, control, edges);
-    if (predictWeapons) return stepLanWeapon(state, SUBSTEP, control, edges, seq, scope);
+    if (predictWeapons) return stepLanWeapon(state, SUBSTEP, control, edges, seq, scope, start);
   }
 
-  function advance(control, seq) {
+  function advance(control, seq, now) {
     if (!state.alive) return;
     const next = {...control};
     if (history.length === HISTORY_LIMIT) {
@@ -57,9 +59,38 @@ export function createLanPredictor(world) {
     }
     const edges = inputEdges(previousControl, next);
     const action = step(next, edges, seq);
+    const shot = action?.fired;
+    if (!next.fire || state.weapon !== 'rifle' || state.reloadFor || state.equipFor) hold = undefined;
+    else if (shot && Number.isFinite(now) && (!hold || shot.pressSeq !== hold.press)) {
+      hold = {press: shot.pressSeq, round: shot.pressShot, at: now};
+    }
     history.push({seq, control: next, edges});
     previousControl = next;
     return action;
+  }
+
+  // The press can borrow a tick. Anchor the render clock to that frame, not
+  // to the next send. Preview only the next ordinal on a private weapon copy.
+  function previewHeld(now, look) {
+    if (!hold || state.riflePress !== hold.press || state.reloadFor || state.equipFor ||
+        !state.loadout.rifle.ammo || state.weapon !== 'rifle') return;
+    const due = hold.at + (state.rifleRound-hold.round)*LAN_WEAPONS.rifle.cadence;
+    if (now+EPS < due || state.rifleRound <= hold.round || state.loadout.rifle.cooldown <= 0 || pendingHeld()) return;
+    const {rifle, sniper, knife} = state.loadout;
+    const copy = {...state, yaw: look.yaw, pitch: look.pitch,
+      loadout: {rifle: {...rifle}, sniper: {...sniper}, knife: {...knife}}};
+    const shot = stepLanWeapon(copy, rifle.cooldown, {fire: true}, 0, state.shotSeq)?.fired;
+    if (shot) {
+      hold.pending = shot.pressShot;
+      hold.sample = {fire: true, yaw: look.yaw, pitch: look.pitch};
+    }
+    return shot;
+  }
+
+  // Keep a sampled trigger and look through its fixed step even if the user
+  // releases between the render deadline and the next input transmission.
+  function pendingHeld() {
+    if (hold && state.riflePress === hold.press && state.rifleRound === hold.pending) return hold.sample;
   }
 
   function reconcile(self) {
@@ -91,5 +122,5 @@ export function createLanPredictor(world) {
       step: Math.hypot(state.x-before.x, state.z-before.z)};
   }
 
-  return {reset, advance, reconcile, sample, weaponState: () => state};
+  return {reset, advance, previewHeld, pendingHeld, reconcile, sample, weaponState: () => state};
 }

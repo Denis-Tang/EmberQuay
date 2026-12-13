@@ -266,10 +266,11 @@ export function createMatch(world, {players = [], botCount = 0, seconds = 300, w
 
   function shot(p, botRay, attack) {
     const weapon = p.weapon, knife = weapon === 'knife', heavy = Boolean(attack?.heavy);
-    const o = botRay?.o ?? {x: p.x, y: p.y+eyeHeight(p.crouch), z: p.z};
+    const o = botRay?.o ?? attack?.origin ?? {x: p.x, y: p.y+eyeHeight(p.crouch), z: p.z};
     const control = p.kind === 'human' ? p.control : null;
-    const view = control?.view === undefined ? undefined : control.view+(clock-control.appliedAt);
-    const peers = view !== undefined && view < clock ? rewindTargets(p, Math.max(view, clock-MAX_REWIND)) : undefined;
+    const shotOffset = attack?.shotOffset ?? 0;
+    const view = control?.view === undefined ? clock+shotOffset : control.view+(clock-control.appliedAt)+shotOffset;
+    const peers = view < clock ? rewindTargets(p, Math.max(view, clock-MAX_REWIND)) : undefined;
     let result = botRay ? trace(p, o, botRay.d, SHOT_RANGE) :
       trace(p, o, attack.direction, knife ? KNIFE_REACH : 98, peers);
     if (knife && !result.victim) {
@@ -280,11 +281,11 @@ export function createMatch(world, {players = [], botCount = 0, seconds = 300, w
     }
     const {d, distance, victim, wall} = result, head = !knife && result.head;
     const reach = !botRay && !victim && !wall && !knife ? 63 : distance;
-    const protectedHit = victim?.shieldUntil > clock;
+    const protectedHit = victim?.shieldUntil > clock+shotOffset;
     const rolledDamage = botRay && victim && !protectedHit ? botDamage(head, random) : undefined;
     events.push({type: 'shot', shooter: p.id, shooterDeaths: p.deaths, weapon,
       ...(attack ? {seq: attack.seq, shotIndex: attack.shotIndex} : {}),
-      ...(attack?.pressSeq === undefined ? {} : {pressSeq: attack.pressSeq, pressShot: attack.pressShot}),
+      ...(attack?.pressSeq === undefined ? {} : {pressSeq: attack.pressSeq, pressShot: attack.pressShot, shotOffset}),
       ...(heavy ? {heavy: true} : {}), from: [o.x, o.y, o.z],
       to: [o.x+d.x*reach, o.y+d.y*reach, o.z+d.z*reach], hit: victim?.id ?? null, head,
       wall: wall ? [wall.normal.x, wall.normal.y, wall.normal.z] : null, ...(protectedHit ? {protected: true} : {}),
@@ -333,13 +334,20 @@ export function createMatch(world, {players = [], botCount = 0, seconds = 300, w
       if (p.control && p.control.until <= clock + EPS) { p.control = null; p.edges = 0; }
       const c = p.control, edges = p.edges;
       p.edges = 0;
+      const start = {yaw: p.yaw, pitch: p.pitch, x: p.x, y: p.y, z: p.z, crouch: p.crouch};
       const scope = stepMovement(world, p, dt, c, edges);
-      const action = stepLanWeapon(p, dt, c, edges, p.ack, scope);
+      const action = stepLanWeapon(p, dt, c, edges, p.ack, scope, start);
+      if (action?.fired?.shotOffset < 0) {
+        const t = 1+action.fired.shotOffset/dt;
+        action.fired.origin = {x: mix(start.x, p.x, t), z: mix(start.z, p.z, t),
+          y: mix(start.y, p.y, t)+eyeHeight(mix(start.crouch, p.crouch, t))};
+      }
       // All attackers lose protection at fire/windup, before any hit is resolved.
-      if (action?.fired) p.shieldUntil = clock;
+      if (action?.fired) p.shieldUntil = Math.min(p.shieldUntil, clock+(action.fired.shotOffset ?? 0));
       if (action?.contact) attacks.push({p, attack: action.contact});
     }
-    // Resolve after all movements so every shot in the tick sees the same positions.
+    // Resolve only after movement. Keep roster order for simultaneous contacts.
+    attacks.sort((a, b) => (a.attack?.shotOffset ?? 0)-(b.attack?.shotOffset ?? 0));
     for (const {p, attack} of attacks) {
       if (!p.alive || over) {
         // A prior attack killed this shooter or ended the round before their shot resolved.

@@ -83,6 +83,34 @@ test('protected players trading body hits lose both shields before resolution in
   assert.deepEqual(ab, [[63, 0, 29, 'b', false], [63, 0, 29, 'a', false]]);
 });
 
+test('subtick: an in-step shot is still blocked if protection expires before the step ends', () => {
+  const {match, enter, send} = start(fixture(), {initialSpawns: spawns});
+  enter('a', 'b');
+  match.step(1.14);
+  send('a', {fire: true, pitch: -.04});
+  match.step(7*SUBSTEP);
+  const events = shots(match);
+  assert.equal(events.length, 2);
+  assert.ok(match.snapshot().clock > 1.25 && match.snapshot().clock+events[1].shotOffset < 1.25);
+  assert.equal(events[1].hit, 'b');
+  assert.equal(events[1].protected, true);
+  assert.equal(member(match, 'b').hp, 100);
+});
+
+test('subtick: resolve earlier held contact before a simultaneous step-end press in either roster order', () => {
+  for (const ids of [['a','b'], ['b','a']]) {
+    const {match, ready, send} = start(fixture(), {players: roster(...ids),
+      initialSpawns: ids.map(id => spawns[id === 'a' ? 0 : 1])});
+    ready('a', 'b');
+    send('a', {fire: true, pitch: -.04});
+    match.step(6*SUBSTEP);
+    shots(match);
+    send('b', {fire: true, yaw: Math.PI, pitch: -.04});
+    match.step(SUBSTEP);
+    assert.deepEqual(shots(match).map(e => e.shooter), ['a', 'b']);
+  }
+});
+
 test('reconnect before first activation still selects a spawn, grants protection and announces entry once', () => {
   const {match, send} = start(fixture(), {initialSpawns: [{x: 1, z: 0, yaw: 0}]});
   send('a');

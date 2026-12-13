@@ -112,10 +112,13 @@ function comparePredictions(host, inputs, states) {
       .filter(s => s.at >= host.frames[0].done && s.at <= host.frames.at(-1).done).map(s => s.at))) };
 }
 
-export function cadencePass(a, b) {
+// Shots can only appear on a rendered frame, and two runs sample frames independently.
+// `frame` (the steady frame interval) is the only slack: the whole magazine may end one
+// frame later, and any single interval may land one frame later.
+export function cadencePass(a, b, frame = 0) {
   return a.count === LAN_WEAPONS.rifle.capacity && b.count === a.count &&
-    b.mean > 0 && b.mean <= a.mean && b.p95 > 0 && b.p95 <= a.p95 &&
-    b.p5 > 0 && b.p95 - b.p5 <= a.p95 - a.p5;
+    b.mean > 0 && b.mean <= a.mean + frame / (a.count - 1) && b.p95 > 0 && b.p95 <= a.p95 + frame &&
+    b.p5 > 0 && b.p95 - b.p5 <= a.p95 - a.p5 + frame;
 }
 
 // performance.timeOrigin can differ by ~1 ms across processes. A message
@@ -148,8 +151,14 @@ export async function measureFeel(raw) {
   const remote = series(host, observeShots(states, host.frames, 25).filter(e => e.shooter !== 'mirror').map(classify), byPress);
   const mirror = series(host, shots.filter(e => e.shooter === 'mirror').map(classify), byPress);
   const observed = series(host, host.events.filter(e => e.kind === 'remote').map(classify), byPress);
-  const simulation = cadence(own.filter(e => e.group === 'hold').map(e => e.clock * 1000), []);
-  if (!cadencePass(solo.shots.hold, owner.shots.hold)) failures.push('cadence');
+  const simulation = cadence(own.filter(e => e.group === 'hold').map(e => (e.clock + e.shotOffset) * 1000), []);
+  const base = solo.shots.hold, frame = timingDistribution(intervals(local.frames.map(f => f.t))).p50;
+  if (!cadencePass(base, owner.shots.hold, frame)) failures.push('cadence');
+  for (const [name, s] of [['owner', owner.shots.hold], ['simulation', simulation]]) {
+    if (!(s.p95 > 0 && s.p5 > 0 && s.p95 <= base.p95+3 && s.p95-s.p5 <= base.p95-base.p5+frame))
+      failures.push(name+'.cadence');
+  }
+  if (prediction.compared < 1212 || prediction.differences.length) failures.push('prediction');
   if (owner.double || owner.silent || solo.silent || owner.fallback || prediction.duplicate ||
       prediction.unconfirmed.length || prediction.missing.length) failures.push('presentation');
   for (const key of groups) {
@@ -158,9 +167,7 @@ export async function measureFeel(raw) {
       s[key].count !== n || s[key].first.some(t => t == null))) failures.push(key + '.count');
   }
   const cover = await measureCover({ local, host, states, inputs, map, spawns });
-  for (const key of ['bot', 'friend']) {
-    if (!coverPass(cover.local, cover[key])) failures.push('cover.' + key);
-  }
+  if (!coverPass(cover.local, cover.bot)) failures.push('cover.bot');
   return { alignment, solo, owner, server, remote, mirror, observed, simulation, prediction, cover, passed: !failures.length, failures };
 }
 

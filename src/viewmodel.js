@@ -505,9 +505,6 @@ export function createViewmodel(kind = 'rifle', {
       }
     }
 
-    // Frame the handoff in the lower third. The prop variants have different
-    // rest depths, so allow extra room for a contact close to the camera.
-    const pullBack = .217 + Math.max(0, cellRest.z + .20) * rigScale;
     const hipX = (sniper ? 0.365 : 0.315) * clamp(aspect / 1.45, 0.58, 1.06);
     const hipY = sniper ? -0.360 : -0.308;
     const hipZ = sniper ? -0.845 : -0.785;
@@ -515,21 +512,12 @@ export function createViewmodel(kind = 'rifle', {
     const hipPitch = sniper ? 0.035 : collinearAim.pitch;
     const hipYaw = sniper ? 0.168 : collinearAim.yaw;
 
-    // Keep the full extraction stroke in view with the larger gloves.
-    const bullpup = !sniper && currentWeaponStyle === 'shadow';
+    // Use the original high-workspace framing for each variant.
     const motionOptions = reload > 0 ? {
       isSniper: sniper,
-      isBullpup: bullpup,
-      framing: {
-        shift: sniper ? .106 : bullpup ? -.012 : .04,
-        lift: .229,
-        push: -pullBack,
-        pitch: -.363 + .035 - hipPitch,
-        yaw: .32 + .14 * ramp(.90, 1.68, aspect) - (sniper ? .12 : 0),
-        roll: bullpup ? .46 : .40,
-      },
+      isBullpup: !sniper && currentWeaponStyle === 'shadow',
     } : undefined;
-    const { drop, pressure, rigX, rigY, rigZ, rigPitch, rigYaw, rigRoll } =
+    const { pressure, rigX, rigY, rigZ, rigPitch, rigYaw, rigRoll } =
       handoff.update(dt, reload, motionOptions);
 
     // Keep the same orientation on the first frame of a cancelled inspection.
@@ -563,11 +551,11 @@ export function createViewmodel(kind = 'rifle', {
     rig.position.set(
       mix(hipX, 0, sightBlend) - insEnv * .044 + rigX + motion * sin * 0.009 - swayX * (0.28 - sightBlend * 0.21) + run * 0.045 + draw * 0.10 + stow * 0.13,
       mix(hipY, -sightY * rigScale, sightBlend) + insEnv * (highProfile ? .015 : .098) + motion * bob * 0.005 + Math.sin(phase * 0.57) * 0.002 * (1 - sightBlend)
-        - (1 - raised) * 0.66 - run * 0.043 - lower * 0.016 + rigY + drop * .103 - landing * .018 - swayY * 0.28 - draw * 0.26 - belowFrame * 0.38 - stow * 0.70 + settle * 0.010,
-      mix(hipZ, -0.725, sightBlend) + insEnv * 0.10 + kick * 0.086 + run * 0.032 + rigZ - drop * .14 + draw * 0.12 + stow * 0.07,
+        - (1 - raised) * 0.66 - run * 0.043 - lower * 0.016 + rigY - landing * .018 - swayY * 0.28 - draw * 0.26 - belowFrame * 0.38 - stow * 0.70 + settle * 0.010,
+      mix(hipZ, -0.725, sightBlend) + insEnv * 0.10 + kick * 0.086 + run * 0.032 + rigZ + draw * 0.12 + stow * 0.07,
     );
     rig.rotation.set(
-      mix(hipPitch, 0, sightBlend) + insPitch + kick * 0.105 - swayY * 0.64 - run * 0.095 + rigPitch - drop * (sniper ? .066 : .03) - landing * .032 - (1 - raised) * 0.43 - draw * 0.19 - belowFrame * 0.15 - stow * 0.29 + settle * 0.026,
+      mix(hipPitch, 0, sightBlend) + insPitch + kick * 0.105 - swayY * 0.64 - run * 0.095 + rigPitch - landing * .032 - (1 - raised) * 0.43 - draw * 0.19 - belowFrame * 0.15 - stow * 0.29 + settle * 0.026,
       mix(hipYaw, 0, sightBlend) + insYaw + swayX * (1.1 - sightBlend * 0.7) + run * 0.20 + rigYaw + draw * 0.17 + stow * 0.15,
       mix(-0.042, 0, sightBlend) + insRoll + motion * sin * 0.013 - swayX * 0.33 + run * 0.13 + rigRoll + draw * 0.30 + stow * 0.18,
     );
@@ -616,9 +604,9 @@ export function createViewmodel(kind = 'rifle', {
     if (slapWeight > 1e-4 && drop === 0) {
       const target = weaponBuild.boltSlapTarget;
       const windX = slapStrike < 0 ? slapStrike * 0.11 : -0.026 * (1 - slapStrike);
-      // Offset the scaled palm pads from the contact target at peak.
+      // Leave clearance for the sculpted pads and wrist collar at full scale.
       boltSlapPos.set(
-        (target ? target.x - .0125 : -.1221) + windX,
+        (target ? target.x - .0175 : -.1255) + windX,
         (target ? target.y : 0.032) - 0.006,
         (target ? target.z : -0.14) + boltKick * 0.65,
       );

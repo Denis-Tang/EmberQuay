@@ -4,41 +4,11 @@ import {
   glowAuraMaterial,
   glowCoreMaterial,
   holoPanelMaterial,
+  loftRings,
   studioFinish,
 } from './weapon-fx.js';
 
 const UP = new THREE.Vector3(0, 1, 0);
-
-// Hand materials are procedural. Share vertices across the wrap instead of
-// splitting the normals at a UV seam. Rings progress along +Y, from +X to +Z.
-function shell(rings, endY) {
-  const n = rings[0].length;
-  const last = (rings.length - 1) * n;
-  const points = rings.flat(2);
-  const indices = [];
-  for (let i = 0; i < last; i++) {
-    const j = (i + 1) % n ? i + 1 : i + 1 - n;
-    indices.push(i, i + n, j + n, i, j + n, j);
-  }
-  for (const base of [0, last]) {
-    const ring = rings[base / n];
-    const center = points.length / 3;
-    for (let axis = 0; axis < 3; axis++) {
-      const average = ring.reduce((sum, p) => sum + p[axis], 0) / n;
-      points.push(axis === 1 && base === last ? endY ?? average : average);
-    }
-    for (let i = 0; i < n; i++) {
-      const a = base + i, b = base + (i + 1) % n;
-      if (base === 0) indices.push(center, a, b);
-      else indices.push(center, b, a);
-    }
-  }
-  const geo = new THREE.BufferGeometry();
-  geo.setAttribute('position', new THREE.Float32BufferAttribute(points, 3));
-  geo.setIndex(indices);
-  geo.computeVertexNormals();
-  return geo;
-}
 
 // Sculpted anatomical palm profile in canonical hand-local space:
 // +Y = distal (toward fingertips), +Z = dorsal (back of hand), +X = radial (thumb side for left hand; mirrored for right).
@@ -133,9 +103,9 @@ function evalPalmRingPoint(sec, a, mirror = 1) {
   return [sx * mirror, y, sz];
 }
 
-// High-detail sculpted anatomical palm (13 sections x 20 radial segments).
+// High-detail sculpted anatomical palm (13 sections x 28 radial segments).
 function buildPalmGeometry(mirror = 1) {
-  const segs = 20;
+  const segs = 28;
   const rings = PALM_SECTIONS.map((sec) => {
     const ring = [];
     for (let i = 0; i < segs; i++) {
@@ -145,35 +115,137 @@ function buildPalmGeometry(mirror = 1) {
     if (mirror < 0) ring.reverse();
     return ring;
   });
-  return shell(rings);
+  return loftRings(rings, { capStart: true, capEnd: true });
 }
 
-// Three anti-slip panels share a mesh. Tuck their edges into the palm
-// and leave the middle ring clear for the reload contact.
-function buildPalmPads(mirror) {
-  const points = [], indices = [];
-  function patch(u0, u1, y0, y1, cols, rows) {
-    for (let j = 0; j <= rows; j++) {
-      const section = samplePalmSection(THREE.MathUtils.lerp(y0, y1, j / rows));
-      for (let i = 0; i <= cols; i++) {
-        const u = THREE.MathUtils.lerp(u0, u1, i / cols);
-        const [x, y, z] = evalPalmRingPoint(section, -Math.acos(u), mirror);
-        const edge = !i || !j || i === cols || j === rows;
-        const n = points.length / 3;
-        points.push(x, y, z + (edge ? .0004 : -.0024));
-        if (i && j) indices.push(n-cols-2, n-1, n, n-cols-2, n, n-cols-1);
-      }
+// Stitch an outer surface grid, inner surface grid, and 4 perimeter rim walls into a closed BufferGeometry.
+function stitchShellGrid(outer, inner, uSteps, vSteps, flipWinding = false) {
+  const positions = [];
+  const uvs = [];
+  const indices = [];
+  const stride = uSteps + 1;
+  const gridCount = stride * (vSteps + 1);
+
+  for (let iv = 0; iv <= vSteps; iv++) {
+    const v = iv / vSteps;
+    for (let iu = 0; iu <= uSteps; iu++) {
+      const p = outer[iv][iu];
+      positions.push(p[0], p[1], p[2]);
+      uvs.push(iu / uSteps, v);
     }
   }
-  patch(-.78, .76, .022, .047, 6, 3);
-  patch(-.82, -.18, -.038, .014, 3, 4);
-  patch(.22, .80, -.038, .004, 3, 4);
-  if (mirror < 0) indices.reverse();
+  for (let iv = 0; iv <= vSteps; iv++) {
+    const v = iv / vSteps;
+    for (let iu = 0; iu <= uSteps; iu++) {
+      const p = inner[iv][iu];
+      positions.push(p[0], p[1], p[2]);
+      uvs.push(iu / uSteps, v);
+    }
+  }
+
+  const pushTri = (a, b, c) => {
+    if (flipWinding) indices.push(a, c, b);
+    else indices.push(a, b, c);
+  };
+
+  for (let iv = 0; iv < vSteps; iv++) {
+    for (let iu = 0; iu < uSteps; iu++) {
+      const a = iv * stride + iu;
+      const b = a + stride;
+      pushTri(a, a + 1, b);
+      pushTri(a + 1, b + 1, b);
+    }
+  }
+  for (let iv = 0; iv < vSteps; iv++) {
+    for (let iu = 0; iu < uSteps; iu++) {
+      const a = gridCount + iv * stride + iu;
+      const b = a + stride;
+      pushTri(a, b, a + 1);
+      pushTri(a + 1, b, b + 1);
+    }
+  }
+  for (let iu = 0; iu < uSteps; iu++) {
+    const o0 = iu, o1 = iu + 1;
+    const i0 = gridCount + o0, i1 = gridCount + o1;
+    pushTri(o0, i0, o1);
+    pushTri(o1, i0, i1);
+  }
+  for (let iu = 0; iu < uSteps; iu++) {
+    const o0 = vSteps * stride + iu, o1 = o0 + 1;
+    const i0 = gridCount + o0, i1 = gridCount + o1;
+    pushTri(o0, o1, i0);
+    pushTri(o1, i1, i0);
+  }
+  for (let iv = 0; iv < vSteps; iv++) {
+    const o0 = iv * stride, o1 = o0 + stride;
+    const i0 = gridCount + o0, i1 = gridCount + o1;
+    pushTri(o0, o1, i0);
+    pushTri(o1, i1, i0);
+  }
+  for (let iv = 0; iv < vSteps; iv++) {
+    const o0 = iv * stride + uSteps, o1 = o0 + stride;
+    const i0 = gridCount + o0, i1 = gridCount + o1;
+    pushTri(o0, i0, o1);
+    pushTri(o1, i0, i1);
+  }
+
   const geo = new THREE.BufferGeometry();
-  geo.setAttribute('position', new THREE.Float32BufferAttribute(points, 3));
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
   geo.setIndex(indices);
   geo.computeVertexNormals();
   return geo;
+}
+
+// Builds a closed, beveled curved shell conforming flush onto either the dorsal (+1) or volar (-1) palm surface.
+function buildConformingPalmPatch({
+  uMin, uMax, yMin, yMax,
+  uRangeFn = null,
+  side = 1,
+  offset = 0.0012,
+  thickness = 0.0026,
+  uSteps = 14,
+  vSteps = 10,
+  mirror = 1,
+  sculptFn = null,
+}) {
+  const outer = [];
+  const inner = [];
+  for (let iv = 0; iv <= vSteps; iv++) {
+    const v = iv / vSteps;
+    const y = THREE.MathUtils.lerp(yMin, yMax, v);
+    const sec = samplePalmSection(y);
+    const [rowUMin, rowUMax] = uRangeFn ? uRangeFn(v) : [uMin, uMax];
+    const rowOut = [];
+    const rowIn = [];
+    for (let iu = 0; iu <= uSteps; iu++) {
+      const u = iu / uSteps;
+      const uSigned = THREE.MathUtils.lerp(rowUMin, rowUMax, u);
+      const a = side > 0
+        ? Math.PI * 0.5 - uSigned * (Math.PI * 0.44)
+        : -Math.PI * 0.5 + uSigned * (Math.PI * 0.44);
+      const base = evalPalmRingPoint(sec, a, mirror);
+      const nx = Math.cos(a) * mirror * 0.36;
+      const nz = Math.sin(a);
+      const nLen = Math.hypot(nx, nz) || 1;
+      const onx = nx / nLen;
+      const onz = nz / nLen;
+
+      const edgeU = Math.min(u, 1 - u);
+      const edgeV = Math.min(v, 1 - v);
+      const edgeDist = Math.min(edgeU, edgeV);
+      const bevel = THREE.MathUtils.smoothstep(edgeDist, 0.0, 0.14);
+      const extra = sculptFn ? sculptFn(u, v, base[0] * mirror, y) : 0;
+      const hOut = offset + (thickness + extra) * (0.28 + 0.72 * bevel);
+      const hIn = Math.max(-0.0012, offset - 0.0008);
+
+      rowOut.push([base[0] + onx * hOut, base[1], base[2] + onz * hOut]);
+      rowIn.push([base[0] + onx * hIn, base[1], base[2] + onz * hIn]);
+    }
+    outer.push(rowOut);
+    inner.push(rowIn);
+  }
+  return stitchShellGrid(outer, inner, uSteps, vSteps, mirror * side < 0);
 }
 
 function evalPhalanxRadius(rBase, rTip, t, tipRound) {
@@ -195,57 +267,141 @@ function evalPhalanxRadius(rBase, rTip, t, tipRound) {
   return baseR * waist;
 }
 
-// Keep the joint center at the bone endpoint. The rolled surface extends
-// around that pivot so the next segment can curl without opening a wedge.
-function buildPhalanxGeometry(rBase, rTip, len, flat = 0.86, tipRound = false, hem = false) {
-  // MERGE-DECISION: sample the sculpted pads on shared rings to retain
-  // the two-hand mesh budget and continuous joint rolls during flexion.
-  const rows = (tipRound ? [0, .24, .5, .72] : [0, .46, .84, 1])
-    .map(t => [t * len, evalPhalanxRadius(rBase, rTip, t, tipRound)]);
-  if (hem) rows.splice(2, 1, [len*.74, rTip*.98], [len*.80, rTip*1.08], [len*.9, rTip*1.07]);
-  const [neck, radius] = rows.at(-1);
-  const depth = tipRound ? len - neck : radius * flat;
-  for (const angle of [Math.PI / 6, Math.PI / 3, Math.PI * 0.43]) {
-    rows.push([neck + depth * Math.sin(angle), radius * Math.cos(angle)]);
-  }
-  const segments = 10;
-  const rings = rows.map(([y, r]) => Array.from({ length: segments }, (_, i) => {
-    const a = Math.PI * 2 * i / segments;
-    const ca = Math.cos(a), sa = Math.sin(a);
-    const t = Math.min(1, y / (tipRound ? len * .80 : len));
-    const pad = Math.sin(t * Math.PI) * r * (tipRound ? .15 : .13);
-    const x = Math.sign(ca) * Math.abs(ca) ** .92 * r;
-    const z = sa * r * flat * (sa > 0 ? .96 : 1.02) - pad * Math.max(0, -sa) ** 1.4;
-    return [x, y, z];
-  }));
-  const geo = shell(rings, neck + depth);
-  if (hem) {
-    const shades = [], tint = new THREE.Color();
-    for (const color of [0x191e25,0x333c4b,0x1b212b,0x64504b,0x292e37,0x241d20,0x19171b,0x19171b,0x19171b]) {
-      tint.setHex(color);
-      for (let i=0; i<segments; i++) shades.push(tint.r,tint.g,tint.b);
+// Sculpted anatomical finger phalanx extending along +Y from 0 to len.
+// Gently flattened dorsal bed, fuller volar soft-tissue finger pad, subtle mid-shaft waist,
+// and hemispherical dome fingertip with unified pole normal.
+function buildPhalanxGeometry(rBase, rTip, len, flat = 0.86, tipRound = false) {
+  const segs = tipRound ? 22 : 18;
+  const rings = [];
+
+  if (tipRound) {
+    const bodyLen = len * 0.72;
+    const domeLen = len - bodyLen;
+    const bodyTs = [0.00, 0.14, 0.30, 0.48, 0.62, 0.72];
+    for (const f of bodyTs) {
+      const r = evalPhalanxRadius(rBase, rTip, f, true);
+      const padBulge = Math.sin(THREE.MathUtils.clamp(f / 0.80, 0, 1) * Math.PI) * r * 0.15;
+      const ring = [];
+      for (let i = 0; i < segs; i++) {
+        const a = (i / segs) * Math.PI * 2;
+        const ca = Math.cos(a), sa = Math.sin(a);
+        const sx = Math.sign(ca) * Math.pow(Math.abs(ca), 0.92) * r;
+        const dorsalFlat = sa > 0 ? 0.94 : 1.0;
+        const volarPad = sa < 0 ? padBulge * Math.pow(-sa, 1.4) : 0;
+        const sz = sa * r * flat * dorsalFlat - volarPad;
+        ring.push([sx, f * len, sz]);
+      }
+      rings.push(ring);
     }
-    shades.push(0,0,0,0,0,0);
-    geo.setAttribute('color',new THREE.Float32BufferAttribute(shades,3));
+    const rNeck = evalPhalanxRadius(rBase, rTip, 0.72, true);
+    for (const phi of [0.22, 0.46, 0.72, 0.98, 1.24, 1.46, 1.54]) {
+      const c = Math.cos(phi), s = Math.sin(phi);
+      const r = Math.max(0.00012, rNeck * c);
+      const y = bodyLen + domeLen * s;
+      const padTip = c * rNeck * 0.08;
+      const ring = [];
+      for (let i = 0; i < segs; i++) {
+        const a = (i / segs) * Math.PI * 2;
+        const ca = Math.cos(a), sa = Math.sin(a);
+        const volarPad = sa < 0 ? padTip * (-sa) : 0;
+        ring.push([ca * r, y, sa * r * flat - volarPad]);
+      }
+      rings.push(ring);
+    }
+    const geo = loftRings(rings, { capStart: true, capEnd: true });
+    const nrm = geo.attributes.normal;
+    nrm.setXYZ(nrm.count - 1, 0, 1, 0);
+    nrm.needsUpdate = true;
+    return geo;
   }
-  return geo;
+
+  const steps = [0.00, 0.10, 0.24, 0.40, 0.56, 0.72, 0.86, 0.94, 1.00];
+  for (const t of steps) {
+    const r = evalPhalanxRadius(rBase, rTip, t, false);
+    const pad = Math.sin(t * Math.PI) * r * 0.13;
+    const dorsalJoint = (Math.exp(-Math.pow(t / 0.16, 2)) * 0.06 + Math.exp(-Math.pow((1 - t) / 0.16, 2)) * 0.05) * r;
+    const ring = [];
+    for (let i = 0; i < segs; i++) {
+      const a = (i / segs) * Math.PI * 2;
+      const ca = Math.cos(a), sa = Math.sin(a);
+      const sx = Math.sign(ca) * Math.pow(Math.abs(ca), 0.91) * r;
+      const zScale = sa > 0 ? flat * 0.96 : flat * 1.02;
+      const sz = sa * r * zScale + (sa > 0 ? dorsalJoint * sa : -pad * Math.pow(-sa, 1.3));
+      ring.push([sx, t * len, sz]);
+    }
+    rings.push(ring);
+  }
+  return loftRings(rings, { capStart: true, capEnd: true });
 }
 
-// A low curved shield with tucked corners; the long edges follow finger curvature.
-function fingerShield(width, height, depth) {
-  const rings = [[-0.50, 0.55, 0.55], [-0.37, 1, 1], [0.29, 0.92, 0.96], [0.50, 0.61, 0.48]]
-    .map(([y, w, h]) => Array.from({ length: 8 }, (_, i) => {
-      const a = Math.PI * i / 4;
-      const x = Math.cos(a) * w;
-      return [x * width * 0.5, y * height, (Math.sin(a) * h * 0.5 - x * x * 0.47) * depth];
-    }));
-  return shell(rings);
+// Curved beveled armor/pad shield wrapping flush around the dorsal surface of a finger phalanx.
+function buildCurvedFingerShield({
+  rBase, rTip, len, flat = 0.86,
+  tStart = 0.14, tEnd = 0.78,
+  halfArc = 0.85,
+  offset = 0.0005,
+  thickness = 0.0022,
+  tipRound = false,
+  ribs = 0,
+  uSteps = 10,
+  vSteps = 8,
+}) {
+  const outer = [];
+  const inner = [];
+  for (let iv = 0; iv <= vSteps; iv++) {
+    const v = iv / vSteps;
+    const t = THREE.MathUtils.lerp(tStart, tEnd, v);
+    const y = t * len;
+    const r = evalPhalanxRadius(rBase, rTip, t, tipRound);
+    const endTaper = 0.76 + 0.24 * Math.sin(THREE.MathUtils.clamp(v * 0.88 + 0.06, 0.05, 0.95) * Math.PI);
+    const arc = halfArc * endTaper;
+    const ribBoost = ribs > 0 ? (0.5 + 0.5 * Math.cos(v * Math.PI * 2 * ribs)) * thickness * 0.36 : 0;
+    const rowOut = [];
+    const rowIn = [];
+    for (let iu = 0; iu <= uSteps; iu++) {
+      const u = iu / uSteps;
+      const ang = Math.PI * 0.5 + (u * 2 - 1) * arc;
+      const ca = Math.cos(ang), sa = Math.sin(ang);
+      const edgeDist = Math.min(u, 1 - u, v, 1 - v);
+      const bevel = THREE.MathUtils.smoothstep(edgeDist, 0.0, 0.18);
+      const hOut = offset + (thickness + ribBoost) * (0.25 + 0.75 * bevel);
+      const hIn = offset - 0.0008;
+      rowOut.push([ca * (r + hOut), y, sa * (r * flat + hOut)]);
+      rowIn.push([ca * (r + hIn), y, sa * (r * flat + hIn)]);
+    }
+    outer.push(rowOut);
+    inner.push(rowIn);
+  }
+  return stitchShellGrid(outer, inner, uSteps, vSteps, true);
+}
+
+// Sculpted rolled stitched hem cuff for half-finger glove transitions (proximal glove -> bare skin).
+function buildFingerHemCuff(r, flat = 0.86, height = 0.0048) {
+  const segs = 20;
+  const rows = [
+    [-0.50, 0.98],
+    [-0.25, 1.07],
+    [ 0.10, 1.10],
+    [ 0.38, 1.06],
+    [ 0.50, 0.96],
+  ];
+  const rings = rows.map(([f, sc]) => {
+    const ring = [];
+    for (let i = 0; i < segs; i++) {
+      const a = (i / segs) * Math.PI * 2;
+      const ca = Math.cos(a), sa = Math.sin(a);
+      const stitch = 1.0 + 0.015 * Math.cos(a * 10);
+      ring.push([ca * r * sc * stitch, f * height, sa * r * flat * sc * stitch]);
+    }
+    return ring;
+  });
+  return loftRings(rings, { capStart: false, capEnd: false });
 }
 
 // Sculpted multi-turn overlapping athletic grip tape wrap around middle phalanx (clears volar pad cleanly).
 function buildAthleticTapeWrap(rBase, rTip, len, flat = 0.86) {
-  const segs = 10;
-  const rows = 8;
+  const segs = 22;
+  const rows = 14;
   const rings = [];
   for (let ir = 0; ir <= rows; ir++) {
     const v = ir / rows;
@@ -267,32 +423,42 @@ function buildAthleticTapeWrap(rBase, rTip, len, flat = 0.86) {
     }
     rings.push(ring);
   }
-  return shell(rings);
+  return loftRings(rings, { capStart: true, capEnd: true });
 }
 
-// Anatomical curved fingernail conforming flush to the tapered dorsal surface of the fingertip.
+// Anatomical curved fingernail conforming flush to the tapered dorsal surface of the fingertip,
+// with outward (+Z) front-face winding so dorsal nails render cleanly without backface culling.
 function buildCurvedNailGeometry(rBase, rTip, len, flat = 0.84) {
-  const uSteps = 6;
-  const vSteps = 4;
+  const uSteps = 12;
+  const vSteps = 9;
   const positions = [];
   const uvs = [];
   const indices = [];
 
-  const radiusAt = t => evalPhalanxRadius(rBase, rTip, t, true);
+  const radiusAt = (t) => evalPhalanxRadius(rBase, rTip, t, true);
 
-  const tStart = 0.42;
-  const tEnd = 0.86;
+  const tStart = 0.34;
+  const tEnd = 0.84;
   for (let iv = 0; iv <= vSteps; iv++) {
     const v = iv / vSteps;
     const t = THREE.MathUtils.lerp(tStart, tEnd, v);
     const y = t * len;
     const r = radiusAt(t);
-    const halfArc = 0.62 * Math.sin(THREE.MathUtils.clamp(v * 0.86 + 0.07, 0.05, 0.95) * Math.PI) ** 0.35;
+    const archCurve = Math.sin(THREE.MathUtils.clamp(v * 0.84 + 0.08, 0.05, 0.95) * Math.PI);
+    const halfArc = 0.80 * Math.pow(archCurve, 0.22);
+    const freeLift = THREE.MathUtils.smoothstep(v, 0.72, 1.0) * 0.00045;
+    const cuticleTuck = (1 - THREE.MathUtils.smoothstep(v, 0.0, 0.14)) * -0.00028;
     for (let iu = 0; iu <= uSteps; iu++) {
       const u = iu / uSteps;
-      const ang = Math.PI / 2 + (u * 2 - 1) * halfArc;
-      const edgeTuck = Math.cos((u * 2 - 1) * (Math.PI / 2)) * 0.00055 - 0.00018;
-      positions.push(Math.cos(ang) * (r + edgeTuck), y, Math.sin(ang) * (r * flat + edgeTuck));
+      const uCentered = u * 2 - 1;
+      const ang = Math.PI * 0.5 + uCentered * halfArc;
+      const edgeTuck = Math.cos(uCentered * (Math.PI * 0.5)) * 0.00072 - 0.00018 + freeLift + cuticleTuck;
+      const tipArchY = Math.cos(uCentered * (Math.PI * 0.5)) * 0.00045 * v;
+      positions.push(
+        Math.cos(ang) * (r + edgeTuck),
+        y + tipArchY,
+        Math.sin(ang) * (r * flat * 0.94 + edgeTuck),
+      );
       uvs.push(u, v);
     }
   }
@@ -301,6 +467,7 @@ function buildCurvedNailGeometry(rBase, rTip, len, flat = 0.84) {
     for (let iu = 0; iu < uSteps; iu++) {
       const a = iv * stride + iu;
       const b = a + stride;
+      // u sweeps -X, v sweeps +Y => (a, b, a+1) yields outward +Z normal.
       indices.push(a, b, a + 1, a + 1, b, b + 1);
     }
   }
@@ -309,6 +476,14 @@ function buildCurvedNailGeometry(rBase, rTip, len, flat = 0.84) {
   geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
   geo.setIndex(indices);
   geo.computeVertexNormals();
+  // Carry the nail bed's normals over the tucked free edge without moving it.
+  const normals = geo.attributes.normal;
+  const normal = new THREE.Vector3(), bed = new THREE.Vector3();
+  for (let i = (vSteps - 1) * stride; i < normals.count; i++) {
+    bed.fromBufferAttribute(normals, (vSteps - 2) * stride + i % stride);
+    normal.fromBufferAttribute(normals, i).lerp(bed, 0.65).normalize();
+    normals.setXYZ(i, normal.x, normal.y, normal.z);
+  }
   return geo;
 }
 
@@ -323,7 +498,7 @@ function buildThenarBlendGeometry(mirror = 1) {
     [0.041,  0.000, -0.026, 0.0148, 0.0128],
     [0.043,  0.009, -0.030, 0.0112, 0.0100],
   ];
-  const segs = 12;
+  const segs = 18;
   const rings = sections.map(([cx, cy, cz, rx, rz]) => {
     const ring = [];
     for (let i = 0; i < segs; i++) {
@@ -337,232 +512,130 @@ function buildThenarBlendGeometry(mirror = 1) {
     if (mirror < 0) ring.reverse();
     return ring;
   });
-  return shell(rings);
+  return loftRings(rings, { capStart: true, capEnd: true });
 }
 
-// The band edges are rows of the sleeve itself. They taper with the arm and
-// stay attached during animation, including when seen edge-on in inspection.
-function buildForearmGeometry(style, mirror, extend) {
-  const rows = extend ? [[-0.70, 0, 0.009, 1]] : [];
-  const wrapped = style === 'shadow';
-  const steps = wrapped ? 9 : style === 'luminous' ? 10 : 20;
-  for (let i = 0; i <= steps; i++) rows.push([i / steps * (wrapped ? 0.47 : 1), 0, 0, 1]);
-  if (wrapped) {
-    // [along sleeve, diagonal, relief, lightness]. Tuck the cloth into each hem.
-    for (const [mid, tilt] of [[0.55, 0.026], [0.66, -0.023], [0.77, 0.022]]) {
-      rows.push([mid - 0.027, tilt, -0.001, 0.48], [mid - 0.019, tilt, 0.002, 1.7],
-        [mid - 0.013, tilt, 0.003, 2.4], [mid + 0.014, tilt, 0.003, 1.8],
-        [mid + 0.019, tilt, 0.002, 2.2], [mid + 0.025, tilt, -0.001, 0.55]);
+// Sculpted forearm sleeve extending from y=0 (elbow end) to y=1 (wrist end), scaled dynamically along Y.
+function buildForearmGeometry(style, mirror = 1) {
+  const segs = 28;
+  const rows = 26;
+  const rings = [];
+  for (let r = 0; r <= rows; r++) {
+    const t = r / rows;
+    const rx = THREE.MathUtils.lerp(0.062, 0.0335, Math.pow(t, 0.82)) * (1 + 0.085 * Math.sin(t * Math.PI));
+    const rz = rx * 0.82;
+    const ring = [];
+    for (let i = 0; i < segs; i++) {
+      const a = (i / segs) * Math.PI * 2;
+      const ca = Math.cos(a), sa = Math.sin(a);
+      let fold = 0;
+      if (style === 'tactical') {
+        const bunch = Math.exp(-Math.pow((t - 0.74) / 0.14, 2));
+        fold = (0.024 + 0.058 * bunch) * Math.sin(t * 30 + Math.cos(a * 2 + t * 5.2) * 1.5);
+        const seam = Math.exp(-Math.pow(a - Math.PI * 1.5, 2) / 0.06) * -0.022;
+        fold += seam;
+      } else if (style === 'shadow') {
+        fold = 0.024 * Math.sin(t * 24 + a * 2) + 0.012 * Math.cos(t * 42 - a);
+      } else {
+        fold = 0.012 * Math.cos(t * 16) + 0.008 * Math.cos(a * 4);
+      }
+      const x = ca * rx * (1 + fold) - mirror * 0.006 * Math.sin(t * Math.PI);
+      const z = sa * rz * (1 + fold * 0.85);
+      ring.push([x, t, z]);
     }
-    rows.push([0.83, 0, 0, 1], [0.94, 0, 0, 1], [1, 0, 0, 1]);
+    rings.push(ring);
   }
-  const shades = [];
-  const segments = style === 'luminous' ? 16 : 20;
-  const rings = rows.map(([height, tilt, relief, tint]) => Array.from({ length: segments }, (_, i) => {
-    const a = i * 2 * Math.PI / segments;
-    const ca = Math.cos(a), sa = Math.sin(a);
-    const along = height + tilt * ca * mirror;
-    const t = Math.max(0, along);
-    const rx = THREE.MathUtils.lerp(0.062, 0.033, Math.pow(t, 0.82)) * (1 + 0.08 * Math.sin(t * Math.PI));
-    let fold = 0.01 * Math.cos(t * 14);
-    if (style === 'tactical') {
-      const bunch = Math.exp(-Math.pow((t - 0.74) / 0.14, 2));
-      fold = (0.025 + 0.055 * bunch) * Math.sin(t * 28 + Math.cos(a * 2 + t * 5) * 1.4);
-    } else if (wrapped) {
-      fold = 0.034 * Math.sin(t * 25 + Math.sin(a * 2 + t * 4) * 1.65);
-      const facing = Math.max(0,ca*mirror);
-      const binding = relief === .003 && facing > .92;
-      if (binding) shades.push(12,1.55,1.26);
-      else shades.push(tint,tint*1.07,tint*1.13);
-    }
-    return [
-      ca * (rx * (1 + fold) + relief) - mirror * 0.015 * Math.sin(t * Math.PI),
-      along,
-      sa * (rx * 0.82 * (1 + fold * 0.85) + relief) + 0.008 * Math.sin(t * Math.PI),
-    ];
-  }));
-  const geo = shell(rings);
-  if (wrapped) {
-    shades.push(1, 1, 1, 1, 1, 1);
-    geo.setAttribute('color', new THREE.Float32BufferAttribute(shades, 3));
-  }
-  return geo;
+  return loftRings(rings, { capStart: true, capEnd: false });
 }
 
-// One fitted surface across all four metacarpals. Height and lightness
-// are sampled separately so each crease still reads at gameplay scale.
-const inlays = {
-  shadow:   { base: 0x333e4a, pad: 0x45505e, welt: 0xcd3e39, thread: 0xd5987f, trough: 0x131721 },
-  tactical: { base: 0x455248, pad: 0x596873, welt: 0x939e88, thread: 0xe0c494, trough: 0x1d2828 },
-  luminous: { base: 0xc7d6e1, pad: 0xf0f6fa, welt: 0x36ddff, thread: 0x87f9ff, trough: 0x2b414d },
-};
-
-const knuckles = [
-  { x:  0.029, y: 0.0415, r: 0.0086, h: 1.00 },
-  { x:  0.009, y: 0.0435, r: 0.0090, h: 1.08 },
-  { x: -0.012, y: 0.0405, r: 0.0084, h: 0.96 },
-  { x: -0.030, y: 0.0360, r: 0.0074, h: 0.82 },
-];
-
-function buildDorsal(group, style, mirror, finish, light) {
-  const colors = inlays[style] ?? inlays.tactical, luminous = style === 'luminous';
-  const vertices = [], indices = [], shades = [];
-  // y, fraction of palm width, lift at the crown, finish, lightness.
-  // Narrow double rows form the recessed piping below the knuckles.
-  const rows = [
-    [-.040, .60, -.0030, 'trough', 1],
-    [-.033, .67,  .0014, 'base', .78],
-    [-.026, .73,  .0020, 'base', 1],
-    [-.017, .78,  .0010, 'trough', 1],
-    [-.013, .80,  .0029, 'base', .98],
-    [ .008, .85,  .0039, 'base', 1.08],
-    [ .012, .87,  .0022, 'trough', 1],
-    [ .014, .88,  .0023, 'welt', .85],
-    [ .016, .89,  .0024, 'welt', 1.35],
-    [ .019, .90,  .0016, 'trough', 1],
-    [ .027, .92,  .0030, 'base', 1],
-    [ .030, .93,  .0015, 'trough', 1],
-    [ .034, .95,  .0047, 'pad', .86],
-    [ .041, .95,  .0068, 'pad', 1.2],
-    [ .048, .93,  .0040, 'pad', .77],
-    [ .053, .91, -.0030, 'trough', 1],
+// Sculpted ergonomic 4-dome dorsal knuckle guard conforming to the metacarpal arch.
+function buildSculptedKnuckleGuard(mirror = 1, {
+  style = 'tactical',
+  offset = 0.0018,
+  baseThick = 0.0042,
+  domeHeight = 0.0046,
+  yMin = 0.024,
+  yMax = 0.051,
+  uRangeFn = null,
+} = {}) {
+  const knuckles = [
+    { x:  0.029, y: 0.0415, r: 0.0086, h: 1.00 },
+    { x:  0.009, y: 0.0435, r: 0.0090, h: 1.08 },
+    { x: -0.012, y: 0.0405, r: 0.0084, h: 0.96 },
+    { x: -0.030, y: 0.0360, r: 0.0074, h: 0.82 },
   ];
-  const stride = 25;
-  const color = new THREE.Color();
-  for (let r = 0; r < rows.length; r++) {
-    const [height, width, depth, tone, gain] = rows[r];
-    const knuckle = THREE.MathUtils.smoothstep(height,.014,.042);
-    for (let col = 0; col < stride; col++) {
-      const u = col / 12 - 1, edge = Math.abs(u);
-      const t = 1 - Math.abs(col % 6 - 3) / 3;
-      const crown = luminous ? Math.min(1, 2*t) : Math.sin(Math.PI * t / 2);
-      // The little-finger side dips earlier. The transverse seam follows
-      // the wrist, then rises toward the central pair of knuckles.
-      const y = height + (.006 - .0035 * knuckle) * (1 - (u-.15)**2)
-        - .002 * knuckle + .0012 * crown;
-      const cosine = Math.sign(u) * Math.abs(u * width) ** (1 / .84);
-      const [x, , back] = evalPalmRingPoint(samplePalmSection(y), Math.acos(cosine));
+  const defaultRange = (v) => {
+    const botTaper = THREE.MathUtils.smoothstep(v, 0.0, 0.28);
+    const topTaper = 1 - THREE.MathUtils.smoothstep(v, 0.78, 1.0) * 0.12;
+    const width = (0.76 + 0.14 * botTaper) * topTaper;
+    return [-width, width];
+  };
+  return buildConformingPalmPatch({
+    uMin: -0.88,
+    uMax: 0.88,
+    uRangeFn: uRangeFn || defaultRange,
+    yMin,
+    yMax,
+    side: 1,
+    offset,
+    thickness: baseThick,
+    uSteps: 24,
+    vSteps: 12,
+    mirror,
+    sculptFn: (u, v, xCanon, y) => {
       let dome = 0;
       for (const k of knuckles) {
-        const dx = (x - k.x) / k.r, dy = (y - k.y) / (k.r * .86);
-        dome = Math.max(dome, Math.exp(-1.65 * (dx * dx + dy * dy)) * k.h);
+        const dx = (xCanon - k.x) / k.r;
+        const dy = (y - k.y) / (k.r * 0.86);
+        const d2 = dx * dx + dy * dy;
+        dome = Math.max(dome, Math.exp(-d2 * 1.65) * k.h);
       }
-      // Bury the cut edge in the glove. Internal troughs stay above the
-      // palm so that movement and oblique viewing angles cannot reveal gaps.
-      const lift = edge === 1 ? -.003 : depth > 0 ? .0007 + (depth-.0007) * crown : depth;
-      const vent = style === 'tactical' && tone === 'pad' && t === 0 && edge < 1;
-      const relief = dome * (luminous ? .0034 : .0052) - (vent ? .0006 : 0);
-      vertices.push(x * mirror, y, back + lift + relief);
-      const piping = tone === 'welt' && (luminous || edge >= .25);
-      const trim = style === 'shadow' && edge > .90 && height >= -.005;
-      const material = trim ? 'welt' : piping || tone !== 'welt' ? tone : 'base';
-      color.setHex(t === 0 ? colors.trough : colors[material]);
-      color.multiplyScalar(gain * (.52 + .48*crown));
-      shades.push(color.r, color.g, color.b);
-      if (r && col) {
-        const i = vertices.length / 3 - stride - 2;
-        indices.push(i,i+1,i+stride, i+1,i+stride+1,i+stride);
-      }
-    }
-  }
-
-  // Short thread runs follow the actual vertices along both side seams.
-  // Keeping them in this buffer avoids separate draw calls for stitches.
-  if (!luminous) for (const col of [1, stride-2]) {
-    color.setHex(colors.thread);
-    for (let r = 1; r < rows.length - 2; r++) {
-      const v = 3 * (r*stride + col);
-      const stitches = Math.max(1, Math.round((vertices[v+3*stride+1]-vertices[v+1])/.005));
-      for (let i = 0; i < stitches; i++) {
-        const start = vertices.length / 3;
-        for (const dt of [.13,.78]) for (const dx of [-.00048,.00048]) {
-          const at = d => THREE.MathUtils.lerp(vertices[v+d],vertices[v+3*stride+d], (i+dt)/stitches);
-          vertices.push(at(0)+dx*mirror, at(1), at(2)+.00076);
-          shades.push(color.r,color.g,color.b);
+      let vent = 0;
+      if (style === 'tactical') {
+        for (const vx of [0.019, -0.0015, -0.021]) {
+          const dx = (xCanon - vx) / 0.0024;
+          const dy = (y - 0.040) / 0.0062;
+          vent = Math.max(vent, Math.exp(-(dx * dx + dy * dy * 0.8)));
         }
-        indices.push(start,start+1,start+2, start+1,start+3,start+2);
       }
-    }
-  }
-  if (mirror < 0) indices.reverse();
-  const geo = new THREE.BufferGeometry();
-  geo.setAttribute('position', new THREE.Float32BufferAttribute(vertices, 3));
-  geo.setAttribute('color', new THREE.Float32BufferAttribute(shades, 3));
-  geo.setIndex(indices);
-  geo.computeVertexNormals();
-  group.add(new THREE.Mesh(geo, finish));
-
-  // Keep the ceramic glove's pulsing channels in the two outside grooves.
-  // The ribbons sample the same grid as the plates, including their arch.
-  if (luminous) {
-    const rail = [], uv = [], triangles = [];
-    for (const col of [6,18]) {
-      for (let row = 1; row <= 7; row++) {
-        const i = (row*stride + col)*3;
-        const n = rail.length / 3;
-        for (const edge of [-1,1]) {
-          rail.push(vertices[i]+edge*.0013, vertices[i+1], vertices[i+2]+.0011);
-          uv.push((row-1)/6, edge > 0 ? 1 : 0);
-        }
-        if (row > 1) triangles.push(n-2,n-1,n, n-1,n+1,n);
-      }
-    }
-    // Join the two luminous branches across the metacarpal arch.
-    for (let col = 6; col <= 18; col += 2) {
-      const i = (5 * stride + col) * 3, n = rail.length / 3;
-      for (const edge of [-1, 1]) {
-        rail.push(vertices[i], vertices[i+1] + edge * .0013, vertices[i+2] + .0011);
-        uv.push((col - 6) / 12, edge > 0 ? 1 : 0);
-      }
-      if (col > 6) triangles.push(n-2,n,n-1, n-1,n,n+1);
-    }
-    const channels = new THREE.BufferGeometry();
-    channels.setAttribute('position',new THREE.Float32BufferAttribute(rail,3));
-    channels.setAttribute('uv',new THREE.Float32BufferAttribute(uv,2));
-    channels.setIndex(triangles);
-    channels.computeVertexNormals();
-    group.add(new THREE.Mesh(channels,light));
-  }
+      return dome * domeHeight - vent * 0.0026;
+    },
+  });
 }
 
-// A tapered welt rolls over the edge of the sleeve. Its seam and two
-// breaks in the colored binding are baked into the same vertex grid.
-function buildCuff(style, mirror) {
-  const colors = inlays[style] ?? inlays.tactical, shadow = style === 'shadow';
+// Evaluates a point cleanly on the curved dorsal hand surface at canonical (uSigned, y) + outward offset.
+function dorsalSurfacePos(uSigned, y, offset, mirror = 1) {
+  const sec = samplePalmSection(y);
+  const a = Math.PI * 0.5 - uSigned * (Math.PI * 0.44);
+  const base = evalPalmRingPoint(sec, a, mirror);
+  const nx = Math.cos(a) * mirror * 0.36;
+  const nz = Math.sin(a);
+  const len = Math.hypot(nx, nz) || 1;
+  return [base[0] + (nx / len) * offset, base[1], base[2] + (nz / len) * offset];
+}
+
+// Sculpted collar/strap ring around wrist or forearm.
+function buildSculptedWristStrap(rTop, rBot, height, flat = 0.82, ridge = 0.0012) {
+  const segs = 28;
   const rows = [
-    [.825, .039, 'trough'], [.842, .045, 'base'], [.857, .044, 'pad'],
-    ...(shadow ? [[.885, .041, 'base'], [.895, .042, 'trough'],
-      [.913, .043, 'pad'], [.936, .042, 'base']] : []),
-    [.951, .041, 'welt'], [.962, .041, 'welt'], [.979, .036, 'trough'],
+    [-0.50, 0.96],
+    [-0.38, 1.02],
+    [-0.18, 1.00],
+    [ 0.00, 1.00 + ridge / rTop],
+    [ 0.18, 1.00],
+    [ 0.38, 1.02],
+    [ 0.50, 0.96],
   ];
-  const shades = [], tint = new THREE.Color();
-  const rings = rows.map(([y,r,part]) => Array.from({length:16}, (_,i) => {
-    const a = i * Math.PI/8;
-    const accent = part === 'welt' && (i%8 === 0 || i%8 === 4);
-    const f = accent ? 'trough' : part;
-    tint.setHex(colors[f]);
-    shades.push(tint.r,tint.g,tint.b);
-    return [Math.cos(a)*r, y + mirror * Math.sin(a*2) * .007, Math.sin(a)*r*.82];
-  }));
-  shades.push(0,0,0,0,0,0);
-  const geo = shell(rings);
-  geo.setAttribute('color',new THREE.Float32BufferAttribute(shades,3));
-  return geo;
-}
-
-// Soft occlusion at the glove opening and warm color around the flexion
-// creases. Apply once at build time, never during pose interpolation.
-function shadeSkin(geo, length, isTip) {
-  const pos = geo.attributes.position, shades = [];
-  for (let i=0; i<pos.count; i++) {
-    const t = pos.getY(i)/length;
-    const exposure = THREE.MathUtils.smoothstep(t,0,.47);
-    const warmth = isTip ? t*t : Math.exp(-((t-.88)**2)/.015);
-    const value = THREE.MathUtils.lerp(isTip ? .81 : .43, 1, exposure);
-    shades.push(value, value*(1-.18*warmth), value*(1-.13*warmth));
-  }
-  geo.setAttribute('color',new THREE.Float32BufferAttribute(shades,3));
-  return geo;
+  const rings = rows.map(([f, sc]) => {
+    const r = THREE.MathUtils.lerp(rBot, rTop, f + 0.5) * sc;
+    const ring = [];
+    for (let i = 0; i < segs; i++) {
+      const a = (i / segs) * Math.PI * 2;
+      ring.push([Math.cos(a) * r, f * height, Math.sin(a) * r * flat]);
+    }
+    return ring;
+  });
+  return loftRings(rings, { capStart: false, capEnd: false });
 }
 
 function makePalette(style, clock) {
@@ -582,6 +655,8 @@ function makePalette(style, clock) {
       skin: null,
       nail: null,
       tape: null,
+      hem: null,
+      fabric: null,
     };
   }
   if (style === 'shadow') {
@@ -589,11 +664,13 @@ function makePalette(style, clock) {
       palm: studioFinish(0x21252b, 0.72, 0.05, { surface: 0, strength: 0.22, bump: 0.42, reflection: 0.24, rimTint: 0xff5a6f }),
       palmPad: studioFinish(0x191d22, 0.80, 0.04, { surface: 7, strength: 0.24, bump: 0.50, reflection: 0.18, rimTint: 0xff5a6f }),
       back: studioFinish(0x232830, 0.62, 0.08, { surface: 0, strength: 0.24, bump: 0.44, reflection: 0.30, rimTint: 0xff6b7a }),
+      fabric: studioFinish(0x1d2128, 0.78, 0.04, { surface: 3, strength: 0.26, bump: 0.40, reflection: 0.18, rimTint: 0x80b8ff }),
       armor: studioFinish(0x242b35, 0.34, 0.24, { surface: 2, strength: 0.34, bump: 0.44, clearcoat: 0.48, clearcoatRoughness: 0.20, reflection: 0.52, rimTint: 0xff5e72 }),
       joint: studioFinish(0x3a424d, 0.42, 0.56, { surface: 1, strength: 0.18, bump: 0.26, reflection: 0.56 }),
       trim: studioFinish(0xab4439, 0.32, 0.72, { surface: 1, strength: 0.16, bump: 0.22, reflection: 0.72, rimTint: 0xff7060 }),
       sleeve: studioFinish(0x1a1e25, 0.76, 0.05, { surface: 3, strength: 0.26, bump: 0.42, reflection: 0.20, rimTint: 0x70b8ff }),
       cuff: studioFinish(0x272d36, 0.56, 0.22, { surface: 0, strength: 0.22, bump: 0.38, reflection: 0.34 }),
+      hem: studioFinish(0x1d2228, 0.80, 0.04, { surface: 3, strength: 0.24, bump: 0.38, reflection: 0.16 }),
       accentCore: glowCoreMaterial(clock, 0xffd0c0, 0xff2f4a, 2.3, 1.55),
       accentAura: glowAuraMaterial(clock, 0xff3048, 0.34, 2.3),
       wristHolo: null,
@@ -607,6 +684,7 @@ function makePalette(style, clock) {
     palm: studioFinish(0x272c30, 0.70, 0.05, { surface: 0, strength: 0.24, bump: 0.44, reflection: 0.24 }),
     palmPad: studioFinish(0x1f2428, 0.80, 0.04, { surface: 7, strength: 0.24, bump: 0.50, reflection: 0.18 }),
     back: studioFinish(0x2c3236, 0.64, 0.06, { surface: 0, strength: 0.24, bump: 0.44, reflection: 0.28 }),
+    fabric: studioFinish(0x465040, 0.82, 0.03, { surface: 3, strength: 0.28, bump: 0.42, reflection: 0.15 }),
     armor: studioFinish(0x8a97a2, 0.28, 0.80, { surface: 1, strength: 0.22, bump: 0.30, reflection: 0.82, rimTint: 0xb8e0ff }),
     joint: studioFinish(0x2c3339, 0.62, 0.16, { surface: 0, strength: 0.22, bump: 0.40, reflection: 0.30 }),
     trim: studioFinish(0x829099, 0.34, 0.78, { surface: 1, strength: 0.18, bump: 0.24, reflection: 0.74 }),
@@ -618,10 +696,11 @@ function makePalette(style, clock) {
     skin: null,
     nail: null,
     tape: null,
+    hem: null,
   };
 }
 
-// Finger specs in canonical hand space (+Y distal, +Z dorsal, +X radial for left hand).
+// Finger specs in canonical hand space (+Y distal, +Z dorsal, +X radial for left hand; mirrored for right).
 const FINGER_SPECS = [
   { name: 'Index',  x:  0.030, y: 0.050, z: 0.002, r: 0.0112, len: [0.037, 0.025, 0.021], splay:  0.07 },
   { name: 'Middle', x:  0.009, y: 0.054, z: 0.004, r: 0.0118, len: [0.042, 0.028, 0.022], splay:  0.01 },
@@ -729,23 +808,25 @@ export const HAND_POSES = Object.freeze({
 
 export function lerpHandPose(a, b, t, out = {}) {
   const k = THREE.MathUtils.clamp(t, 0, 1);
-  for (const { name } of FINGER_SPECS) {
+  for (const name of ['Index', 'Middle', 'Ring', 'Pinky']) {
     const fa = a[name], fb = b[name];
-    const finger = out[name] ??= {};
-    finger.mcp = THREE.MathUtils.lerp(fa.mcp, fb.mcp, k);
-    finger.pip = THREE.MathUtils.lerp(fa.pip, fb.pip, k);
-    finger.dip = THREE.MathUtils.lerp(fa.dip, fb.dip, k);
-    finger.splay = THREE.MathUtils.lerp(fa.splay, fb.splay, k);
+    out[name] = {
+      mcp: THREE.MathUtils.lerp(fa.mcp, fb.mcp, k),
+      pip: THREE.MathUtils.lerp(fa.pip, fb.pip, k),
+      dip: THREE.MathUtils.lerp(fa.dip, fb.dip, k),
+      splay: THREE.MathUtils.lerp(fa.splay, fb.splay, k),
+    };
   }
   const ta = a.Thumb, tb = b.Thumb;
-  const thumb = out.Thumb ??= {};
-  thumb.cmcX = THREE.MathUtils.lerp(ta.cmcX, tb.cmcX, k);
-  thumb.cmcY = THREE.MathUtils.lerp(ta.cmcY, tb.cmcY, k);
-  thumb.cmcZ = THREE.MathUtils.lerp(ta.cmcZ, tb.cmcZ, k);
-  thumb.mcpOpp = THREE.MathUtils.lerp(ta.mcpOpp || 0, tb.mcpOpp || 0, k);
-  thumb.mcpRoll = THREE.MathUtils.lerp(ta.mcpRoll || 0, tb.mcpRoll || 0, k);
-  thumb.mcp = THREE.MathUtils.lerp(ta.mcp, tb.mcp, k);
-  thumb.ip = THREE.MathUtils.lerp(ta.ip, tb.ip, k);
+  out.Thumb = {
+    cmcX: THREE.MathUtils.lerp(ta.cmcX, tb.cmcX, k),
+    cmcY: THREE.MathUtils.lerp(ta.cmcY, tb.cmcY, k),
+    cmcZ: THREE.MathUtils.lerp(ta.cmcZ, tb.cmcZ, k),
+    mcpOpp: THREE.MathUtils.lerp(ta.mcpOpp || 0, tb.mcpOpp || 0, k),
+    mcpRoll: THREE.MathUtils.lerp(ta.mcpRoll || 0, tb.mcpRoll || 0, k),
+    mcp: THREE.MathUtils.lerp(ta.mcp, tb.mcp, k),
+    ip: THREE.MathUtils.lerp(ta.ip, tb.ip, k),
+  };
   return out;
 }
 
@@ -771,39 +852,232 @@ export function createArticulatedHand({ side = 'right', style = 'shadow', clock 
   marker(root, `${label}PalmDorsal`, 0, 0.004, 0.025);
   marker(root, `${label}PalmVolar`, 0, 0.004, -0.025);
 
-  // Main lofted palm mesh.
+  // Main lofted anatomical palm mesh.
   const palmMesh = new THREE.Mesh(buildPalmGeometry(mirror), pal.palm);
   palmMesh.name = `${label}Palm`;
   root.add(palmMesh);
-  const pads = new THREE.Mesh(buildPalmPads(mirror), pal.palmPad);
-  pads.name = `${label}PalmPads`;
-  root.add(pads);
 
+  // Conforming volar anti-slip palm reinforcement pads (keeps central mid-palm anchor clean).
+  const palmPadsGroup = new THREE.Group();
+  palmPadsGroup.name = `${label}PalmPads`;
+  root.add(palmPadsGroup);
+
+  const upperPalmPad = new THREE.Mesh(
+    buildConformingPalmPatch({
+      uMin: -0.78, uMax: 0.76, yMin: 0.022, yMax: 0.047,
+      side: -1, offset: 0.0005, thickness: 0.0019, uSteps: 14, vSteps: 8, mirror,
+    }),
+    pal.palmPad,
+  );
+  palmPadsGroup.add(upperPalmPad);
+
+  const hypothenarPad = new THREE.Mesh(
+    buildConformingPalmPatch({
+      uMin: -0.82, uMax: -0.18, yMin: -0.038, yMax: 0.014,
+      side: -1, offset: 0.0004, thickness: 0.0020, uSteps: 10, vSteps: 8, mirror,
+    }),
+    pal.palmPad,
+  );
+  palmPadsGroup.add(hypothenarPad);
+
+  const thenarPad = new THREE.Mesh(
+    buildConformingPalmPatch({
+      uMin: 0.22, uMax: 0.80, yMin: -0.038, yMax: 0.004,
+      side: -1, offset: 0.0004, thickness: 0.0019, uSteps: 10, vSteps: 8, mirror,
+    }),
+    pal.palmPad,
+  );
+  palmPadsGroup.add(thenarPad);
+
+  // Sculpted dorsal armor / back-of-hand shell (distinct per style, all curved conforming shells).
   const dorsalShell = new THREE.Group();
   dorsalShell.name = `${label}DorsalShell`;
-  const ceramic = style === 'luminous';
-  const finish = studioFinish(0xffffff, ceramic ? .27 : .54, ceramic ? .20 : .13, {
-    surface: style === 'shadow' ? 2 : ceramic ? 0 : 3,
-    strength: ceramic ? .11 : .36, clearcoat: ceramic ? .62 : 0,
-    rimTint: ceramic ? 0x7cf9ff : style === 'shadow' ? 0xf08a7c : 0xb1d3df,
-  });
-  finish.vertexColors = true;
-  if (pal.skin) pal.skin.vertexColors = true;
-  buildDorsal(dorsalShell,style,mirror,finish,pal.accentCore);
   root.add(dorsalShell);
 
-  // A curved inner cuff closes the wrist when the sleeve tilts off its axis.
-  const collar = [[-0.024, 0.019], [-0.016, 0.033], [-0.009, 0.037],
-    [0.007, 0.036], [0.011, 0.033]].map(([y, r]) => Array.from({ length: 16 }, (_, i) => {
-      const a = Math.PI * i / 8;
-      return [r * Math.cos(a), y, r * Math.sin(a)];
-    }));
-  const wristRing = new THREE.Mesh(shell(collar), pal.cuff);
-  wristRing.scale.set(1.05, 1, 0.72);
+  if (style === 'tactical') {
+    const ripstopPanel = new THREE.Mesh(
+      buildConformingPalmPatch({
+        uRangeFn: (v) => {
+          const w = 0.68 + 0.12 * Math.sin(v * Math.PI);
+          return [-w, w];
+        },
+        yMin: -0.042, yMax: 0.018,
+        side: 1, offset: 0.0005, thickness: 0.0017, uSteps: 14, vSteps: 10, mirror,
+      }),
+      pal.fabric,
+    );
+    dorsalShell.add(ripstopPanel);
+
+    const leatherSaddle = new THREE.Mesh(
+      buildConformingPalmPatch({
+        uRangeFn: (v) => {
+          const w = 0.78 + 0.10 * THREE.MathUtils.smoothstep(v, 0.0, 0.35);
+          return [-w, w];
+        },
+        yMin: 0.008, yMax: 0.052,
+        side: 1, offset: 0.0007, thickness: 0.0024, uSteps: 18, vSteps: 10, mirror,
+      }),
+      pal.back,
+    );
+    dorsalShell.add(leatherSaddle);
+
+    const tiGuard = new THREE.Mesh(
+      buildSculptedKnuckleGuard(mirror, {
+        style: 'tactical',
+        offset: 0.0022,
+        baseThick: 0.0036,
+        domeHeight: 0.0052,
+        yMin: 0.025,
+        yMax: 0.050,
+        uRangeFn: (v) => {
+          const w = 0.72 + 0.14 * Math.sin(v * Math.PI * 0.85 + 0.15);
+          return [-w, w];
+        },
+      }),
+      pal.armor,
+    );
+    dorsalShell.add(tiGuard);
+
+    // 3 dark recessed vertical ventilation slots seated cleanly in the inter-knuckle valleys.
+    for (const [vxCanon, vy] of [[0.019, 0.0415], [-0.0015, 0.0415], [-0.021, 0.0385]]) {
+      const sec = samplePalmSection(vy);
+      const uSlot = THREE.MathUtils.clamp(
+        Math.asin(THREE.MathUtils.clamp((vxCanon - sec[4]) / sec[1], -0.92, 0.92)) / (Math.PI * 0.44),
+        -0.82,
+        0.82,
+      );
+      const pSlot = dorsalSurfacePos(uSlot, vy, 0.0074, mirror);
+      const vent = new THREE.Mesh(new THREE.CapsuleGeometry(0.0016, 0.0086, 4, 8), pal.palmPad);
+      vent.scale.set(0.95, 1.0, 0.44);
+      vent.position.set(pSlot[0], pSlot[1], pSlot[2]);
+      vent.rotation.set(0.06, uSlot * 0.42 * mirror, 0);
+      dorsalShell.add(vent);
+    }
+  } else if (style === 'luminous') {
+    const upperCarapace = new THREE.Mesh(
+      buildSculptedKnuckleGuard(mirror, {
+        style: 'luminous',
+        offset: 0.0018,
+        baseThick: 0.0038,
+        domeHeight: 0.0034,
+        yMin: 0.010,
+        yMax: 0.052,
+        uRangeFn: (v) => {
+          const w = 0.74 + 0.12 * THREE.MathUtils.smoothstep(v, 0.0, 0.45);
+          return [-w, w];
+        },
+      }),
+      pal.armor,
+    );
+    dorsalShell.add(upperCarapace);
+
+    const lowerCarapace = new THREE.Mesh(
+      buildConformingPalmPatch({
+        uRangeFn: (v) => {
+          const w = 0.56 + 0.18 * v;
+          return [-w, w];
+        },
+        yMin: -0.044, yMax: -0.002,
+        side: 1, offset: 0.0016, thickness: 0.0036, uSteps: 16, vSteps: 10, mirror,
+        sculptFn: (u, v) => Math.sin(u * Math.PI) * 0.0012 * (1 - Math.abs(v - 0.5)),
+      }),
+      pal.back,
+    );
+    dorsalShell.add(lowerCarapace);
+
+    // Recessed glowing ice-cyan photonic Y-vein channels conforming to the dorsal hand arch.
+    const hL = dorsalSurfacePos(-0.56, 0.004, 0.0042, mirror);
+    const hC = dorsalSurfacePos( 0.00, 0.004, 0.0048, mirror);
+    const hR = dorsalSurfacePos( 0.56, 0.004, 0.0042, mirror);
+    addGlowTube(dorsalShell, hL, hC, 0.0015, 0.0038, pal.accentCore, pal.accentAura);
+    addGlowTube(dorsalShell, hC, hR, 0.0015, 0.0038, pal.accentCore, pal.accentAura);
+
+    const bL = dorsalSurfacePos(-0.62, -0.042, 0.0042, mirror);
+    const mL = dorsalSurfacePos(-0.74, -0.012, 0.0044, mirror);
+    const tL = dorsalSurfacePos(-0.56,  0.004, 0.0044, mirror);
+    addGlowTube(dorsalShell, bL, mL, 0.0013, 0.0034, pal.accentCore, pal.accentAura);
+    addGlowTube(dorsalShell, mL, tL, 0.0013, 0.0034, pal.accentCore, pal.accentAura);
+
+    const bR = dorsalSurfacePos(0.62, -0.042, 0.0042, mirror);
+    const mR = dorsalSurfacePos(0.74, -0.012, 0.0044, mirror);
+    const tR = dorsalSurfacePos(0.56,  0.004, 0.0044, mirror);
+    addGlowTube(dorsalShell, bR, mR, 0.0013, 0.0034, pal.accentCore, pal.accentAura);
+    addGlowTube(dorsalShell, mR, tR, 0.0013, 0.0034, pal.accentCore, pal.accentAura);
+
+    for (const uTick of [-0.58, -0.20, 0.18, 0.56]) {
+      const p0 = dorsalSurfacePos(uTick, 0.024, 0.0068, mirror);
+      const p1 = dorsalSurfacePos(uTick, 0.034, 0.0068, mirror);
+      addGlowTube(dorsalShell, p0, p1, 0.0011, 0.0028, pal.accentCore, pal.accentAura, 8);
+    }
+  } else {
+    // 'shadow': Octagonal contoured carbon knuckle shell framed by crimson-bronze beveled trim.
+    const lowerFabric = new THREE.Mesh(
+      buildConformingPalmPatch({
+        uRangeFn: (v) => {
+          const w = 0.66 + 0.14 * Math.sin(v * Math.PI);
+          return [-w, w];
+        },
+        yMin: -0.044, yMax: 0.004,
+        side: 1, offset: 0.0005, thickness: 0.0015, uSteps: 14, vSteps: 8, mirror,
+      }),
+      pal.fabric,
+    );
+    dorsalShell.add(lowerFabric);
+
+    const trimFrame = new THREE.Mesh(
+      buildConformingPalmPatch({
+        uRangeFn: (v) => {
+          const bot = THREE.MathUtils.smoothstep(v, 0.0, 0.32);
+          const top = 1 - THREE.MathUtils.smoothstep(v, 0.80, 1.0) * 0.14;
+          const w = (0.64 + 0.25 * bot) * top;
+          return [-w, w];
+        },
+        yMin: -0.005, yMax: 0.052,
+        side: 1, offset: 0.0011, thickness: 0.0029, uSteps: 22, vSteps: 14, mirror,
+      }),
+      pal.trim,
+    );
+    dorsalShell.add(trimFrame);
+
+    const carbonGuard = new THREE.Mesh(
+      buildSculptedKnuckleGuard(mirror, {
+        style: 'shadow',
+        offset: 0.0020,
+        baseThick: 0.0034,
+        domeHeight: 0.0052,
+        yMin: 0.001,
+        yMax: 0.048,
+        uRangeFn: (v) => {
+          const bot = THREE.MathUtils.smoothstep(v, 0.0, 0.30);
+          const top = 1 - THREE.MathUtils.smoothstep(v, 0.80, 1.0) * 0.14;
+          const w = (0.56 + 0.25 * bot) * top;
+          return [-w, w];
+        },
+      }),
+      pal.armor,
+    );
+    dorsalShell.add(carbonGuard);
+
+    const lowerChevron = new THREE.Mesh(
+      buildConformingPalmPatch({
+        uRangeFn: (v) => {
+          const w = 0.56 + 0.08 * v;
+          return [-w, w];
+        },
+        yMin: -0.017, yMax: -0.010,
+        side: 1, offset: 0.0014, thickness: 0.0020, uSteps: 14, vSteps: 4, mirror,
+      }),
+      pal.trim,
+    );
+    dorsalShell.add(lowerChevron);
+  }
+
+  // Sculpted wrist guard collar on hand base.
+  const wristRing = new THREE.Mesh(buildSculptedWristStrap(0.036, 0.038, 0.024, 0.74, 0.0016), pal.cuff);
   wristRing.position.set(0, -0.049, 0);
   root.add(wristRing);
 
-  // Build 4 articulated fingers (Index, Middle, Ring, Pinky).
+  // Build 4 articulated fingers (Index, Middle, Ring, Pinky) with full joint capsules & curved guards.
   const digits = {};
   for (const spec of FINGER_SPECS) {
     const mcp = new THREE.Group();
@@ -813,29 +1087,84 @@ export function createArticulatedHand({ side = 'right', style = 'shadow', clock 
 
     const [l0, l1, l2] = spec.len;
     const exposedSkin = style === 'shadow';
-    const matProx = exposedSkin ? finish : ceramic ? pal.palm : pal.back;
-    const matMid = exposedSkin ? pal.skin : pal.palm;
+    const matProx = style === 'luminous' ? pal.palm : pal.back;
+    const matMid = exposedSkin ? pal.skin : (style === 'tactical' ? pal.fabric : pal.palm);
     const matDist = exposedSkin ? pal.skin : pal.palm;
 
+    // MCP joint capsule dome.
+    const mcpCap = new THREE.Mesh(
+      new THREE.SphereGeometry(spec.r * 1.01, 14, 10),
+      style === 'luminous' ? pal.joint : matProx,
+    );
+    mcpCap.scale.set(1.0, 0.96, 0.88);
+    mcp.add(mcpCap);
+
     // Proximal phalanx.
-    const proxMesh = new THREE.Mesh(buildPhalanxGeometry(spec.r, spec.r * 0.90, l0, .86, false, exposedSkin), matProx);
-    proxMesh.name = `${label}${spec.name}PIPRoll`;
+    const proxMesh = new THREE.Mesh(buildPhalanxGeometry(spec.r, spec.r * 0.90, l0), matProx);
     mcp.add(proxMesh);
 
-    // Knuckle dorsal armor / pad on proximal segment.
-    const knucklePad = new THREE.Mesh(
-      fingerShield(spec.r * 1.48, l0 * 0.56, spec.r * 0.62),
-      style === 'shadow' ? pal.back : pal.armor,
-    );
-    knucklePad.name = `${label}${spec.name}KnucklePad`;
-    knucklePad.position.set(0, l0 * 0.42, spec.r * 0.72);
-    mcp.add(knucklePad);
+    // Curved conforming dorsal knuckle pad / armor shield.
+    if (style === 'tactical') {
+      const flexPad = new THREE.Mesh(
+        buildCurvedFingerShield({
+          rBase: spec.r, rTip: spec.r * 0.90, len: l0, flat: 0.86,
+          tStart: 0.14, tEnd: 0.78, halfArc: 0.88, offset: 0.0004, thickness: 0.0024, ribs: 3,
+        }),
+        pal.joint,
+      );
+      flexPad.name = `${label}${spec.name}KnucklePad`;
+      mcp.add(flexPad);
+    } else if (style === 'luminous') {
+      const exoProx = new THREE.Mesh(
+        buildCurvedFingerShield({
+          rBase: spec.r, rTip: spec.r * 0.90, len: l0, flat: 0.86,
+          tStart: 0.12, tEnd: 0.86, halfArc: 0.96, offset: 0.0006, thickness: 0.0028,
+        }),
+        pal.armor,
+      );
+      exoProx.name = `${label}${spec.name}KnucklePad`;
+      mcp.add(exoProx);
+    } else {
+      const shadowPad = new THREE.Mesh(
+        buildCurvedFingerShield({
+          rBase: spec.r, rTip: spec.r * 0.90, len: l0, flat: 0.86,
+          tStart: 0.16, tEnd: 0.68, halfArc: 0.78, offset: 0.0005, thickness: 0.0022,
+        }),
+        pal.armor,
+      );
+      shadowPad.name = `${label}${spec.name}KnucklePad`;
+      mcp.add(shadowPad);
 
+      const rivet = new THREE.Mesh(new THREE.CylinderGeometry(0.0016, 0.0018, 0.0014, 6), pal.joint);
+      rivet.rotation.x = Math.PI * 0.5;
+      rivet.position.set(0, l0 * 0.42, spec.r * 0.86 + 0.0022);
+      mcp.add(rivet);
+
+      const hem = new THREE.Mesh(buildFingerHemCuff(spec.r * 0.91, 0.86, 0.0046), pal.hem);
+      hem.position.set(0, l0 * 0.92, 0);
+      mcp.add(hem);
+    }
+
+    // PIP joint capsule / precision mechanical dual-lug hinge.
     if (style === 'luminous') {
-      const hinge = new THREE.Mesh(new THREE.CylinderGeometry(spec.r * 0.45, spec.r * 0.45, spec.r * 1.75, 9), pal.joint);
-      hinge.rotation.z = Math.PI / 2;
-      hinge.position.set(0, l0, spec.r * 0.35);
-      mcp.add(hinge);
+      const hingeAxle = new THREE.Mesh(new THREE.CylinderGeometry(spec.r * 0.42, spec.r * 0.42, spec.r * 1.92, 12), pal.joint);
+      hingeAxle.rotation.z = Math.PI / 2;
+      // Seat the inner axles dorsally to close the wedge between bent segments.
+      hingeAxle.name = `${label}${spec.name}PIPRoll`;
+      hingeAxle.position.set(0, l0, spec.r * 0.20);
+      mcp.add(hingeAxle);
+      for (const s of [-1, 1]) {
+        const lug = new THREE.Mesh(new THREE.CylinderGeometry(spec.r * 0.50, spec.r * 0.50, 0.0026, 10), pal.trim);
+        lug.rotation.z = Math.PI / 2;
+        lug.position.set(s * spec.r * 0.88, l0, spec.r * 0.14);
+        mcp.add(lug);
+      }
+    } else {
+      const pipCap = new THREE.Mesh(new THREE.SphereGeometry(spec.r * 0.895, 14, 10), matMid);
+      pipCap.scale.set(1.0, 0.92, 0.86);
+      pipCap.position.set(0, l0, 0);
+      pipCap.name = `${label}${spec.name}PIPRoll`;
+      mcp.add(pipCap);
     }
 
     // Middle phalanx (PIP).
@@ -845,18 +1174,43 @@ export function createArticulatedHand({ side = 'right', style = 'shadow', clock 
     mcp.add(pip);
 
     const midMesh = new THREE.Mesh(buildPhalanxGeometry(spec.r * 0.89, spec.r * 0.78, l1), matMid);
-    midMesh.name = `${label}${spec.name}DIPRoll`;
-    if (exposedSkin) shadeSkin(midMesh.geometry,l1,false);
     pip.add(midMesh);
 
     if (style === 'luminous') {
-      const plateMid = new THREE.Mesh(fingerShield(spec.r * 1.32, l1 * 0.72, spec.r * 0.48), pal.armor);
-      plateMid.position.set(0, l1 * 0.50, spec.r * 0.62);
+      const plateMid = new THREE.Mesh(
+        buildCurvedFingerShield({
+          rBase: spec.r * 0.89, rTip: spec.r * 0.78, len: l1, flat: 0.86,
+          tStart: 0.14, tEnd: 0.86, halfArc: 0.92, offset: 0.0005, thickness: 0.0024,
+        }),
+        pal.armor,
+      );
       pip.add(plateMid);
+
+      const dipHinge = new THREE.Mesh(new THREE.CylinderGeometry(spec.r * 0.34, spec.r * 0.34, spec.r * 1.62, 10), pal.joint);
+      dipHinge.rotation.z = Math.PI / 2;
+      dipHinge.name = `${label}${spec.name}DIPRoll`;
+      dipHinge.position.set(0, l1, spec.r * 0.25);
+      pip.add(dipHinge);
+    } else if (style === 'tactical') {
+      const midStrip = new THREE.Mesh(
+        buildCurvedFingerShield({
+          rBase: spec.r * 0.89, rTip: spec.r * 0.78, len: l1, flat: 0.86,
+          tStart: 0.12, tEnd: 0.86, halfArc: 0.74, offset: 0.0003, thickness: 0.0014, ribs: 2,
+        }),
+        pal.back,
+      );
+      pip.add(midStrip);
     } else if (style === 'shadow' && side === 'right' && (spec.name === 'Index' || spec.name === 'Middle')) {
-      // Tactical athletic finger tape wrap matching the shadow operative concept render.
-      const tape = new THREE.Mesh(buildAthleticTapeWrap(spec.r * .89, spec.r * .78, l1), pal.tape);
+      const tape = new THREE.Mesh(buildAthleticTapeWrap(spec.r * 0.89, spec.r * 0.78, l1, 0.86), pal.tape);
       pip.add(tape);
+    }
+
+    if (style !== 'luminous') {
+      const dipCap = new THREE.Mesh(new THREE.SphereGeometry(spec.r * 0.785, 14, 10), matDist);
+      dipCap.scale.set(1.0, 0.90, 0.84);
+      dipCap.position.set(0, l1, 0);
+      dipCap.name = `${label}${spec.name}DIPRoll`;
+      pip.add(dipCap);
     }
 
     // Distal phalanx (DIP).
@@ -866,15 +1220,27 @@ export function createArticulatedHand({ side = 'right', style = 'shadow', clock 
     pip.add(dip);
 
     const distMesh = new THREE.Mesh(buildPhalanxGeometry(spec.r * 0.78, spec.r * 0.62, l2, 0.84, true), matDist);
-    if (exposedSkin) shadeSkin(distMesh.geometry,l2,true);
     dip.add(distMesh);
 
     if (style === 'luminous') {
-      const cap = new THREE.Mesh(fingerShield(spec.r * 1.12, l2 * 0.56, spec.r * 0.36), pal.armor);
-      cap.position.set(0, l2 * 0.44, spec.r * 0.50);
+      const cap = new THREE.Mesh(
+        buildCurvedFingerShield({
+          rBase: spec.r * 0.78, rTip: spec.r * 0.62, len: l2, flat: 0.84,
+          tStart: 0.12, tEnd: 0.76, halfArc: 0.88, offset: 0.0005, thickness: 0.0020, tipRound: true,
+        }),
+        pal.armor,
+      );
       dip.add(cap);
+    } else if (style === 'tactical') {
+      const tipCap = new THREE.Mesh(
+        buildCurvedFingerShield({
+          rBase: spec.r * 0.78, rTip: spec.r * 0.62, len: l2, flat: 0.84,
+          tStart: 0.18, tEnd: 0.72, halfArc: 0.82, offset: 0.0003, thickness: 0.0012, tipRound: true,
+        }),
+        pal.back,
+      );
+      dip.add(tipCap);
     } else if (exposedSkin) {
-      // Flush curved fingernail conforming smoothly to tapered dorsal fingertip.
       const nail = new THREE.Mesh(buildCurvedNailGeometry(spec.r * 0.78, spec.r * 0.62, l2, 0.84), pal.nail);
       nail.name = `${label}${spec.name}Nail`;
       dip.add(nail);
@@ -900,6 +1266,14 @@ export function createArticulatedHand({ side = 'right', style = 'shadow', clock 
   const tMeta = new THREE.Mesh(buildPhalanxGeometry(0.0165, 0.0122, metaLen, 0.90), pal.palm);
   thumbBase.add(tMeta);
 
+  const mcpCap = new THREE.Mesh(
+    new THREE.SphereGeometry(0.0122, 16, 12),
+    style === 'luminous' ? pal.joint : pal.palm,
+  );
+  mcpCap.scale.set(1.0, 0.96, 0.88);
+  mcpCap.position.set(0, metaLen, 0);
+  thumbBase.add(mcpCap);
+
   const thumbMcp = new THREE.Group();
   thumbMcp.name = `${label}ThumbMCP`;
   thumbMcp.position.set(0, metaLen, 0);
@@ -908,23 +1282,44 @@ export function createArticulatedHand({ side = 'right', style = 'shadow', clock 
   const proxLen = 0.030;
   const tProx = new THREE.Mesh(
     buildPhalanxGeometry(0.0120, 0.0104, proxLen, 0.88),
-    style === 'shadow' ? pal.skin : pal.back,
+    style === 'shadow' ? pal.skin : (style === 'tactical' ? pal.fabric : pal.palm),
   );
-  if (pal.skin) shadeSkin(tProx.geometry,proxLen,false);
   thumbMcp.add(tProx);
 
-  if (style === 'luminous' || style === 'tactical') {
-    const thumbPad = new THREE.Mesh(fingerShield(0.013, 0.015, 0.0042), pal.armor);
+  if (style === 'luminous') {
+    const thumbPad = new THREE.Mesh(
+      buildCurvedFingerShield({
+        rBase: 0.0120, rTip: 0.0104, len: proxLen, flat: 0.88,
+        tStart: 0.14, tEnd: 0.84, halfArc: 0.94, offset: 0.0006, thickness: 0.0026,
+      }),
+      pal.armor,
+    );
     thumbPad.name = `${label}ThumbPad`;
-    thumbPad.position.set(0, proxLen * 0.48, 0.0082);
+    thumbMcp.add(thumbPad);
+  } else if (style === 'tactical') {
+    const thumbPad = new THREE.Mesh(
+      buildCurvedFingerShield({
+        rBase: 0.0120, rTip: 0.0104, len: proxLen, flat: 0.88,
+        tStart: 0.14, tEnd: 0.82, halfArc: 0.86, offset: 0.0004, thickness: 0.0020, ribs: 2,
+      }),
+      pal.back,
+    );
+    thumbPad.name = `${label}ThumbPad`;
     thumbMcp.add(thumbPad);
   } else {
-    const thumbCuff = new THREE.Mesh(new THREE.CylinderGeometry(0.0122, 0.0130, 0.008, 12), pal.palm);
+    const thumbCuff = new THREE.Mesh(buildFingerHemCuff(0.0124, 0.88, 0.0056), pal.hem);
     thumbCuff.name = `${label}ThumbPad`;
-    thumbCuff.scale.z = 0.88;
-    thumbCuff.position.set(0, 0.003, 0);
+    thumbCuff.position.set(0, 0.0028, 0);
     thumbMcp.add(thumbCuff);
   }
+
+  const ipCap = new THREE.Mesh(
+    new THREE.SphereGeometry(0.0103, 14, 12),
+    style === 'shadow' ? pal.skin : (style === 'luminous' ? pal.joint : pal.back),
+  );
+  ipCap.scale.set(1.0, 0.94, 0.86);
+  ipCap.position.set(0, proxLen, 0);
+  thumbMcp.add(ipCap);
 
   const thumbIp = new THREE.Group();
   thumbIp.name = `${label}ThumbIP`;
@@ -936,9 +1331,17 @@ export function createArticulatedHand({ side = 'right', style = 'shadow', clock 
     buildPhalanxGeometry(0.0102, 0.0084, distLen, 0.84, true),
     style === 'shadow' ? pal.skin : pal.palm,
   );
-  if (pal.skin) shadeSkin(tDist.geometry,distLen,true);
   thumbIp.add(tDist);
-  if (style === 'shadow') {
+  if (style === 'luminous') {
+    const tCap = new THREE.Mesh(
+      buildCurvedFingerShield({
+        rBase: 0.0102, rTip: 0.0084, len: distLen, flat: 0.84,
+        tStart: 0.12, tEnd: 0.74, halfArc: 0.86, offset: 0.0005, thickness: 0.0020, tipRound: true,
+      }),
+      pal.armor,
+    );
+    thumbIp.add(tCap);
+  } else if (style === 'shadow') {
     const nail = new THREE.Mesh(buildCurvedNailGeometry(0.0102, 0.0084, distLen, 0.84), pal.nail);
     nail.name = `${label}ThumbNail`;
     thumbIp.add(nail);
@@ -951,42 +1354,55 @@ export function createArticulatedHand({ side = 'right', style = 'shadow', clock 
   sleeveGroup.name = `${label} sleeve`;
   if (sleeveParent) sleeveParent.add(sleeveGroup);
 
-  pal.sleeve.vertexColors = style === 'shadow';
-  const armMesh = new THREE.Mesh(buildForearmGeometry(style, mirror, extendForearm), pal.sleeve);
+  const armMesh = new THREE.Mesh(buildForearmGeometry(style, mirror), pal.sleeve);
   sleeveGroup.add(armMesh);
 
+  if (extendForearm) {
+    const extGeo = new THREE.CylinderGeometry(0.053, 0.066, 0.72, 20, 1, false);
+    extGeo.scale(1.0, 1.0, 0.86);
+    extGeo.translate(0, -0.34, 0);
+    const extMesh = new THREE.Mesh(extGeo, pal.sleeve);
+    extMesh.name = 'UpperForearmContinuation';
+    sleeveGroup.add(extMesh);
+  }
+
   // Forearm cuff & style-specific hardware along local Y in [0..1] (y=1 is at the wrist!).
-  const cuffBase = new THREE.Mesh(buildCuff(style,mirror), finish);
+  const cuffBase = new THREE.Mesh(buildSculptedWristStrap(0.0375, 0.0435, 0.145, 0.82, 0.0014), pal.cuff);
+  cuffBase.position.set(0, 0.90, 0);
   sleeveGroup.add(cuffBase);
 
   if (style === 'tactical') {
-    const strap = new THREE.Mesh(new THREE.CylinderGeometry(0.039, 0.040, 0.038, 20), pal.armor);
-    strap.scale.z = 0.84;
-    strap.position.set(0, 0.955, 0);
+    const strap = new THREE.Mesh(buildSculptedWristStrap(0.0402, 0.0412, 0.042, 0.84, 0.0018), pal.back);
+    strap.position.set(0, 0.948, 0);
     sleeveGroup.add(strap);
 
-    const buckleFrame = new THREE.Mesh(new THREE.TorusGeometry(0.014, 0.0026, 5, 12), pal.trim);
+    const buckleFrame = new THREE.Mesh(new THREE.TorusGeometry(0.014, 0.0026, 8, 18), pal.trim);
     buckleFrame.scale.set(0.62, 1.18, 0.65);
     buckleFrame.position.set(0.014 * mirror, 0.948, 0.0345);
     sleeveGroup.add(buckleFrame);
 
-    const pullTab = new THREE.Mesh(new THREE.CapsuleGeometry(0.0075, 0.016, 3, 8), pal.palmPad);
+    const pullTab = new THREE.Mesh(new THREE.CapsuleGeometry(0.0075, 0.016, 6, 10), pal.palmPad);
     pullTab.scale.set(1.25, 1.0, 0.34);
     pullTab.rotation.z = Math.PI * 0.5;
     pullTab.position.set(-0.008 * mirror, 0.948, 0.0352);
     sleeveGroup.add(pullTab);
+
     if (side === 'left') {
-      // Muted warm amber status LED on left tactical cuff.
-      addGlowTube(sleeveGroup, [0.004 * mirror, 0.946, 0.038], [0.016 * mirror, 0.946, 0.038], 0.0025, 0.0055, pal.accentCore, pal.accentAura);
+      addGlowTube(sleeveGroup, [0.004 * mirror, 0.944, 0.0385], [0.016 * mirror, 0.944, 0.0385], 0.0020, 0.0048, pal.accentCore, pal.accentAura);
     }
   } else if (style === 'luminous') {
-    const armorShell = new THREE.Mesh(new THREE.CylinderGeometry(0.042, 0.054, 0.34, 20, 1, false, -0.9, 2.8), pal.armor);
-    armorShell.scale.z = 0.84;
+    const armorShell = new THREE.Mesh(new THREE.CylinderGeometry(0.042, 0.055, 0.34, 24, 1, false, -0.88, 2.75), pal.armor);
+    armorShell.scale.z = 0.85;
     armorShell.position.set(0, 0.72, 0.004);
     sleeveGroup.add(armorShell);
-    addGlowTube(sleeveGroup, [0.012 * mirror, 0.54, 0.040], [0.006 * mirror, 0.98, 0.032], 0.0026, 0.0062, pal.accentCore, pal.accentAura);
+
+    const cuffLock = new THREE.Mesh(buildSculptedWristStrap(0.041, 0.043, 0.048, 0.85, 0.0022), pal.trim);
+    cuffLock.position.set(0, 0.935, 0);
+    sleeveGroup.add(cuffLock);
+
+    addGlowTube(sleeveGroup, [0.012 * mirror, 0.54, 0.041], [0.006 * mirror, 0.97, 0.033], 0.0020, 0.0050, pal.accentCore, pal.accentAura);
+    addGlowTube(sleeveGroup, [-0.014 * mirror, 0.935, 0.036], [0.014 * mirror, 0.935, 0.036], 0.0014, 0.0036, pal.accentCore, pal.accentAura);
     if (side === 'left') {
-      // Floating holographic wrist telemetry display!
       const holoPlane = new THREE.Mesh(new THREE.PlaneGeometry(0.115, 0.072), pal.wristHolo);
       holoPlane.position.set(-0.042, 0.89, 0.056);
       holoPlane.rotation.set(-0.18, -0.62, -0.06);
@@ -994,12 +1410,28 @@ export function createArticulatedHand({ side = 'right', style = 'shadow', clock 
       sleeveGroup.add(holoPlane);
     }
   } else {
-    // The diagonal wraps are built into the sleeve.
-    addGlowTube(sleeveGroup, [-0.010 * mirror, 0.935, 0.035], [0.012 * mirror, 0.935, 0.035], 0.0020, 0.0048, pal.accentCore, pal.accentAura);
+    for (let i = 0; i < 3; i++) {
+      const band = new THREE.Mesh(new THREE.TorusGeometry(0.045 + i * 0.004, 0.0042, 8, 24), pal.cuff);
+      band.scale.set(1.02, 0.82, 1);
+      band.rotation.set(Math.PI / 2 + (i % 2 ? 0.34 : -0.34), 0, 0);
+      band.position.set(0, 0.64 + i * 0.11, 0);
+      sleeveGroup.add(band);
+    }
+    const guard = new THREE.Mesh(buildSculptedWristStrap(0.0395, 0.0425, 0.058, 0.84, 0.0020), pal.armor);
+    guard.position.set(0, 0.94, 0);
+    sleeveGroup.add(guard);
+
+    const trimClasp = new THREE.Mesh(new THREE.CapsuleGeometry(0.0055, 0.018, 6, 10), pal.trim);
+    trimClasp.scale.set(1.0, 1.0, 0.45);
+    trimClasp.rotation.z = Math.PI * 0.5;
+    trimClasp.position.set(0.012 * mirror, 0.944, 0.0345);
+    sleeveGroup.add(trimClasp);
+
+    addGlowTube(sleeveGroup, [-0.010 * mirror, 0.935, 0.0355], [0.012 * mirror, 0.935, 0.0355], 0.0017, 0.0042, pal.accentCore, pal.accentAura);
   }
 
   function setPose(pose) {
-    for (const { name } of FINGER_SPECS) {
+    for (const name of ['Index', 'Middle', 'Ring', 'Pinky']) {
       const f = pose[name];
       const d = digits[name];
       if (!f || !d) continue;
@@ -1016,9 +1448,9 @@ export function createArticulatedHand({ side = 'right', style = 'shadow', clock 
     }
   }
 
-  // Keep forearm natural fixed length by dynamically computing elbow anchor relative to wrist + shoulder bias!
   const axisVec = new THREE.Vector3();
   const elbowPos = new THREE.Vector3();
+  const wristWorld = new THREE.Vector3();
   const quatTmp = new THREE.Quaternion();
   const basisMat = new THREE.Matrix4();
   const sideAxis = new THREE.Vector3();
@@ -1026,11 +1458,9 @@ export function createArticulatedHand({ side = 'right', style = 'shadow', clock 
   const forearmLength = 0.44;
 
   function updateSleeve(wristPosInRig, shoulderHint, dorsalHint = null) {
-    // Direction from wrist toward natural elbow/shoulder so forearm NEVER stretches weirdly!
     elbowPos.copy(shoulderHint).sub(wristPosInRig);
     const dist = elbowPos.length();
     if (dist > 0.001) {
-      // Blend toward a realistic fixed forearm length so fast swings stay solid and muscular.
       const clampedLen = THREE.MathUtils.clamp(dist, forearmLength * 0.84, forearmLength * 1.12);
       elbowPos.multiplyScalar(clampedLen / dist).add(wristPosInRig);
     } else {
@@ -1057,6 +1487,7 @@ export function createArticulatedHand({ side = 'right', style = 'shadow', clock 
       quatTmp.setFromUnitVectors(UP, axisVec);
       sleeveGroup.quaternion.copy(quatTmp);
     }
+    wristWorld.copy(wristPosInRig);
   }
 
   setPose(side === 'right' ? HAND_POSES.knifeGrip : HAND_POSES.knifeLeftIdle);

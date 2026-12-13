@@ -1,4 +1,13 @@
 import { createSnapshotBuffer, lanInterpolationOptions } from '../src/lan-interp.js';
+import { createLanShotTimeline } from '../src/lan-shot-timeline.js';
+import { Scene } from 'three';
+import { createBotPool, createBots } from '../src/bots.js';
+import { createMatch } from '../server/match.mjs';
+import { canSee } from '../server/lan-bots.mjs';
+import { loadLanLayout } from '../src/lan-layout.js';
+import { random } from '../src/world-kit.js';
+import { LAN_WEAPONS, SUBSTEP } from '../src/lan-movement.js';
+import { lanShotIdentity } from '../src/lan-weapon.js';
 import { entryFrameTiming, openingFrameTiming, intervals, timingDistribution } from './lan-timing-metrics.mjs';
 import { ackP95LimitMs, motionMetrics, perceptibleSpeed, stallShareLimit, stepEpsilonMeters } from './lan-smooth-metrics.mjs';
 
@@ -19,6 +28,267 @@ function referenceModes({ arrivals, samples }) {
 function share(rows) {
   const count = rows.reduce((n, row) => n + row.expectedMovingFrames, 0);
   return count ? rows.reduce((n, row) => n + row.stalledFrames, 0) / count : null;
+}
+
+export function cadence(times, presses) {
+  const gaps = intervals(times);
+  const mean = gaps.length ? gaps.reduce((s, n) => s + n, 0) / gaps.length : null;
+  return { count: times.length, mean, ...timingDistribution(gaps),
+    p5: gaps.toSorted((a, b) => a - b)[Math.ceil(.05 * gaps.length) - 1] ?? null,
+    rate: mean > 0 ? 1000 / mean : null,
+    first: presses.map((t, i) => {
+      const at = times.find(at => at >= t && at < (presses[i + 1] ?? Infinity));
+      return at == null ? null : at - t;
+    }) };
+}
+
+// Play the measured broadcast on a friend's 50 ms buffer with a fixed
+// additional one-way delay. Record release to the remote renderer, not receipt.
+export function observeShots(states, frames, delay) {
+  const buffer = createSnapshotBuffer(lanInterpolationOptions(60));
+  const timeline = createLanShotTimeline('observer', {});
+  const shown = [];
+  let next = 0;
+  for (const { renderStarted: at } of frames) {
+    while (next < states.length && states[next].at + delay <= at) {
+      const { at: sent, clock, shots } = states[next++];
+      buffer.push({ tick: next, clock, players: [] }, sent + delay);
+      shots.forEach((e, eventIndex) => timeline.receive({ ...e, tick: next, eventIndex }));
+    }
+    const { tick, players } = buffer.sample(at);
+    for (const e of timeline.takeThrough(tick, players)) shown.push({ ...e, at });
+  }
+  return shown;
+}
+
+const groups = ['hold', 'tap', 'sniper', 'light', 'heavy'];
+function series(raw, rows, bySeq) {
+  return Object.fromEntries(groups.map(group => {
+    const presses = raw.presses.filter(p => p.group === group).map(p => p.at);
+    const selected = rows.filter(e => e.group === group);
+    const times = selected.map(e => e.at);
+    const stats = cadence(times, presses);
+    // A delayed observer may see a tap after the next press.
+    if (bySeq) stats.first = presses.map(t => {
+      const shot = selected.find(e => bySeq(e)?.at === t);
+      return shot ? shot.at - t : null;
+    });
+    return [group, { ...stats, times }];
+  }));
+}
+
+function presentation(raw) {
+  const of = kind => raw.events.filter(e => e.kind === kind);
+  const shots = of('show'), ends = of('soundEnd');
+  return {
+    shots: series(raw, shots),
+    recoil: of('kick').length, silent: shots.filter((e, i) => !(ends[i]?.voices > e.voices)).length,
+    double: shots.length - new Set(shots.map(e => e.frame)).size,
+    ammoBack: raw.frames.filter((f, i, frames) => i && f.weapon === frames[i-1].weapon &&
+      f.ammo > frames[i-1].ammo && !frames[i-1].reloadFor).length,
+    fallback: raw.frames.flatMap(f => f.rounds).filter(([phase]) => phase === 'fallback').length,
+  };
+}
+
+function comparePredictions(host, inputs, states) {
+  const acks = new Map(states.toReversed().map(s => [s.ack, s]));
+  const controls = new Map(inputs.map(c => [c.seq, c]));
+  const rows = host.events.filter(e => e.kind === 'send' && acks.has(e.seq)).map(e => {
+    const tick = acks.get(e.seq), input = controls.get(e.seq);
+    const [ammo, , cooldown] = tick.arms.mags[Object.keys(LAN_WEAPONS).indexOf(input.weapon)];
+    return { seq: e.seq, sent: e.at, wire: input.at - e.at, queued: tick.begin - input.at,
+      ammo: e.ammo - ammo, cooldown: 1000 * (e.cooldown - cooldown) };
+  });
+  const rounds = host.frames.flatMap(f => f.rounds);
+  const keys = phase => rounds.filter(r => r[0] === phase).map(([, seq, shotIndex, pressSeq, pressShot]) =>
+    [pressSeq ?? seq, pressShot ?? shotIndex].join('/'));
+  const predicted = keys('predicted'), confirmed = keys('confirmed');
+  return { compared: rows.length, differences: rows.filter(r => r.ammo || Math.abs(r.cooldown) > .001),
+    predicted: predicted.length, confirmed: confirmed.length,
+    unconfirmed: predicted.filter(id => !confirmed.includes(id)), missing: confirmed.filter(id => !predicted.includes(id)),
+    duplicate: predicted.length - new Set(predicted).size,
+    send: timingDistribution(intervals(rows.map(r => r.sent))), wire: timingDistribution(rows.map(r => r.wire)),
+    queued: timingDistribution(rows.map(r => r.queued)), step: timingDistribution(intervals(states
+      .filter(s => s.at >= host.frames[0].done && s.at <= host.frames.at(-1).done).map(s => s.at))) };
+}
+
+export function cadencePass(a, b) {
+  return a.count === LAN_WEAPONS.rifle.capacity && b.count === a.count &&
+    b.mean > 0 && b.mean <= a.mean && b.p95 > 0 && b.p95 <= a.p95 &&
+    b.p5 > 0 && b.p95 - b.p5 <= a.p95 - a.p5;
+}
+
+// performance.timeOrigin can differ by ~1 ms across processes. A message
+// cannot arrive before it was sent in either direction. Retain both bounds.
+export function alignClocks(host, inputs, states) {
+  const sent = new Map(host.events.filter(e => e.kind === 'send').map(e => [e.seq, e.at]));
+  const steps = new Map(states.map(s => [s.clock, s.at]));
+  const low = Math.max(...inputs.filter(i => sent.has(i.seq)).map(i => sent.get(i.seq) - i.at));
+  const high = Math.min(...host.arrivals.filter(a => steps.has(a.clock)).map(a => a.at - steps.get(a.clock)));
+  const shift = (low + high) / 2;
+  if (!Number.isFinite(shift) || low > high) throw Error('No consistent browser/server clock alignment');
+  return { alignment: { low, high, shift },
+    states: states.map(s => ({ ...s, at: s.at + shift, begin: s.begin + shift })),
+    inputs: inputs.map(i => ({ ...i, at: i.at + shift })) };
+}
+
+export async function measureFeel(raw) {
+  const { local, host, map, spawns } = raw;
+  const { alignment, states, inputs } = alignClocks(host, raw.inputs, raw.states);
+  const failures = [];
+  const solo = presentation(local), owner = presentation(host);
+  solo.contact = series(local, local.events.filter(e => e.kind === 'contact'));
+  const prediction = comparePredictions(host, inputs, states);
+  const shots = states.flatMap(s => s.shots.map(e => ({ ...e, at: s.at, clock: s.clock })));
+  const sends = new Map(host.events.filter(e => e.kind === 'send').map(e => [e.seq, e.at]));
+  const byPress = e => host.presses.findLast(p => p.at <= sends.get(lanShotIdentity(e)[0]));
+  const classify = e => ({ ...e, group: byPress(e)?.group });
+  const own = shots.filter(e => e.shooter !== 'mirror').map(classify);
+  const server = series(host, own, byPress);
+  const remote = series(host, observeShots(states, host.frames, 25).filter(e => e.shooter !== 'mirror').map(classify), byPress);
+  const mirror = series(host, shots.filter(e => e.shooter === 'mirror').map(classify), byPress);
+  const observed = series(host, host.events.filter(e => e.kind === 'remote').map(classify), byPress);
+  const simulation = cadence(own.filter(e => e.group === 'hold').map(e => e.clock * 1000), []);
+  if (!cadencePass(solo.shots.hold, owner.shots.hold)) failures.push('cadence');
+  if (owner.double || owner.silent || solo.silent || owner.fallback || prediction.duplicate ||
+      prediction.unconfirmed.length || prediction.missing.length) failures.push('presentation');
+  for (const key of groups) {
+    const n = solo.shots[key].count;
+    if (n < 2 || [solo.shots, solo.contact, owner.shots, server, remote, mirror, observed].some(s =>
+      s[key].count !== n || s[key].first.some(t => t == null))) failures.push(key + '.count');
+  }
+  const cover = await measureCover({ local, host, states, inputs, map, spawns });
+  for (const key of ['bot', 'friend']) {
+    if (!coverPass(cover.local, cover[key])) failures.push('cover.' + key);
+  }
+  return { alignment, solo, owner, server, remote, mirror, observed, simulation, prediction, cover, passed: !failures.length, failures };
+}
+
+export function coverPass(baseline, test) {
+  return baseline.crossings > 0 && test.crossings > 0 && baseline.hits > 0 && test.hits > 0 &&
+    test.late <= baseline.late && test.latest <= baseline.latest;
+}
+
+function coverStats(rows) {
+  const valid = rows.filter(r => r.cover != null);
+  const hits = valid.flatMap(r => r.hits.map(t => t - r.cover));
+  const late = hits.filter(t => t > 0);
+  return { crossings: valid.length, hits: hits.length, late: late.length, latest: Math.max(0, ...late), rows };
+}
+
+// Re-run actual AI and damage queries on the two recorded camera paths. No
+// synthetic hits or health resets. Only score the first continuous occlusion.
+export async function measureCover({ local, host, states, inputs, map, spawns }) {
+  const world = await loadLanLayout(map);
+  const visible = (f, enemy) => canSee(world, ...f.cam, enemy.x, 1.53, enemy.z);
+  const walk = raw => raw.frames.filter(f => f.life != null && f.done < raw.presses[0].at + 950);
+  const localFrames = walk(local), hostFrames = walk(host);
+  const ticks = states.filter(s => s.at < hostFrames.at(-1).done);
+  const frames = hostFrames.filter(f => f.done >= host.presses[0].at);
+  const localRows = [], botRows = [];
+  const pool = createBotPool(1);
+  for (let seed = 1; seed <= 32; seed++) {
+    const player = { ...spawns[0], y: 0, crouch: 0, alive: true, hp: 100 };
+    const row = { seed, hits: [] };
+    let at, elapsed = 0;
+    const bots = createBots({ scene: new Scene(), map: world, pool, seed, onShot(e) {
+      if (!e.hit || e.target !== player) return;
+      row.hits.push(at);
+      player.hp -= e.damage;
+    } });
+    const [enemy] = bots.actors;
+    Object.assign(enemy, spawns[1], { yaw: 0 });
+    for (const [i, f] of localFrames.entries()) {
+      if (!i) continue;
+      const dt = Math.min(.052, (f.t - localFrames[i - 1].t) / 1000);
+      at = f.renderStarted;
+      elapsed += dt;
+      [player.x, player.z] = f.position;
+      player.invulnerable = elapsed < 1.25;
+      bots.update(dt, player);
+      if (player.hp <= 0) break;
+      if (f.done < local.presses[0].at) continue;
+      if (row.cover && visible(f, enemy)) break;
+      if (localFrames[i-1].done < local.presses[0].at && !visible(f, enemy)) break;
+      if (!visible(f, enemy)) row.cover ??= f.done;
+    }
+    bots.dispose();
+    localRows.push(row);
+    const run = replay(seed);
+    let i = 1;
+    const covered = frames.map(f => {
+      while (i < ticks.length - 1 && ticks[i].clock < f.remoteClock) i++;
+      const a = run.enemies[i - 1], b = run.enemies[i], u = (f.remoteClock - ticks[i - 1].clock) / SUBSTEP;
+      return !visible(f, { x: a.x + (b.x - a.x) * u, z: a.z + (b.z - a.z) * u });
+    });
+    const j = covered.indexOf(true), cover = frames[j]?.done;
+    const end = frames[covered.indexOf(false, j + 1)]?.done ?? Infinity;
+    botRows.push({ seed, cover: j > 0 && cover < run.death ? cover : null, hits: run.hits.filter(t => t < end) });
+  }
+  pool.dispose();
+
+  // Each trigger gets an independent match so a previous shot's cooldown,
+  // damage and respawn cannot mask the last hittable tick.
+  function replay(seed, shot) {
+    const players = [{ id: 'victim' }];
+    if (shot) players.push({ id: 'attacker' });
+    const match = createMatch(world, { players, initialSpawns: spawns, random: random(seed), botCount: shot ? 0 : 1 });
+    const hits = [], enemies = [];
+    let next = 0, death = Infinity, fired = false;
+    if (shot) match.input('attacker', { ...inputs[0], active: true, seq: 1, weapon: shot.weapon });
+    for (const tick of ticks) {
+      while (next < inputs.length && inputs[next].at <= tick.begin) match.input('victim', inputs[next++]);
+      if (tick === shot?.tick) match.input('attacker', { ...inputs[0], ...shot.control,
+        weapon: shot.weapon, seq: 2, fire: true, fireTap: true, active: true });
+      match.step(SUBSTEP);
+      const [v, enemy] = match.snapshot().players;
+      if (v.alive && death === Infinity && (v.ack !== tick.ack || Math.hypot(v.x - tick.x, v.z - tick.z) > 1e-6)) {
+        throw Error('Cover replay diverged at ' + tick.clock);
+      }
+      enemies.push(enemy);
+      for (const e of match.drainEvents()) {
+        if (e.type === 'shot' && e.shooter === 'attacker') fired = true;
+        if (e.hit === 'victim' && !e.protected) hits.push(tick.at);
+        if (e.victim === 'victim') death = tick.at;
+      }
+      if (tick === shot?.tick) break;
+    }
+    if (shot && !fired) throw Error('Missing cover shot');
+    return { hits, enemies, death };
+  }
+
+  const enemy = spawns[1], cover = frames.find(f => !visible(f, enemy))?.done;
+  if (!cover || !visible(frames[0], enemy) || frames.some(f => f.done > cover && visible(f, enemy))) {
+    throw Error('No continuous crossing');
+  }
+  const attackRows = [];
+  for (const delay of [0, 25, 90]) {
+    const buffer = createSnapshotBuffer(lanInterpolationOptions(60));
+    let next = 0;
+    const views = hostFrames.map(({ renderStarted: at }) => {
+      while (next < ticks.length && ticks[next].at + delay <= at) {
+        const s = ticks[next++];
+        buffer.push({ tick: next, clock: s.clock, players: [{ ...s, id: 'victim', y: 0, pitch: 0, yaw: 0, crouch: 0 }] }, s.at + delay);
+      }
+      const { clock, players } = buffer.sample(at);
+      return { at, clock, target: players[0] };
+    });
+    for (const tick of ticks.filter(t => t.at >= cover - 120 && t.at <= cover + 300)) {
+      const { at, clock, target } = views.findLast(v => v.at <= tick.begin - delay);
+      const dx = enemy.x - target.x, dz = enemy.z - target.z;
+      const aim = { yaw: Math.atan2(dx, dz), pitch: Math.atan2(1.31 - 1.626, Math.hypot(dx, dz)) };
+      const fire = (view, weapon = 'rifle') => replay(1, { tick, weapon, control: { ...aim, view } });
+      const rewind = (tick.clock - clock) * 1000;
+      const arrival = host.arrivals.find(a => a.clock >= tick.clock);
+      const shown = host.frames.find(f => f.serverClock >= tick.clock);
+      attackRows.push({ delay, cover, at, decision: tick.at, wait: tick.begin - at - delay,
+        arrival: arrival?.at, shown: shown?.done, requestedMs: rewind,
+        hits: fire(clock).hits, currentHits: fire(undefined).hits,
+        cappedHits: fire(Math.max(clock, tick.clock - .14)).hits, killed: Number.isFinite(fire(clock, 'sniper').death) });
+    }
+  }
+  return { local: coverStats(localRows), bot: coverStats(botRows), friend: coverStats(attackRows),
+    authority: ticks.find(t => !canSee(world, t.x, 1.626, t.z, enemy.x, 1.53, enemy.z))?.at - cover };
 }
 
 function remoteMetrics(frames, states, ids) {

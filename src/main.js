@@ -569,10 +569,12 @@ async function boot({district=defaultDistrict,session=null}={}) {
       trigger=fire;
       const right=actions.includes('aim');
       if(right&&!aimMouse&&weapon==='sniper')aimTap=true;
+      if(parity?.mark&&right&&!aimMouse&&weapon==='knife')heavyTap=true;
       aimMouse=right;
     }
     window.__emberLanProbe={
       ...(parity&&{
+        knife:()=>equip('knife'),
         ready:()=>ready&&(!session||Boolean(lanSelf&&session.connected&&session.view.host&&session.room.phase==='playing')),
         async begin(){
           active=true;
@@ -606,6 +608,7 @@ async function boot({district=defaultDistrict,session=null}={}) {
       loading:()=>({menuMs,loadMs}),
     };
     return {
+      mark:parity?.mark,
       get active(){return active;},
       scopeFired(){scopeFires++;},
       resumeHold(){if(active)applyActions(heldActions);},
@@ -614,6 +617,7 @@ async function boot({district=defaultDistrict,session=null}={}) {
         if(!active)return;
         if(parity){
           parity.record({t:now,renderStarted,...timing,cam:camera.position.toArray(),yaw:camera.rotation.y,
+            ...(parity.mark&&{weapon,ammo,reloadFor}),
             life:player.alive&&!lanSelf?.staged?player.deaths:null,position:[player.x,player.z],
             predictedStep:lanPoseStep,
             serverClock:lanFrame?.clock,remoteClock:lanView,remoteMode:lanSampleMode,
@@ -847,13 +851,16 @@ async function boot({district=defaultDistrict,session=null}={}) {
     aimWobble=damp(aimWobble,0,16,dt);
   }
   function kickCamera(precision,shotAim,count) {
+    if(lanProbe?.mark)lanProbe.mark('kick');
     const {x,y}=shotRecoil(xKick,yKick,{precision,aim:shotAim,burst:count});
     xKick=x;yKick=y;
   }
   function fireModel(kind,distinct=false) {
+    if(lanProbe?.mark)lanProbe.mark('show',{weapon:kind});
     const started=measureFrames?performance.now():0;
     if(mode==='playing')audio.shot(kind==='sniper',distinct);
     const audioDone=measureFrames?performance.now():0;
+    if(lanProbe?.mark)lanProbe.mark('soundEnd');
     models[kind].fire();
     if(kind==='sniper'){sniperShots++;hudClock=.045;}
     if(measureFrames)shotTiming={audioMs:audioDone-started,modelActivationMs:performance.now()-audioDone};
@@ -889,6 +896,7 @@ async function boot({district=defaultDistrict,session=null}={}) {
     dir.set((Math.random()+Math.random()-1)*bloom,(Math.random()+Math.random()-1)*bloom,-1).normalize().applyQuaternion(camera.quaternion);
     const wall=map.impact(camera.position,dir,98);
     const hit=bots.trace(camera.position,dir,wall?.distance??98);
+    if(lanProbe?.mark)lanProbe.mark('contact');
     if(hit){
       const damage=precision?(hit.head?180:105):(hit.head?112:37)*Math.max(.76,1-Math.max(0,hit.distance-26)*.0063);
       impactPoint.copy(camera.position).addScaledVector(dir,hit.distance);
@@ -910,6 +918,7 @@ async function boot({district=defaultDistrict,session=null}={}) {
   }
 
   function meleeContact() {
+    if(lanProbe?.mark)lanProbe.mark('contact');
     // A short fan in camera space. Each sample stops at the first solid surface.
     for(const x of [0,-.18,.18,-.34,.34]){
       dir.set(x,-.12,-1).normalize().applyQuaternion(camera.quaternion);
@@ -983,8 +992,10 @@ async function boot({district=defaultDistrict,session=null}={}) {
 
   function animateSlash(wantsHeavy){
     const heavy=wantsHeavy&&typeof knifeVM.heavySlash==='function';
+    if(lanProbe?.mark)lanProbe.mark('show',{weapon:'knife',heavy});
     if(heavy)knifeVM.heavySlash();else knifeVM.slash();
     if(mode==='playing')audio.slash(heavy);
+    if(lanProbe?.mark)lanProbe.mark('soundEnd');
     return heavy;
   }
   function slash(wantsHeavy){
@@ -1003,11 +1014,13 @@ async function boot({district=defaultDistrict,session=null}={}) {
       aim:canAct&&lanWeapon!=='knife'&&aimMouse,yaw:look.yaw,pitch:look.pitch,
       ...(lanWeapon==='sniper'?{aimTap:canAct&&aimTap,fireTap:canAct&&fireTap,autoRezoom:ui.settings.autoRezoom}:{}),
       reload:canAct&&lanReload,weapon:lanWeapon,view:lanView};
+    const sending=lanProbe?.mark?performance.now():0;
     const sent=session.sendInput(control);
     if(sent){
       fireTap=aimTap=heavyTap=jumpTap=lanReload=false;
       if(lanSelf?.alive&&!lanSelf.staged&&lanSelf.ack!==undefined){
         const action=predictor.advance(control,sent);
+        if(lanProbe?.mark)lanProbe.mark('send',{seq:sent,at:sending,...predictor.weaponState().loadout[control.weapon]});
         if(action?.empty)audio.empty();
         const fired=action?.fired;
         if(fired){
@@ -1134,6 +1147,7 @@ async function boot({district=defaultDistrict,session=null}={}) {
   }
 
   function presentRemoteShot(e) {
+    if(lanProbe?.mark)lanProbe.mark('remote',{seq:e.seq,shotIndex:e.shotIndex,pressSeq:e.pressSeq,pressShot:e.pressShot});
     lanFrom.fromArray(e.from);lanTo.fromArray(e.to);
     const dist=camera.position.distanceTo(lanFrom);
     if(e.weapon!=='knife'){

@@ -13,7 +13,7 @@ import { gateMaps } from './gate-maps.mjs';
 import { lane } from './isolated-sites.mjs';
 import { viewport } from './lan-smooth-metrics.mjs';
 import { installParity } from './host-parity-page.mjs';
-import { summarize, compareParity, measureFeel } from './host-parity-metrics.mjs';
+import { summarize, compareParity, measureFeel, feedbackTiming } from './host-parity-metrics.mjs';
 
 const { values } = parseArgs({ options: { maps: { type: 'string' }, out: { type: 'string' } } });
 const maps = gateMaps(values.maps), quality = 'fast';
@@ -109,11 +109,22 @@ async function pair(browser, map, feel = false) {
       assert.equal(options.players.length, 1);
       if (feel) return instrument(world, options, states, inputs);
       const match = createMatch(world, options);
-      return { ...match, snapshot() {
-        const state = match.snapshot();
-        states.push({ at: performance.timeOrigin + performance.now(), clock: state.clock, players: state.players });
-        return state;
-      } };
+      let begin;
+      return { ...match,
+        input(id, msg) {
+          inputs.push({ at: performance.timeOrigin + performance.now(), seq: msg.seq, fire: msg.fire });
+          return match.input(id, msg);
+        },
+        step(dt) {
+          begin = performance.timeOrigin + performance.now();
+          match.step(dt);
+        },
+        snapshot() {
+          const state = match.snapshot();
+          states.push({ begin, at: performance.timeOrigin + performance.now(), clock: state.clock, players: state.players });
+          return state;
+        },
+      };
     },
   });
   let ticket = randomUUID(), listener, vite;
@@ -146,9 +157,10 @@ async function pair(browser, map, feel = false) {
       return measureFeel(raw);
     }
     const local = summarize(localRun), host = summarize(hostRun, states);
+    const feedback = feedbackTiming(hostRun, inputs, states);
     const trace = { arrivals: hostRun.arrivals.map(a => [a.tick, a.at]),
       samples: hostRun.samples.map(s => [s.at, s.received]), steadyFrom: hostRun.frames[0].t + 2000 };
-    return { gpu: hostRun.gpu, viewport: hostRun.viewport, local, host, ...compareParity(local, host), trace };
+    return { gpu: hostRun.gpu, viewport: hostRun.viewport, local, host, ...compareParity(local, host), feedback, trace };
   } finally {
     await listener?.close();
     core.close();

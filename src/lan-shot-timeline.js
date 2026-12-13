@@ -4,7 +4,7 @@ const renderTick = e => e.tick + (e.shotOffset ?? 0)/SUBSTEP;
 
 // Each accepted state supplies the complete, ordered batch for one server tick.
 export function createLanShotTimeline(self, { own, hurt }) {
-  const queued = [], keys = new Set();
+  const queued = [], keys = new Set(), shown = new Set();
   let retiredThrough = -Infinity;
   return {
     receive(event, deaths) {
@@ -18,20 +18,31 @@ export function createLanShotTimeline(self, { own, hurt }) {
       queued.push(event);
       if (event.hit === self && !event.protected) hurt(event);
     },
-    takeThrough(tick, peers) {
+    takeThrough(tick, peers, loopbackHost = false) {
       if (!queued.length) return [];
       queued.sort((a, b) => renderTick(a) - renderTick(b) || a.eventIndex - b.eventIndex);
       const end = queued.findIndex(event => renderTick(event) > tick);
       const due = queued.splice(0, end === -1 ? queued.length : end);
       for (const event of due) keys.delete(`${event.tick}:${event.eventIndex}`);
       if (due.length) retiredThrough = due.at(-1).tick;
-      // A late render can skip directly to the shooter's new life.
-      return due.filter(event => !peers.some(peer => peer.id === event.shooter &&
+      // Keep an early BOT hit queued for deduplication until its normal render
+      // tick. Advancing retiredThrough here would discard unrelated shots.
+      const shots = due.filter(event => !shown.delete(event) && !peers.some(peer => peer.id === event.shooter &&
         peer.alive && peer.deaths > event.shooterDeaths));
+      if (loopbackHost) for (const event of queued) {
+        if (event.hit !== self || event.protected || shown.has(event)) continue;
+        const bot = peers.find(p => p.id === event.shooter && p.kind === 'bot');
+        if (bot?.alive && bot.deaths === event.shooterDeaths) {
+          shown.add(event);
+          shots.push(event);
+        }
+      }
+      return shots;
     },
     reset(through = -Infinity) {
       queued.length = 0;
       keys.clear();
+      shown.clear();
       retiredThrough = through;
     },
   };

@@ -385,8 +385,8 @@ export function compareParity(local, host) {
   for (const key of ['entryMs', 'maxMs']) check(key, within(host.entry[key], local.entry[key] + frame));
   check('firstShotMs', within(host.firstShot.firstShotMs, local.firstShot.firstShotMs + frame));
   for (const key of ['moveMs', 'turnMs', 'hitMs']) {
-    // A hit waits for authority, then the next render opportunity.
-    const extra = frame + (key === 'hitMs' ? ackP95LimitMs : 0);
+    // Both the authority wait and the next render must fit in the hit budget.
+    const extra = key === 'hitMs' ? ackP95LimitMs : key === 'moveMs' ? Math.min(frame, 6.9) : frame;
     check(key, within(local[key], Infinity) && within(host[key], local[key] + extra));
   }
   for (const key of ['p50', 'p95']) check(key, host.steady[key] <= local.steady[key] * 1.10);
@@ -394,4 +394,18 @@ export function compareParity(local, host) {
     check(key + ' vs 50ms', Number.isFinite(host.reference?.[key]) && host[key] <= host.reference[key]);
   }
   return { passed: failures.length === 0, failures };
+}
+
+// Resolve the first press by sequence, then its ACK by snapshot clock.
+// Keep the split around the server step independent of process clock offsets.
+export function feedbackTiming(host, inputs, states) {
+  const input = inputs.find(i => i.fire);
+  const sent = input && host.events.find(e => e.kind === 'send' && e.seq === input.seq);
+  const ack = input && states.find(s => s.players[0].ack === input.seq);
+  const arrival = ack && host.arrivals.find(a => a.clock === ack.clock);
+  const fire = host.frames.find(f => f.shotTiming);
+  if (!sent || !arrival || !fire || host.hit == null) return null;
+  return { seq: input.seq, sendToFrame: fire.done - sent.at, queue: ack.begin - input.at,
+    step: ack.at - ack.begin, transport: arrival.at - sent.at - (ack.at - input.at),
+    arrivalToDisplay: host.hit - arrival.at };
 }

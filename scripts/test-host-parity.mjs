@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { alignClocks, botAge, cadence, cadencePass, compareParity, coverPass, observeShots } from './host-parity-metrics.mjs';
+import { alignClocks, botAge, cadence, cadencePass, compareParity, coverPass, feedbackTiming, observeShots } from './host-parity-metrics.mjs';
 
 test('clock offset is bounded by causal traffic in both directions and leaves raw timestamps intact', () => {
   const host = { events: [{ kind: 'send', at: 10, seq: 1 }], arrivals: [{ clock: 1, at: 15 }] };
@@ -11,6 +11,17 @@ test('clock offset is bounded by causal traffic in both directions and leaves ra
   assert.equal(result.states[0].begin, 13);
   assert.equal(states[0].at, 12);
   assert.throws(() => alignClocks(host, [], states));
+});
+
+test('first hit splits the exact ACK and discounts time already spent rendering the first shot', () => {
+  const run = {events: [{kind: 'send', seq: 3, at: 10}], frames: [{shotTiming: {}, done: 13}],
+    arrivals: [{clock: 7, at: 23}], hit: 29};
+  const inputs = [{seq: 3, fire: true, at: 1011}];
+  const states = [{clock: 7, players: [{ack: 3}], begin: 1018, at: 1020}];
+  assert.deepEqual(feedbackTiming(run, inputs, states),
+    {seq: 3, sendToFrame: 3, queue: 7, step: 2, transport: 4, arrivalToDisplay: 6});
+  states[0].players[0].ack++;
+  assert.equal(feedbackTiming(run, inputs, states), null);
 });
 
 test('cadence counts intervals, preserves missed presses and rejects a wider tail at equal mean', () => {
@@ -54,7 +65,7 @@ const local = {
   botMs: { samples: 100, p95: 0, mismatches: 0 },
   cameraStalls: 0, motionStalls: 0, modelStalls: 0, starvation: 0, extrapolation: 0,
 };
-const host = { ...local, moveMs: 19, turnMs: 18, hitMs: 35, botMs: { ...local.botMs, p95: 25 },
+const host = { ...local, moveMs: 15.9, turnMs: 18, hitMs: 25, botMs: { ...local.botMs, p95: 25 },
   steady: { samples: 60, p50: 11, p95: 22 }, reference: { starvation: 0, extrapolation: 0 } };
 
 test('host parity includes the boundary and rejects a missing or slower measurement on either path', () => {
@@ -62,7 +73,7 @@ test('host parity includes the boundary and rejects a missing or slower measurem
   for (const change of [
     { entry: { passed: false } }, { entry: { passed: true, newPrograms: 1 } },
     { firstShot: { passed: false } }, { shotOnPress: false },
-    { moveMs: null }, { moveMs: 19.01 }, { turnMs: 18.01 }, { hitMs: 35.01 }, { hitMs: null },
+    { moveMs: null }, { moveMs: 15.91 }, { turnMs: 18.01 }, { hitMs: 25.01 }, { hitMs: null },
     { steady: { ...host.steady, p50: 11.01 } }, { steady: { ...host.steady, p95: 22.01 } },
     { botMs: { ...host.botMs, p95: 25.01 } }, { botMs: { ...host.botMs, samples: 59 } },
     { botMs: { ...host.botMs, mismatches: 1 } }, { modelStalls: null }, { cameraStalls: .011 },

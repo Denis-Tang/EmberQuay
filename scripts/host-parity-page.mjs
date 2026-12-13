@@ -62,9 +62,10 @@ export function installParity({ origin, ticket, spawns, quality, feel }) {
   }
   let move, shot, walking, hit, marker;
   window.__hostParity = {
-    ...(feel && { mark(kind, data) {
+    mark(kind, data) {
+      if (!feel && kind !== 'send') return;
       events.push({ at: performance.now(), frame: frames.length, group, kind, voices, ...data });
-    } }),
+    },
     owner: ticket && {
       session: async () => ({ url: origin, hostToken: ticket }),
       status: async () => ({ hosting: false }), onChange: () => () => {},

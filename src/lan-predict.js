@@ -1,4 +1,4 @@
-import { EPS, LAN_WEAPONS, SUBSTEP, inputEdges, stepMovement } from './lan-movement.js';
+import { BUTTONS, EPS, LAN_WEAPONS, SUBSTEP, inputEdges, moveActor, stepMovement } from './lan-movement.js';
 import { stepLanWeapon, unpackLanWeapons } from './lan-weapon.js';
 
 const HISTORY_LIMIT = Math.round(2/SUBSTEP);
@@ -11,26 +11,30 @@ export function lanInputDue(accumulated, weaponEdge) {
 }
 
 export function createLanPredictor(world) {
-  const history = [], before = {x: 0, y: 0, z: 0, crouch: 0};
+  const history = [], before = {x: 0, y: 0, z: 0, crouch: 0}, prior = {...before};
   let authoritative, previousControl, predictWeapons, hold;
   let state = {...before, alive: false, grounded: false};
 
   function rememberPose() {
+    Object.assign(prior, before);
     before.x = state.x; before.y = state.y; before.z = state.z; before.crouch = state.crouch;
   }
 
   function adopt(self, keepSegment = false) {
     const {x, y, z, vx, vy, vz, yaw, pitch, crouch, grounded, sprint, aim, rezoom,
       weapon, primary, ammo, reserve, reloadFor, equipFor, alive, id, arms, ack} = self;
-    if (keepSegment) {
-      before.x += x-state.x; before.y += y-state.y; before.z += z-state.z;
-      before.crouch = Math.max(0, Math.min(1, before.crouch+crouch-state.crouch));
+    if (keepSegment) for (const pose of [before, prior]) {
+      pose.x += x-state.x; pose.y += y-state.y; pose.z += z-state.z;
+      pose.crouch = Math.max(0, Math.min(1, pose.crouch+crouch-state.crouch));
     }
     predictWeapons = Boolean(arms);
     const weapons = arms ? unpackLanWeapons(arms, ack) : {loadout: {[weapon]: {ammo, reserve}}};
     state = {id, x, y, z, vx, vy, vz, yaw, pitch, crouch, grounded, sprint, aim, rezoom,
       weapon, primary, ...weapons, reloadFor, equipFor, alive};
-    if (!keepSegment) rememberPose();
+    if (!keepSegment) {
+      rememberPose();
+      Object.assign(prior, before);
+    }
   }
 
   function reset(self) {
@@ -114,13 +118,34 @@ export function createLanPredictor(world) {
     return {dx, dy, dz, snap: Math.hypot(dx, dy, dz) > 2};
   }
 
-  function sample(alpha) {
-    return {x: mix(before.x, state.x, alpha), y: mix(before.y, state.y, alpha),
-      z: mix(before.z, state.z, alpha), crouch: mix(before.crouch, state.crouch, alpha),
+  // A render hitch can leave a permanent extra tick in the server queue.
+  // Never spend a sequence on a second identical, still unacknowledged idle.
+  function pendingIdle(c) {
+    // No keys can also mean braking or falling. Keep the motion clock
+    // running until horizontal travel is below 0.01 mm per step.
+    return history.length > 0 && state.grounded && !state.crouch &&
+      Math.hypot(state.vx, state.vz)*SUBSTEP < 1e-5 && !c.heavy && !c.fireTap && !c.aimTap && !BUTTONS.some(k => c[k]) &&
+      Object.keys(c).every(k => k === 'view' || c[k] === previousControl[k]);
+  }
+
+  function sample(alpha, control) {
+    let a = before, b = state, next;
+    // Interpolate step midpoints on loopback. Movement starts this frame,
+    // but at speed the camera only leads the old sample by half a tick.
+    // A borrowed step already has its endpoint, even if the ACK arrived.
+    if (control && alpha < 0) {
+      alpha += 1;
+      a = prior; b = before; next = state;
+    } else if (control) {
+      next = {...state, yaw: control.yaw};
+      moveActor(world, next, SUBSTEP, control, inputEdges(previousControl, control));
+    }
+    const value = k => next ? (b[k]+mix(a[k], next[k], alpha))/2 : mix(a[k], b[k], alpha);
+    return {x: value('x'), y: value('y'), z: value('z'), crouch: value('crouch'),
       vx: state.vx, vy: state.vy, vz: state.vz, grounded: state.grounded,
       // Horizontal travel of the latest simulated step; zero while collision holds the actor.
       step: Math.hypot(state.x-before.x, state.z-before.z)};
   }
 
-  return {reset, advance, previewHeld, pendingHeld, reconcile, sample, weaponState: () => state};
+  return {reset, advance, previewHeld, pendingHeld, pendingIdle, reconcile, sample, weaponState: () => state};
 }

@@ -60,11 +60,11 @@ export function createSnapshotBuffer({tickMs = 1000/LEGACY_TICK_RATE, delayMs = 
     let target = (now-offset-delayMs)/tickMs;
     const oldest = snapshots[0], newest = snapshots.at(-1);
     if (loopbackHost) {
-      // One tick plus 1/4 tick of headroom. Input-driven steps can arrive a
+      // Target 3/4 tick on loopback. Input-driven steps can arrive a
       // tick earlier than timer-driven ones (e.g. across a death). As we run
       // out of history, ease into the last pose instead of predicting past it.
       // The normal 50 ms clock remains the floor during a genuine interruption.
-      const fast = (now-offset)/tickMs-1.25;
+      const fast = (now-offset)/tickMs-.75;
       const reserve = Math.max(0, newest.tick-(lastTick ?? newest.tick))*Math.exp(-4*elapsed/tickMs);
       target = Math.max(target, Math.min(fast, newest.tick-reserve));
     }

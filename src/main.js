@@ -1006,7 +1006,7 @@ async function boot({district=defaultDistrict,session=null}={}) {
     shield=0;player.invulnerable=false;
   }
 
-  function sendLanInput(active,look=cameraLook()) {
+  function lanControl(active,look) {
     const canAct=active&&player.alive;
     const control={active:canAct,forward:canAct&&held('forward'),back:canAct&&held('back'),left:canAct&&held('left'),right:canAct&&held('right'),
       jump:canAct&&jumpTap,crouch:canAct&&held('crouch'),sprint:canAct&&held('sprint'),fire:canAct&&(trigger||fireTap),
@@ -1015,6 +1015,11 @@ async function boot({district=defaultDistrict,session=null}={}) {
       ...(lanWeapon==='sniper'?{aimTap:canAct&&aimTap,fireTap:canAct&&fireTap,autoRezoom:ui.settings.autoRezoom}:{}),
       reload:canAct&&lanReload,weapon:lanWeapon,view:lanView};
     if(canAct&&lanSelf?.arms&&lanWeapon==='rifle'&&!lanReload)Object.assign(control,predictor.pendingHeld());
+    return control;
+  }
+
+  function sendLanInput(active,look=cameraLook()) {
+    const control=lanControl(active,look);
     const sending=lanProbe?.mark?performance.now():0;
     const sent=session.sendInput(control);
     if(sent){
@@ -1183,7 +1188,13 @@ async function boot({district=defaultDistrict,session=null}={}) {
       decayRecoil(dt,(weapon==='sniper'?fireTap:trigger||fireTap)&&!equipFor&&!reloadFor);
       look=cameraLook();
       lanStepTime=Math.min(lanStepTime+rawDt,6*SUBSTEP);
-      while(lanInputDue(lanStepTime,fireTap||aimTap||heavyTap||lanReload||weapon!==lanWeapon)){
+      // A late idle ACK should not put another idle ahead of a press.
+      while(true){
+        if(session.view?.host&&!p.staged&&lanStepTime>SUBSTEP/2&&predictor.pendingIdle(lanControl(true,look))){
+          lanStepTime=SUBSTEP/2;
+          break;
+        }
+        if(!lanInputDue(lanStepTime,fireTap||aimTap||heavyTap||lanReload||weapon!==lanWeapon))break;
         lanStepTime-=SUBSTEP;
         look=cameraLook();
         sendLanInput(true,look);
@@ -1197,7 +1208,9 @@ async function boot({district=defaultDistrict,session=null}={}) {
       moveX=damp(moveX,snap?0:(p.x-player.x)/dt,18,dt);moveZ=damp(moveZ,snap?0:(p.z-player.z)/dt,18,dt);
       player.x=p.x;player.y=p.y;player.z=p.z;player.crouch=p.crouch;grounded=p.grounded;
     }else{
-      const pose=predictor.sample(canAct?Math.max(0,lanStepTime)/SUBSTEP:1);
+      const pose=canAct&&session.view?.host
+        ?predictor.sample(lanStepTime/SUBSTEP,lanControl(true,look))
+        :predictor.sample(canAct?Math.max(0,lanStepTime)/SUBSTEP:1);
       lanCorrection.multiplyScalar(Math.exp(-rawDt/.08));
       player.x=pose.x+lanCorrection.x;player.y=pose.y+lanCorrection.y;player.z=pose.z+lanCorrection.z;player.crouch=pose.crouch;
       grounded=pose.grounded;moveX=pose.vx;moveZ=pose.vz;lanPoseStep=pose.step;
@@ -1222,7 +1235,7 @@ async function boot({district=defaultDistrict,session=null}={}) {
       }
     }
     lanEvents();
-    const remoteShots=state?.over?[]:lanShotTimeline.takeThrough(renderTick,peers);
+    const remoteShots=state?.over?[]:lanShotTimeline.takeThrough(renderTick,peers,session.view?.host);
     remote.update(peers,session.id,dt,remoteShots);
     for(const shot of remoteShots)presentRemoteShot(shot);
     equipment.update(dt,{moving:clamp(Math.hypot(moveX,moveZ)/5.35,0,1),sprinting:sprint,grounded,aim,

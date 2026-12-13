@@ -157,3 +157,28 @@ test('remote queue orders batches and resets at respawn, round end, disconnect a
   timeline.receive(nextLife);
   assert.deepEqual(timeline.takeThrough(3, [{ id: 'bot', deaths: 1, alive: true }]), [nextLife]);
 });
+
+test('loopback BOT damage and the matching muzzle flash share a frame without retiring other shots', () => {
+  const hurt = [], timeline = createLanShotTimeline('me', { own: assert.fail, hurt: e => hurt.push(e) });
+  const peers = [{id: 'bot', kind: 'bot', alive: true, deaths: 0}, {id: 'guest', kind: 'human', alive: true, deaths: 0}];
+  const hit = {shooter: 'bot', shooterDeaths: 0, tick: 6, eventIndex: 0, hit: 'me'};
+  const miss = {...hit, tick: 5, hit: null};
+  const guest = {...hit, shooter: 'guest', eventIndex: 1};
+  const shield = {...hit, eventIndex: 2, protected: true};
+  for (const e of [miss, hit, guest, shield]) timeline.receive(e);
+  assert.deepEqual(timeline.takeThrough(4.2, peers, true), [hit]);
+  timeline.receive({...hit});
+  assert.deepEqual(timeline.takeThrough(4.6, peers, true), []);
+  assert.deepEqual(timeline.takeThrough(5, peers, true), [miss]);
+  assert.deepEqual(timeline.takeThrough(6, peers, true), [guest, shield]);
+  assert.deepEqual(hurt, [hit, guest]);
+  timeline.reset();
+  timeline.receive(hit);
+  assert.deepEqual(timeline.takeThrough(5, peers), []);
+  assert.deepEqual(timeline.takeThrough(6, peers), [hit]);
+  timeline.reset();
+  timeline.receive(hit);
+  peers[0].deaths++;
+  assert.deepEqual(timeline.takeThrough(5, peers, true), []);
+  assert.deepEqual(timeline.takeThrough(6, peers, true), []);
+});

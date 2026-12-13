@@ -45,7 +45,7 @@ try {
   const step = n => page.evaluate(n => { __ember.step(n); return __ember.snapshot(); }, n);
   const capture = file => page.screenshot({path: join(out, file + '.png'), animations: 'disabled'});
   // Solo readiness includes the loading warm-up. LAN staging is exercised by verify-lan.
-  const first = order[0] === 'cyber' ? '' : '&map=' + order[0];
+  const first = order[0] === DISTRICT_IDS[0] ? '' : '&map=' + order[0];
   await page.goto(origin + '/?verify&stepped' + first, {waitUntil: 'domcontentloaded'});
   for (const [i, id] of order.entries()) {
     if (i) {

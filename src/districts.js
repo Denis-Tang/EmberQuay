@@ -2,6 +2,12 @@
 // here constructs a scene or loads geometry until a district has been chosen.
 const districts = [
   {
+    id: 'arcade', name: '弧光夜市', en: 'ARC MARKET', code: 'AM', number: '06',
+    chapter: '夜市 / ARC MARKET', radar: '夜市图',
+    description: '从双层货台跃入霓虹街市，绕过电台，穿梭于深夜商铺之间。',
+    load: () => import('./arcade-map.js'),
+  },
+  {
     id: 'cyber', name: '夜汐枢纽', en: 'NIGHT TIDE', code: 'NT', number: '02',
     chapter: '枢纽 / NIGHT TIDE', radar: '枢纽图',
     description: '穿行霓虹街巷，与 AI 对手争夺夜汐枢纽。',
@@ -36,7 +42,7 @@ const districts = [
 const byId = new Map(districts.map(info => [info.id, Object.freeze(info)]));
 export const DISTRICT_IDS = Object.freeze([...byId.keys()]);
 export const isDistrict = id => byId.has(id);
-export const districtInfo = id => byId.get(id) ?? byId.get('cyber');
+export const districtInfo = id => byId.get(id) ?? districts[0];
 export async function loadDistrict(id) {
   if (!isDistrict(id)) throw new RangeError('Unknown district: ' + String(id));
   return byId.get(id).load();

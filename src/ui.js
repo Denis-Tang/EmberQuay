@@ -11,8 +11,14 @@ const marker = `<svg viewBox="0 0 40 40" fill="none" aria-hidden="true">
 </svg>`;
 const arrow = `<svg viewBox="0 0 20 20" fill="none" aria-hidden="true"><path d="M3 10h13m-5-5 5 5-5 5" stroke="currentColor" stroke-width="1.5"/></svg>`;
 const reticle = `<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 2v5m0 10v5M2 12h5m10 0h5" stroke="currentColor" stroke-width="1.4"/><circle cx="12" cy="12" r="6.5" stroke="currentColor"/></svg>`;
-// Small skyline prints keep all five choices visible without loading extra scenes or textures.
+// Small skyline prints keep all choices visible without loading extra scenes or textures.
 const districtPrints = {
+  arcade: `<path fill="#333058" d="M0 0h120v50H0z"/><circle cx="60" cy="21" r="17" fill="#ff6979"/>
+    <path fill="#161835" d="M0 10h16v10h14v8h13v10h34V19h16V8h12v12h15v30H0z"/>
+    <path fill="none" stroke="#ffba66" stroke-width="3" d="M0 25h28v8H0m4 5h24m59-9h33"/>
+    <path fill="none" stroke="#3de6dc" stroke-width="3" d="M88 23h24V12H88zm3 12h29M34 50l20-11h12l20 11"/>
+    <circle cx="60" cy="23" r="13" stroke="#ffe7ac" stroke-width="2" fill="#211938"/>
+    <path stroke="#7bf6ef" stroke-width="2" d="M52 20v6m4-11v16m4-13v10m4-12v14m4-10v6"/>`,
   cyber: `<path fill="#245072" d="M0 0h120v50H0z"/><circle cx="62" cy="29" r="24" fill="#357b93"/>
     <path fill="#122845" d="M0 6h17v16h8V9h6v21h8v-9h11v14h22V19h21V0h15v27h12v23H0z"/>
     <path fill="#081729" d="M0 19h13v9h17v7h16v10h31V32h12V9h11v7h20v34H0z"/>
@@ -569,6 +575,7 @@ export function createUI(root, { district = 'cyber', lan = false, onLobby, onDis
   const radar = find('.eq-radar-canvas');
   const radarContext = radar.getContext('2d');
   const radarInk = {
+    arcade: ['#77ffe8', '#c9d5ed', '#64ffde', '#ff797c', '#fff0bd', '#141b35'],
     cyber: ['#5ce9f1', '#7cdde3', '#47edee', '#ff6ab7', '#d7ffff', '#081c28'],
     harbor: ['#efbc8c', '#d7ae83', '#f3a65b', '#ff916b', '#fff0cf', '#20150e'],
     ridge: ['#88cfff', '#bcdfff', '#83ceff', '#ff944e', '#f3ffff', '#092338'],

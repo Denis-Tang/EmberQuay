@@ -186,7 +186,7 @@ body { background: #15120f; color: var(--eq-paper); font: 15px/1.5 var(--eq-body
 .eq-results strong { color: var(--eq-amber); font: 650 clamp(27px, 3.3vw, 50px)/1.15 var(--eq-display); font-variant-numeric: tabular-nums; }
 .eq-district { width: min(100%, 590px); margin-top: clamp(14px, 2.5vh, 27px); }
 .eq-district > strong { display: block; margin-bottom: 6px; font-size: 13px; letter-spacing: .08em; }
-.eq-district-options { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: clamp(4px, .55vw, 8px); }
+.eq-district-options { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: clamp(4px, .55vw, 8px); }
 .eq-district-options button {
   position: relative;
   padding: 0;
@@ -317,7 +317,7 @@ body { background: #15120f; color: var(--eq-paper); font: 15px/1.5 var(--eq-body
 }
 .eq-backpack[open] { display: flex; flex-direction: column; }
 .eq-backpack::backdrop { background: #090707b8; }
-.eq-ui[data-district="cyber"] .eq-backpack::backdrop { background: #060d18bd; }
+.eq-ui:is([data-district="cyber"], [data-district="arcade"]) .eq-backpack::backdrop { background: #060d18bd; }
 .eq-backpack > :is(header, footer, .eq-backpack-body) { padding: 14px clamp(14px, 3vw, 28px); }
 .eq-backpack > :is(header, footer) { display: flex; align-items: center; justify-content: space-between; flex: none; gap: 10px; }
 .eq-backpack > header { border-bottom: 1px solid var(--eq-stroke); }
@@ -1047,29 +1047,29 @@ body { background: #15120f; color: var(--eq-paper); font: 15px/1.5 var(--eq-body
 .eq-posture { margin-top: 6px; color: var(--eq-muted); font-size: 11px; }
 
 /* Night Tide keeps the harbor palette intact while tinting menus and in-match instruments. */
-.eq-ui[data-district="cyber"] {
+.eq-ui:is([data-district="cyber"], [data-district="arcade"]) {
   --eq-paper: #e7fdff; --eq-muted: #a9c7d4; --eq-amber: #64f3ed;
   --eq-rust: #397b92; --eq-stroke: #6cebf53d; --eq-danger: #ff719e; --eq-menu-option: #102532f5;
 }
-.eq-ui[data-district="cyber"] .eq-glass { background: linear-gradient(135deg, #102938ed, #09131fe8); }
-.eq-ui[data-district="cyber"] .eq-scrim { background: radial-gradient(ellipse at 65% 43%, transparent 25%, #06101b8c 100%), linear-gradient(90deg, #07101af2, #0a1928bd 35%, #18102c38 70%), linear-gradient(0deg, #070e1bf5, transparent 55%, #0c1a2b80); }
-.eq-ui[data-district="cyber"] :is(.eq-menu-frame, .eq-radar, .eq-setting-row, .eq-menu-footer) { border-color: var(--eq-stroke); }
-.eq-ui[data-district="cyber"] :is(.eq-brand span, .eq-mast-tag span, .eq-chapter, .eq-footer-id, .eq-radar-label, .eq-radar-caption, .eq-clock > div, .eq-weapon-state, .eq-vitals span, .eq-hud-label .eq-label-en) { color: #a4d9e4; }
-.eq-ui[data-district="cyber"] :is(.eq-hero, .eq-hero-cn, .eq-description, .eq-instructions > div > span) { color: #e1f8ff; }
-.eq-ui[data-district="cyber"] .eq-hero > span { color: #73f5f1; }
-.eq-ui[data-district="cyber"] :is(.eq-title-stop, .eq-section-title > span) { color: #ff70be; }
-.eq-ui[data-district="cyber"] :is(.eq-mast-tag, .eq-radar, .eq-feed-row, .eq-notice, .eq-setting-row select, .eq-config-button, kbd) { background: #102532e8; border-color: var(--eq-stroke); }
-.eq-ui[data-district="cyber"] .eq-primary { background: linear-gradient(105deg, #9bfff8, #4ad7e6); border-color: #b5ffff; color: #071e2a; box-shadow: 0 7px 25px #28e9ef33; }
-.eq-ui[data-district="cyber"] :is(.eq-settings, .eq-clock, .eq-respawn) { border-top-color: var(--eq-amber); }
-.eq-ui[data-district="cyber"] :is(.eq-status, .eq-loadout) { border-left-color: var(--eq-amber); border-right-color: var(--eq-amber); }
-.eq-ui[data-district="cyber"] .eq-radar-canvas { background: radial-gradient(circle, #2f9aaa30, transparent 65%), repeating-linear-gradient(0deg, #80faff12, #80faff12 1px, transparent 1px, transparent 14px), repeating-linear-gradient(90deg, #80faff12, #80faff12 1px, transparent 1px, transparent 14px); }
-.eq-ui[data-district="cyber"] :is(.eq-board, .eq-binding-dialog) { background: linear-gradient(130deg, #102c3afa, #0a1524f9); }
-.eq-ui[data-district="cyber"] .eq-board .eq-player-row td { color: #afffff; background: #24cdd52b; }
-.eq-ui[data-district="cyber"] .eq-cross.is-aimed { --eq-cross-ink: #76fff7; }
-.eq-ui[data-district="cyber"] :is(.eq-setting-row input::-webkit-slider-runnable-track) { background: linear-gradient(90deg, #64f3ed var(--eq-range), #285563 var(--eq-range)); }
-.eq-ui[data-district="cyber"] .eq-setting-row input::-webkit-slider-thumb { background: #64f3ed; border-color: #b5ffff; }
-.eq-ui[data-district="cyber"] .eq-setting-row input::-moz-range-track { background: linear-gradient(90deg, #64f3ed var(--eq-range), #285563 var(--eq-range)); }
-.eq-ui[data-district="cyber"] .eq-setting-row input::-moz-range-thumb { background: #64f3ed; border-color: #b5ffff; }
+.eq-ui:is([data-district="cyber"], [data-district="arcade"]) .eq-glass { background: linear-gradient(135deg, #102938ed, #09131fe8); }
+.eq-ui:is([data-district="cyber"], [data-district="arcade"]) .eq-scrim { background: radial-gradient(ellipse at 65% 43%, transparent 25%, #06101b8c 100%), linear-gradient(90deg, #07101af2, #0a1928bd 35%, #18102c38 70%), linear-gradient(0deg, #070e1bf5, transparent 55%, #0c1a2b80); }
+.eq-ui:is([data-district="cyber"], [data-district="arcade"]) :is(.eq-menu-frame, .eq-radar, .eq-setting-row, .eq-menu-footer) { border-color: var(--eq-stroke); }
+.eq-ui:is([data-district="cyber"], [data-district="arcade"]) :is(.eq-brand span, .eq-mast-tag span, .eq-chapter, .eq-footer-id, .eq-radar-label, .eq-radar-caption, .eq-clock > div, .eq-weapon-state, .eq-vitals span, .eq-hud-label .eq-label-en) { color: #a4d9e4; }
+.eq-ui:is([data-district="cyber"], [data-district="arcade"]) :is(.eq-hero, .eq-hero-cn, .eq-description, .eq-instructions > div > span) { color: #e1f8ff; }
+.eq-ui:is([data-district="cyber"], [data-district="arcade"]) .eq-hero > span { color: #73f5f1; }
+.eq-ui:is([data-district="cyber"], [data-district="arcade"]) :is(.eq-title-stop, .eq-section-title > span) { color: #ff70be; }
+.eq-ui:is([data-district="cyber"], [data-district="arcade"]) :is(.eq-mast-tag, .eq-radar, .eq-feed-row, .eq-notice, .eq-setting-row select, .eq-config-button, kbd) { background: #102532e8; border-color: var(--eq-stroke); }
+.eq-ui:is([data-district="cyber"], [data-district="arcade"]) .eq-primary { background: linear-gradient(105deg, #9bfff8, #4ad7e6); border-color: #b5ffff; color: #071e2a; box-shadow: 0 7px 25px #28e9ef33; }
+.eq-ui:is([data-district="cyber"], [data-district="arcade"]) :is(.eq-settings, .eq-clock, .eq-respawn) { border-top-color: var(--eq-amber); }
+.eq-ui:is([data-district="cyber"], [data-district="arcade"]) :is(.eq-status, .eq-loadout) { border-left-color: var(--eq-amber); border-right-color: var(--eq-amber); }
+.eq-ui:is([data-district="cyber"], [data-district="arcade"]) .eq-radar-canvas { background: radial-gradient(circle, #2f9aaa30, transparent 65%), repeating-linear-gradient(0deg, #80faff12, #80faff12 1px, transparent 1px, transparent 14px), repeating-linear-gradient(90deg, #80faff12, #80faff12 1px, transparent 1px, transparent 14px); }
+.eq-ui:is([data-district="cyber"], [data-district="arcade"]) :is(.eq-board, .eq-binding-dialog) { background: linear-gradient(130deg, #102c3afa, #0a1524f9); }
+.eq-ui:is([data-district="cyber"], [data-district="arcade"]) .eq-board .eq-player-row td { color: #afffff; background: #24cdd52b; }
+.eq-ui:is([data-district="cyber"], [data-district="arcade"]) .eq-cross.is-aimed { --eq-cross-ink: #76fff7; }
+.eq-ui:is([data-district="cyber"], [data-district="arcade"]) :is(.eq-setting-row input::-webkit-slider-runnable-track) { background: linear-gradient(90deg, #64f3ed var(--eq-range), #285563 var(--eq-range)); }
+.eq-ui:is([data-district="cyber"], [data-district="arcade"]) .eq-setting-row input::-webkit-slider-thumb { background: #64f3ed; border-color: #b5ffff; }
+.eq-ui:is([data-district="cyber"], [data-district="arcade"]) .eq-setting-row input::-moz-range-track { background: linear-gradient(90deg, #64f3ed var(--eq-range), #285563 var(--eq-range)); }
+.eq-ui:is([data-district="cyber"], [data-district="arcade"]) .eq-setting-row input::-moz-range-thumb { background: #64f3ed; border-color: #b5ffff; }
 
 /* Match the district's daylight and materials without tinting the actual world or hit markers. */
 .eq-ui[data-district="ridge"] {

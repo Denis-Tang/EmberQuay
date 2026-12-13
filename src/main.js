@@ -1309,7 +1309,7 @@ async function boot({district=defaultDistrict,session=null}={}) {
       placed(mode==='start'?(district==='harbor'?{x:.1,z:21.14,y:2.18,yaw:-.157,pitch:.095}:shots.vista):shots.quay,true);
     }
     if(mode==='playing')syncCrosshair();
-    match.landscape.update(elapsed);
+    match.landscape?.update(elapsed);
   }
   // Menus and pause redraw a 30 FPS backdrop; gameplay renders every display frame
   // (or every other one when the player picks half rate).

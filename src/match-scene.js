@@ -34,7 +34,7 @@ export function disposeMapScene(scene) {
 }
 
 export async function createMatchScene(district, {renderReference, effectsRoot, botPool, onShot, onKill, onStep}) {
-  const cyber=district==='cyber', harbor=district==='harbor', air=highlands[district];
+  const cyber=district==='cyber'||district==='arcade', harbor=district==='harbor', air=highlands[district];
   const scene=new T.Scene();
   scene.background=new T.Color(0xb8c5c5);
   scene.fog=air?.far?new T.Fog(air.fog,air.near,air.far)
@@ -56,11 +56,12 @@ export async function createMatchScene(district, {renderReference, effectsRoot, 
   const bounce=new T.DirectionalLight(...(air?.bounce??(cyber?[0xff95af,.85]:[0xffe9cd,.46])));
   bounce.position.set(24,8,-31);scene.add(bounce);
   const {createMap,defaultSpawn,shots}=await loadDistrict(district);
-  const landscape=cyber?createTransit(scene):harbor?(await import('./landscape.js')).createLandscape(scene,{sunDirection})
+  const landscape=district==='arcade'?null:cyber?createTransit(scene):harbor?(await import('./landscape.js')).createLandscape(scene,{sunDirection})
     :createHighlandSky(scene,district,sunDirection);
   if(cyber)createCyberSky(scene);
   const map=createMap(scene);
-  const streetMirror=cyber?createStreetReflection(scene):null;
+  if(map.ready)await map.ready;
+  const streetMirror=district==='cyber'?createStreetReflection(scene):null;
   // The map uses a high-clarity geometry AO pass at the 2K high preset;
   // the viewmodel is composited afterwards, so it doesn't occlude the world.
   const ao=new GTAOPass(scene,camera,1,1,undefined,{radius:.50,thickness:.80,distanceExponent:1.28,samples:14},

@@ -446,7 +446,7 @@ export function createViewmodel(kind = 'rifle', {
   }
 
   function setLighting(district = 'cyber') {
-    const cyber = district === 'cyber';
+    const cyber = district === 'cyber' || district === 'arcade';
     hemi.color.setHex(cyber ? 0xd8ecff : 0xf4ece2);
     hemi.groundColor.setHex(cyber ? 0x62566e : 0x9b8976);
     keyLight.color.setHex(cyber ? 0xfff0dc : 0xffe4c2);

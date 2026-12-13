@@ -27,6 +27,7 @@ export function visualStaging(id, shots) {
   // Drop the authored shot to eye height. From ridge's vista look straight down
   // -Z at the telescope support. Ruins frames the shrine, garden the glasshouse.
   const anchor = {
+    arcade: { ...shots.vista, yaw: 0 },
     ridge: { ...shots.vista, yaw: 0 },
     ruins: shots.facade,
     garden: shots.quay,

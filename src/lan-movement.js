@@ -4,8 +4,8 @@
 import {stepPlayer} from './player-collision.js';
 import {scopeLocked, sniperEdges, stepSniperScope} from './sniper-scope.js';
 
-// Version 2 sends sniper button edges instead of a client-latched scope.
-export const LAN_INPUT_PROTOCOL = 2;
+// Version 3 timestamps held rounds relative to the end of their simulation step.
+export const LAN_INPUT_PROTOCOL = 3;
 export const BUTTONS = ['forward', 'back', 'left', 'right', 'jump', 'crouch', 'sprint', 'fire', 'aim', 'reload'];
 const optionalButtons = ['heavy', 'active', 'aimTap', 'fireTap', 'autoRezoom'];
 export function validInputButtons(input) {

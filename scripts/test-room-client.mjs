@@ -46,7 +46,7 @@ test('only the desktop owner shortens playout, including while friends are prese
       snapshots.push({ matchId: 'first', tick, clock: tick / 60, players: [] }, tick * tickMs);
     }
     const initial = snapshots.sample(200);
-    assert.ok(Math.abs(initial.tick - (id === 'h' ? 10.75 : 9)) < 1e-8);
+    assert.ok(Math.abs(initial.tick - (id === 'h' ? 11.25 : 9)) < 1e-8);
     let previous = initial;
     for (const at of [207, 214, 221, 228, 235, 242, 249]) {
       const sample = snapshots.sample(at);

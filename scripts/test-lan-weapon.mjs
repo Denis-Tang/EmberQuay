@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {PerspectiveCamera, Vector3} from 'three';
 import {createMatch} from '../server/match.mjs';
-import {BUTTONS, SUBSTEP} from '../src/lan-movement.js';
+import {BUTTONS, SUBSTEP, FIRE, LAN_WEAPONS} from '../src/lan-movement.js';
+import {newLanLoadout, rifleCooldown, stepLanWeapon} from '../src/lan-weapon.js';
 import {createLanPredictor} from '../src/lan-predict.js';
 import {createLanShotTimeline} from '../src/lan-shot-timeline.js';
 import {createLanShotPresentation} from '../src/weapon-presentation.js';
@@ -17,6 +18,123 @@ const input = (seq, flags) => ({...idle, seq, active: true, weapon: 'rifle', yaw
 const matchFor = () => createMatch(world, {players: [{id, name: 'G2'}], initialSpawns: [spawn], botCount: 0});
 const snapshot = match => match.snapshot().players[0];
 const near = (a, b, label) => assert.ok(Math.abs(a-b) < 1e-9, `${label}: ${a} vs ${b}`);
+
+const cadence = LAN_WEAPONS.rifle.cadence;
+test('solo: idle time cannot advance the second held round', () => {
+  for (const dt of [1/144, 1/60, .052]) for (const idle of [0, .001, .034, 1, 600]) {
+    const next = rifleCooldown(Math.max(-cadence, -idle-dt), dt, true);
+    near(next, 60/680, 'second round');
+    const elapsed = Math.ceil(next/dt)*dt;
+    near(elapsed + rifleCooldown(next-elapsed, dt, true), 2*cadence, 'held phase');
+  }
+});
+
+test('stepLanWeapon: idle time cannot advance the second held round', () => {
+  for (const idle of [0, 1, 2, 60, 600]) {
+    const p = {...spawn, id, pitch: 0, weapon: 'rifle', loadout: newLanLoadout(), burst: 0,
+      adsBlend: 0, vx: 0, vz: 0, grounded: true};
+    for (let i = 0; i < idle; i++) stepLanWeapon(p, SUBSTEP, input(i), 0, i);
+    const held = input(idle, {fire: true});
+    assert.ok(stepLanWeapon(p, SUBSTEP, held, FIRE, idle).fired);
+    near(p.loadout.rifle.cooldown, 60/680, 'second round');
+    const steps = Math.ceil(cadence/SUBSTEP);
+    for (let j = 1; j <= steps; j++)
+      assert.equal(Boolean(stepLanWeapon(p, SUBSTEP, held, 0, idle)?.fired), j === steps);
+    near(steps*SUBSTEP + p.loadout.rifle.cooldown, 2*cadence, 'held phase');
+  }
+});
+
+test('subtick: held shot interpolates the last two looks across wrap, never the queued next look', () => {
+  const match = matchFor(), client = createLanPredictor(world);
+  client.reset(snapshot(match));
+  const controls = Array.from({length: 8}, (_, i) => input(i+1, {fire: true,
+    yaw: i < 6 ? Math.PI-.5 : i === 6 ? -Math.PI+.5 : 0, pitch: i < 6 ? -.2 : .3}));
+  const shots = [];
+  for (const [i, c] of controls.entries()) {
+    if (i < 7) match.input(id, c);
+    if (i === 6) match.input(id, controls[7]);
+    const predicted = client.advance(c, c.seq)?.fired;
+    match.step(SUBSTEP);
+    const events = match.drainEvents().filter(e => e.type === 'shot');
+    assert.equal(events.length, Number(i === 0 || i === 6));
+    if (!events.length) continue;
+    const [shot] = events;
+    near(shot.shotOffset, predicted.shotOffset, 'same offset');
+    shots.push(match.snapshot().clock + shot.shotOffset);
+    if (i === 6) {
+      const t = cadence/SUBSTEP-5;
+      const dir = new Vector3().fromArray(shot.to).sub(new Vector3().fromArray(shot.from)).normalize();
+      assert.ok(Math.abs(Math.atan2(-dir.x, -dir.z) - (Math.PI-.5+t)) < .01);
+      assert.ok(Math.abs(Math.asin(dir.y) - (-.2+.5*t)) < .01);
+    }
+  }
+  near(shots[1]-shots[0], cadence, 'exact simulation interval');
+});
+
+test('subtick: remote batch can straddle a render frame and still retires once', () => {
+  const timeline = createLanShotTimeline(id, {});
+  const late = {tick: 4, eventIndex: 0}, early = {tick: 4, eventIndex: 1, shotOffset: -SUBSTEP/2};
+  timeline.receive(late);
+  timeline.receive(early);
+  assert.deepEqual(timeline.takeThrough(3.49, []), []);
+  assert.deepEqual(timeline.takeThrough(3.5, []), [early]);
+  timeline.receive(early);
+  assert.deepEqual(timeline.takeThrough(4, []), [late]);
+});
+
+test('subtick: render a full magazine at 144 Hz without changing fixed-step ammo or confirming hits', () => {
+  const match = matchFor(), client = createLanPredictor(world), shown = [];
+  client.reset(snapshot(match));
+  let now = 0, balance = 1/144-SUBSTEP, seq = 1;
+  const presentation = createLanShotPresentation({predicted: () => shown.push(now), fallback: assert.fail,
+    hit: assert.fail, wall: assert.fail});
+  const held = input(1, {fire: true});
+  presentation.predict(client.advance(held, seq, now).fired);
+  match.input(id, held);
+  match.step(SUBSTEP);
+  for (let frame = 1; frame <= 400; frame++) {
+    now = frame/144;
+    balance += 1/144;
+    if (balance >= SUBSTEP) {
+      balance -= SUBSTEP;
+      const fired = client.advance(held, ++seq, now)?.fired;
+      if (fired) presentation.predict(fired);
+      match.input(id, {...held, seq});
+      match.step(SUBSTEP);
+      client.reconcile(snapshot(match));
+    }
+    const before = structuredClone(client.weaponState());
+    const preview = client.previewHeld(now, held);
+    if (preview) presentation.predict(preview);
+    assert.deepEqual(client.weaponState(), before);
+  }
+  assert.equal(shown.length, 30);
+  shown.forEach((at, i) => assert.ok(at >= i*cadence-1e-8 && at < i*cadence+1/144));
+});
+
+test('subtick: releasing after a preview still sends that round once, with its pre-recoil look', () => {
+  const match = matchFor(), client = createLanPredictor(world);
+  client.reset(snapshot(match));
+  for (let seq = 1; seq <= 5; seq++) {
+    const c = input(seq, {fire: true});
+    client.advance(c, seq, (seq-1)*SUBSTEP);
+    match.input(id, c);
+    match.step(SUBSTEP);
+  }
+  assert.equal(client.previewHeld(cadence-.001, {yaw: .3, pitch: .1}), undefined);
+  assert.equal(client.previewHeld(cadence, {yaw: .3, pitch: .1}).pressShot, 1);
+  for (let seq = 6; seq <= 15; seq++) {
+    const c = input(seq, client.pendingHeld());
+    assert.equal(c.fire, seq <= 7);
+    if (c.fire) near(c.pitch, .1, 'sampled pitch');
+    client.advance(c, seq, seq*SUBSTEP);
+    match.input(id, c);
+    match.step(SUBSTEP);
+    client.reconcile(snapshot(match));
+  }
+  assert.deepEqual(match.drainEvents().filter(e => e.type === 'shot').map(e => e.pressShot), [0, 1]);
+  assert.equal(snapshot(match).ammo, 28);
+});
 
 test('G2a: server and prediction agree every substep across the scripted loadout', () => {
   const match = matchFor(), predictor = createLanPredictor(world);

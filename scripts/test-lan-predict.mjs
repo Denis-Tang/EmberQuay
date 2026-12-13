@@ -213,7 +213,7 @@ for (const id of GATE_MAPS) test(`${id}: an empty server queue can correct predi
 
 // Run the game loop's LAN functions with a reference server and no renderer.
 const main = readFileSync(new URL('../src/main.js', import.meta.url), 'utf8');
-const lanLoop = new Script('"use strict";\n'+['inputsOff', 'enterPlay', 'showPlay', 'cameraLook', 'decayRecoil', 'sendLanInput',
+const lanLoop = new Script('"use strict";\n'+['inputsOff', 'enterPlay', 'showPlay', 'cameraLook', 'decayRecoil', 'lanControl', 'sendLanInput',
   'syncLanWeapon', 'applyLanState', 'presentRemoteShot', 'lanSimulation']
   .map(name => main.match(new RegExp(`^  function ${name}\\([^]*?^  }`, 'm'))[0]).join('\n'));
 
@@ -227,7 +227,7 @@ function lanGame(server, predictor) {
     lanShots: createLanShotPresentation({predicted: assert.fail, fallback: assert.fail, hit: assert.fail, wall: assert.fail}),
     performance, SUBSTEP, lanInputDue, TAU: 2*Math.PI, maxAng: 1.5, clamp: (x, a, b) => Math.min(b, Math.max(a, x)),
     damp: (a, b, rate, dt) => b+(a-b)*Math.exp(-rate*dt), held: key => keys.has(key), rifleAim: () => false,
-    lanNames: new Map(), lanCorrection: new Vector3(), lanStepTime: 0, lanWeapon: 'rifle', weapon: 'rifle', mode: 'playing',
+    lanNames: new Map(), lanCorrection: new Vector3(), then: 0, lanStepTime: 0, lanWeapon: 'rifle', weapon: 'rifle', mode: 'playing',
     ui: {setCrosshair: noop, settings: {sensitivity: 1}}, audio: {step: noop}, equipment: {reset: noop, update: noop},
     remote: {update: noop}, fx: {update: noop}, poseCamera: noop, lanEvents: noop, tickHud: noop, config: {tick: 2},
     seq: 1, confirmedUntil: 0, lanFrame: null, lanSelf: null, lanPeers: [], lanRenderedPeers: [], lanView: undefined, lanSampleMode: undefined, lanPoseStep: 0,
@@ -566,4 +566,81 @@ test('view clock follows the delayed pose, including clamping and bounded extrap
   buffer.push({...state(1, [moving(.2)], 'b'), clock: 1.04}, 540);
   assert.equal(buffer.sample(600).clock, undefined);
   near(buffer.sample(620).clock, 1.04);
+});
+
+function loopbackGame() {
+  const world = {blocks: [], bounds: {minX: -20, maxX: 20, minZ: -20, maxZ: 20}};
+  const server = referenceServer(world, {x: 0, z: 0, yaw: 0});
+  const predictor = createLanPredictor(world);
+  const game = lanGame(server, predictor);
+  game.session.view = {host: true};
+  return {game, server, predictor};
+}
+
+test('loopback host renders movement on the first frame at every send phase without spending an input', () => {
+  for (let phase = 0; phase < 16; phase++) {
+    const {game, server, predictor} = loopbackGame();
+    game.applyLanState(game.session.latest);
+    game.keys.add('forward');
+    game.lanStepTime = phase / 1000;
+    game.lanSimulation(1/144, 1/144);
+    assert.ok(game.player.z < -1e-5, 'phase ' + phase);
+    assert.equal(server.depth, Number(phase/1000 + 1/144 >= SUBSTEP));
+    if (!server.depth) near(predictor.sample(1).z, 0);
+  }
+});
+
+test('loopback host does not queue duplicate idle controls after a 46 ms frame, but sends a fire edge immediately', () => {
+  const {game, server} = loopbackGame();
+  game.lanSimulation(.046, .046);
+  assert.equal(server.depth, 1);
+  game.fireTap = true;
+  game.lanSimulation(.007, .007);
+  assert.equal(server.depth, 2);
+});
+
+test('a late idle ACK leaves room for the next loopback press', () => {
+  const {game, server} = loopbackGame();
+  game.lanSimulation(SUBSTEP, SUBSTEP);
+  game.lanSimulation(.014, .014);
+  server.step(0);
+  game.session.latest = server.snapshot(1);
+  game.lanSimulation(.007, .007);
+  assert.equal(server.depth, 0);
+  game.fireTap = true;
+  game.lanSimulation(.007, .007);
+  assert.equal(server.depth, 1);
+});
+
+test('loopback movement splits the prediction lead across adjacent steps, including borrowed and acknowledged ones', () => {
+  const {server, predictor} = loopbackGame();
+  predictor.reset(server.snapshot(0).players[0]);
+  const walk = {...idle, forward: true, yaw: 0, pitch: 0, weapon: 'rifle'};
+  for (let seq = 1; seq <= 18; seq++) {
+    const start = predictor.sample(1).z;
+    const half = predictor.sample(.5, walk).z;
+    const end = predictor.sample(1, walk).z;
+    predictor.advance(walk, seq);
+    near(end, (start + predictor.sample(1).z)/2);
+    near(end, predictor.sample(0, walk).z);
+    near(half, predictor.sample(-.5, walk).z);
+    server.enqueue({...walk, seq});
+    server.step(seq);
+    predictor.reconcile(server.snapshot(seq).players[0]);
+    near(half, predictor.sample(-.5, walk).z);
+  }
+});
+
+test('released controls still advance the loopback camera while braking with an ACK pending', () => {
+  const {game, server} = loopbackGame();
+  game.keys.add('forward');
+  game.lanSimulation(SUBSTEP, SUBSTEP);
+  server.step(0);
+  game.session.latest = server.snapshot(1);
+  game.keys.clear();
+  game.lanSimulation(SUBSTEP, SUBSTEP);
+  game.lanSimulation(.010, .010);
+  const z = game.player.z;
+  game.lanSimulation(.005, .005);
+  assert.ok(game.player.z < z);
 });

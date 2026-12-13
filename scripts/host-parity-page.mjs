@@ -1,5 +1,5 @@
 // Serialized by Playwright before any page code. No OS input or pointer lock.
-export function installParity({ origin, ticket, spawns, quality }) {
+export function installParity({ origin, ticket, spawns, quality, feel }) {
   Element.prototype.requestPointerLock = function () {
     void window.__countLock();
     return Promise.reject(new Error('Pointer lock forbidden'));
@@ -18,8 +18,54 @@ export function installParity({ origin, ticket, spawns, quality }) {
   if (location.origin !== origin || !navigator.webdriver || !new URLSearchParams(location.search).has('hostparity')) return;
   localStorage.setItem('ember-quay.settings', JSON.stringify({ quality }));
   const frames = [], arrivals = [], samples = [];
+  const events = [], presses = [], plan = [];
+  let group, start, voices = 0;
+  if (feel) {
+    // Count Web Audio source starts synchronously inside each model/sound call.
+    for (const proto of [AudioBufferSourceNode.prototype, OscillatorNode.prototype]) {
+      const play = proto.start;
+      proto.start = function (...args) {
+        voices++;
+        return play.apply(this, args);
+      };
+    }
+    const pulse = (name, at, count, period, duration = 34) => {
+      for (let i = 0; i < count; i++) {
+        plan.push([at + i * period, name], [at + i * period + duration, 'release']);
+      }
+    };
+    plan.push([1800, 'left'], [2230, 'release']);
+    pulse('hold', 3000, 1, 0, 3200);
+    pulse('tap', 7400, 12, 110);
+    plan.push([8900, 'equipSniper']);
+    pulse('sniper', 9600, 5, 1000);
+    plan.push([14000, 'equipKnife']);
+    pulse('light', 14600, 5, 470);
+    pulse('heavy', 17000, 4, 780);
+  }
+  function drive(frame, probe) {
+    if (!start && frame.life != null) {
+      start = frame.t;
+      if (!ticket) window.__ember.freeze(true);
+    }
+    frames.push(frame);
+    if (!start || !plan.length || frame.t - start < plan[0][0]) return;
+    const [, action] = plan.shift();
+    if (action === 'equipSniper') probe.sniper();
+    else if (action === 'equipKnife') probe.knife();
+    else if (action === 'release') probe.hold([]);
+    else {
+      group = action;
+      presses.push({ group, at: performance.now() });
+      probe.hold([action === 'left' ? 'left' : action === 'heavy' ? 'aim' : 'fire']);
+    }
+  }
   let move, shot, walking, hit, marker;
   window.__hostParity = {
+    mark(kind, data) {
+      if (!feel && kind !== 'send') return;
+      events.push({ at: performance.now(), frame: frames.length, group, kind, voices, ...data });
+    },
     owner: ticket && {
       session: async () => ({ url: origin, hostToken: ticket }),
       status: async () => ({ hosting: false }), onChange: () => () => {},
@@ -43,6 +89,7 @@ export function installParity({ origin, ticket, spawns, quality }) {
     },
     record(frame, actors) {
       frame.done = performance.now();
+      if (feel) return drive(frame, window.__emberLanProbe);
       frame.remoteLife = {};
       frame.remote = {};
       frame.local = {};
@@ -81,7 +128,9 @@ export function installParity({ origin, ticket, spawns, quality }) {
         probe.hold(['forward']);
       }
     },
-    complete: () => frames.length && frames.at(-1).t - frames[0].t >= 8000,
-    collect: () => ({ frames, arrivals, samples, move, shot, hit, origin: performance.timeOrigin }),
+    // Allow three ticks for the last measured inputs to cross the proxy and be acknowledged.
+    complete: () => feel ? start && frames.at(-1).t - start >= 20250
+      : frames.length && frames.at(-1).t - frames[0].t >= 8000,
+    collect: () => ({ frames, arrivals, samples, move, shot, hit, events, presses, origin: performance.timeOrigin }),
   };
 }

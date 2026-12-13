@@ -132,16 +132,17 @@ test('walking reload clears the center between handoff marks, including the seat
   }
 });
 
-// Firing now turns the rig about its muzzle until the bore lock releases (0.42 s):
-// the muzzle, and so the kick it carries, must still match exactly; after that, the whole pose.
-test('idle, aim, inspection and fire match af0110e position and rotation exactly', async t => {
+// Firing turns the rig about its muzzle until the bore lock releases (0.42 s). In that window the
+// new pose must be exactly the old pose turned about the old muzzle (no other change, at most
+// 0.5 rad; test-flash-aim checks where it points). Everywhere else the pose is identical.
+test('idle, aim, inspection and fire match af0110e, firing differing only by a turn about the muzzle', async t => {
   // Compare the two viewmodel modules in memory with identical dependencies.
   const base = new URL('../src/viewmodel.js', import.meta.url);
   const source = execFileSync('git', ['show', 'af0110e:src/viewmodel.js'], { encoding: 'utf8' })
     .replace(/from '([^']+)'/g, (_, id) =>
       `from '${id.startsWith('.') ? new URL(id, base).href : import.meta.resolve(id)}'`);
   const baseline = await import('data:text/javascript;base64,' + Buffer.from(source).toString('base64'));
-  let samples = 0;
+  let samples = 0, turned = 0;
   for (const kind of ['rifle', 'sniper']) for (const weaponStyle of STYLE_IDS) for (const handStyle of STYLE_IDS) {
     const models = [baseline.createViewmodel, createViewmodel].map(build => build(kind, { weaponStyle, handStyle }));
     const [before, after] = models.map(m => m.rig);
@@ -161,6 +162,12 @@ test('idle, aim, inspection and fire match af0110e position and rotation exactly
             return m.scene.getObjectByName('ConicalMuzzleFlash').parent.getWorldPosition(new THREE.Vector3());
           });
           assert.ok(a.distanceTo(b) < 1e-12, label + ' muzzle');
+          const turn = after.quaternion.clone().multiply(before.quaternion.clone().invert());
+          const moved = before.position.clone().sub(a).applyQuaternion(turn).add(a);
+          assert.ok(moved.distanceTo(after.position) < 1e-9, label + ' not a pure turn about the muzzle');
+          assert.ok(2 * Math.acos(Math.min(1, Math.abs(turn.w))) <= .5, label + ' turn too large');
+          turned++;
+          samples--;
         } else {
           assert.ok(before.position.equals(after.position) && before.rotation.equals(after.rotation), label);
         }
@@ -168,5 +175,5 @@ test('idle, aim, inspection and fire match af0110e position and rotation exactly
       }
     }
   }
-  t.diagnostic(`${samples} identical non-reload poses`);
+  t.diagnostic(`${samples} identical non-reload poses, ${turned} firing poses turned about the muzzle`);
 });

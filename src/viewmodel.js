@@ -117,7 +117,7 @@ export function createViewmodel(kind = 'rifle', {
   const inlayGlow = { value: 1 };
 
   const nozzle = new THREE.Object3D();
-  const BORE_HOLD = 0.2, BORE_RELEASE = 0.22;
+  const BORE_HOLD = 0.2, BORE_RELEASE = 0.22, BORE_MAX_TURN = 0.5;
   const boreMuzzle = new THREE.Vector3(), boreDir = new THREE.Vector3(), boreWant = new THREE.Vector3();
   const boreTurn = new THREE.Quaternion(), boreFull = new THREE.Quaternion(), boreIdentity = new THREE.Quaternion();
   const smoothstep01 = t => t * t * (3 - 2 * t);
@@ -574,8 +574,10 @@ export function createViewmodel(kind = 'rifle', {
       mix(-0.042, 0, sightBlend) + insRoll + motion * sin * 0.013 - swayX * 0.33 + run * 0.13 + rigRoll + draw * 0.30 + stow * 0.18,
     );
 
+    // Reload, inspection and weapon changes move the rig far from the firing pose: release now.
+    if (reload > 0 || inspectTimer > 0 || stow > 0 || equip < 0.98) boreLock = Math.min(boreLock, BORE_RELEASE);
     boreLock = Math.max(0, boreLock - dt);
-    aimBore((boreLock >= BORE_RELEASE ? 1 : smoothstep01(boreLock / BORE_RELEASE)) * (1 - sightBlend));
+    aimBore(boreLock >= BORE_RELEASE ? 1 : smoothstep01(boreLock / BORE_RELEASE));
 
     rig.visible = raised > 0.035 && equip > 0 && stow < 1;
     drawFlash(sparkDt);
@@ -592,10 +594,17 @@ export function createViewmodel(kind = 'rifle', {
     nozzle.updateMatrix();
     boreMuzzle.setFromMatrixPosition(nozzle.matrix).applyMatrix4(rig.matrix);
     boreDir.set(0, 0, -1).applyQuaternion(rig.quaternion);
-    // Aim at the point of the centre ray nearest the current bore: the smallest turn.
-    const b = -boreDir.z, e = boreDir.dot(boreMuzzle) * -1, d0 = boreMuzzle.z;
-    const depth = clamp(Math.abs(1 - b * b) < 1e-9 ? 3.6 : (b * e - d0) / (1 - b * b), 1, 60);
-    boreWant.set(0, 0, -depth).sub(boreMuzzle).normalize();
+    // Bores from the muzzle to a point ahead on the centre ray all lie in the plane through
+    // the camera, the centre ray and the muzzle, heading inward (radial < 0) and forward.
+    // Projecting the bore onto that plane gives the smallest turn; outward bores take the
+    // forward edge (it vanishes at the centre). Backward bores or large turns are left alone.
+    const off = Math.hypot(boreMuzzle.x, boreMuzzle.y);
+    if (off < 1e-6) return;
+    const ux = boreMuzzle.x / off, uy = boreMuzzle.y / off;
+    const radial = Math.min(0, boreDir.x * ux + boreDir.y * uy), forward = -boreDir.z;
+    if (!(forward > 0)) return;
+    boreWant.set(ux * radial, uy * radial, -forward).normalize();
+    if (boreDir.angleTo(boreWant) > BORE_MAX_TURN) return;
     boreFull.setFromUnitVectors(boreDir, boreWant);
     boreTurn.slerpQuaternions(boreIdentity, boreFull, weight);
     rig.position.sub(boreMuzzle).applyQuaternion(boreTurn).add(boreMuzzle);

@@ -1,5 +1,6 @@
-// While the muzzle flash is visible, the bore (and the coaxial flash along it) must point at
-// the screen centre. At rest the hip pose is free; the kick must still move the rig.
+// While the main muzzle flash is alive, the bore (and the coaxial flash along it) must point
+// at the screen centre and away from the camera. At rest the hip pose is free; the kick must
+// still move the rig; reload, inspection and weapon changes right after a shot never flip it.
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import * as THREE from 'three';
@@ -7,50 +8,96 @@ import { STYLE_IDS } from '../src/viewmodel-styles.js';
 import { createViewmodel } from '../src/viewmodel.js';
 
 const WIDTH = 1920, DT = 1 / 144;
-const nozzleOf = model => model.scene.getObjectByName('ConicalMuzzleFlash').parent;
+// The cone lives 68-88 ms (viewmodel flash()); later frames carry only sparks and smoke.
+const MAIN_FLAME = 0.088;
 
-// Pixel distance from the screen centre to the projected bore line.
-function boreMiss(model, aspect) {
+function bore(model) {
   model.scene.updateMatrixWorld(true);
-  const nozzle = nozzleOf(model), cam = model.camera;
-  const a = nozzle.getWorldPosition(new THREE.Vector3());
-  const dir = new THREE.Vector3(0, 0, -1).transformDirection(nozzle.matrixWorld);
-  const b = a.clone().addScaledVector(dir, 0.5);
-  const pa = a.project(cam), pb = b.project(cam);
-  const px = v => new THREE.Vector2(v.x * WIDTH / 2, v.y * WIDTH / aspect / 2);
-  const A = px(pa), B = px(pb), d = B.clone().sub(A).normalize();
-  // Perpendicular distance from (0,0) to the line, and the line must head towards the centre.
+  const nozzle = model.scene.getObjectByName('ConicalMuzzleFlash').parent;
+  return { at: nozzle.getWorldPosition(new THREE.Vector3()),
+    dir: new THREE.Vector3(0, 0, -1).transformDirection(nozzle.matrixWorld) };
+}
+
+// Pixel distance from the screen centre to the projected bore line, plus 3D sanity.
+function boreMiss(model, aspect) {
+  const { at, dir } = bore(model), cam = model.camera;
+  const px = v => { const p = v.clone().project(cam); return new THREE.Vector2(p.x * WIDTH / 2, p.y * WIDTH / aspect / 2); };
+  const A = px(at), d = px(at.clone().addScaledVector(dir, 0.5)).sub(A).normalize();
   const toCentre = A.clone().negate();
-  return { miss: Math.abs(toCentre.x * d.y - toCentre.y * d.x), heading: toCentre.dot(d) };
+  return { miss: Math.abs(toCentre.x * d.y - toCentre.y * d.x), heading: toCentre.dot(d), forward: -dir.z };
+}
+
+function settled(kind, style, aspect, frames = 144) {
+  const model = createViewmodel(kind, { handStyle: style, weaponStyle: style });
+  model.resize(aspect);
+  model.reset();
+  for (let i = 0; i < frames; i++) model.update(DT, { raise: 1 });
+  return model;
+}
+
+function assertOnCentre(model, aspect, label) {
+  const { miss, heading, forward } = boreMiss(model, aspect);
+  assert.ok(forward > 0.5, `${label}: bore must point away from the camera (${forward.toFixed(3)})`);
+  assert.ok(heading > 0, `${label}: bore must head towards the centre`);
+  assert.ok(miss < 0.5, `${label}: bore misses the centre by ${miss.toFixed(3)} px`);
 }
 
 for (const kind of ['rifle', 'sniper']) for (const style of STYLE_IDS) for (const aspect of [16 / 9, 1.58, 3 / 4]) {
-  test(`${kind} ${style} ${aspect.toFixed(2)}: flash points at the crosshair through full-auto fire`, () => {
-    const model = createViewmodel(kind, { handStyle: style, weaponStyle: style });
-    model.resize(aspect);
-    model.reset();
-    for (let i = 0; i < 144; i++) model.update(DT, { raise: 1 });
-    const flare = model.scene.getObjectByName('ConicalMuzzleFlash');
+  const label = `${kind} ${style} ${aspect.toFixed(2)}`;
+  test(`${label}: the main flame points at the crosshair through full-auto fire`, () => {
+    const model = settled(kind, style, aspect);
     const interval = kind === 'sniper' ? 0.94 : 60 / 680;
-    let worst = 0, frames = 0, next = 0;
+    let frames = 0, next = 0, shot = -1;
     for (let t = 0; t < 1.2; t += DT) {
-      if (t + 1e-9 >= next && next < 1) { model.fire(); next += interval; }
+      if (t + 1e-9 >= next && next < 1) { model.fire(); shot = t; next += interval; }
       model.update(DT, { raise: 1, moving: 0.4 });
-      if (!flare.visible) continue;
-      const { miss, heading } = boreMiss(model, aspect);
-      assert.ok(heading > 0, 'bore must head towards the centre');
-      worst = Math.max(worst, miss);
+      if (t + DT - shot > MAIN_FLAME) continue;
+      assertOnCentre(model, aspect, `${label} t=${t.toFixed(3)}`);
       frames++;
     }
-    assert.ok(frames > 5, 'flash must be sampled');
-    assert.ok(worst < 0.5, `bore misses the centre by ${worst.toFixed(3)} px`);
+    assert.ok(frames > 5, 'main flame must be sampled');
+  });
+}
+
+for (const kind of ['rifle', 'sniper']) {
+  test(`${kind}: fire while aiming, mid aim-in and after fast look sway`, () => {
+    for (const [name, input] of [['aimed', { aim: true }], ['aim-in', { aim: true }], ['sway', { lookX: 50, lookY: 50 }]]) {
+      const model = settled(kind, 'tactical', 16 / 9);
+      const lead = name === 'aim-in' ? 10 : name === 'sway' ? 18 : 144;
+      for (let i = 0; i < lead; i++) model.update(DT, { raise: 1, ...input });
+      model.fire();
+      for (let t = 0; t <= MAIN_FLAME; t += DT) {
+        model.update(DT, { raise: 1, ...input });
+        assertOnCentre(model, 16 / 9, `${kind} ${name}`);
+      }
+    }
+  });
+
+  test(`${kind}: reload, inspection or stow right after a shot never flips the gun`, () => {
+    const reloadTime = kind === 'sniper' ? 2 : 1.2;
+    for (const action of ['reload', 'inspect', 'stow']) {
+      // Twin never fires: the difference is the bore turn (<= 0.5 rad) plus the kick (<= 0.105 rad).
+      const fired = settled(kind, 'tactical', 16 / 9), twin = settled(kind, 'tactical', 16 / 9);
+      fired.fire();
+      let t = 0, worst = 0;
+      for (let i = 0; i < 6; i++) { fired.update(DT, { raise: 1 }); twin.update(DT, { raise: 1 }); t += DT; }
+      if (action === 'inspect') { fired.inspect(); twin.inspect(); }
+      for (; t < 0.6; t += DT) {
+        const state = { raise: 1,
+          ...(action === 'reload' ? { reload: Math.min(0.99, (t - 6 * DT) / reloadTime) } : {}),
+          ...(action === 'stow' ? { stow: Math.min(1, (t - 6 * DT) / 0.3) } : {}) };
+        fired.update(DT, state);
+        twin.update(DT, state);
+        assert.ok(bore(fired).dir.z < 0, `${kind} ${action} t=${t.toFixed(3)}: bore turned towards the camera`);
+        worst = Math.max(worst, fired.rig.quaternion.angleTo(twin.rig.quaternion));
+      }
+      assert.ok(worst <= 0.61, `${kind} ${action}: turned ${worst.toFixed(3)} rad away from the never-fired pose`);
+    }
   });
 }
 
 test('kick still moves the rig, and the pose eases back after firing', () => {
-  const make = () => { const m = createViewmodel('rifle'); m.resize(16 / 9); m.reset(); return m; };
-  const fired = make(), still = make();
-  for (const m of [fired, still]) for (let i = 0; i < 144; i++) m.update(DT, { raise: 1 });
+  const fired = settled('rifle', 'tactical', 16 / 9), still = settled('rifle', 'tactical', 16 / 9);
   const rig = fired.rig;
   fired.fire();
   let peak = 0, prevQ = rig.quaternion.clone(), maxStep = 0;
@@ -68,4 +115,3 @@ test('kick still moves the rig, and the pose eases back after firing', () => {
   assert.ok(rig.position.distanceTo(still.rig.position) < 1e-4 && rig.quaternion.angleTo(still.rig.quaternion) < 1e-4,
     'returns to the authored hip pose');
 });
-

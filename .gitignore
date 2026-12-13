@@ -8,6 +8,14 @@ release/
 .env.*
 .npmrc
 
+# Desktop LAN data, including temporary files and recovery copies.
+friends.json
+friends.json.tmp
+friends.json.corrupt-*
+room-settings.json
+room-settings.json.tmp
+room-settings.json.corrupt-*
+
 # Capture results may include device, network and input metadata.
 /verification/*
 !/verification/*.md

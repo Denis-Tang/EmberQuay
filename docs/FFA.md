@@ -71,7 +71,7 @@ npm run model:ffa -- --maps garden,prototype
 | regions.csv | 一个布局、一组实验的一个空间格 | 面积、介数、必经比例、可达性、停留占比与预测 |
 | validation.csv | 一局新种子复核 | 与主实验相同的轨迹摘要、面积及预测的逐局误差 |
 
-本次交付还附独立复核数据。detours-full.csv 为常规网格下选中区域的所有格外点对。grid-check.csv 与 harbor-convergence.csv 固定起终点，逐步缩小采样间距。garden-plants.csv 与 garden-mixed.csv 记录温室同姿态、不同姿态的花台植物对照。host-gpu.csv 为本机每轮帧时间，host-lan.csv 为每图单房运行数据。独立复核需分别执行全点对分析、精度对照或硬件基准。日常运行 model:ffa 只生成上表所列数据。
+日常运行 `npm run model:ffa` 只生成上表所列数据。文中的全点对分析、网格精度对照、花台植物遮挡和硬件基准均为独立复核。发布包不含这些实验的原始记录。复测设备性能时，请按[开发指南](DEVELOPMENT.md)在目标设备上采样。
 
 正式地图自动从 [districts.js](../src/districts.js) 加载。未上线方案在 [model-ffa.mjs](../scripts/model-ffa.mjs) 的 layouts 数组追加 `{id,name,baseline,createMap}`，baseline 填原图编号，构造器签名与现有地图一致。算法不按地图名选择阈值。候选不进入拟合，脚本和报告不随游戏加载。layoutVersion 只标识边界、碰撞体和出生数据，比较美术还要确认源码版本。
 

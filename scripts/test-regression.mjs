@@ -6,7 +6,7 @@ const tests = [
   // poses
   'scripts/test-player-collision.mjs', 'scripts/test-harbor-quay-barrel.mjs',
   'scripts/test-knife-pose.mjs', 'scripts/test-viewmodels.mjs',
-  'scripts/test-hand-craft.mjs', 'scripts/test-rifle-craft.mjs', 'scripts/test-reload-kinetic.mjs',
+  'scripts/test-hand-craft.mjs', 'scripts/test-rifle-craft.mjs', 'scripts/test-reload-kinetic.mjs', 'scripts/test-flash-aim.mjs',
   // replay
   'scripts/test-viewmodel-replay.mjs',
   // lan

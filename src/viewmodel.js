@@ -117,6 +117,10 @@ export function createViewmodel(kind = 'rifle', {
   const inlayGlow = { value: 1 };
 
   const nozzle = new THREE.Object3D();
+  const BORE_HOLD = 0.2, BORE_RELEASE = 0.22;
+  const boreMuzzle = new THREE.Vector3(), boreDir = new THREE.Vector3(), boreWant = new THREE.Vector3();
+  const boreTurn = new THREE.Quaternion(), boreFull = new THREE.Quaternion(), boreIdentity = new THREE.Quaternion();
+  const smoothstep01 = t => t * t * (3 - 2 * t);
   rig.add(nozzle);
 
   // V3 Multi-stage dynamic coaxial conical muzzle flash (recolored per weapon style).
@@ -339,6 +343,8 @@ export function createViewmodel(kind = 'rifle', {
   }
 
   let kick = 0, kickVelocity = 0, phase = 0;
+  // Seconds left of the fire-time bore lock (hold, then ease back to the authored pose).
+  let boreLock = 0;
   let flashAge = 1, flashLife = 0.078, falloff = 1.22, sprayHeat = 0;
   let freshFlash = false;
   let stride = 0, run = 0, sightBlend = 0, swayX = 0, swayY = 0, raised = 1, lower = 0;
@@ -391,6 +397,7 @@ export function createViewmodel(kind = 'rifle', {
   function fire() {
     inspectTimer = 0;
     kick = Math.min(kick + (sniper ? 0.44 : 0.28), 1);
+    boreLock = BORE_HOLD + BORE_RELEASE;
     kickVelocity = Math.min(kickVelocity + (sniper ? 13.5 : 10.6), 16);
     weaponBuild?.triggerOverload?.(sniper ? 1.0 : 0.72);
     flash();
@@ -412,7 +419,7 @@ export function createViewmodel(kind = 'rifle', {
   }
 
   function reset() {
-    kick = kickVelocity = stride = run = sightBlend = swayX = swayY = lower = inspectTimer = phase = 0;
+    kick = kickVelocity = stride = run = sightBlend = swayX = swayY = lower = inspectTimer = phase = boreLock = 0;
     armSpring.reset();
     landing = load = inspectBlend = inspectBeat = 0;
     handoff.reset();
@@ -567,9 +574,32 @@ export function createViewmodel(kind = 'rifle', {
       mix(-0.042, 0, sightBlend) + insRoll + motion * sin * 0.013 - swayX * 0.33 + run * 0.13 + rigRoll + draw * 0.30 + stow * 0.18,
     );
 
+    boreLock = Math.max(0, boreLock - dt);
+    aimBore((boreLock >= BORE_RELEASE ? 1 : smoothstep01(boreLock / BORE_RELEASE)) * (1 - sightBlend));
+
     rig.visible = raised > 0.035 && equip > 0 && stow < 1;
     drawFlash(sparkDt);
     drawSmoke(dt, stow >= 1, 1 - ramp(0.05, 0.88, stow));
+  }
+
+  // While firing, turn the whole rig about its muzzle so the bore, and the coaxial flash
+  // along it, points at the screen centre. The muzzle stays put and the kick still moves
+  // the rig; at rest the authored hip pose is untouched. The camera sits at the origin
+  // looking down -Z, so the centre ray is the -Z axis.
+  function aimBore(weight) {
+    if (!(weight > 0)) return;
+    rig.updateMatrix();
+    nozzle.updateMatrix();
+    boreMuzzle.setFromMatrixPosition(nozzle.matrix).applyMatrix4(rig.matrix);
+    boreDir.set(0, 0, -1).applyQuaternion(rig.quaternion);
+    // Aim at the point of the centre ray nearest the current bore: the smallest turn.
+    const b = -boreDir.z, e = boreDir.dot(boreMuzzle) * -1, d0 = boreMuzzle.z;
+    const depth = clamp(Math.abs(1 - b * b) < 1e-9 ? 3.6 : (b * e - d0) / (1 - b * b), 1, 60);
+    boreWant.set(0, 0, -depth).sub(boreMuzzle).normalize();
+    boreFull.setFromUnitVectors(boreDir, boreWant);
+    boreTurn.slerpQuaternions(boreIdentity, boreFull, weight);
+    rig.position.sub(boreMuzzle).applyQuaternion(boreTurn).add(boreMuzzle);
+    rig.quaternion.premultiply(boreTurn);
   }
 
   function poseHands() {

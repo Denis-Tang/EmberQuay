@@ -132,6 +132,8 @@ test('walking reload clears the center between handoff marks, including the seat
   }
 });
 
+// Firing now turns the rig about its muzzle until the bore lock releases (0.42 s):
+// the muzzle, and so the kick it carries, must still match exactly; after that, the whole pose.
 test('idle, aim, inspection and fire match af0110e position and rotation exactly', async t => {
   // Compare the two viewmodel modules in memory with identical dependencies.
   const base = new URL('../src/viewmodel.js', import.meta.url);
@@ -152,8 +154,16 @@ test('idle, aim, inspection and fire match af0110e position and rotation exactly
       }
       for (let tick = 0; tick <= (action === 'inspect' ? 324 : 120); tick++) {
         for (const model of models) model.update(tick ? 1 / 120 : 0, { aim: action === 'aim', moving: tick > 60 ? .5 : 0 });
-        assert.ok(before.position.equals(after.position) && before.rotation.equals(after.rotation),
-          [kind, weaponStyle, handStyle, aspect, action, tick].join(' '));
+        const label = [kind, weaponStyle, handStyle, aspect, action, tick].join(' ');
+        if (action === 'fire' && tick <= Math.ceil(.42 * 120)) {
+          const [a, b] = models.map(m => {
+            m.scene.updateMatrixWorld(true);
+            return m.scene.getObjectByName('ConicalMuzzleFlash').parent.getWorldPosition(new THREE.Vector3());
+          });
+          assert.ok(a.distanceTo(b) < 1e-12, label + ' muzzle');
+        } else {
+          assert.ok(before.position.equals(after.position) && before.rotation.equals(after.rotation), label);
+        }
         samples++;
       }
     }

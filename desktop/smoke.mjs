@@ -61,7 +61,34 @@ async function roomPage(win, url) {
   await wc.debugger.sendCommand('Page.enable');
   await wc.debugger.sendCommand('Emulation.setAutomationOverride', { enabled: true });
   await wc.debugger.sendCommand('Page.addScriptToEvaluateOnNewDocument', { source: `
-    window.trace = { boot: crypto.randomUUID(), loads: [], locks: 0 };
+    window.trace = { boot: crypto.randomUUID(), loads: [], locks: 0, webgl: 0 };
+    const senders = new Set();
+    window.RTCPeerConnection = class extends RTCPeerConnection {
+      addTransceiver(...args) {
+        const tx=super.addTransceiver(...args);
+        senders.add(tx.sender);
+        return tx;
+      }
+    };
+    trace.videoRates = async () => {
+      const rates=[];
+      for(const sender of senders){
+        if(sender.track?.readyState!=='live')continue;
+        const stats=await sender.getStats();
+        for(const r of stats.values())if(r.type==='outbound-rtp')rates.push({
+          codec:stats.get(r.codecId)?.mimeType,encoder:r.encoderImplementation,
+          width:r.frameWidth, height:r.frameHeight, mbps:sender.getParameters().encodings[0].maxBitrate/1e6,
+          input:stats.get(r.mediaSourceId)?.framesPerSecond,output:r.framesPerSecond,
+          ms:Math.round(1000*r.totalEncodeTime/r.framesEncoded),limit:r.qualityLimitationReason,
+        });
+      }
+      return rates;
+    };
+    const getContext = HTMLCanvasElement.prototype.getContext;
+    HTMLCanvasElement.prototype.getContext = function(type, ...args) {
+      if (/webgl/.test(type)) trace.webgl++;
+      return getContext.call(this, type, ...args);
+    };
     Element.prototype.requestPointerLock = () => { trace.locks++; throw Error('unexpected pointer lock'); };
     window.WebSocket = class extends WebSocket {
       constructor(...args) {
@@ -93,11 +120,13 @@ async function roomPage(win, url) {
   const playing = (map, count) => wait(`trace.room?.phase === 'playing' && trace.room.map === '${map}' &&
     trace.match === trace.room.matchId && trace.room.players.length === ${count} && trace.room.players.every(p => p.ready) &&
     document.documentElement.dataset.emberReady === '1' && document.querySelector('.eq-ui').dataset.district === '${map}' &&
-    document.querySelector('[data-testid="start"]').getClientRects().length && trace.match`, map + ' playing');
-  return { run, wait, click, playing, boot: await run('trace.boot') };
+    document.querySelector('[data-testid="start"]').getClientRects().length &&
+    !document.querySelector('[data-testid="start"]').closest('[inert]') && trace.match`, map + ' playing');
+  return { run, wait, click, playing, capture: () => wc.capturePage(), boot: await run('trace.boot') };
 }
 
 async function exerciseRoom(win, options, out, lan, report, check) {
+  win.webContents.setFrameRate(60);
   const host = await roomPage(win, APP_ORIGIN + '/?map=cyber&lanprobe');
   await host.wait("document.documentElement.dataset.emberReady === '1'", 'desktop ready');
   await host.click('lan-entry');
@@ -131,15 +160,22 @@ async function exerciseRoom(win, options, out, lan, report, check) {
   check('solo resume advances simulation', await host.run('trace.tick') > stopped);
   const { invite } = await host.run("emberDesktop.lan.host('127.0.0.1')");
   const guests = [];
-  async function guestPage() {
-    const guest = new BrowserWindow(options);
+  async function guestPage(partition) {
+    // The first guest must be able to play even when WebGL is unavailable.
+    // The other two guests exercise recovery to local 3D rendering.
+    const guest = new BrowserWindow({...options,webPreferences:{...options.webPreferences,
+      ...(partition ? {partition} : {webgl:false})}});
+    if (partition) guest.webContents.session.setPermissionRequestHandler((_wc,_name,reply)=>reply(false));
+    guest.webContents.on('paint',event=>event.texture?.release());
     guests.push(guest);
-    guest.webContents.setFrameRate(30);
+    guest.webContents.setFrameRate(60);
     guest.webContents.on('console-message', (_e, ...rest) => {
       const d = typeof rest[0] === 'object' ? rest[0] : { level: rest[0], message: rest[1] };
       if (d.level === 'error' || d.level === 3) report.pageErrors.push('[friend] ' + d.message);
     });
     await guest.loadURL('about:blank');
+    if (guests.length===1) check('first guest has no WebGL 2', await guest.webContents.executeJavaScript(
+      "!document.createElement('canvas').getContext('webgl2')"));
     const page = await roomPage(guest, invite + '&lanprobe');
     await page.wait("document.querySelector('.eq-lan')?.dataset.rooms === 'ready'", 'invitation');
     check('friend skips directory and has no IPC', await page.run(`!window.emberDesktop &&
@@ -177,8 +213,19 @@ async function exerciseRoom(win, options, out, lan, report, check) {
     await duplicate.click('lan-join');
     await duplicate.wait("document.querySelector('.eq-lan-error').innerText.includes('已在线')", 'duplicate refused');
     check('duplicate tab preserves first seat', lan.activity().friends === 1 && await duplicate.run('!trace.room'));
+    const streamEntry = `document.querySelector('video.game-canvas')?.readyState >= 2 &&
+      document.querySelector('.eq-menu-message').innerText.includes('房主渲染') &&
+      !document.querySelector('[data-testid=start]').closest('[inert]') &&
+      document.querySelector('[data-testid=start]').getClientRects().length > 0`;
+    await friend.wait(streamEntry,'visible video entry after first frame');
     await friend.run('window.__emberLanProbe.enter()');
     await host.wait('trace.guestActive', 'authoritative friend activation');
+    const decoded = `document.querySelector('video.game-canvas')?.getVideoPlaybackQuality().totalVideoFrames`;
+    await friend.wait(`(${decoded} > 12) || trace.webgl`, 'host video');
+    const received = await friend.run(`({width:document.querySelector('video.game-canvas')?.videoWidth,
+      frames:${decoded},webgl:trace.webgl})`);
+    check('friend decodes live host video without WebGL', received.frames > 12 && received.width > 0 &&
+      received.webgl === 0 && await friend.run('trace.boot') === friend.boot, received);
     await escape();
     await host.wait("document.querySelector('.eq-ui').dataset.screen === 'pause'", 'personal menu');
     const before = await host.run('trace.tick');
@@ -192,6 +239,7 @@ async function exerciseRoom(win, options, out, lan, report, check) {
     await host.click('room-confirm');
     const [next, followed] = await Promise.all([host.playing('ridge', 2), friend.playing('ridge', 2)]);
     check('both layouts accepted for new match', next !== first && next === followed);
+    await friend.wait(`${decoded} > 6 && document.querySelector('video.game-canvas').readyState >= 2`, 'video after map change');
     for (const p of [host, friend]) {
       check('same document followed loading and playing', p.boot === await p.run('trace.boot') &&
         await p.run('trace.loads.includes(trace.match) && trace.locks === 0'));
@@ -234,7 +282,112 @@ async function exerciseRoom(win, options, out, lan, report, check) {
     await friend.click('lan-join');
     check('kick retains profile and match', await friend.playing('ridge', 2) === next && await friend.run('trace.issued === false') &&
       await host.run("trace.room.players.some(p => p.name === 'Guest' && p.stats.games === 1)"));
-    await host.click('lan-back');
+    // Measure the host separately. These four offscreen pages share the same GPU.
+    const hostFrameLimit=144;
+    win.webContents.setFrameRate(hostFrameLimit);
+    await win.webContents.debugger.sendCommand('Emulation.setDeviceMetricsOverride',
+      {width:2560,height:1440,deviceScaleFactor:1,mobile:false});
+    await host.run(`(()=>{
+      const q=document.querySelector('#eq-quality');
+      q.value='high';q.dispatchEvent(new Event('change'));
+    })()`);
+    const leaveGuest=async p=>{
+      await p.run('document.querySelector(\'[data-eq-panel="start"] [data-eq-action="lobby"]\').click()');
+      await p.wait('!!document.querySelector("#eq-lan-name")?.getClientRects().length', 'seat left');
+    };
+    const hostSample=()=>host.run(`(async()=>{
+      const c=document.querySelector('canvas.game-canvas');
+      const frames=__emberLanProbe.frames().filter(f=>f.t>performance.timeOrigin+performance.now()-3200);
+      const gaps=frames.slice(1).map((f,i)=>f.t-frames[i].t).sort((a,b)=>a-b);
+      const cpu=frames.map(f=>f.renderMs).sort((a,b)=>a-b);
+      return {size:[c.width,c.height],fps:Math.round(1000*gaps.length/(frames.at(-1).t-frames[0].t)),
+        p95:gaps[Math.floor(.95*gaps.length)],renderP95:cpu[Math.floor(.95*cpu.length)],video:await trace.videoRates()};
+    })()`);
+    await leaveGuest(friend);
+    await host.wait('trace.room.players.length===1','measure private room');
+    await host.click('lan-map-arcade');
+    await host.click('room-confirm');
+    await host.playing('arcade',1);
+    await host.run('__emberLanProbe.enter()');
+    const viewers = [];
+    const video = "document.querySelector('video.game-canvas')";
+    const samples = () => Promise.all(viewers.map(p=>p.run(`(()=>{
+      const q=${video}.getVideoPlaybackQuality();
+      return {at:performance.now(),frames:q.totalVideoFrames-q.droppedVideoFrames,total:q.totalVideoFrames,
+        height:${video}.videoHeight, hud:document.querySelector('.eq-fps').textContent,
+        webgl:trace.webgl,locks:trace.locks};
+    })()`)));
+    const rates=(start,end,key)=>end.map((s,i)=>Math.round((s[key]-start[i][key])*10000/(s.at-start[i].at))/10);
+    for (const name of ['Guest','ArcTwo','ArcThree']) {
+      const start=await samples();
+      await delay(4000);
+      const end=await samples(), hostLoad=await hostSample();
+      check('room render sample',hostLoad.fps>0,{guests:viewers.length,hostLoad,fps:rates(start,end,'frames'),total:rates(start,end,'total')});
+      if (viewers.length===1) {
+        const {height,hud}=end[0];
+        check('first guest receives full HD and reports the decoded size', height>=1080 && hud.includes(height+'p'),
+          {height,hud});
+      }
+      const peer = name==='Guest'?friend:await guestPage(name);
+      await peer.run(`document.querySelector('#eq-lan-name').value = '${name}'`);
+      await peer.click('lan-join');
+      await peer.playing('arcade',viewers.length+2);
+      await peer.wait(streamEntry,'visible video entry on the market');
+      await peer.run('__emberLanProbe.enter()');
+      await peer.wait(`${decoded} >= 12`,'camera live');
+      viewers.push(peer);
+    }
+    for (const [i,p] of viewers.entries()) await p.run(`__emberLanProbe.turn(${(i-1)*.8});
+      __emberLanProbe.hold(['forward','fire'])`);
+    await Promise.all(viewers.map(p=>p.wait(`${video}?.videoHeight > 0 && ${decoded} >= 16`,'full room video')));
+    const start = await samples();
+    const firstTick = await host.run('trace.tick');
+    const at = performance.now();
+    await delay(7000);
+    const end = await samples();
+    for (const p of viewers) {
+      await p.run('__emberLanProbe.hold([])');
+      check('streaming guest controls continue through live actions', await p.run(`(()=>{
+        const f=__emberLanProbe.frames();
+        return f.some(row=>row.predictedShots>0) && f.at(-1).t>f[0].t+3500;
+      })()`));
+    }
+    const tickRate = (await host.run('trace.tick')-firstTick)*1000/(performance.now()-at);
+    const fps = rates(start,end,'frames'),hostLoad=await hostSample();
+    const pixels = await Promise.all(viewers.map(p=>p.run(`(()=>{
+      const c=document.createElement('canvas');
+      c.width=32;c.height=18;
+      const ctx=c.getContext('2d');
+      ctx.drawImage(${video},0,0,32,18);
+      return [...ctx.getImageData(0,0,32,18).data];
+    })()`)));
+    const differences = pixels.map((a,i)=>Math.round(a.reduce((sum,v,j)=>sum+Math.abs(v-pixels[(i+1)%3][j]),0)/a.length));
+    check('three distinct live guest cameras, zero guest WebGL', lan.activity().friends===3 &&
+      end.every(s=>!s.webgl&&!s.locks) && fps.every(f=>f>0) && differences.every(d=>d>2),
+      {fps,heights:end.map(s=>s.height),total:rates(start,end,'total'),differences,tickRate,hostFrameLimit,hostLoad});
+    writeFileSync(join(out,'guest-arcade.png'),(await friend.capture()).toPNG());
+    const last = viewers[2];
+    await last.run(`${video}.dispatchEvent(new Event('error'))`);
+    await last.wait(`!${video} && trace.webgl && trace.match && document.documentElement.dataset.emberReady==='1'`,'local fallback');
+    check('video failure resumes same match on fast local rendering', await last.run(`document.querySelector('#eq-quality').value==='fast' &&
+      trace.boot===${JSON.stringify(last.boot)} && trace.match===${JSON.stringify(await host.run('trace.match'))} && trace.locks===0`) &&
+      lan.activity().friends===3 && Boolean(await last.run('__emberLanProbe.enter()')));
+    await host.wait('trace.room.players.filter(p=>p.video).length===2','one camera stopped');
+    const manual=viewers[1];
+    await manual.run(`const quality=document.querySelector('#eq-quality');
+      quality.value='fast';quality.dispatchEvent(new Event('change'))`);
+    await manual.wait(`!${video} && trace.webgl && document.documentElement.dataset.emberReady==='1'`,'manual local rendering');
+    await host.wait('trace.room.players.filter(p=>p.video).length===1','manual camera stopped');
+    const priorFrames = await friend.run(decoded);
+    await friend.wait(`${decoded} >= ${priorFrames+12}`,'remaining camera keeps playing');
+    check('manual local rendering keeps all seats and other streams', lan.activity().friends===3 &&
+      await friend.run('!trace.webgl') && manual.boot===await manual.run('trace.boot'));
+    for (const p of viewers.slice(1)) await leaveGuest(p);
+    await host.wait('trace.room.players.length===2','two remaining seats');
+    await win.webContents.debugger.sendCommand('Emulation.clearDeviceMetricsOverride');
+    win.webContents.setFrameRate(60);
+    await escape();
+    await host.wait("document.querySelector('.eq-ui').dataset.screen === 'pause'",'full-room menu');
     await host.click('room-allow');
     await host.wait("!document.querySelector('[data-testid=room-allow]').checked", 'invites off');
     const denied = await guestPage();
@@ -286,8 +439,11 @@ export async function runSmoke({ args, log, lan, updater, windowOptions, pointer
   // Offscreen rendering: the page draws into memory and no on-screen window ever exists.
   // (A plain hidden window answered DOM queries correctly but captured stale frames.)
   const options = windowOptions({ width: 1280, height: 720, show: false, focusable: false, skipTaskbar: true });
-  options.webPreferences = { ...options.webPreferences, offscreen: true };
+  // Normal gameplay does not read back four entire windows on every paint.
+  // Release the shared GPU surface immediately. Only capturePage takes a copy.
+  options.webPreferences = { ...options.webPreferences, offscreen: {useSharedTexture:true} };
   const win = new BrowserWindow(options);
+  win.webContents.on('paint',event=>event.texture?.release());
   registerMain(win);
   win.webContents.setFrameRate(30);
   win.webContents.on('console-message', (_e, ...rest) => {

@@ -327,3 +327,64 @@ test('install and exit decisions use active match and online friends', () => {
     [true, 0, 'defer', true], [true, 2, 'defer', true],
   ]) assert.deepEqual(desktop.roomPolicy({ inMatch, friends }), { install, confirmExit });
 });
+
+test('only the desktop owner offers video, with seat-bound answers and match boundaries', async t => {
+  const lan = desktopHost(t);
+  const session = await lan.session();
+  const { url } = await lan.start(loopback, 0);
+  const host = await connect(session.url, desktop.APP_ORIGIN);
+  host.send(join('Owner', {hostToken:session.hostToken,video:true}));
+  const owner = await host.wait('joined');
+  const a = await connect(url), b = await connect(url);
+  a.send(join('A',{video:true}));
+  b.send(join('B',{video:true}));
+  const one = await a.wait('joined'), two = await b.wait('joined');
+  assert.ok(one.video && two.video);
+  host.send({type:'start',map:'arcade'});
+  const loading = await host.wait('room',r=>r.phase==='loading');
+  for (const peer of [a,b,host]) peer.send(layout(loading));
+  await Promise.all([a,b,host].map(p=>p.wait('state',s=>s.players.length===9)));
+  const signal = (to,kind,sdp,matchId=loading.matchId)=>({type:'video',to,kind,sdp,matchId});
+  const collect = socket => {
+    const events = [];
+    socket.on('message',data=>{ const m=JSON.parse(data); if(m.type==='video')events.push(m); });
+    return events;
+  };
+  const toB = collect(b.socket), toHost = collect(host.socket);
+  a.send(signal(two.id,'offer','invalid'));
+  a.send(signal(two.id,'answer','stale','old'));
+  host.send(signal(one.id,'offer','offer-a'));
+  const offer = await a.wait('video');
+  assert.equal(offer.from,owner.id);
+  assert.equal(offer.sdp,'offer-a');
+  a.send({...signal(two.id,'answer','answer-a'),from:two.id});
+  const answer = await host.wait('video');
+  assert.equal(answer.from,one.id);
+  assert.equal(answer.sdp,'answer-a');
+  host.send(signal(two.id,'offer','offer-b'));
+  assert.equal((await b.wait('video')).sdp,'offer-b');
+  assert.equal(toB.length,1);
+  assert.equal(toHost.length,1);
+  a.send({...signal(two.id,'styles'),from:two.id,styles:{hand:'tactical',knife:'unknown',extra:true}});
+  const style = await host.wait('video');
+  assert.equal(style.from,one.id);
+  assert.equal(style.styles.hand,'tactical');
+  assert.notEqual(style.styles.knife,'unknown');
+  assert.ok(!('extra' in style.styles));
+  a.send(signal(two.id,'inspect'));
+  assert.equal((await host.wait('video')).kind,'inspect');
+  const feedback = {...signal(two.id, 'playback'), from:two.id, playback:{fps:58, qhd:true}};
+  a.send({...feedback, playback:{fps:-1, qhd:true}});
+  a.send({...feedback, playback:{fps:30, qhd:'yes'}});
+  a.send({...feedback, matchId:'old'});
+  host.send(feedback);
+  a.send(feedback);
+  assert.deepEqual(await host.wait('video'), {
+    type:'video', matchId:loading.matchId, from:one.id, kind:'playback', fps:58, qhd:true,
+  });
+  assert.equal(toB.length,1);
+  a.send(signal(two.id,'stop'));
+  const roster = await host.wait('room',r=>r.phase==='playing'&&r.players.some(p=>p.id===one.id&&!p.video));
+  assert.equal(roster.players.find(p=>p.id===two.id).video,true);
+  assert.equal(roster.players.find(p=>p.id===one.id).ready,true);
+});

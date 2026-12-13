@@ -5,7 +5,7 @@ import { openRoomStore } from '../server/room-store.mjs';
 
 export const LAN_PORT = 4174;
 
-export function createLanHost({ webRoot, log, userData }) {
+export function createLanHost({ webRoot, log, userData, onActivity }) {
   let core, room, local, hostToken, current, store;
   function remember(address) {
     if (!store || (store.settings.allowFriends === Boolean(address) && store.settings.address === address)) return;
@@ -49,6 +49,7 @@ export function createLanHost({ webRoot, log, userData }) {
         catch { store.warning += ' 无法恢复邀请，请重新选择网卡并检查端口。'; }
       }
       core.onChange(() => {
+        onActivity?.(roomCore.activity());
         if (current && !room.accepting && !room.hasFriends()) {
           run(() => core === roomCore && closeIfEmpty()).catch(err => log.error('[lan] close failed', err));
         }

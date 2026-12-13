@@ -193,6 +193,10 @@ export function openLanLobby(root, { district = 'cyber', owner = null, onSolo } 
   name.maxLength = 2 * NAME_LIMIT;
   name.value = savedName() ?? resume?.name ?? '';
   const roomListeners = new Set(), disconnectListeners = new Set();
+  let canVideo = typeof RTCPeerConnection === 'function' && (owner
+    ? typeof HTMLCanvasElement.prototype.captureStream === 'function'
+    : typeof HTMLVideoElement.prototype.getVideoPlaybackQuality === 'function' && here.searchParams.get('render') !== 'local');
+  let video = false, receiveVideo;
   let resolve;
   const ready = new Promise(done => { resolve = done; });
 
@@ -213,6 +217,22 @@ export function openLanLobby(root, { district = 'cyber', owner = null, onSolo } 
   }
 
   const session = {
+    get video() { return video && !owner; },
+    get broadcast() { return video && Boolean(owner); },
+    onVideo(listener) { receiveVideo = listener; },
+    get localVideoFallback() { return single && !owner && !video; },
+    disableVideo() {
+      if (!video || owner) return;
+      session.signal(room?.hostId, 'stop');
+      canVideo = video = false;
+    },
+    signal(to, kind, data) {
+      if (!video || room?.phase !== 'playing') return false;
+      const message = { type: 'video', matchId: room.matchId, to, kind,
+        ...(kind === 'styles' || kind === 'playback' ? { [kind]: data } : { sdp: data }) };
+      // Keep the regular socket's input limit even on multi-adapter hosts.
+      return new TextEncoder().encode(JSON.stringify(message)).length <= 4096 && send(message);
+    },
     get id() { return id; },
     get room() { return room; },
     get latest() { return cache.latest; },
@@ -299,7 +319,8 @@ export function openLanLobby(root, { district = 'cyber', owner = null, onSolo } 
       if (player.kind === 'bot') return row(player.name, role(player), '');
       const connected = player.connected !== false;
       const item = row(player.name, role(player), [player.id === id && '你', connected ? '在线' : '掉线',
-        connected && room.phase !== 'results' && room.phase !== 'menu' && (player.ready ? '地图已确认' : '地图待确认')].filter(Boolean).join(' · '), connected);
+        connected && room.phase !== 'results' && room.phase !== 'menu' && (player.ready ? '地图已确认' : '地图待确认'),
+        connected && owner && player.id !== room.hostId && (player.video ? '房主渲染' : '本机渲染')].filter(Boolean).join(' · '), connected);
       if (owner && player.stats) {
         const { games, kills, deaths, wins } = player.stats;
         const stats = document.createElement('span'), kick = document.createElement('button');
@@ -503,7 +524,7 @@ export function openLanLobby(root, { district = 'cyber', owner = null, onSolo } 
   function requestJoin(request) {
     if (!socketOpen() || joining || id != null) return;
     problem = '';
-    if (send({ type: 'join', protocol: LAN_INPUT_PROTOCOL, ...request })) {
+    if (send({ type: 'join', protocol: LAN_INPUT_PROTOCOL, ...(single && canVideo && { video: true }), ...request })) {
       joining = { roomId: request.roomId, name: request.name, token: request.token };
     }
     else problem = '无法发送加入请求，请重试。';
@@ -584,6 +605,7 @@ export function openLanLobby(root, { district = 'cyber', owner = null, onSolo } 
           return;
         }
         id = message.id;
+        video = single && canVideo && message.video === true;
         roomId = selected = message.roomId;
         const acceptedName = typeof message.name === 'string' ? message.name : joining.name ?? resume?.name ?? name.value;
         if (owner) warning = message.warning;
@@ -599,6 +621,9 @@ export function openLanLobby(root, { district = 'cyber', owner = null, onSolo } 
         render();
       } else if (message?.type === 'room') receiveRoom(message);
       else if (message?.type === 'state') receiveState(message);
+      else if (message?.type === 'video' && video && room?.phase === 'playing' && message.matchId === room.matchId) {
+        receiveVideo?.(message);
+      }
       else if (message?.type === 'error') {
         // A map change can reach the server while the previous confirmation is in flight.
         if (message.code === 'layout-map' || (message.code === 'layout-version' && message.map != null && message.map !== room?.map)) return;

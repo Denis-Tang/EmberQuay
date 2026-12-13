@@ -7,6 +7,66 @@ import { precompileScene, warmCombatRendering } from '../src/render-warmup.js';
 import { GTAOPass } from 'three/addons/postprocessing/GTAOPass.js';
 import { createHighQualityComposite } from '../src/high-quality-composite.js';
 import { IDLE_FPS, QUALITY_PRESETS, createSceneWarmup, drawingScale, estimateRefreshMs, pickAutoQuality, renderDue } from '../src/render-budget.js';
+import { createVideoBudget } from '../src/lan-video-budget.js';
+import { lanVideoAnswer } from '../src/lan-video.js';
+
+test('LAN cameras use spare capacity per viewer, tolerate hitches and respect the display size', () => {
+  const large = createVideoBudget(), small = createVideoBudget();
+  const good = {hostRatio:1, encodedFps:60, encodeMs:6, queueMs:2, playback:{fps:59,qhd:true}};
+  assert.equal(large.profile.width, 1920);
+  for (let i = 0; i < 6; i++) {
+    large.sample(good);
+    small.sample({...good, playback:{fps:60,qhd:false}});
+  }
+  assert.deepEqual(large.profile, {width:2560, fps:60, mbps:48});
+  assert.equal(small.profile.width, 1920);
+  large.sample({...good, queueMs:100});
+  large.sample(good);
+  assert.equal(large.profile.width, 2560);
+  large.sample({...good, playback:{fps:60,qhd:false}});
+  assert.equal(large.profile.width, 1920);
+  for (const pressure of [{hostRatio:.55}, {encodedFps:35}, {encodeMs:19}, {queueMs:70},
+    {limited:true}, {availableMbps:6}, {playback:{fps:30,qhd:false}}]) {
+    const camera = createVideoBudget();
+    camera.sample({...good,...pressure});
+    assert.equal(camera.profile.width, 1920);
+    camera.sample({...good,...pressure});
+    assert.equal(camera.profile.width, 1600);
+    for (let i = 0; i < 6; i++) camera.sample({...good,availableMbps:11});
+    assert.equal(camera.profile.width, 1600, 'hold while bandwidth recovers');
+    for (let i = 0; i < 4; i++) camera.sample(good);
+    assert.equal(camera.profile.width, 1600);
+    camera.sample(good);
+    assert.equal(camera.profile.width, 1920);
+  }
+});
+
+test('LAN video primes both codecs without changing RTX or forcing a minimum bitrate', () => {
+  const answer = lanVideoAnswer(['v=0','a=rtpmap:104 H264/90000','a=fmtp:104 packetization-mode=1',
+    'a=rtpmap:96 VP8/90000','a=rtpmap:97 rtx/90000','a=fmtp:97 apt=96',''].join('\r\n'));
+  assert.match(answer, /a=fmtp:104 x-google-start-bitrate=32000;.*;packetization-mode=1/);
+  assert.match(answer, /a=fmtp:96 x-google-start-bitrate=32000;/);
+  assert.match(answer, /a=fmtp:97 apt=96\r\n/);
+  assert.doesNotMatch(answer, /min-bitrate/);
+});
+
+test('a constrained receiver recovers in steps without throttling another stream', () => {
+  const a = createVideoBudget(), b = createVideoBudget();
+  const good = {hostRatio:1, encodedFps:60, encodeMs:4, queueMs:1, availableMbps:80, playback:{fps:60,qhd:false}};
+  for (let i = 0; i < 12; i++) {
+    a.sample({...good, availableMbps:1});
+    b.sample(good);
+  }
+  assert.deepEqual(a.profile, {width:960, fps:30, mbps:4});
+  assert.equal(b.profile.width, 1920);
+  for (const [width, fps] of [[1280,45],[1280,60],[1600,60],[1920,60]]) {
+    for (let i = 0; i < 5; i++) {
+      a.sample({...good, encodedFps:a.profile.fps, playback:{fps:a.profile.fps,qhd:false}});
+    }
+    assert.equal(a.profile.width, width);
+    assert.equal(a.profile.fps, fps);
+  }
+});
 
 function drawComposite({ reference = false } = {}) {
   const scene = new Scene(), camera = new PerspectiveCamera(), calls = [];

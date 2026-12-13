@@ -46,7 +46,7 @@ export function createRoomMenu(panel, session, { owner, onSolo, send }) {
     if (!live && changing) { changing = false; selected = room?.map; }
     if (screen === 'menu') selected = room.map;
     const resume = screen === 'paused' && owner && !session.latest && room.players.some(p => p.id === session.id && p.ready);
-    const showGame = live && Boolean(session.latest) && !changing;
+    const showGame = live && Boolean(session.latest) && !changing && !failure;
     panel.hidden = showGame;
     const shell = document.querySelector('.eq-ui');
     if (shell) {

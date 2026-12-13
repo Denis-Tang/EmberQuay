@@ -41,8 +41,15 @@ if (!app.requestSingleInstanceLock()) {
 async function start() {
   const webRoot = app.isPackaged ? join(process.resourcesPath, 'web') : join(here, '..', 'dist');
   log.info(`Ember Quay ${app.getVersion()} (Electron ${process.versions.electron}, Chrome ${process.versions.chrome}) web=${webRoot}`);
-  const lan = createLanHost({ webRoot, log, userData: app.getPath('userData') });
   let mainWindow = null;
+  const lan = createLanHost({ webRoot, log, userData: app.getPath('userData'),
+    onActivity({inMatch,friends}) {
+      // A minimized owner window must keep producing frames for active guests.
+      if (!args.hidden && mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.webContents.backgroundThrottling = !(inMatch && friends);
+      }
+    },
+  });
   let armoryWindow = null;
   const broadcast = (channel, value) => { for (const w of BrowserWindow.getAllWindows()) w.webContents.send(channel, value); };
   const updater = createUpdater({ log, feed: args.updateFeed,

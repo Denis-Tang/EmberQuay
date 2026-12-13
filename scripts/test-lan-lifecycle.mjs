@@ -39,7 +39,7 @@ function fixture() {
     player: {}, mouseX: 0, mouseY: 0, reloadFor: 0, lanCorrection: { set: noop, multiplyScalar: noop, x: 0, y: 0, z: 0 },
     predictor: { reset: noop, reconcile: () => ({ snap: true }), sample: () => self },
     equipment: { reset: noop, update: noop }, audio: { spawn: noop }, ui: { screen: noop, notice: noop },
-    document: { pointerLockElement: null }, renderer: { domElement: {} }, fx: { update: noop },
+    document: { pointerLockElement: null }, surface: {}, sun: { shadow: {} }, guestCameras: null, fx: { update: noop },
     remote: { update: noop }, warmScene: { resume: noop }, syncLanWeapon: noop, inputsOff: noop, tickHud: noop, poseCamera: noop,
     rankRows: () => [], returnToLan: noop, performance, clamp: MathUtils.clamp, seq: 1, config: { tick: 2 },
   });

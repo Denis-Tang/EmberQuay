@@ -222,7 +222,7 @@ function lanGame(server, predictor) {
   let seq = 0;
   const session = {id: 'self', room: {matchId: 'test'}, latest: server.snapshot(0), connected: true,
     sampleRemote: () => ({players: []}), sendInput(control) { server.enqueue({...control, seq: ++seq}); return seq; }};
-  const game = {session, predictor, player, keys, ramp: null, renderer: {domElement}, document: {pointerLockElement: domElement},
+  const game = {session, predictor, player, keys, ramp: null, surface: domElement, sun: {shadow: {}}, document: {pointerLockElement: domElement},
     lanShotTimeline: createLanShotTimeline(session.id, {own: assert.fail, hurt: assert.fail}),
     lanShots: createLanShotPresentation({predicted: assert.fail, fallback: assert.fail, hit: assert.fail, wall: assert.fail}),
     performance, SUBSTEP, lanInputDue, TAU: 2*Math.PI, maxAng: 1.5, clamp: (x, a, b) => Math.min(b, Math.max(a, x)),

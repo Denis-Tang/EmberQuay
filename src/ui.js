@@ -643,6 +643,10 @@ export function createUI(root, { district = 'cyber', lan = false, onLobby, onDis
   const quality = test('quality');
   quality.value = settings.quality;
   quality.addEventListener('change', () => {
+    if(roomSession?.video){
+      if(quality.value==='fast')onQuality('fast');
+      return;
+    }
     settings.quality = quality.value;
     saveSettings(settings);
     onQuality?.(settings.quality);
@@ -1018,8 +1022,21 @@ export function createUI(root, { district = 'cyber', lan = false, onLobby, onDis
   }
 
   let roomSession;
+  function localRendering() {
+    quality.querySelector('[value="stream"]')?.remove();
+    for(const option of quality.options)option.hidden=false;
+    quality.querySelector('[value="fast"]').textContent='流畅';
+    // This session's fallback must not overwrite the solo preset.
+    quality.value='fast';
+  }
   function setRoom(session) {
     roomSession = session;
+    if(session?.video){
+      quality.prepend(new Option('房主渲染（视频）','stream'));
+      quality.value='stream';
+      for(const option of quality.options)option.hidden=!['stream','fast'].includes(option.value);
+      quality.querySelector('[value="fast"]').textContent='切换到本机流畅';
+    }else if(session?.localVideoFallback)localRendering();
     lan = Boolean(session);
     if (lan) shell.dataset.room = session.view?.host ? 'host' : 'friend';
     else delete shell.dataset.room;
@@ -1168,7 +1185,8 @@ export function createUI(root, { district = 'cyber', lan = false, onLobby, onDis
     matchClock.classList.toggle('is-ending', (state.time ?? 0) <= 20);
     setText(kills, state.kills ?? 0);
     setText(deaths, state.deaths ?? 0);
-    setText(fps, Math.round(state.fps ?? 0));
+    const rate = Math.round(state.fps ?? 0);
+    setText(fps, state.videoHeight ? `${state.videoHeight}p · ${rate}` : rate);
     respawn.hidden = !state.dead || showBoard;
     if (state.dead) setText(respawnTime, Math.max(0, state.respawn ?? 0).toFixed(1));
     if (showBoard) paintBoard(state.rows);
@@ -1367,7 +1385,8 @@ export function createUI(root, { district = 'cyber', lan = false, onLobby, onDis
 
   screen('start');
   return {
-    screen, setRoom, setDistrict, update, warmHud, setCrosshair, backpack, impact, hurt, killfeed, notice,
+    get quality() { return quality.value; },
+    screen, setRoom, localRendering, setDistrict, update, warmHud, setCrosshair, backpack, impact, hurt, killfeed, notice,
     showKillBadge, resetKillBadge, syncStylesFromStorage, settings, styles, setAutoQuality,
   };
 }

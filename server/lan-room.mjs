@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { createFriends } from './friends.mjs';
+import { normalizeStyles } from '../src/viewmodel-styles.js';
 import { BUTTONS, LAN_INPUT_PROTOCOL, SUBSTEP, validInputButtons } from '../src/lan-movement.js';
 
 const MAX_PLAYERS = 4;
@@ -46,7 +47,8 @@ export function createLanRoom({ id, worlds, seconds, winScore, random, makeMatch
         connected: Boolean(p.socket), ready: p.ready, kind: 'human' })) };
     broadcast(state, p => !desktop || p.id !== hostId);
     const host = desktop && players.get(hostId)?.socket;
-    if (host) send(host, { ...state, players: state.players.map(p => ({ ...p, stats: players.get(p.id).profile?.stats })) });
+    if (host) send(host, { ...state, players: state.players.map(p => ({ ...p, stats: players.get(p.id).profile?.stats,
+      ...(p.id !== hostId && players.get(p.id).video && { video: true }) })) });
     changed();
   }
   const friends = () => [...players.values()].filter(p => !p.local);
@@ -182,6 +184,7 @@ export function createLanRoom({ id, worlds, seconds, winScore, random, makeMatch
       players.set(p.id, p);
     }
     p.local = desktop ? owner : local;
+    p.video = desktop && message.video === true && (owner || Boolean(players.get(hostId)?.video));
     p.socket = socket;
     p.ready = false;
     p.lastSeq = -1;
@@ -189,6 +192,7 @@ export function createLanRoom({ id, worlds, seconds, winScore, random, makeMatch
     if (owner || !desktop) hostId ??= p.id;
     send(socket, { type: 'joined', protocol: LAN_INPUT_PROTOCOL, id: p.id, token: p.token, name: p.name, roomId: id,
       ...(desktop && { appearance: p.appearance }), ...(friendKey && { friendKey }),
+      ...(p.video && { video: true }),
       ...(owner && store?.warning && { warning: store.warning }) });
     if (owner && store) store.warning = '';
     roomChanged();
@@ -292,8 +296,37 @@ export function createLanRoom({ id, worlds, seconds, winScore, random, makeMatch
     roomChanged();
     if (!paused) publishState(match.snapshot());
   }
+  // Signalling follows authenticated room membership. Only the private desktop
+  // owner offers a track. A reply is always attributed to the sending seat.
+  function videoSignal(p, message) {
+    if (!desktop || !p.video || !p.socket || phase !== 'playing' || message.matchId !== matchId) return;
+    const owner = p.id === hostId;
+    if (!owner && message.kind === 'stop') {
+      p.video = false;
+      roomChanged();
+      return;
+    }
+    const other = players.get(owner ? message.to : hostId);
+    if (!other?.socket || other === p || !other.video || !p.ready || !other.ready) return;
+    const { kind, sdp } = message;
+    if (!owner && kind === 'playback') {
+      const { fps, qhd } = message.playback ?? {};
+      if (Number.isInteger(fps) && fps >= 0 && fps <= 240 && typeof qhd === 'boolean') {
+        send(other.socket, { type: 'video', matchId, from: p.id, kind, fps, qhd });
+      }
+      return;
+    }
+    if (!owner && (kind === 'styles' || kind === 'inspect')) {
+      send(other.socket, { type: 'video', matchId, from: p.id, kind,
+        ...(kind === 'styles' && { styles: normalizeStyles(message.styles) }) });
+      return;
+    }
+    if (kind !== 'stop' && (kind !== (owner ? 'offer' : 'answer') || typeof sdp !== 'string' || !sdp)) return;
+    send(other.socket, { type: 'video', matchId, from: p.id, kind, ...(kind !== 'stop' && { sdp }) });
+  }
   function receive(p, message) {
     const socket = p.socket;
+    if (message.type === 'video') return videoSignal(p, message);
     if (message.type === 'layout') return confirmLayout(p, message);
     if (message.type === 'input') {
       if (!socket || phase !== 'playing' || paused || !p.ready || !p.admitted) return;

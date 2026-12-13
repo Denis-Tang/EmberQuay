@@ -58,7 +58,7 @@ function game(session) {
     render: () => draws.push(context.mode), requestAnimationFrame: noop, measureFrames: false,
     resetRound() { context.resets++; }, resets: 0, poseCamera: noop,
     document, window: { addEventListener(type, fn) { this[type] = fn; } }, renderer, session, ready: true, pending: null,
-    lanProbe: null, inputsOff: noop,
+    lanProbe: null, inputsOff: noop, surface: renderer.domElement, stream: null, guestCameras: null,
     ui: { styles, screen: noop, backpack: noop }, primary: 'rifle', audio: { unlock: noop },
     models, modelList, vm: models.rifle, sniperVM: models.sniper, knifeVM: models.knife,
     config: QUALITY_PRESETS.fast, applyAnisotropy: noop, mode: 'start', scene: new Scene(),

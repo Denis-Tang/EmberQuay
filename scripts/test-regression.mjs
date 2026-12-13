@@ -17,7 +17,7 @@ const tests = [
   'scripts/test-lan-smooth.mjs', 'scripts/test-lan-bots.mjs', 'scripts/test-lan-lifecycle.mjs',
   'scripts/test-lan-weapon.mjs', 'scripts/test-lan-backpressure.mjs', 'scripts/test-frame-hitch.mjs', 'scripts/test-world-batches.mjs',
   // art
-  'scripts/test-art-catalog.mjs', 'scripts/test-art-space.mjs', 'scripts/test-art-character.mjs',
+  'scripts/test-art-catalog.mjs', 'scripts/test-art-space.mjs', 'scripts/test-ffa.mjs', 'scripts/test-art-character.mjs',
   'scripts/test-equip-motion.mjs', 'scripts/test-art-score.mjs', 'scripts/test-character-detail.mjs',
   'scripts/test-map-surfaces.mjs', 'scripts/test-hand-art.mjs', 'scripts/test-hand-motion.mjs', 'scripts/test-districts.mjs', 'scripts/test-gate-maps.mjs', 'scripts/test-host-gates.mjs', 'scripts/test-visual-staging.mjs', 'scripts/test-isolated-gates.mjs', 'scripts/test-style-rewarm.mjs', 'scripts/test-lan-protocol.mjs',
   // gameplay and rendering budgets
@@ -30,6 +30,7 @@ const tests = [
 const stages = [
   ['node --test', ['--test', ...tests]],
   ['shot fixtures', ['scripts/verify-gameplay-feel.mjs', '--fixtures-only']],
+  ['FFA maps', ['scripts/gate-ffa.mjs']],
 ];
 const results = stages.map(([name, args]) => {
   console.log(`\n=== ${name} ===`);

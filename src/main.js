@@ -16,7 +16,7 @@ import {createLanActors} from './lan-actors.js';
 import {createLanShotTimeline} from './lan-shot-timeline.js';
 import {loadLanLayout} from './lan-layout.js';
 import {LAN_WEAPONS,SUBSTEP} from './lan-movement.js';
-import {scopeLocked,stepSniperScope} from './sniper-scope.js';
+import {gameplayFov,SCOPE_VISIBLE_AT,scopeLocked,stepSniperScope} from './sniper-scope.js';
 import {createLanPredictor,lanInputDue} from './lan-predict.js';
 import {rifleCooldown,shotBloom} from './lan-weapon.js';
 import {layoutVersion} from './lan-world.js';
@@ -164,13 +164,13 @@ async function boot({district=defaultDistrict,session=null}={}) {
   const view=equipment.view;
   let primary='rifle',sniperCooldown=0,sniperShots=0,rezoom=false,aimTap=false;
   const stored={rifle:[30,120],sniper:[5,20]};
-  const scoped=()=>weapon==='sniper'&&aim&&aiming>.68&&player.alive;
+  const scoped=()=>weapon==='sniper'&&aim&&aiming>SCOPE_VISIBLE_AT&&player.alive;
   let mode='start', pending=null, quality='high', config=QUALITY_PRESETS.high;
   let warmScene, ramp=null, entryPrograms=0;
   let duration=ROUND_SECONDS, seq=0, avatarClock=0, fps=0, fpsAccum=0,fpsCount=0,elapsed=0, hudClock=0,warmTime=0;
   let displayedKills=0;
   let ammo=30, reserve=120, reloadFor=0, shotCool=0, respawnFor=0, shield=0;
-  let aim=false, sprint=false, aiming=0, aimZoom=17, packFromScope=false, moveX=0, moveZ=0, dy=0, grounded=true, xKick=0, yKick=0;
+  let aim=false, sprint=false, aiming=0, zoomWeapon='rifle', packFromScope=false, moveX=0, moveZ=0, dy=0, grounded=true, xKick=0, yKick=0;
   let eyeMotion=0, aimWobble=0, stepDist=0, trigger=false, fireTap=false, aimMouse=false, heavyTap=false, emptyHeld=false;
   let jumpTap=false, mouseX=0,mouseY=0, burst=0, deathEyeY=0;
   const rifleAim=()=>weapon==='rifle'&&aimMouse&&!equipFor&&!reloadFor;
@@ -830,8 +830,8 @@ async function boot({district=defaultDistrict,session=null}={}) {
     const alive=player.alive;
     aiming=damp(aiming,aim&&alive?1:0,15,dt);
     // Keep zoom-out continuous when the selected item changes during ADS.
-    if(aim&&alive)aimZoom=weapon==='sniper'?47:17;
-    const fov=65-aiming*aimZoom+(sprint&&alive?1.9:0);
+    if(aim&&alive)zoomWeapon=weapon;
+    const fov=gameplayFov(zoomWeapon,aiming,sprint&&alive);
     if(Math.abs(camera.fov-fov)>.025){camera.fov=fov;camera.updateProjectionMatrix();}
     if(alive) {
       const {yaw,pitch}=look??cameraLook();

@@ -1,3 +1,10 @@
+// Vertical field of view of the world camera, in degrees.
+export function gameplayFov(weapon, aiming, sprinting = false) {
+  return 65 - aiming * (weapon === 'sniper' ? 47 : 17) + (sprinting ? 1.9 : 0);
+}
+
+export const SCOPE_VISIBLE_AT = .68;
+
 // Both buttons are edge-triggered. A tap can begin and end between held-state samples.
 export function sniperEdges(prev, next) {
   return {

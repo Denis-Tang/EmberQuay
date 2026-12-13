@@ -3,23 +3,29 @@ import {readFile,writeFile} from 'node:fs/promises';
 import {createHash} from 'node:crypto';
 import {pathToFileURL} from 'node:url';
 import {BODY_RADIUS,playerFits,stepPlayer} from '../src/player-collision.js';
-const scale=2, eps=1e-5;
-export function planSpace(world){
+const eps=1e-5;
+export function groundTravel(world){
+  const {bounds:b,blocks}=world;
+  function canTravel(ax,az,bx,bz,crouch,y=0){
+    if(!playerFits(world,ax,y,az,crouch))return false;
+    const dx=bx-ax,dz=bz-az,d=Math.hypot(dx,dz);if(d<eps)return true;
+    const r=BODY_RADIUS+eps,minX=Math.min(ax,bx)-r,maxX=Math.max(ax,bx)+r,minZ=Math.min(az,bz)-r,maxZ=Math.max(az,bz)+r;
+    const near=blocks.filter(q=>q.maxX>=minX&&q.minX<=maxX&&q.maxZ>=minZ&&q.minZ<=maxZ);
+    const s={x:ax,y,z:az,vx:2*dx/d,vy:0,vz:2*dz/d,grounded:true,crouch};
+    stepPlayer({bounds:b,blocks:near},s,d/2,!!crouch);
+    return Math.hypot(s.x-bx,s.y-y,s.z-bz)<eps && s.grounded;
+  }
+  return canTravel;
+}
+
+export function planSpace(world,scale=2){
   const {bounds:b,blocks,spawns}=world;
   if(!b||!['minX','maxX','minZ','maxZ'].every(k=>Number.isFinite(b[k]))||b.maxX<=b.minX||b.maxZ<=b.minZ||!Array.isArray(blocks)||!Array.isArray(spawns))throw Error('Expected live __ember.layout()');
   const xmin=Math.ceil(b.minX*scale),zmin=Math.ceil(b.minZ*scale),nx=Math.floor(b.maxX*scale)-xmin+1,nz=Math.floor(b.maxZ*scale)-zmin+1;
   if(nx*nz>1e6||nx<1||nz<1)throw Error('Unexpected grid bounds');
   const n=nx*nz,flags=new Uint8Array(n),x=i=>(xmin+(i%nx))/scale,z=i=>(zmin+Math.floor(i/nx))/scale;
   for(let i=0;i<n;i++)flags[i]=playerFits(world,x(i),0,z(i))?3:playerFits(world,x(i),0,z(i),1)?2:0;
-  function canTravel(ax,az,bx,bz,crouch){
-    if(!playerFits(world,ax,0,az,crouch))return false;
-    const dx=bx-ax,dz=bz-az,d=Math.hypot(dx,dz);if(d<eps)return true;
-    const r=BODY_RADIUS+eps,minX=Math.min(ax,bx)-r,maxX=Math.max(ax,bx)+r,minZ=Math.min(az,bz)-r,maxZ=Math.max(az,bz)+r;
-    const near=blocks.filter(q=>q.maxX>=minX&&q.minX<=maxX&&q.maxZ>=minZ&&q.minZ<=maxZ);
-    const s={x:ax,y:0,z:az,vx:2*dx/d,vy:0,vz:2*dz/d,grounded:true,crouch};
-    stepPlayer({bounds:b,blocks:near},s,d/2,!!crouch);
-    return Math.hypot(s.x-bx,s.y,s.z-bz)<eps && s.grounded;
-  }
+  const canTravel=groundTravel(world);
   const routes={};
   for(const crouch of [0,1]){
     const allowed=crouch?2:1,found=crouch?8:4,q=[];

@@ -17,6 +17,7 @@ export const SCOPE_META = Object.freeze({
     code: 'MK-IV // EM-RAIL',
     name: '军工电磁双轨瞄准镜',
     zoom: '8.0×',
+    diameterPercent: 88,
     accent: '#42f5c8',
     accentAlt: '#f4b56c',
   },
@@ -26,6 +27,7 @@ export const SCOPE_META = Object.freeze({
     code: 'ASTRAL PRISM HOLO',
     name: '星穹全息光棱瞄准镜',
     zoom: '8.0×',
+    diameterPercent: 90,
     accent: '#5af4ff',
     accentAlt: '#ebfcff',
   },
@@ -362,7 +364,7 @@ export const SCOPE_STYLES_CSS = `
 /* Circular optical barrels (Tactical & Luminous) */
 .eq-scope-circular-shell {
   position: relative;
-  width: min(88vh, 88vw);
+  width: min(${SCOPE_META.tactical.diameterPercent}vh, ${SCOPE_META.tactical.diameterPercent}vw);
   aspect-ratio: 1;
   border-radius: 50%;
   box-shadow: 0 0 0 160vmax #030508;
@@ -382,7 +384,7 @@ export const SCOPE_STYLES_CSS = `
 }
 
 .eq-scope-luminous-shell {
-  width: min(90vh, 90vw);
+  width: min(${SCOPE_META.luminous.diameterPercent}vh, ${SCOPE_META.luminous.diameterPercent}vw);
   border: 1.5px solid rgba(132, 246, 255, 0.80);
   box-shadow:
     0 0 28px rgba(82, 240, 255, 0.36),

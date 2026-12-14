@@ -228,7 +228,7 @@ function lanGame(server, predictor) {
     performance, SUBSTEP, lanInputDue, TAU: 2*Math.PI, maxAng: 1.5, clamp: (x, a, b) => Math.min(b, Math.max(a, x)),
     damp: (a, b, rate, dt) => b+(a-b)*Math.exp(-rate*dt), held: key => keys.has(key), rifleAim: () => false,
     lanNames: new Map(), lanCorrection: new Vector3(), then: 0, lanStepTime: 0, lanWeapon: 'rifle', weapon: 'rifle', mode: 'playing',
-    ui: {setCrosshair: noop, settings: {sensitivity: 1}}, audio: {step: noop}, equipment: {reset: noop, update: noop},
+    ui: {setCrosshair: noop, startOnboarding: noop, settings: {sensitivity: 1}}, audio: {step: noop}, equipment: {reset: noop, update: noop},
     remote: {update: noop}, fx: {update: noop}, poseCamera: noop, lanEvents: noop, tickHud: noop, config: {tick: 2},
     seq: 1, confirmedUntil: 0, lanFrame: null, lanSelf: null, lanPeers: [], lanRenderedPeers: [], lanView: undefined, lanSampleMode: undefined, lanPoseStep: 0,
     primary: 'rifle', grounded: true, duration: 60, moveX: 0, moveZ: 0, aim: false, sprint: false, avatarClock: 0,
@@ -236,7 +236,8 @@ function lanGame(server, predictor) {
     xKick: 0, yKick: 0, aimWobble: 0, burst: 0, lanPendingShots: [],
     aiming: 0, eyeMotion: 0, stepDist: 0, sniperCooldown: 0, rezoom: false, aimTap: false, lanEquipFromScope: false,
     trigger: false, fireTap: false, aimMouse: false, heavyTap: false, jumpTap: false, emptyHeld: false, lanReload: false,
-    mouseX: 0, mouseY: 0, lastVideoLook: -Infinity, lanProbe: null};
+    mouseX: 0, mouseY: 0, lastVideoLook: -Infinity, lanProbe: null,
+    verifyMode: false, benchMode: false, lanProbeMode: false, parity: false};
   lanLoop.runInNewContext(game);
   return game;
 }
@@ -317,7 +318,7 @@ test('host and friend wait through full-rate entry before sending even the first
     const commands = [], draws = [];
     game.session.view = {host};
     game.session.room.paused = host;
-    game.session.command = command => commands.push(command);
+    game.session.resume = () => commands.push('resume');
     Object.assign(game, {pending: 'new', ramp: null, stepped: false, performance: {now: () => 0},
       root: {querySelector: () => ({})}, measureFrames: false, then: 0, lastDraw: 0,
       render: () => draws.push(game.mode), sun: {shadow: {}}});

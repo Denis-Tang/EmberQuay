@@ -7,9 +7,9 @@ export const STYLE_CATALOG = Object.freeze({
     { id: 'shadow', index: 3, name: '暗影半指机能手', tag: '暗影战术', desc: '露指碳纤维背甲配绯红古铜滚边，指节修长灵活，转刀手势最清晰。' },
   ],
   knife: [
-    { id: 'tactical', index: 1, name: '钛金碳纤战术刀', tag: 'CS 写实凌厉', desc: '钛灰碳纤镂空双柄配古铜主轴螺丝，拉丝弧刃配血槽，甩刀清脆利落。' },
-    { id: 'luminous', index: 2, name: '冰蓝脉冲能量刀', tag: '英雄级光刃', desc: '珍珠白镀铬双柄嵌发光主轴环，晶透冰蓝能量刃缘配高速炫彩光轨。' },
-    { id: 'shadow', index: 3, name: '暗影绯红反曲刀', tag: '暗影爆发', desc: '黑曜碳纤柄内嵌绯红导光槽，大马士革反曲钩刃配炽热刃光，爆发感拉满。' },
+    { id: 'tactical', index: 1, name: '钛金碳纤战术刀', tag: 'CS 写实凌厉', desc: '拉丝 M390 钛钢弧刃配镜面锋口与炽金分节血槽，CNC 枪灰碳纤镂空双柄嵌古铜微光主轴。' },
+    { id: 'luminous', index: 2, name: '冰蓝脉冲能量刀', tag: '英雄级光刃', desc: '镜面冰钛刃身嵌利落冰蓝血槽光脉与极细锋线，珍珠白陶瓷双柄配紧致镀铬光环主轴。' },
+    { id: 'shadow', index: 3, name: '暗影绯红反曲刀', tag: '暗影爆发', desc: '蚀刻曜石大马士革钢刃嵌绯红血槽光脉与热锋刃线，斜纹碳纤双柄配阳极绯铜侧筋与背齿。' },
   ],
   rifle: [
     { id: 'tactical', index: 1, name: 'EQ-17 战术近未来步枪', tag: '军工科幻', desc: '暖白陶瓷与 CNC 枪灰机匣，配开放式铜芯散热笼、导气箍热缝、下机匣六段炽金凹槽与镀膜全息镜。' },

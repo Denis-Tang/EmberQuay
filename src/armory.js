@@ -11,6 +11,7 @@ import {
   saveStyles,
 } from './viewmodel-styles.js';
 import { SCOPE_META, createScopeOverlay } from './scope-designs.js';
+import { disposeObject3D } from './weapon-fx.js';
 
 const { clamp, damp } = THREE.MathUtils;
 
@@ -392,13 +393,12 @@ function createHandsShowcase(initialStyle) {
   }
 
   function rebuild(style) {
-    if (leftHand) {
-      rig.remove(leftHand.root);
-      rig.remove(leftHand.sleeve);
-    }
-    if (rightHand) {
-      rig.remove(rightHand.root);
-      rig.remove(rightHand.sleeve);
+    for (const old of [leftHand, rightHand]) {
+      if (!old) continue;
+      rig.remove(old.root);
+      rig.remove(old.sleeve);
+      disposeObject3D(old.root);
+      disposeObject3D(old.sleeve);
     }
     currentStyle = style;
     leftHand = createArticulatedHand({ side: 'left', style, clock, sleeveParent: rig });

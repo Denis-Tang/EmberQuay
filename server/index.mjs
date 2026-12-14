@@ -70,7 +70,9 @@ export async function listenRoom(core, {
   let closing;
   const peers = new Map();
   const authorities = new Set();
-  const serve = serveLanHttp(resolve(staticRoot), authority => authorities.has(authority));
+  const serve = serveLanHttp(resolve(staticRoot), authority => authorities.has(authority), {
+    roomMode: desktop ? 'desktop' : 'legacy',
+  });
   const server = createServer({ requestTimeout: 15_000, headersTimeout: 10_000 }, (req, res) => {
     if (!isLanHost(req.socket.remoteAddress)) return res.writeHead(403).end();
     return serve(req, res);

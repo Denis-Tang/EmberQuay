@@ -52,7 +52,7 @@
               </button>
             </div>
 
-            <a href="./index.html" class="armory-back-link">
+            <a href="./index.html" class="armory-back-link" onclick="if(!window.emberDesktop&&window.opener&&!window.opener.closed){event.preventDefault();try{window.opener.focus&&window.opener.focus();}catch{}window.close();}">
               <svg viewBox="0 0 16 16" fill="none" aria-hidden="true">
                 <path d="M9.8 3.2 L4.8 8 L9.8 12.8" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" />
                 <path d="M5.4 8 H13" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" />

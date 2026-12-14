@@ -184,15 +184,43 @@ export async function createMatchScene(district, {renderReference, effectsRoot, 
 
   const player={id:'player',name:'你',kills:0,deaths:0,alive:true,hp:100,x:defaultSpawn.x,y:0,z:defaultSpawn.z,yaw:defaultSpawn.yaw,pitch:0,crouch:0};
   scene.add(effectsRoot);
-  const bots=botPool?createBots({scene,map,pool:botPool,onShot,onKill,onStep}):null;
-  const rows=bots?[player,...bots.actors].map(a=>({name:a.name,isPlayer:a===player,kills:0,deaths:0})):[];
+  let bots=null;
+  let rows=[];
+  function attachBots(pool=botPool, callbacks={}){
+    if(!pool)return null;
+    if(bots){
+      if(pool.group.parent!==scene)scene.add(pool.group);
+      bots.reset(player);
+      return bots;
+    }
+    bots=createBots({
+      scene,map,pool,
+      onShot:callbacks.onShot??onShot,
+      onKill:callbacks.onKill??onKill,
+      onStep:callbacks.onStep??onStep,
+    });
+    rows=[player,...bots.actors].map(a=>({name:a.name,isPlayer:a===player,kills:0,deaths:0}));
+    return bots;
+  }
+  function detachBots(){
+    if(!bots)return;
+    bots.dispose();
+    bots=null;
+    rows=[];
+  }
+  if(botPool)attachBots(botPool);
   const radar={...map.bounds,blocks:map.blocks.filter(b=>b.top>2.1&&b.bottom<.01)};
   function dispose(){
     effectsRoot.removeFromParent();
-    bots?.dispose();
+    detachBots();
     streetMirror?.dispose();
     highComposite.dispose();
     disposeMapScene(scene);
   }
-  return {scene,camera,sun,landscape,map,defaultSpawn,shots,streetMirror,ao,highComposite,player,bots,rows,radar,dispose};
+  return {
+    scene,camera,sun,landscape,map,defaultSpawn,shots,streetMirror,ao,highComposite,player,radar,
+    get bots(){return bots;},
+    get rows(){return rows;},
+    attachBots,detachBots,dispose,
+  };
 }

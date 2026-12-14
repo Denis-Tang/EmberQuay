@@ -6,9 +6,11 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, test } from 'node:test';
 import { WebSocket } from 'ws';
-import { startLanServer } from '../server/index.mjs';
+import { deliver, listenRoom, startLanServer } from '../server/index.mjs';
 import { createLanRoom } from '../server/lan-room.mjs';
 import { createMatch } from '../server/match.mjs';
+import { createRoomCore } from '../server/room-core.mjs';
+import { openRoomStore } from '../server/room-store.mjs';
 import { loadLanWorld } from '../server/lan-world.mjs';
 import { loadLanLayout } from '../src/lan-layout.js';
 import { GATE_MAPS } from './gate-maps.mjs';
@@ -799,3 +801,113 @@ async function networkRounds(t, blockedMap, clearMap) {
   await late.wait('room', r => r.phase === 'results');
   assert.deepEqual(await late.wait('state'), terminal);
 }
+
+test('/healthz keeps exact {"ok":true} body and emits X-Ember-Room-Mode for legacy and desktop servers', { timeout: 10000 }, async t => {
+  const legacy = await serve(t, { botCount: 0 });
+  const legacyRes = await http(legacy.url, '/healthz');
+  assert.equal(legacyRes.status, 200);
+  assert.equal(legacyRes.body, '{"ok":true}');
+  assert.equal(legacyRes.headers['x-ember-room-mode'], 'legacy');
+
+  const core = await createRoomCore({ desktop: true, botCount: 0, unicast: deliver });
+  t.after(core.close);
+  const desktopListener = await listenRoom(core, { host: '127.0.0.1', port: 0 });
+  t.after(desktopListener.close);
+  const desktopRes = await http(desktopListener.url, '/healthz');
+  assert.equal(desktopRes.status, 200);
+  assert.equal(desktopRes.body, '{"ok":true}');
+  assert.equal(desktopRes.headers['x-ember-room-mode'], 'desktop');
+});
+
+test('desktop room supports playing-phase lobby with matchId settlement, owner menu map sync, primary spawn weapon, and menu profile edits', { timeout: 10000 }, async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'ember-phase1-room-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const store = openRoomStore(dir, { info() {}, warn() {}, error() {} });
+  const worlds = new Map([
+    ['cyber', await loadLanWorld('cyber')],
+    ['harbor', await loadLanWorld('harbor')],
+    ['garden', await loadLanWorld('garden')],
+  ]);
+  let at = 0;
+  const room = createLanRoom({
+    id: '1', desktop: true, store, worlds, seconds: 60, winScore: 30, botCount: 0, reconnectMs: 8000,
+    now: () => at, makeMatch: createMatch, random: () => 0,
+    send: (s, msg) => s.push(structuredClone(msg)),
+    unicast: (s, data) => s.push(JSON.parse(data)),
+    changed() {},
+  });
+  const joinSeat = (fields, owner = false) => {
+    const inbox = [];
+    inbox.close = () => { inbox.closed = true; };
+    const player = room.join(inbox, { protocol: LAN_INPUT_PROTOCOL, ...fields }, { owner, address: '127.0.0.1' });
+    const last = type => inbox.findLast(m => m.type === type);
+    return { player, inbox, last, send: msg => room.receive(player, msg) };
+  };
+
+  // Invalid primary is rejected on join.
+  const bad = joinSeat({ name: 'Bad', primary: 'rocket' }, false);
+  assert.equal(bad.player, undefined);
+  assert.match(bad.last('error').message, /主武器/);
+
+  // Owner joins with harbor + sniper, disconnects, then reconnects in menu with garden -> map updates!
+  const host1 = joinSeat({ name: '房主', map: 'harbor', primary: 'sniper' }, true);
+  assert.equal(host1.last('room').map, 'harbor');
+  assert.equal(host1.last('room').players[0].primary, 'sniper');
+  room.disconnect(host1.player, false);
+  const host = joinSeat({ name: '房主', map: 'garden' }, true);
+  assert.equal(host.player.id, host1.player.id);
+  assert.equal(host.last('room').map, 'garden', 'owner reconnect in menu must sync new map');
+  assert.equal(host.last('room').players[0].primary, 'sniper');
+
+  // Guest joins in menu, edits name/appearance/primary via profile message without reconnecting.
+  const guest = joinSeat({ name: '朋友甲', appearance: 0 }, false);
+  assert.equal(guest.last('room').players.find(p => p.id === guest.player.id).primary, 'rifle');
+  guest.send({ type: 'profile', name: '狙击手', appearance: 2, primary: 'sniper' });
+  const afterProfile = host.last('room');
+  const guestEntry = afterProfile.players.find(p => p.id === guest.player.id);
+  assert.equal(guestEntry.name, '狙击手');
+  assert.equal(guestEntry.appearance, 2);
+  assert.equal(guestEntry.primary, 'sniper');
+  assert.equal(guest.player.profile.name, '狙击手');
+  assert.equal(guest.player.profile.appearance, 2);
+
+  // Start match; confirm layouts (host switches to rifle via layout, guest keeps sniper).
+  host.send({ type: 'start', map: 'garden' });
+  const loading = host.last('room');
+  assert.equal(loading.phase, 'loading');
+  guest.send({ type: 'layout', map: 'garden', matchId: loading.matchId, layoutVersion: loading.layoutVersion });
+  host.send({ type: 'layout', map: 'garden', matchId: loading.matchId, layoutVersion: loading.layoutVersion, primary: 'rifle' });
+  const firstState = guest.last('state');
+  assert.equal(firstState.players.find(p => p.id === host.player.id).weapon, 'rifle');
+  assert.equal(firstState.players.find(p => p.id === host.player.id).primary, 'rifle');
+  assert.equal(firstState.players.find(p => p.id === guest.player.id).weapon, 'sniper');
+  assert.equal(firstState.players.find(p => p.id === guest.player.id).primary, 'sniper');
+
+  // Profile edit during playing is rejected.
+  guest.send({ type: 'profile', name: '不可改' });
+  assert.match(guest.last('error').message, /等待区/);
+
+  // Owner reconnect during playing must NOT overwrite active match map.
+  const hostRe = joinSeat({ name: '房主', map: 'cyber' }, true);
+  assert.equal(hostRe.last('room').map, 'garden');
+  assert.equal(hostRe.last('room').phase, 'playing');
+
+  // Activate guest so non-winning settlement counts 1 game, 0 wins on playing -> lobby.
+  guest.send(input(1, { matchId: loading.matchId, active: true, weapon: 'sniper' }));
+  at += 20;
+  room.step(at);
+
+  // Stale or missing matchId for playing-phase lobby is rejected with code 'match'.
+  for (const staleId of [undefined, 'stale-match-id']) {
+    hostRe.send({ type: 'lobby', matchId: staleId });
+    assert.equal(hostRe.last('error').code, 'match');
+  }
+  assert.equal(room.summary().phase, 'playing');
+
+  // Valid matchId settles non-winning stats and resets to menu.
+  hostRe.send({ type: 'lobby', matchId: loading.matchId });
+  const backMenu = guest.last('room');
+  assert.equal(backMenu.phase, 'menu');
+  assert.equal(backMenu.matchId, null);
+  assert.deepEqual(guest.player.profile.stats, { games: 1, kills: 0, deaths: 0, wins: 0 });
+});

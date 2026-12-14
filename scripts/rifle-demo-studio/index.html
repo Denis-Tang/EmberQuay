@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Ember Quay · EQ-17 步枪建模与点睛光效 Look-Dev 审片台</title>
+  <style><!--STYLE--></style>
+</head>
+<body>
+  <div id="stage">
+    <canvas id="view"></canvas>
+    <div id="split-labels" class="split-labels" hidden>
+      <span class="badge badge-orig">ORIG · 当前原版</span>
+      <span class="badge badge-demo" id="split-right-label">DEMO</span>
+    </div>
+    <div id="crosshair" class="crosshair" aria-hidden="true"></div>
+  </div>
+
+  <aside class="panel" id="ui-panel">
+    <header class="hdr">
+      <div class="eyebrow">EMBER QUAY · WEAPON LOOK-DEV STUDIO</div>
+      <h1>EQ-17 步枪建模与点睛光效</h1>
+      <p class="sub">锁定原骨架 / 枪焰 / 共轴朝向 · 聚焦关键零件精修与点睛光效</p>
+    </header>
+
+    <section class="group">
+      <div class="label">1. 步枪皮肤</div>
+      <div class="btn-row" id="style-tabs">
+        <button data-style="tactical">战术近未来</button>
+        <button data-style="luminous">等离子脉冲</button>
+        <button data-style="shadow">暗影无托</button>
+      </div>
+    </section>
+
+    <section class="group">
+      <div class="label">2. 方案对比（每款 3 套 Demo）</div>
+      <div class="demo-grid" id="demo-tabs"></div>
+      <div class="info-card" id="demo-info"></div>
+    </section>
+
+    <section class="group">
+      <div class="label">3. 审片机位与对比</div>
+      <div class="btn-row" id="cam-tabs">
+        <button data-cam="fps">FPS 主视角</button>
+        <button data-cam="orbit">3/4 环视</button>
+        <button data-cam="receiver">机匣/瞄具特写</button>
+        <button data-cam="forend">护木/枪口特写</button>
+      </div>
+      <div class="btn-row" style="margin-top:6px">
+        <button id="btn-compare" data-toggle="compare">同屏 A/B 对比</button>
+        <button id="btn-light-cyber" data-light="cyber">赛博夜景</button>
+        <button id="btn-light-harbor" data-light="harbor">海港日景</button>
+      </div>
+    </section>
+
+    <section class="group">
+      <div class="label">4. 实机动作与美术通道</div>
+      <div class="btn-row">
+        <button id="btn-fire">单发开火</button>
+        <button id="btn-burst">连射过载</button>
+        <button id="btn-reload">换弹检查</button>
+        <button id="btn-inspect">检视旋转</button>
+      </div>
+      <div class="btn-row" style="margin-top:6px" id="pass-tabs">
+        <button data-pass="pbr">标准 PBR</button>
+        <button data-pass="noglow">纯建模(关光)</button>
+        <button data-pass="clay">白模受光</button>
+        <button data-pass="wire">线框</button>
+      </div>
+    </section>
+
+    <footer class="stats" id="stats-bar"></footer>
+  </aside>
+
+  <script><!--BUNDLE--></script>
+</body>
+</html>

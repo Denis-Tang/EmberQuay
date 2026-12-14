@@ -548,13 +548,15 @@ export function createBladeTrail(colorCore = 0xdffbff, colorAura = 0x35dfff, seg
     fragmentShader: `varying vec2 vUv; varying float vEnergy;
       uniform vec3 cCore, cAura;
       void main() {
-        float fadeTail = pow(1.0 - vUv.x, 1.65);
-        float edgeHot = pow(vUv.y, 2.4);
-        float widthMask = smoothstep(0.0, 0.25, vUv.y) * (1.0 - smoothstep(0.95, 1.0, vUv.y) * 0.25);
-        vec3 col = mix(cAura, cCore, edgeHot);
-        float alpha = fadeTail * widthMask * vEnergy;
+        float fadeTail = pow(1.0 - vUv.x, 2.05);
+        float tipArc = pow(vUv.y, 4.2);
+        float bodySheen = pow(vUv.y, 1.85) * 0.48;
+        float streak = 0.84 + 0.16 * sin(vUv.y * 28.0 - vUv.x * 16.0);
+        float widthMask = smoothstep(0.06, 0.34, vUv.y) * (1.0 - smoothstep(0.96, 1.0, vUv.y) * 0.22);
+        vec3 col = mix(cAura, cCore, clamp(tipArc * 1.15, 0.0, 1.0));
+        float alpha = fadeTail * (bodySheen + tipArc * 0.85) * widthMask * streak * vEnergy;
         if (alpha < 0.004) discard;
-        gl_FragColor = vec4(col * (0.95 + 0.75 * edgeHot), clamp(alpha, 0.0, 0.92));
+        gl_FragColor = vec4(col * (0.95 + 0.85 * tipArc), clamp(alpha, 0.0, 0.88));
         #include <colorspace_fragment>
       }`,
   });

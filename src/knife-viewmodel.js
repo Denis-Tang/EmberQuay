@@ -1,12 +1,12 @@
 import * as THREE from 'three';
 import {
-  addGlowTube,
   createBladeTrail,
-  glowAuraMaterial,
-  glowCoreMaterial,
   plateGeometry,
-  studioFinish,
 } from './weapon-fx.js';
+import {
+  craftFinish,
+  focalLightMaterial,
+} from './weapon-craft.js';
 import { createArticulatedHand, HAND_POSES, lerpHandPose } from './viewmodel-hands.js';
 import { DEFAULT_STYLES } from './viewmodel-styles.js';
 
@@ -186,108 +186,273 @@ function buildBladeGeometry(style) {
 
   const thickness = [0.04, 0.56, 1.0, 0.72, 0.84, 0.28];
   const point = (r, k, side) => [r[k + 1], r[0], side * r[7] * thickness[k]];
-  const groups = [[], [], [], []]; // 0=edge bevel, 1=primary satin, 2=fuller groove, 3=spine
+  const yMin = rows[0][0];
+  const ySpan = Math.max(1e-5, rows[rows.length - 1][0] - yMin);
+  const vOf = (r) => clamp((r[0] - yMin) / ySpan, 0, 1);
 
-  function pushStrip(bucket, fnA, fnB, rev) {
-    for (let i = 0; i < rows.length - 1; i++) {
-      const a0 = fnA(rows[i]), b0 = fnB(rows[i]);
-      const a1 = fnA(rows[i + 1]), b1 = fnB(rows[i + 1]);
-      if (rev) bucket.push(a0, b1, b0, a0, a1, b1);
-      else bucket.push(a0, b0, b1, a0, b1, a1);
+  // Build each bevel strip as an indexed lengthwise-smooth mesh while keeping razor-sharp
+  // hard creases between adjacent bevel zones (0=edge bevel, 1=primary grind, 2=fuller groove, 3=spine).
+  const groups = Array.from({ length: 4 }, () => ({ pos: [], uv: [], idx: [] }));
+
+  function pushIndexedStrip(bucket, fnA, fnB, rev, uA = 0, uB = 1, uTip = 0.5) {
+    const n = rows.length;
+    const base = bucket.pos.length / 3;
+    for (let i = 0; i < n - 1; i++) {
+      const v = vOf(rows[i]);
+      const a = fnA(rows[i]);
+      const b = fnB(rows[i]);
+      bucket.pos.push(a[0], a[1], a[2], b[0], b[1], b[2]);
+      bucket.uv.push(uA, v, uB, v);
     }
+    // Single shared vertex at the needle tip avoids degenerate zero-area tip normals.
+    const tip = fnA(rows[n - 1]);
+    const tipIdx = bucket.pos.length / 3;
+    bucket.pos.push(tip[0], tip[1], tip[2]);
+    bucket.uv.push(uTip, 1);
+
+    for (let i = 0; i < n - 2; i++) {
+      const a0 = base + i * 2;
+      const b0 = a0 + 1;
+      const a1 = a0 + 2;
+      const b1 = a0 + 3;
+      if (rev) bucket.idx.push(a0, b1, b0, a0, a1, b1);
+      else bucket.idx.push(a0, b0, b1, a0, b1, a1);
+    }
+    const lastA = base + (n - 2) * 2;
+    const lastB = lastA + 1;
+    if (rev) bucket.idx.push(lastA, tipIdx, lastB);
+    else bucket.idx.push(lastA, lastB, tipIdx);
   }
+
   const slotFor = [0, 1, 1, 2, 3];
   for (const side of [-1, 1]) {
     for (let k = 0; k < 5; k++) {
-      pushStrip(groups[slotFor[k]], (r) => point(r, k, side), (r) => point(r, k + 1, side), side < 0);
+      const uTip = k === 0 ? 0 : 0.5;
+      pushIndexedStrip(
+        groups[slotFor[k]],
+        (r) => point(r, k, side),
+        (r) => point(r, k + 1, side),
+        side < 0,
+        0,
+        1,
+        uTip,
+      );
     }
   }
-  pushStrip(groups[0], (r) => point(r, 0, 1), (r) => point(r, 0, -1), true);
-  pushStrip(groups[3], (r) => point(r, 5, 1), (r) => point(r, 5, -1), false);
+  // Razor edge seam (both vertices sit on u=0 cutting edge) and spine crest.
+  pushIndexedStrip(groups[0], (r) => point(r, 0, 1), (r) => point(r, 0, -1), true, 0, 0, 0);
+  pushIndexedStrip(groups[3], (r) => point(r, 5, 1), (r) => point(r, 5, -1), false, 0, 1, 0.5);
 
   return {
     rows,
-    geometries: groups.map((verts) => {
-      const pos = [];
-      const uv = [];
-      for (const v of verts) {
-        pos.push(v[0], v[1], v[2]);
-        uv.push(v[0] * 14 + 0.5, v[1] * 5);
-      }
+    geometries: groups.map(({ pos, uv, idx }) => {
       const g = new THREE.BufferGeometry();
       g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
       g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+      g.setIndex(idx);
       g.computeVertexNormals();
       return g;
     }),
   };
 }
 
-// Flowing iridescent / crimson sheen shader for butterfly blade bevels.
-function flowingBladeFinish(clock, color, roughness, metalness, {
+// Bespoke AAA blade metallurgy shader: anisotropic satin grind / crystalline steel / acid-etched
+// Damascus relief, crisp bevel-ridge catch light, and optional recessed fuller or razor-edge inlay.
+function craftBladeFinish(clock, color, roughness, metalness, {
   surface = 1,
-  strength = 0.22,
-  clearcoat = 0.55,
+  strength = 0.24,
+  bump = 0.26,
+  clearcoat = 0.48,
+  clearcoatRoughness = 0.10,
   reflection = 0.96,
-  rimTint = 0x56f0ff,
+  edgePop = 0.34,
+  rimTint = 0x9ce2ff,
   warmTint = 0xffcfa0,
-  sheenA = 0x3ef2ff,
-  sheenB = 0x9b72ff,
-  sheenGain = 0.42,
-  speed = 1.65,
+  sheenA = 0xdff4ff,
+  sheenB = 0x8cc8e8,
+  sheenGain = 0.16,
+  speed = 1.15,
+  glowMode = 0, // 0=pure metal, 1=razor cutting edge hairline, 2=recessed fuller groove inlay
+  glowCore = 0xffffff,
+  glowEdge = 0x26e6ff,
+  glowIntensity = 0,
+  segFreq = 0,
+  segDuty = 0.62,
 } = {}) {
   const mat = new THREE.MeshPhysicalMaterial({
     color,
     roughness,
     metalness,
     clearcoat,
-    clearcoatRoughness: 0.12,
+    clearcoatRoughness,
   });
+  mat.customProgramCacheKey = () => 'eq-knife-blade-v2';
+
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.eqClock = clock;
-    shader.uniforms.eqSurf = { value: new THREE.Vector3(surface, strength, reflection) };
+    shader.uniforms.eqGlowEnabled = { value: 1 };
+    shader.uniforms.eqSurf = { value: new THREE.Vector4(surface, strength, reflection, bump) };
+    shader.uniforms.eqBladeCfg = { value: new THREE.Vector4(edgePop, sheenGain, speed, 0) };
+    shader.uniforms.eqGlowCfg = { value: new THREE.Vector4(glowMode, glowIntensity, segFreq, segDuty) };
     shader.uniforms.eqRim = { value: new THREE.Color(rimTint) };
     shader.uniforms.eqWarm = { value: new THREE.Color(warmTint) };
     shader.uniforms.eqSheenA = { value: new THREE.Color(sheenA) };
     shader.uniforms.eqSheenB = { value: new THREE.Color(sheenB) };
-    shader.uniforms.eqSheenCfg = { value: new THREE.Vector2(sheenGain, speed) };
+    shader.uniforms.eqGlowCore = { value: new THREE.Color(glowCore) };
+    shader.uniforms.eqGlowEdge = { value: new THREE.Color(glowEdge) };
+
     shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', '#include <common>\nvarying vec3 eqLocalPos;\nvarying vec3 eqLocalNrm;')
-      .replace('#include <begin_vertex>', '#include <begin_vertex>\neqLocalPos = position;\neqLocalNrm = normal;');
+      .replace('#include <common>', '#include <common>\nvarying vec3 eqLocalPos;\nvarying vec3 eqLocalNrm;\nvarying vec2 eqBladeUv;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\neqLocalPos = position;\neqLocalNrm = normal;\neqBladeUv = uv;');
+
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <common>', `#include <common>
         varying vec3 eqLocalPos;
         varying vec3 eqLocalNrm;
-        uniform float eqClock;
-        uniform vec3 eqSurf, eqRim, eqWarm, eqSheenA, eqSheenB;
-        uniform vec2 eqSheenCfg;
-        float eqBladePat() {
+        varying vec2 eqBladeUv;
+        uniform float eqClock, eqGlowEnabled;
+        uniform vec4 eqSurf, eqBladeCfg, eqGlowCfg;
+        uniform vec3 eqRim, eqWarm, eqSheenA, eqSheenB, eqGlowCore, eqGlowEdge;
+
+        float eqKHash(vec3 p) {
+          p = fract(p * vec3(0.1031, 0.1030, 0.0973));
+          p += dot(p, p.yxz + 33.33);
+          return fract((p.x + p.y) * p.z);
+        }
+
+        float eqKNoise(vec3 p) {
+          vec3 i = floor(p);
+          vec3 f = fract(p);
+          f = f * f * (3.0 - 2.0 * f);
+          return mix(
+            mix(mix(eqKHash(i), eqKHash(i + vec3(1, 0, 0)), f.x),
+                mix(eqKHash(i + vec3(0, 1, 0)), eqKHash(i + vec3(1, 1, 0)), f.x), f.y),
+            mix(mix(eqKHash(i + vec3(0, 0, 1)), eqKHash(i + vec3(1, 0, 1)), f.x),
+                mix(eqKHash(i + vec3(0, 1, 1)), eqKHash(i + vec3(1, 1, 1)), f.x), f.y),
+            f.z
+          );
+        }
+
+        vec2 eqBladeEval() {
           vec3 p = eqLocalPos;
-          if (eqSurf.x > 3.5) {
-            return sin(p.y * 235.0 + 3.6 * sin(p.x * 165.0 + p.z * 95.0)) * 0.65;
+          float mode = eqSurf.x;
+          if (mode > 3.5) {
+            // Fine hand-forged acid-etched Damascus steel: silky folded wave bands + crisp etching contrast.
+            float warp1 = eqKNoise(p * 68.0 + vec3(1.7, 0.0, 2.3)) * 2.1;
+            float warp2 = sin(p.x * 290.0 + p.y * 44.0 + warp1 * 2.8) * 1.65;
+            float phase = p.y * 285.0 + warp2 + sin(p.x * 135.0 - p.y * 85.0) * 1.25;
+            float aa = 1.0 - smoothstep(0.65, 2.2, fwidth(phase));
+            float ridge = smoothstep(-0.42, 0.48, sin(phase)) * 2.0 - 1.0;
+            float fine = sin(phase * 2.0 + 1.1) * 0.22;
+            float pat = (ridge * 0.68 + fine) * aa;
+            return vec2(pat, ridge * 0.72 * aa);
           }
-          float brush = sin(360.0 * (p.x + 0.24 * p.y) + sin(p.y * 55.0));
-          return brush * 0.34;
+          if (mode > 1.5) {
+            // Ultra-fine longitudinal mirror-satin titanium polish.
+            float line = 3400.0 * (p.x * 0.94 + p.y * 0.12) + eqKNoise(p * 260.0) * 1.4;
+            float aa = 1.0 - smoothstep(0.55, 1.9, fwidth(line));
+            float micro = (eqKNoise(p * 780.0) - 0.5) * 0.14;
+            float brush = sin(line) * aa * 0.18 + micro;
+            return vec2(brush, brush * 0.45);
+          }
+          // Fine CNC hollow-ground satin M390 powder steel (hairline cross-blade grind grain).
+          float grind = 3650.0 * (p.y * 0.96 + p.x * 0.22) + eqKNoise(p * 280.0) * 1.5;
+          float aa = 1.0 - smoothstep(0.55, 1.9, fwidth(grind));
+          float micro = (eqKNoise(p * 820.0) - 0.5) * 0.16;
+          float s = sin(grind) * aa * 0.22 + micro;
+          return vec2(s, s * 0.45);
         }`)
       .replace('#include <color_fragment>', `#include <color_fragment>
-        float eqPat = eqBladePat() * eqSurf.y;
-        diffuseColor.rgb *= 1.0 + eqPat;`)
+        vec2 eqBEval = eqBladeEval();
+        float eqBPat = eqBEval.x * eqSurf.y;
+        float eqBBump = eqBEval.y;
+        vec3 eqBN = normalize(eqLocalNrm);
+        float eqBEdge = clamp(length(fwidth(eqBN)) * 2.3, 0.0, 1.0);
+        // Darken recessed CNC fuller channel shoulders so inlaid groove light pops cleanly.
+        float eqRecess = (eqGlowCfg.x > 1.5)
+          ? (1.0 - 0.58 * smoothstep(0.48, 0.26, abs(eqBladeUv.x - 0.50)) * smoothstep(0.08, 0.14, eqBladeUv.y) * (1.0 - smoothstep(0.76, 0.83, eqBladeUv.y)))
+          : 1.0;
+        diffuseColor.rgb = diffuseColor.rgb * (1.0 + eqBPat) * eqRecess + diffuseColor.rgb * (eqBEdge * eqBladeCfg.x * 0.32);`)
+      .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
+        vec3 eqBRN = normalize(eqLocalNrm);
+        float eqBREdge = clamp(length(fwidth(eqBRN)) * 2.3, 0.0, 1.0);
+        float eqDamascusRough = (eqSurf.x > 3.5) ? (-eqBBump * 0.15) : (-eqBPat * 0.24);
+        roughnessFactor = clamp(roughnessFactor + eqDamascusRough - eqBREdge * eqBladeCfg.x * 0.14, 0.06, 0.92);`)
+      .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
+        if (eqSurf.w > 0.001) {
+          vec3 eqPdx = dFdx(vViewPosition);
+          vec3 eqPdy = dFdy(vViewPosition);
+          float eqHdx = dFdx(eqBBump);
+          float eqHdy = dFdy(eqBBump);
+          vec3 eqR1 = cross(eqPdy, normal);
+          vec3 eqR2 = cross(normal, eqPdx);
+          float eqDet = dot(eqPdx, eqR1);
+          if (abs(eqDet) > 1e-10) {
+            vec3 eqGrad = sign(eqDet) * (eqHdx * eqR1 + eqHdy * eqR2);
+            normal = normalize(abs(eqDet) * normal - (eqSurf.w * 0.00050) * eqGrad);
+          }
+        }`)
       .replace('#include <lights_fragment_end>', `#include <lights_fragment_end>
         vec3 eqRefl = reflect(-geometryViewDir, geometryNormal);
         float eqNdotV = clamp(dot(geometryNormal, geometryViewDir), 0.0, 1.0);
-        float eqFresnel = pow(1.0 - eqNdotV, 2.6);
-        float eqSpecA = exp(-pow((dot(eqRefl, normalize(vec3(0.28, 0.76, 0.58))) - 0.34) * 3.6, 2.0));
-        float eqSpecB = exp(-pow((dot(eqRefl, normalize(vec3(-0.62, 0.45, 0.64))) - 0.38) * 4.2, 2.0));
-        float eqWavePos = fract(eqLocalPos.y * 3.6 - eqLocalPos.x * 4.2 - eqClock * eqSheenCfg.y * 0.28);
-        float eqFlowBand = exp(-pow((eqWavePos - 0.5) * 5.2, 2.0));
-        vec3 eqIridescent = mix(eqSheenA, eqSheenB, clamp(eqNdotV * 0.55 + eqWavePos * 0.65, 0.0, 1.0));
+        float eqFresnel = pow(1.0 - eqNdotV, 2.8);
+        float eqRidgePop = clamp(length(fwidth(normalize(eqLocalNrm))) * 2.4, 0.0, 1.0);
+        float eqSoftTop = exp(-pow((dot(eqRefl, normalize(vec3(0.24, 0.80, 0.54))) - 0.34) * 3.4, 2.0));
+        float eqSoftFlank = exp(-pow((dot(eqRefl, normalize(vec3(-0.70, 0.38, 0.60))) - 0.24) * 3.0, 2.0));
+        float eqRimCool = pow(max(0.0, dot(eqRefl, normalize(vec3(-0.82, 0.28, 0.50)))), 5.5);
+        float eqRimWarm = pow(max(0.0, dot(eqRefl, normalize(vec3(0.76, -0.16, 0.63)))), 4.8);
         vec3 eqStudio = vec3(0.18, 0.22, 0.28)
-          + eqSpecA * vec3(1.0, 0.98, 0.96) * 0.95
-          + eqSpecB * eqRim * 0.72
-          + eqFresnel * eqRim * 0.58
-          + eqWarm * pow(max(0.0, dot(eqRefl, normalize(vec3(0.72, -0.15, 0.68)))), 5.0) * 0.38;
-        reflectedLight.indirectSpecular += (material.specularColor * eqSurf.z * (0.52 + 0.92 * eqFresnel)) * eqStudio;
-        reflectedLight.indirectSpecular += eqIridescent * eqSheenCfg.x * (0.28 + 0.95 * eqFlowBand + 0.55 * eqFresnel);`);
+          + eqSoftTop * vec3(1.0, 0.99, 0.97) * 0.98
+          + eqSoftFlank * mix(vec3(0.76, 0.84, 0.92), eqRim, 0.34) * 0.68
+          + eqRimCool * eqRim * 0.65
+          + eqRimWarm * eqWarm * 0.42;
+        float eqSpecGain = eqSurf.z * (0.48 + 0.88 * eqFresnel + eqRidgePop * eqBladeCfg.x * 0.62);
+        reflectedLight.indirectSpecular += material.specularColor * eqSpecGain * eqStudio;
+
+        // Controlled traveling metallic sheen glint (strictly specular, never washes out blade albedo).
+        if (eqBladeCfg.y > 0.001) {
+          float eqWavePos = fract(eqBladeUv.y * 1.45 - eqLocalPos.x * 3.2 - eqClock * eqBladeCfg.z * 0.22);
+          float eqGlint = exp(-pow((eqWavePos - 0.5) * 8.5, 2.0));
+          vec3 eqTint = mix(eqSheenA, eqSheenB, clamp(eqFresnel * 0.75 + eqBladeUv.y * 0.35, 0.0, 1.0));
+          reflectedLight.indirectSpecular += eqTint * eqBladeCfg.y * (0.14 + 0.82 * eqGlint + 0.50 * eqFresnel);
+        }
+
+        // Structural-texture focal lighting strictly embedded inside honed cutting edge or fuller channel.
+        if (eqGlowCfg.x > 0.5 && eqGlowEnabled > 0.5) {
+          float gMode = eqGlowCfg.x;
+          float gInt = eqGlowCfg.y;
+          float gFreq = eqGlowCfg.z;
+          float gDuty = eqGlowCfg.w;
+          float mask = 0.0;
+          float core = 0.0;
+          float travel = 0.88 + 0.12 * sin(eqClock * 2.6 - eqBladeUv.y * 14.0);
+          if (gMode < 1.5) {
+            // Mode 1: razor-sharp luminous cutting-edge micro-bevel along u=0 (leaves rest of bevel honed steel).
+            float startMask = smoothstep(0.050, 0.110, eqBladeUv.y);
+            float skirt = smoothstep(0.58, 0.04, eqBladeUv.x);
+            float hot = smoothstep(0.22, 0.0, eqBladeUv.x);
+            mask = skirt * startMask;
+            core = hot;
+          } else {
+            // Mode 2: recessed CNC fuller groove light inlay strictly centered in blood groove.
+            float dCenter = abs(eqBladeUv.x - 0.50);
+            float across = 1.0 - smoothstep(0.18, 0.34, dCenter);
+            float hotCenter = 1.0 - smoothstep(0.06, 0.18, dCenter);
+            float span = smoothstep(0.090, 0.130, eqBladeUv.y) * (1.0 - smoothstep(0.76, 0.815, eqBladeUv.y));
+            float seg = 1.0;
+            if (gFreq > 0.5) {
+              float cell = fract((eqBladeUv.y - 0.105) * gFreq);
+              seg = smoothstep(0.05, 0.13, cell) * (1.0 - smoothstep(gDuty - 0.05, gDuty + 0.04, cell));
+            }
+            mask = across * span * seg;
+            core = hotCenter;
+          }
+          if (mask > 0.002) {
+            float angleLift = 0.86 + 0.14 * eqNdotV;
+            vec3 gCol = mix(eqGlowEdge, eqGlowCore, clamp(core * 0.65, 0.0, 1.0));
+            totalEmissiveRadiance += gCol * gInt * mask * travel * angleLift;
+          }
+        }`);
   };
   return mat;
 }
@@ -296,53 +461,154 @@ function buildKnifeAssembly(style, clock) {
   const root = new THREE.Group();
   root.name = 'BalisongAssembly';
 
-  let edgeMat, bladeMat, fullerMat, spineMat, handleMat, inlayMat, pivotMat, glowCore, glowAura, trailColors, flashColor;
+  const zeroOverload = { value: 0 };
+  let edgeMat, bladeMat, fullerMat, spineMat, handleMat, inlayMat, pivotMat, tangMat;
+  let pivotLightMat, slotCoreMat, inlaySeamMat, spineAccentMat, latchMat;
+  let trailColors, flashColor;
+  let pivotRingRadius = 0.0055;
+  let pivotRingTube = 0.00084;
+  let slotCoreRadius = 0.0012;
+
   if (style === 'luminous') {
-    edgeMat = glowCoreMaterial(clock, 0xf6ffff, 0x32ecff, 3.0, 1.95);
-    bladeMat = flowingBladeFinish(clock, 0xcce6f5, 0.16, 0.88, {
-      surface: 1, strength: 0.18, clearcoat: 0.72, reflection: 1.05,
-      rimTint: 0x5ef5ff, sheenA: 0x3ef4ff, sheenB: 0x9e7bff, sheenGain: 0.52, speed: 1.5,
+    // Luminous: Mirror-satin ice-titanium steel + vivid razor ice-cyan cutting hairline & fuller vein + pearl ceramic handles.
+    edgeMat = craftBladeFinish(clock, 0xc2e8f8, 0.09, 0.94, {
+      surface: 2, strength: 0.10, bump: 0.08, clearcoat: 0.76, reflection: 1.08, edgePop: 0.36,
+      rimTint: 0x3ef0ff, warmTint: 0x9cecff, sheenA: 0x56f2ff, sheenB: 0x16d2ff, sheenGain: 0.18,
+      glowMode: 1, glowCore: 0xbefcff, glowEdge: 0x00d8ff, glowIntensity: 4.35,
     });
-    fullerMat = studioFinish(0x366d88, 0.24, 0.78, { surface: 1, strength: 0.20, reflection: 0.88, rimTint: 0x5ef5ff });
-    spineMat = studioFinish(0xeaf3fa, 0.16, 0.46, { surface: 0, strength: 0.10, clearcoat: 0.92, reflection: 0.90 });
-    handleMat = studioFinish(0xe2edf5, 0.20, 0.30, { surface: 0, strength: 0.10, clearcoat: 0.92, reflection: 0.80, rimTint: 0x58f4ff });
-    inlayMat = studioFinish(0x2b3946, 0.34, 0.74, { surface: 1, strength: 0.22, reflection: 0.82 });
-    pivotMat = studioFinish(0xc6dce9, 0.16, 0.92, { surface: 1, strength: 0.14, reflection: 0.96 });
-    glowCore = glowCoreMaterial(clock, 0xf0ffff, 0x2ce8ff, 3.2, 1.95);
-    glowAura = glowAuraMaterial(clock, 0x2ae4ff, 0.52, 3.2);
-    trailColors = [0xf4ffff, 0x2ce6ff];
+    bladeMat = craftBladeFinish(clock, 0xc0dced, 0.15, 0.90, {
+      surface: 2, strength: 0.14, bump: 0.10, clearcoat: 0.72, reflection: 1.06, edgePop: 0.44,
+      rimTint: 0x3ef0ff, warmTint: 0xb6ebff, sheenA: 0x46f0ff, sheenB: 0x26b8ff, sheenGain: 0.24, speed: 1.35,
+    });
+    fullerMat = craftBladeFinish(clock, 0x10283a, 0.24, 0.84, {
+      surface: 2, strength: 0.12, bump: 0.08, clearcoat: 0.52, reflection: 0.86, edgePop: 0.34,
+      rimTint: 0x30eeff, sheenGain: 0.06,
+      glowMode: 2, glowCore: 0xb8fcff, glowEdge: 0x00d4ff, glowIntensity: 4.75, segFreq: 0,
+    });
+    spineMat = craftFinish(0xebf3f9, 0.16, 0.18, {
+      surface: 9, strength: 0.10, bump: 0.08, clearcoat: 0.92, reflection: 0.88, edgePop: 0.30, cavity: 0.14, rimTint: 0x5ef2ff,
+    });
+    handleMat = craftFinish(0xe9f1f7, 0.18, 0.14, {
+      surface: 9, strength: 0.10, bump: 0.10, clearcoat: 0.90, reflection: 0.84, edgePop: 0.28, cavity: 0.18, rimTint: 0x5ef2ff,
+    });
+    inlayMat = craftFinish(0x233444, 0.28, 0.82, {
+      surface: 1, strength: 0.22, bump: 0.24, reflection: 0.84, edgePop: 0.32, cavity: 0.20, rimTint: 0x52efff,
+    });
+    tangMat = craftFinish(0x283a4a, 0.26, 0.86, {
+      surface: 1, strength: 0.20, bump: 0.18, reflection: 0.86, edgePop: 0.30, rimTint: 0x5ef2ff,
+    });
+    pivotMat = craftFinish(0xd2e4f0, 0.14, 0.94, {
+      surface: 1, strength: 0.14, bump: 0.12, clearcoat: 0.55, reflection: 0.98, edgePop: 0.34, rimTint: 0x62f2ff,
+    });
+    latchMat = pivotMat;
+    pivotLightMat = focalLightMaterial(clock, zeroOverload, {
+      colorA: 0x00d4ff, colorB: 0x58f4ff, colorCore: 0xd0ffff,
+      mode: 0, speed: 2.0, intensity: 2.35, idleFloor: 0.92,
+    });
+    slotCoreMat = focalLightMaterial(clock, zeroOverload, {
+      colorA: 0x00ccff, colorB: 0x4ef0ff, colorCore: 0xc8ffff,
+      mode: 1, segments: 6, speed: 2.2, intensity: 2.25, idleFloor: 0.90,
+    });
+    inlaySeamMat = focalLightMaterial(clock, zeroOverload, {
+      colorA: 0x00d2ff, colorB: 0x52f2ff, colorCore: 0xc6ffff,
+      mode: 4, speed: 1.8, intensity: 2.05, idleFloor: 0.90,
+    });
+    trailColors = [0xf6ffff, 0x20e4ff];
     flashColor = 0x3ef0ff;
   } else if (style === 'shadow') {
-    edgeMat = glowCoreMaterial(clock, 0xffe6ba, 0xff2840, 2.8, 1.88);
-    bladeMat = flowingBladeFinish(clock, 0x2d333c, 0.22, 0.86, {
-      surface: 4, strength: 0.48, clearcoat: 0.48, reflection: 0.92,
-      rimTint: 0xff5a6e, warmTint: 0xff8a4c, sheenA: 0xff2e4a, sheenB: 0xff7b38, sheenGain: 0.42, speed: 1.35,
+    // Shadow: Fine acid-etched obsidian Damascus steel + vivid crimson-ember cutting hairline & fuller vein + carbon/crimson-copper handles.
+    edgeMat = craftBladeFinish(clock, 0x343a44, 0.11, 0.94, {
+      surface: 1, strength: 0.10, bump: 0.08, clearcoat: 0.44, reflection: 0.98, edgePop: 0.34,
+      rimTint: 0xff465c, warmTint: 0xff8c50, sheenA: 0xff3248, sheenB: 0xff6e38, sheenGain: 0.12,
+      glowMode: 1, glowCore: 0xffcca2, glowEdge: 0xff0e28, glowIntensity: 4.25,
     });
-    fullerMat = studioFinish(0x1b1f27, 0.32, 0.72, { surface: 4, strength: 0.38, reflection: 0.74, rimTint: 0xff4662 });
-    spineMat = studioFinish(0x282f3a, 0.28, 0.82, { surface: 1, strength: 0.24, reflection: 0.82, rimTint: 0xff6a78 });
-    handleMat = studioFinish(0x20252e, 0.34, 0.40, { surface: 2, strength: 0.46, clearcoat: 0.38, reflection: 0.64, rimTint: 0xff5a6e });
-    inlayMat = studioFinish(0x14171d, 0.62, 0.26, { surface: 0, strength: 0.24, reflection: 0.38 });
-    pivotMat = studioFinish(0x6c7785, 0.24, 0.86, { surface: 1, strength: 0.22, reflection: 0.88, rimTint: 0xff6e7a });
-    glowCore = glowCoreMaterial(clock, 0xffe0b2, 0xff2644, 2.6, 1.82);
-    glowAura = glowAuraMaterial(clock, 0xff2a44, 0.46, 2.6);
-    trailColors = [0xffe4bc, 0xff2a44];
-    flashColor = 0xff4260;
+    bladeMat = craftBladeFinish(clock, 0x222832, 0.24, 0.88, {
+      surface: 4, strength: 0.44, bump: 0.28, clearcoat: 0.38, reflection: 0.94, edgePop: 0.38,
+      rimTint: 0xff445a, warmTint: 0xff7e46, sheenA: 0xff2842, sheenB: 0xd04834, sheenGain: 0.14, speed: 1.15,
+    });
+    fullerMat = craftBladeFinish(clock, 0x11151d, 0.30, 0.78, {
+      surface: 4, strength: 0.26, bump: 0.18, clearcoat: 0.28, reflection: 0.76, edgePop: 0.30,
+      rimTint: 0xff3650, sheenGain: 0.04,
+      glowMode: 2, glowCore: 0xffc69a, glowEdge: 0xff0c26, glowIntensity: 4.65, segFreq: 0,
+    });
+    spineMat = craftFinish(0x202630, 0.26, 0.84, {
+      surface: 1, strength: 0.20, bump: 0.16, reflection: 0.84, edgePop: 0.36, cavity: 0.20, rimTint: 0xff5468,
+    });
+    spineAccentMat = craftFinish(0xc64434, 0.22, 0.86, {
+      surface: 1, strength: 0.18, bump: 0.14, clearcoat: 0.34, reflection: 0.92, edgePop: 0.34, warmTint: 0xff9a6a,
+    });
+    handleMat = craftFinish(0x1b2028, 0.30, 0.30, {
+      surface: 2, strength: 0.46, bump: 0.38, clearcoat: 0.42, reflection: 0.68, edgePop: 0.34, cavity: 0.22, rimTint: 0xff5a6e,
+    });
+    inlayMat = craftFinish(0xb43c2e, 0.22, 0.84, {
+      surface: 1, strength: 0.18, bump: 0.16, clearcoat: 0.30, reflection: 0.88, edgePop: 0.32, warmTint: 0xff9466,
+    });
+    tangMat = craftFinish(0x191e26, 0.32, 0.78, {
+      surface: 1, strength: 0.20, bump: 0.16, reflection: 0.72, edgePop: 0.28, rimTint: 0xff5066,
+    });
+    pivotMat = craftFinish(0x56606e, 0.22, 0.88, {
+      surface: 1, strength: 0.18, bump: 0.14, reflection: 0.90, edgePop: 0.34, rimTint: 0xff6274,
+    });
+    latchMat = spineAccentMat;
+    pivotLightMat = focalLightMaterial(clock, zeroOverload, {
+      colorA: 0xff1430, colorB: 0xff5044, colorCore: 0xffd6b0,
+      mode: 0, speed: 1.9, intensity: 2.35, idleFloor: 0.92,
+    });
+    slotCoreMat = focalLightMaterial(clock, zeroOverload, {
+      colorA: 0xff122c, colorB: 0xff4c3e, colorCore: 0xffcfa6,
+      mode: 1, segments: 6, speed: 2.1, intensity: 2.25, idleFloor: 0.90,
+    });
+    inlaySeamMat = focalLightMaterial(clock, zeroOverload, {
+      colorA: 0xff1632, colorB: 0xff5440, colorCore: 0xffd2a8,
+      mode: 4, speed: 1.8, intensity: 2.05, idleFloor: 0.90,
+    });
+    trailColors = [0xffe8c6, 0xff1e3a];
+    flashColor = 0xff3c58;
   } else {
-    // 'tactical': Brushed satin titanium blade + warm anodized bronze dual pivots + deep gunmetal fuller & carbon scales.
-    edgeMat = studioFinish(0xf0f8ff, 0.10, 0.96, { surface: 1, strength: 0.14, clearcoat: 0.55, reflection: 1.05, rimTint: 0xc2ecff });
-    bladeMat = flowingBladeFinish(clock, 0xb8ccd8, 0.18, 0.90, {
-      surface: 1, strength: 0.28, clearcoat: 0.46, reflection: 1.00,
-      rimTint: 0xa6e4ff, warmTint: 0xffd29a, sheenA: 0xd8f0ff, sheenB: 0xe6a86a, sheenGain: 0.24, speed: 1.0,
+    // Tactical: Fine CNC brushed satin M390 titanium steel + pure honed mirror edge + warm copper-amber segmented fuller inlay + CNC gunmetal/carbon scales.
+    edgeMat = craftBladeFinish(clock, 0xf2f8ff, 0.08, 0.96, {
+      surface: 1, strength: 0.08, bump: 0.06, clearcoat: 0.64, reflection: 1.12, edgePop: 0.38,
+      rimTint: 0xd0eeff, warmTint: 0xffdcac, sheenA: 0xf4fbff, sheenB: 0xffcf94, sheenGain: 0.10,
     });
-    fullerMat = studioFinish(0x415464, 0.30, 0.80, { surface: 1, strength: 0.24, reflection: 0.78, rimTint: 0x9ce2ff });
-    spineMat = studioFinish(0x8ea4b2, 0.24, 0.86, { surface: 1, strength: 0.20, reflection: 0.88 });
-    handleMat = studioFinish(0x3f4d58, 0.30, 0.80, { surface: 1, strength: 0.26, clearcoat: 0.25, reflection: 0.84, rimTint: 0xa4dcff });
-    inlayMat = studioFinish(0x222830, 0.40, 0.32, { surface: 2, strength: 0.48, reflection: 0.52 });
-    pivotMat = studioFinish(0xdf9c5c, 0.20, 0.88, { surface: 1, strength: 0.18, clearcoat: 0.35, reflection: 0.94, warmTint: 0xffe2b4 });
-    glowCore = null;
-    glowAura = null;
-    trailColors = [0xf6fcff, 0x86d2f4];
-    flashColor = 0xa8e8ff;
+    bladeMat = craftBladeFinish(clock, 0xc4d4e0, 0.18, 0.90, {
+      surface: 1, strength: 0.14, bump: 0.10, clearcoat: 0.46, reflection: 1.04, edgePop: 0.42,
+      rimTint: 0xb2e2ff, warmTint: 0xffd29a, sheenA: 0xe6f4ff, sheenB: 0xf0b26e, sheenGain: 0.14, speed: 0.95,
+    });
+    fullerMat = craftBladeFinish(clock, 0x26323e, 0.28, 0.82, {
+      surface: 1, strength: 0.14, bump: 0.10, clearcoat: 0.26, reflection: 0.80, edgePop: 0.32,
+      rimTint: 0xa2dcff, sheenGain: 0.04,
+      glowMode: 2, glowCore: 0xffe088, glowEdge: 0xff7814, glowIntensity: 3.15, segFreq: 8.6, segDuty: 0.58,
+    });
+    spineMat = craftFinish(0x7c909e, 0.22, 0.88, {
+      surface: 1, strength: 0.16, bump: 0.12, reflection: 0.90, edgePop: 0.36, cavity: 0.18, rimTint: 0xb4e4ff,
+    });
+    handleMat = craftFinish(0x36434e, 0.28, 0.82, {
+      surface: 1, strength: 0.22, bump: 0.18, clearcoat: 0.24, reflection: 0.86, edgePop: 0.38, cavity: 0.24, rimTint: 0xa8deff,
+    });
+    inlayMat = craftFinish(0x1c222a, 0.34, 0.30, {
+      surface: 2, strength: 0.48, bump: 0.34, clearcoat: 0.32, reflection: 0.56, edgePop: 0.28, cavity: 0.20,
+    });
+    tangMat = craftFinish(0x27313b, 0.30, 0.82, {
+      surface: 1, strength: 0.18, bump: 0.14, reflection: 0.80, edgePop: 0.32,
+    });
+    pivotMat = craftFinish(0xdf944f, 0.18, 0.90, {
+      surface: 1, strength: 0.14, bump: 0.10, clearcoat: 0.38, reflection: 0.96, edgePop: 0.34, warmTint: 0xffe4b6,
+    });
+    latchMat = pivotMat;
+    pivotLightMat = focalLightMaterial(clock, zeroOverload, {
+      colorA: 0xff8218, colorB: 0xffbf48, colorCore: 0xffe8a6,
+      mode: 0, speed: 1.5, intensity: 1.85, idleFloor: 0.90,
+    });
+    slotCoreMat = focalLightMaterial(clock, zeroOverload, {
+      colorA: 0xff7e14, colorB: 0xffb840, colorCore: 0xffe296,
+      mode: 1, segments: 6, speed: 1.6, intensity: 1.75, idleFloor: 0.88,
+    });
+    inlaySeamMat = null;
+    pivotRingRadius = 0.0046;
+    pivotRingTube = 0.00050;
+    slotCoreRadius = 0.00095;
+    trailColors = [0xf8fcff, 0xf2b468];
+    flashColor = 0xffc878;
   }
 
   // Handle silhouette + 3 milled skeleton slots (each handle spans y=0..-0.158 around its tang pin).
@@ -389,37 +655,49 @@ function buildKnifeAssembly(style, clock) {
       strip.position.set(isSafe ? 0.0005 : -0.0005, 0, face * 0.0086);
       h.add(strip);
 
-      // Iconic dual pivot ring hardware ("OO").
-      const collar = new THREE.Mesh(new THREE.CylinderGeometry(0.0078, 0.0078, 0.0024, 20), pivotMat);
+      if (inlaySeamMat) {
+        const seam = new THREE.Mesh(new THREE.BoxGeometry(0.0007, 0.116, 0.0005), inlaySeamMat);
+        seam.position.set((isSafe ? 0.0005 : -0.0005) - 0.0055, -0.083, face * 0.0094);
+        seam.renderOrder = 4;
+        h.add(seam);
+      }
+
+      // Iconic dual pivot ring hardware ("OO"): crisp machined metallic collar + tight recessed focal ring (zero blurry aura).
+      const collar = new THREE.Mesh(new THREE.CylinderGeometry(0.0078, 0.0078, 0.0024, 24), pivotMat);
       collar.rotation.x = Math.PI / 2;
       collar.position.set(0, 0, face * 0.0090);
       h.add(collar);
 
-      if (style === 'luminous' || style === 'shadow') {
-        const ring = new THREE.Mesh(new THREE.TorusGeometry(0.0060, 0.0013, 8, 22), glowCore);
-        ring.position.set(0, 0, face * 0.0103);
-        h.add(ring);
-        const auraRing = new THREE.Mesh(new THREE.TorusGeometry(0.0060, 0.0030, 8, 22), glowAura);
-        auraRing.position.set(0, 0, face * 0.0103);
-        h.add(auraRing);
-        if (style === 'shadow') {
-          const coreCap = new THREE.Mesh(new THREE.CylinderGeometry(0.0034, 0.0034, 0.0014, 6), inlayMat);
-          coreCap.rotation.x = Math.PI / 2;
-          coreCap.position.set(0, 0, face * 0.0104);
-          h.add(coreCap);
-        }
-      } else {
-        // Tactical bronze anodized double-bevel pivot ring + machined Torx screw.
-        const bronzeRing = new THREE.Mesh(new THREE.TorusGeometry(0.0060, 0.0013, 8, 22), pivotMat);
+      if (style === 'tactical') {
+        const bronzeRing = new THREE.Mesh(new THREE.TorusGeometry(0.0062, 0.0011, 10, 26), pivotMat);
         bronzeRing.position.set(0, 0, face * 0.0102);
         h.add(bronzeRing);
-        const torx = new THREE.Mesh(new THREE.CylinderGeometry(0.0036, 0.0036, 0.0014, 6), inlayMat);
+        const microRing = new THREE.Mesh(new THREE.TorusGeometry(pivotRingRadius, pivotRingTube, 8, 24), pivotLightMat);
+        microRing.position.set(0, 0, face * 0.01035);
+        microRing.renderOrder = 4;
+        h.add(microRing);
+        const torx = new THREE.Mesh(new THREE.CylinderGeometry(0.0036, 0.0036, 0.0014, 6), tangMat);
         torx.rotation.x = Math.PI / 2;
         torx.position.set(0, 0, face * 0.0104);
         h.add(torx);
+      } else {
+        const outerBevel = new THREE.Mesh(new THREE.TorusGeometry(0.0068, 0.00075, 8, 26), pivotMat);
+        outerBevel.position.set(0, 0, face * 0.0101);
+        h.add(outerBevel);
+        const crispRing = new THREE.Mesh(new THREE.TorusGeometry(pivotRingRadius, pivotRingTube, 10, 28), pivotLightMat);
+        crispRing.position.set(0, 0, face * 0.0103);
+        crispRing.renderOrder = 4;
+        h.add(crispRing);
+        const coreCap = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.0035, 0.0035, 0.0014, style === 'shadow' ? 6 : 16),
+          style === 'shadow' ? tangMat : pivotMat,
+        );
+        coreCap.rotation.x = Math.PI / 2;
+        coreCap.position.set(0, 0, face * 0.0104);
+        h.add(coreCap);
       }
 
-      const butt = new THREE.Mesh(new THREE.CylinderGeometry(0.0038, 0.0038, 0.0018, 14), pivotMat);
+      const butt = new THREE.Mesh(new THREE.CylinderGeometry(0.0038, 0.0038, 0.0018, 16), pivotMat);
       butt.rotation.x = Math.PI / 2;
       butt.position.set(0, -0.150, face * 0.0086);
       h.add(butt);
@@ -427,18 +705,22 @@ function buildKnifeAssembly(style, clock) {
 
     for (const y of [0, -0.063, -0.109, -0.150]) {
       const barrel = new THREE.Mesh(
-        new THREE.CylinderGeometry(y === 0 ? 0.0062 : 0.0038, y === 0 ? 0.0062 : 0.0038, 0.0115, 14),
-        inlayMat,
+        new THREE.CylinderGeometry(y === 0 ? 0.0062 : 0.0038, y === 0 ? 0.0062 : 0.0038, 0.0115, 16),
+        tangMat,
       );
       barrel.rotation.x = Math.PI / 2;
       barrel.position.set(0, y, 0);
       h.add(barrel);
     }
-    if (glowCore && glowAura) {
-      addGlowTube(h, [0, -0.026, 0], [0, -0.142, 0], 0.0017, 0.0046, glowCore, glowAura);
+    if (slotCoreMat) {
+      // Crisp recessed inner spine core glimpsed cleanly through the 3 skeleton handle slots (zero halo shell).
+      const coreRod = new THREE.Mesh(new THREE.CylinderGeometry(slotCoreRadius, slotCoreRadius, 0.116, 10), slotCoreMat);
+      coreRod.position.set(0, -0.084, 0);
+      coreRod.renderOrder = 4;
+      h.add(coreRod);
     }
     if (!isSafe) {
-      const latch = new THREE.Mesh(new THREE.BoxGeometry(0.005, 0.019, 0.006), pivotMat);
+      const latch = new THREE.Mesh(new THREE.BoxGeometry(0.005, 0.019, 0.006), latchMat);
       latch.position.set(0, -0.166, 0);
       latch.rotation.z = 0.16;
       h.add(latch);
@@ -469,26 +751,20 @@ function buildKnifeAssembly(style, clock) {
 
   const tangBridge = new THREE.Mesh(
     plateGeometry([[-0.020, 0.010], [0.020, 0.010], [0.022, -0.004], [0.014, -0.012], [-0.014, -0.012], [-0.022, -0.004]], 0.0076, 0.0014),
-    inlayMat,
+    tangMat,
   );
   blade.add(tangBridge);
 
-  if (style === 'luminous') {
-    addGlowTube(blade, [-0.0124, 0.018, 0], [-0.0140, 0.130, 0], 0.0014, 0.0044, glowCore, glowAura);
-    addGlowTube(blade, [-0.0140, 0.130, 0], [0.0116, 0.200, 0], 0.0012, 0.0038, glowCore, glowAura);
-    addGlowTube(blade, [0.0008, 0.026, 0], [0.0048, 0.138, 0], 0.0010, 0.0034, glowCore, glowAura);
-  } else if (style === 'shadow') {
-    addGlowTube(blade, [-0.0116, 0.022, 0], [-0.0168, 0.136, 0], 0.0013, 0.0042, glowCore, glowAura);
-    addGlowTube(blade, [-0.0168, 0.136, 0], [0.0108, 0.206, 0], 0.0011, 0.0036, glowCore, glowAura);
+  if (style === 'shadow') {
     for (let i = 0; i < 4; i++) {
-      const tooth = new THREE.Mesh(new THREE.BoxGeometry(0.0036, 0.0070, 0.0034), spineMat);
+      const tooth = new THREE.Mesh(new THREE.BoxGeometry(0.0036, 0.0070, 0.0034), spineAccentMat);
       tooth.position.set(0.0124, 0.038 + i * 0.015, 0);
       tooth.rotation.z = -0.35;
       blade.add(tooth);
     }
-  } else {
+  } else if (style === 'tactical') {
     for (let i = 0; i < 4; i++) {
-      const notch = new THREE.Mesh(new THREE.BoxGeometry(0.0026, 0.0038, 0.0038), fullerMat);
+      const notch = new THREE.Mesh(new THREE.BoxGeometry(0.0026, 0.0038, 0.0038), tangMat);
       notch.position.set(-0.0118, 0.014 + i * 0.007, 0);
       blade.add(notch);
     }

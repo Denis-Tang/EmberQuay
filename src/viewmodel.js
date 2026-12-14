@@ -80,6 +80,7 @@ export function createEquipMotion(models, initial, drawTime) {
 export function createViewmodel(kind = 'rifle', {
   handStyle = DEFAULT_STYLES.hand,
   weaponStyle = kind === 'sniper' ? DEFAULT_STYLES.sniper : DEFAULT_STYLES.rifle,
+  weaponBuilder = buildWeaponModel,
 } = {}) {
   const sniper = kind === 'sniper';
   const clock = { value: 0 };
@@ -105,6 +106,7 @@ export function createViewmodel(kind = 'rifle', {
 
   let currentHandStyle = handStyle;
   let currentWeaponStyle = weaponStyle;
+  let currentWeaponBuilder = weaponBuilder;
   let weaponBuild = null;
   let rightHand = null;
   let leftHand = null;
@@ -271,7 +273,7 @@ export function createViewmodel(kind = 'rifle', {
       weaponBuild.dispose?.();
     }
     currentWeaponStyle = style;
-    weaponBuild = buildWeaponModel(kind, style, clock);
+    weaponBuild = currentWeaponBuilder(kind, style, clock);
     rig.add(weaponBuild.body);
     cell = weaponBuild.cell;
     bindHandShading(cell.children[0], () => leftHand);
@@ -433,10 +435,12 @@ export function createViewmodel(kind = 'rifle', {
     update(0);
   }
 
-  function setStyles({ hand, weapon } = {}) {
-    const changeWeapon = weapon && weapon !== currentWeaponStyle;
+  function setStyles({ hand, weapon, weaponBuilder: nextBuilder } = {}) {
+    const changeBuilder = typeof nextBuilder === 'function' && nextBuilder !== currentWeaponBuilder;
+    if (changeBuilder) currentWeaponBuilder = nextBuilder;
+    const changeWeapon = (weapon && weapon !== currentWeaponStyle) || changeBuilder;
     const changeHand = hand && hand !== currentHandStyle;
-    if (changeWeapon) rebuildWeapon(weapon);
+    if (changeWeapon) rebuildWeapon(weapon || currentWeaponStyle);
     if (changeHand) rebuildHands(hand);
     if (changeWeapon || changeHand) poseHands();
   }

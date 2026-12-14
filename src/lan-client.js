@@ -1,4 +1,4 @@
-import { roomTransition } from './room-state.js';
+import { RECONNECT_BACKOFF_MS, RECONNECT_WINDOW_MS, connectLanSession, openDesktopRoomSession, reconnectDelay, roomTransition } from './room-state.js';
 import { createRoomMenu } from './room-menu.js';
 import { loadLanLayout } from './lan-layout.js';
 import { LAN_INPUT_PROTOCOL } from './lan-movement.js';
@@ -7,13 +7,17 @@ import { desktopServer } from './lan-endpoint.js';
 import { DISTRICT_IDS, districtInfo, isDistrict } from './districts.js';
 import './lan.css';
 
+export { connectLanSession, openDesktopRoomSession };
+
 const SESSION_KEY = 'emberquay.lan.session';
 const NAME_KEY = 'emberquay.lan.name';
 const NAME_LIMIT = 24;
 const ROOM_IDS = ['1', '2'];
+const PRIMARIES = ['rifle', 'sniper'];
 const PHASE_NAMES = { empty: '可创建', lobby: '等待开局', playing: '正在进行', results: '本局结算' };
 const DISCONNECTED = '联机连接已断开。请确认房主的服务器仍在运行。';
 const validName = name => Boolean(name && [...name].length <= NAME_LIMIT && !/[\p{Cc}\p{Bidi_Control}]/u.test(name));
+const validPrimary = value => PRIMARIES.includes(value);
 const clock = seconds => {
   const time = Math.max(0, Math.ceil(seconds));
   return `${Math.floor(time / 60)}:${String(time % 60).padStart(2, '0')}`;
@@ -90,7 +94,7 @@ function friendForm(form, name, origin) {
   };
 }
 
-export function openLanLobby(root, { district = 'cyber', owner = null, onSolo } = {}) {
+export function openLanLobby(root, { district = 'cyber', owner = null, onSolo, primary = 'rifle', video: videoPref = 'auto', serverUrl = null } = {}) {
   const panel = document.createElement('section');
   panel.className = 'eq-lan';
   panel.setAttribute('aria-labelledby', 'eq-lan-title');
@@ -166,7 +170,7 @@ export function openLanLobby(root, { district = 'cyber', owner = null, onSolo } 
   const resultList = test('results'), resultSection = resultList.parentElement;
   const here = new URL(location.href);
   // The desktop app keeps its own app:// page and names the host with ?server=http://IPv4:port.
-  const server = desktopServer(here);
+  const server = serverUrl ? new URL(String(serverUrl)) : desktopServer(here);
   const origin = server ?? here;
   const returnUrl = new URL(here);
   returnUrl.searchParams.delete('lan');
@@ -184,6 +188,8 @@ export function openLanLobby(root, { district = 'cyber', owner = null, onSolo } 
   let socket, connection = 'idle', joining = null, problem = '';
   let resume = owner ? null : savedSession(), id = null, roomId = null, room = null;
   let single = Boolean(owner), view, menu, friend, warning, retryTimer, retryUntil = 0;
+  let reconnecting = null, reconnectTimer = null, reconnectDeadlineTimer = null;
+  let chosenPrimary = validPrimary(primary) ? primary : 'rifle';
   const emptyCache = () => ({ latest: null, events: [], seq: 0, snapshots: createSnapshotBuffer() });
   let cache = emptyCache();
   let rooms = null, selected = resume?.roomId ?? ROOM_IDS[0], preselectedMap = district;
@@ -192,16 +198,20 @@ export function openLanLobby(root, { district = 'cyber', owner = null, onSolo } 
   // The DOM limit counts UTF-16 units; the server limit counts Unicode code points.
   name.maxLength = 2 * NAME_LIMIT;
   name.value = savedName() ?? resume?.name ?? '';
-  const roomListeners = new Set(), disconnectListeners = new Set();
-  let canVideo = typeof RTCPeerConnection === 'function' && (owner
+  const roomListeners = new Set(), disconnectListeners = new Set(), statusListeners = new Set();
+  let canVideo = videoPref !== false && typeof RTCPeerConnection === 'function' && (owner
     ? typeof HTMLCanvasElement.prototype.captureStream === 'function'
     : typeof HTMLVideoElement.prototype.getVideoPlaybackQuality === 'function' && here.searchParams.get('render') !== 'local');
-  let video = false, receiveVideo;
+  let video = false, fellBackToLocal = false, receiveVideo;
   let resolve;
   const ready = new Promise(done => { resolve = done; });
 
   const socketOpen = () => Boolean(socket && socket.readyState === WebSocket.OPEN);
   const selectedRoom = () => rooms?.get(selected);
+  function clearReconnectTimers() {
+    if (reconnectTimer != null) { clearTimeout(reconnectTimer); reconnectTimer = null; }
+    if (reconnectDeadlineTimer != null) { clearTimeout(reconnectDeadlineTimer); reconnectDeadlineTimer = null; }
+  }
 
   // Reloading the lobby is not an explicit leave: the saved token still applies.
   const closeForNavigation = () => socket?.close();
@@ -220,11 +230,12 @@ export function openLanLobby(root, { district = 'cyber', owner = null, onSolo } 
     get video() { return video && !owner; },
     get broadcast() { return video && Boolean(owner); },
     onVideo(listener) { receiveVideo = listener; },
-    get localVideoFallback() { return single && !owner && !video; },
+    get localVideoFallback() { return fellBackToLocal; },
     disableVideo() {
       if (!video || owner) return;
       session.signal(room?.hostId, 'stop');
       canVideo = video = false;
+      fellBackToLocal = true;
     },
     signal(to, kind, data) {
       if (!video || room?.phase !== 'playing') return false;
@@ -239,9 +250,50 @@ export function openLanLobby(root, { district = 'cyber', owner = null, onSolo } 
     get single() { return single; },
     get view() { return view; },
     get menu() { return menu; },
+    get primary() { return chosenPrimary; },
+    get reconnecting() { return reconnecting ? { ...reconnecting } : null; },
     command(type, map) { return send({ type, map, matchId: room.matchId }); },
-    confirmLayout(layoutVersion) {
-      return send({ type: 'layout', map: room.map, matchId: room.matchId, layoutVersion });
+    startMatch(targetMap) {
+      if (id == null) return false;
+      return send({ type: 'start', ...(single && targetMap !== undefined ? { map: targetMap } : {}) });
+    },
+    changeMap(targetMap) {
+      if (id == null || !room || !isDistrict(targetMap)) return false;
+      if (single && room.phase === 'playing') return send({ type: 'changeMap', map: targetMap, matchId: room.matchId });
+      if (room.phase === 'menu' || room.phase === 'lobby') return send({ type: 'map', map: targetMap });
+      return false;
+    },
+    returnToLobby() {
+      if (id == null || !room) return false;
+      if (single && (room.phase === 'playing' || room.phase === 'loading')) {
+        return send({ type: 'lobby', matchId: room.matchId });
+      }
+      if (room.phase === 'results') return send({ type: 'lobby' });
+      return false;
+    },
+    setPrimary(next) {
+      if (!validPrimary(next)) return false;
+      chosenPrimary = next;
+      if (id != null && (room?.phase === 'menu' || room?.phase === 'lobby')) {
+        return send({ type: 'profile', primary: chosenPrimary });
+      }
+      return true;
+    },
+    updateProfile({ name: nextName, appearance, primary: nextPrimary } = {}) {
+      if (nextPrimary !== undefined) {
+        if (!validPrimary(nextPrimary)) return false;
+        chosenPrimary = nextPrimary;
+      }
+      if (id == null || !room || (room.phase !== 'menu' && room.phase !== 'lobby')) return false;
+      const payload = { type: 'profile' };
+      if (nextName !== undefined) payload.name = nextName;
+      if (appearance !== undefined) payload.appearance = appearance;
+      if (nextPrimary !== undefined) payload.primary = nextPrimary;
+      return send(payload);
+    },
+    confirmLayout(layoutVersion, overridePrimary) {
+      const p = validPrimary(overridePrimary) ? overridePrimary : chosenPrimary;
+      return send({ type: 'layout', map: room.map, matchId: room.matchId, layoutVersion, ...(p !== 'rifle' && { primary: p }) });
     },
     get connected() { return socketOpen(); },
     sampleRemote(now) { return cache.snapshots.sample(now); },
@@ -255,9 +307,24 @@ export function openLanLobby(root, { district = 'cyber', owner = null, onSolo } 
       if (!send({ ...fields, type: 'input', seq: cache.seq + 1, ...(single && { matchId: room.matchId }) })) return false;
       return ++cache.seq;
     },
-    requestLobby() { return id != null && send({ type: 'lobby' }); },
+    requestLobby() {
+      if (single && (room?.phase === 'playing' || room?.phase === 'loading')) {
+        return id != null && send({ type: 'lobby', matchId: room.matchId });
+      }
+      return id != null && send({ type: 'lobby' });
+    },
+    cancelReconnect() {
+      clearReconnectTimers();
+      reconnecting = null;
+      const stale = socket;
+      socket = null;
+      try { stale?.close(1000, '已取消重连'); } catch {}
+      returnToJoin('', false);
+    },
     leave() {
       if (left) return;
+      clearReconnectTimers();
+      reconnecting = null;
       if (single && !owner) {
         send({ type: 'leave' });
         closeForNavigation();
@@ -275,10 +342,15 @@ export function openLanLobby(root, { district = 'cyber', owner = null, onSolo } 
       panel.remove();
       roomListeners.clear();
       disconnectListeners.clear();
+      statusListeners.clear();
     },
     onRoomChange(listener) {
       roomListeners.add(listener);
       return () => roomListeners.delete(listener);
+    },
+    onStatus(listener) {
+      statusListeners.add(listener);
+      return () => statusListeners.delete(listener);
     },
     onDisconnect(listener) {
       disconnectListeners.add(listener);
@@ -355,7 +427,10 @@ export function openLanLobby(root, { district = 'cyber', owner = null, onSolo } 
       clearTimeout(retryTimer);
       if (wait) retryTimer = setTimeout(render, Math.min(1000, retryUntil - performance.now()));
       renderRoster(summary);
-      menu.render({ connection, joining, summary, wait, warning, problem: layoutProblem || problem });
+      const nextStatus = { connection, joining, summary, wait, warning, reconnecting: reconnecting ? { ...reconnecting } : null,
+        problem: layoutProblem || problem };
+      menu.render(nextStatus);
+      for (const listener of statusListeners) listener(nextStatus);
       return;
     }
     if (handedOff) return;
@@ -524,7 +599,8 @@ export function openLanLobby(root, { district = 'cyber', owner = null, onSolo } 
   function requestJoin(request) {
     if (!socketOpen() || joining || id != null) return;
     problem = '';
-    if (send({ type: 'join', protocol: LAN_INPUT_PROTOCOL, ...(single && canVideo && { video: true }), ...request })) {
+    if (send({ type: 'join', protocol: LAN_INPUT_PROTOCOL, ...(single && canVideo && { video: true }),
+      ...(chosenPrimary !== 'rifle' && { primary: chosenPrimary }), ...request })) {
       joining = { roomId: request.roomId, name: request.name, token: request.token };
     }
     else problem = '无法发送加入请求，请重试。';
@@ -536,9 +612,12 @@ export function openLanLobby(root, { district = 'cyber', owner = null, onSolo } 
   }
 
   function returnToJoin(reason, reconnect) {
+    clearReconnectTimers();
+    reconnecting = null;
     connection = 'closed';
     problem = reason;
     id = roomId = room = view = joining = resume = null;
+    video = false;
     if (!owner) saveSession(null);
     friend?.prefill();
     cache = emptyCache();
@@ -547,7 +626,50 @@ export function openLanLobby(root, { district = 'cyber', owner = null, onSolo } 
     if (reconnect) connect();
   }
 
-  async function connect() {
+  function scheduleGuestReconnect(reason) {
+    const at = performance.now();
+    if (!reconnecting) {
+      reconnecting = {
+        attempt: 0,
+        maxAttempts: RECONNECT_BACKOFF_MS.length,
+        startedAt: at,
+        deadline: at + RECONNECT_WINDOW_MS,
+        nextRetryAt: 0,
+        reason: reason || DISCONNECTED,
+      };
+      id = roomId = room = view = null;
+      video = false;
+      cache = emptyCache();
+      for (const listener of roomListeners) listener(null);
+    }
+    const remaining = reconnecting.deadline - at;
+    const delay = reconnectDelay(reconnecting.attempt, remaining);
+    if (delay === null) {
+      returnToJoin('重连超时，请重新加入房间。', false);
+      return;
+    }
+    reconnecting.attempt += 1;
+    reconnecting.nextRetryAt = at + delay;
+    clearReconnectTimers();
+    reconnectDeadlineTimer = setTimeout(() => {
+      if (left || !reconnecting) return;
+      const stale = socket;
+      socket = null;
+      try { stale?.close(); } catch {}
+      returnToJoin('重连超时，请重新加入房间。', false);
+    }, Math.max(0, reconnecting.deadline - at));
+    reconnectTimer = setTimeout(() => {
+      reconnectTimer = null;
+      if (!left && reconnecting) connect({ keepReconnect: true });
+    }, delay);
+    render();
+  }
+
+  async function connect({ keepReconnect = false } = {}) {
+    if (!keepReconnect) {
+      clearReconnectTimers();
+      reconnecting = null;
+    }
     connection = 'connecting';
     joining = null;
     problem = '';
@@ -604,6 +726,8 @@ export function openLanLobby(root, { district = 'cyber', owner = null, onSolo } 
           render();
           return;
         }
+        clearReconnectTimers();
+        reconnecting = null;
         id = message.id;
         video = single && canVideo && message.video === true;
         roomId = selected = message.roomId;
@@ -632,9 +756,11 @@ export function openLanLobby(root, { district = 'cyber', owner = null, onSolo } 
           render();
           return;
         }
-        if (id == null && joining?.token && (message.code === 'resume' || message.code === 'online')) {
+        if (id == null && joining?.token && (message.code === 'resume' || message.code === 'online' || message.code === 'closed')) {
           resume = null;
           saveSession(null);
+          clearReconnectTimers();
+          reconnecting = null;
         }
         joining = null;
         if (single && message.retryMs > 0) retryUntil = performance.now() + message.retryMs;
@@ -644,14 +770,21 @@ export function openLanLobby(root, { district = 'cyber', owner = null, onSolo } 
     });
     ws.addEventListener('close', event => {
       if (socket !== ws || left) return;
+      const wasSeated = id != null;
       socket = null;
       connection = 'closed';
       joining = null;
       if (single) {
-        if (event.code !== 1000 && id && (owner || resume)) {
+        if (event.code === 1000) {
+          returnToJoin(event.reason || problem || DISCONNECTED, false);
+        } else if (owner && wasSeated) {
           connect();
           for (const listener of roomListeners) listener(null);
-        } else returnToJoin(event.reason || problem || DISCONNECTED, false);
+        } else if (!owner && resume?.token && (wasSeated || reconnecting)) {
+          scheduleGuestReconnect(event.reason || problem || DISCONNECTED);
+        } else {
+          returnToJoin(event.reason || problem || DISCONNECTED, false);
+        }
       } else if (handedOff) {
         for (const listener of disconnectListeners) listener(DISCONNECTED);
       } else {

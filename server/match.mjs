@@ -109,13 +109,14 @@ export function createMatch(world, {players = [], botCount = 0, seconds = 300, w
     return true;
   }
 
-  function join({id, name, appearance}, kind, s) {
+  function join({id, name, appearance, primary}, kind, s) {
     if (id == null || roster.has(id)) return false;
     const appearances = kind === 'human' ? 4 : BOT_NAMES.length;
     const look = Number.isInteger(appearance) && appearance >= 0 && appearance < appearances ? appearance : 0;
     const staged = kind === 'human';
+    const startPrimary = kind === 'human' && (primary === 'rifle' || primary === 'sniper') ? primary : 'rifle';
     const p = {id, name, kind, appearance: look, connected: true, staged, firstEntry: staged, initialSpawn: s,
-      kills: 0, deaths: 0, primary: 'rifle', lastSeq: -1, ack: -1,
+      kills: 0, deaths: 0, primary: startPrimary, lastSeq: -1, ack: -1,
       overflowDrops: 0, inputMerges: 0, history: new Array(HISTORY_SIZE)};
     const pose = s ?? (staged ? spawns[0] : undefined);
     if (!spawn(p, pose, staged ? 0 : undefined)) return false;

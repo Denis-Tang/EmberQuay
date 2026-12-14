@@ -12,7 +12,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createLanHost } from './lan-host.mjs';
 import { createLogger } from './log.mjs';
-import { APP_ORIGIN, parseDesktopArgs, parseInvite, resolveWebPath, roomPolicy, updateChannelForVersion } from './paths.mjs';
+import { APP_ORIGIN, parseDesktopArgs, parseInvite, resolveWebPath, roomPolicy, sanitizeAppNavigation, updateChannelForVersion } from './paths.mjs';
 import { createUpdater } from './updater.mjs';
 
 // Ask for immediate playout and drain the sender queue within three 60 Hz
@@ -48,6 +48,7 @@ async function start() {
   const updateChannel = updateChannelForVersion(app.getVersion());
   log.info(`Ember Quay ${app.getVersion()} (channel=${updateChannel ?? 'latest'}, Electron ${process.versions.electron}, Chrome ${process.versions.chrome}) web=${webRoot}`);
   let mainWindow = null;
+  const broadcast = (channel, value) => { for (const w of BrowserWindow.getAllWindows()) w.webContents.send(channel, value); };
   const lan = createLanHost({ webRoot, log, userData: app.getPath('userData'),
     onActivity({inMatch,friends}) {
       // A minimized owner window must keep producing frames for active guests.
@@ -55,9 +56,9 @@ async function start() {
         mainWindow.webContents.backgroundThrottling = !(inMatch && friends);
       }
     },
+    onStatus: state => broadcast('lan:changed', state),
   });
   let armoryWindow = null;
-  const broadcast = (channel, value) => { for (const w of BrowserWindow.getAllWindows()) w.webContents.send(channel, value); };
   const updater = createUpdater({ log, feed: args.updateFeed, channel: updateChannel,
     enabled: (app.isPackaged || Boolean(args.updateFeed)) && !args.smoke && !args.smokeSecond,
     onChange: state => broadcast('update:changed', state) });
@@ -88,7 +89,14 @@ async function start() {
   });
 
   app.on('web-contents-created', (_event, contents) => {
-    contents.on('will-navigate', (event, url) => { if (!url.startsWith(`${APP_ORIGIN}/`)) event.preventDefault(); });
+    contents.on('will-navigate', (event, url) => {
+      const decision = sanitizeAppNavigation(url);
+      if (!decision?.allowed) { event.preventDefault(); return; }
+      if (decision.redirect && contents === mainWindow?.webContents) {
+        event.preventDefault();
+        contents.loadURL(decision.redirect).catch(err => log.warn('redirect failed', err));
+      }
+    });
     contents.setWindowOpenHandler(({ url }) => {
       if (!url.startsWith(`${APP_ORIGIN}/armory.html`)) return { action: 'deny' };
       if (armoryWindow && !armoryWindow.isDestroyed()) {
@@ -168,9 +176,11 @@ async function start() {
     broadcast('lan:changed', lan.status());
     return ticket;
   });
-  ipcMain.handle('lan:disconnect-friends', event => {
+  ipcMain.handle('lan:disconnect-friends', async event => {
     requireMainPage(event);
-    return lan.disconnectFriends();
+    const status = await lan.disconnectFriends();
+    broadcast('lan:changed', status);
+    return status;
   });
   ipcMain.handle('lan:host', async (event, address) => {
     requireMainPage(event);
@@ -181,6 +191,12 @@ async function start() {
   ipcMain.handle('lan:stop', async event => {
     requireMainPage(event);
     const status = await lan.stop();
+    broadcast('lan:changed', status);
+    return status;
+  });
+  ipcMain.handle('lan:close-to-solo', async event => {
+    requireMainPage(event);
+    const status = await lan.closeToSolo();
     broadcast('lan:changed', status);
     return status;
   });

@@ -45,7 +45,7 @@ async function run(pass){
     };
     const names=Object.fromEntries(DISTRICT_IDS.map(id=>[id,districtInfo(id).name]));
     const panel=kind=>page.locator(`[data-eq-panel="${kind}"]`);
-    const maps=kind=>panel(kind).getByRole('group',{name:'选择地图'});
+    const maps=kind=>panel(kind).locator('[data-eq="district"]');
     const option=(kind,id)=>maps(kind).getByRole('button',{name:names[id],exact:true});
     const matchState=()=>page.evaluate(()=>{
       const {mode,district,seq}=__ember.snapshot();
@@ -54,8 +54,9 @@ async function run(pass){
     const checkMenu=async(kind,id,action,expectedMap=id)=>{
       await ready();const state=await matchState();
       assert.equal(state.mode,kind);assert.equal(state.district,id);assert.equal(state.map,expectedMap);assert.equal(state.locked,false);
-      assert.ok(state.title.startsWith(names[id]));assert.equal(await page.locator('.eq-brand strong').innerText(),names[id]);
-      assert.ok(await maps(kind).getByText('选择地图',{exact:true}).isVisible());
+      assert.ok(state.title.startsWith(names[id]));
+      if(kind==='start')assert.equal(await page.locator('[data-eq="district-name"]').innerText(),names[id]);
+      assert.ok(await maps(kind).locator('> strong').isVisible());
       assert.ok(await panel(kind).getByRole('button',{name:kind==='start'?'开始对局':'再来一局',exact:true}).isVisible());
       assert.equal(await maps(kind).getByRole('button').count(),DISTRICT_IDS.length);
       for(const key of Object.keys(names)){
@@ -64,8 +65,8 @@ async function run(pass){
         if(key===id)assert.match(await button.innerText(),/当前/);
       }
       if(kind==='start'){
-        const lan=panel(kind).getByTestId('lan-entry');
-        assert.ok(await lan.isVisible());assert.equal(await lan.getAttribute('href'),`/?lan=1&map=${id}`);
+        assert.ok(await page.getByTestId('web-lan-info').isVisible());
+        assert.equal(await page.locator('a[href*="/?lan=1"]').count(),0);
       }
       menuTrace.push({action,...state});
     };
@@ -75,7 +76,7 @@ async function run(pass){
         await page.setViewportSize({width,height});
         const clear=await panel(kind).evaluate(el=>{
           const clip=el.closest('.eq-menu-scroll').getBoundingClientRect();
-          const controls=[...el.querySelectorAll('[data-map], [data-testid="start"], [data-testid="replay"], [data-testid="lan-entry"]')];
+          const controls=[...el.querySelectorAll('[data-map], [data-testid="start"], [data-testid="replay"]')];
           const rects=controls.map(control=>control.getBoundingClientRect());
           return rects.every((r,i)=>r.width>0&&r.height>0&&r.left>=clip.left&&r.right<=clip.right&&r.top>=clip.top&&r.bottom<=clip.bottom
             &&controls[i].contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2))
@@ -90,8 +91,12 @@ async function run(pass){
       const target=new URL(page.url());target.searchParams.set('map',id);
       const button=option(kind,id);
       if(key){
-        await page.keyboard.press('Tab');
-        assert.ok(await button.evaluate(node=>node===document.activeElement),'Tab did not focus the map option');
+        let focused=false;
+        for(let i=0;i<16&&!focused;i++){
+          await page.keyboard.press('Tab');
+          focused=await button.evaluate(node=>node===document.activeElement);
+        }
+        assert.ok(focused,'Tab did not reach the map option');
       }
       await Promise.all([page.waitForURL(u=>u.href===target.href),key?page.keyboard.press(key):button.click()]);
       await checkMenu('start',id,`${kind}: ${key?'Tab + '+key:'click'} ${id}`);

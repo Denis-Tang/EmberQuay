@@ -16,6 +16,7 @@ const bridge = {
     disconnectFriends: () => ipcRenderer.invoke('lan:disconnect-friends'),
     host: address => ipcRenderer.invoke('lan:host', address),
     stop: () => ipcRenderer.invoke('lan:stop'),
+    closeToSolo: () => ipcRenderer.invoke('lan:close-to-solo'),
     parseInvite: text => ipcRenderer.invoke('lan:parse-invite', text),
     onChange: callback => listen('lan:changed', callback),
   },

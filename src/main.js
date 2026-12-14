@@ -468,7 +468,9 @@ async function boot({
       prewarmedLayout=layout;
       prewarmedDistrict=district;
       if(stream){
-        const lens=new T.PerspectiveCamera(65,16/9,.045,265);
+        // The local prediction and radar need collision boxes and camera math
+        // only. Do not allocate a WebGL context, 3D actors or GPU effects.
+        const lens=new T.PerspectiveCamera(65,16/9,.12,265);
         lens.rotation.order='YXZ';
         const radar={...layout.bounds,blocks:layout.blocks.filter(b=>b.top>2.1&&b.bottom<.01)};
         bindMatch({camera:lens,player:{},map:layout,defaultSpawn:layout.spawnPoints[0],radar});

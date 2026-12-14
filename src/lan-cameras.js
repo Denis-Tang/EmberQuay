@@ -23,7 +23,7 @@ export function createGuestCameras(session, refreshMs) {
   const seats = new Map();
   const body = new T.Group();
   const host = createLanActors(body);
-  const camera = new T.PerspectiveCamera(65, 16/9, .045, 265);
+  const camera = new T.PerspectiveCamera(65, 16/9, .12, 265);
   // A high-refresh host can dip below 120 Hz while still feeding every
   // camera at 60 Hz. Reserve 90 Hz on fast displays, not the panel maximum.
   const hostTarget = Math.min(90, 1000 / (refreshMs ?? 1000 / 60));

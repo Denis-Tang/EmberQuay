@@ -82,7 +82,7 @@ function skyrail(k,lights,x,z,yaw,len,y0,tint){
     const [a,b]=[pts[i-1],pts[i]],n=Math.ceil((b[0]-a[0])/.67);
     for(let j=0;j<n;j++){
       const u=a[0]+(b[0]-a[0])*j/n,y=a[1]+(b[1]-a[1])*j/n;
-      k.box(...map(u,y-.06,0),(b[0]-a[0])/n+.024,.20,1.27,0x526371,'metal',yaw);
+      k.box(...map(u,y-.06,0),(b[0]-a[0])/n+.024,.20,1.22,0x526371,'metal',yaw);
       if(j%2===0){for(const v of [-.52,.52])k.rod(...map(u,y,v),...map(u,y+1.42,v),.031,0x7f9596,'metal',6);k.rod(...map(u,y+1.42,-.52),...map(u,y+1.42,.52),.047,0x6e8186,'metal',6);}
     }
   }
@@ -123,16 +123,16 @@ export function luminousCity(k){
   k.withArt('south-gate-cloud-decks',()=>cloudDeck(k,l,4.72,33.10,PI+.08,13.15,.95));
   k.withArt('platform-capsule-bank',()=>capsuleBank(k,l,10.47,-9.99,-PI*.42,12.0));
   k.withArt('market-capsule-bank',()=>capsuleBank(k,l,28.35,11.55,-PI/2,10.15));
-  k.withArt('freight-skyrail',()=>skyrail(k,l,-13.06,-7.91,0,8.85,12.0,gold));
+  k.withArt('freight-skyrail',()=>skyrail(k,l,-13.06,-7.38,0,8.85,12.0,gold));
   k.withArt('market-skyrail',()=>skyrail(k,l,31.31,5.44,-PI*.5,13.35,6.16,rose));
   k.withArt('outer-west-skyrail',()=>skyrail(k,l,-30.5,6.74,PI*.5,10.2,6.01,cyan));
   // Service trunks can be followed from street cabinets up to the elevated
   // decks. Their secondary return lines stop at junctions instead of outlining
   // every window and roof edge in the district.
   for(const [x,z,yaw,tint,route] of [
-    [-5.58,9.61,PI/2,0x45c9cd,[[-4.85,1.25],[-4.85,3.31],[-4.43,3.73],[.41,3.73],[.75,4.06],[.75,6.15],[1.18,6.56],[3.12,6.56],[3.12,7.75]]],
+    [-5.54,9.61,PI/2,0x45c9cd,[[-4.85,1.25],[-4.85,3.31],[-4.43,3.73],[.41,3.73],[.75,4.06],[.75,6.15],[1.18,6.56],[3.12,6.56],[3.12,7.75]]],
     [6.55,10.35,-PI/2,0xd95195,[[-5.41,2.98],[-3.24,2.98],[-2.58,3.60],[1.86,3.60],[2.36,4.10],[2.36,6.75],[3.77,8.1],[3.77,9.21]]],
-    [-16.47,9.5,-PI/2,0xf6a264,[[-4.76,2.05],[-4.76,4.54],[-4.1,5.2],[1.72,5.2],[2.2,5.68],[2.2,9.63]]],
+    [-16.60,9.5,-PI/2,0xf6a264,[[-4.76,2.05],[-4.76,4.54],[-4.1,5.2],[1.72,5.2],[2.2,5.68],[2.2,9.63]]],
     [-10.94,13.53,0,cyan,[[-2.24,7.9],[-2.24,10.35],[-.76,11.83],[-.76,16.40],[-2.30,17.94],[-2.30,22.2]]],
     [11.07,14.53,0,rose,[[-2.13,9.15],[-2.13,13.2],[-.55,14.77],[-.55,22.45],[1.7,24.65],[1.70,30]]],
     [13.30,-6.84,0,rose,[[1.7,12],[1.7,19.14],[.29,20.49],[.29,26.75],[1.65,28.05],[1.65,37.8]]],

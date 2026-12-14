@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Ember Quay · 手部与腕部建模调优 Look-Dev Demo 审片台</title>
+  <style><!--STYLE--></style>
+</head>
+<body>
+  <div id="stage">
+    <canvas id="view"></canvas>
+    <div id="split-labels" class="split-labels">
+      <span class="badge badge-orig" id="split-left-label">ORIG · 当前原版（腕部露空）</span>
+      <span class="badge badge-demo" id="split-right-label">DEMO · 无缝腕桥</span>
+    </div>
+    <div id="crosshair" class="crosshair" aria-hidden="true"></div>
+    <div id="orbit-hint" class="orbit-hint">拖拽旋转 · 滚轮缩放 · 双击重置视角</div>
+  </div>
+
+  <aside class="panel" id="ui-panel">
+    <header class="hdr">
+      <div class="eyebrow">EMBER QUAY · HAND &amp; WRIST LOOK-DEV STUDIO</div>
+      <h1>手部与腕部建模调优 Demo</h1>
+      <p class="sub">连续 Bézier 水密腕桥 · 双壁卷边袖口 · 1:1 零畸变硬件 · 全角度零露空</p>
+    </header>
+
+    <section class="group">
+      <div class="label">1. 手部皮肤风格</div>
+      <div class="btn-row" id="style-tabs">
+        <button data-style="tactical">战术 Tactical</button>
+        <button data-style="luminous">光辉 Luminous</button>
+        <button data-style="shadow">暗影 Shadow</button>
+      </div>
+    </section>
+
+    <section class="group">
+      <div class="label">2. 方案对比（每款 3 套精修 Demo）</div>
+      <div class="demo-grid" id="demo-tabs"></div>
+      <div class="info-card" id="demo-info"></div>
+    </section>
+
+    <section class="group">
+      <div class="label">3. 武器与高压动作验证</div>
+      <div class="btn-row" id="weapon-tabs">
+        <button data-weapon="rifle">EQ-17 步枪</button>
+        <button data-weapon="sniper">NT-90 狙击</button>
+        <button data-weapon="knife">蝴蝶刀</button>
+        <button data-weapon="hands">纯手部展示</button>
+      </div>
+      <div class="btn-row" style="margin-top:6px" id="pose-tabs">
+        <button data-pose="idle">常态持握</button>
+        <button data-pose="reload50">换弹 50%</button>
+        <button data-pose="slap74">拍挂机 74%</button>
+        <button data-pose="inspect">检视翻腕</button>
+      </div>
+      <div class="scrub-row">
+        <button id="btn-play" class="play-btn" title="播放/暂停动态动作">播放</button>
+        <input id="scrub" type="range" min="0" max="100" value="50" step="1" />
+        <span id="scrub-val" class="scrub-val">50%</span>
+      </div>
+    </section>
+
+    <section class="group">
+      <div class="label">4. 审片机位与对比</div>
+      <div class="btn-row" id="cam-tabs">
+        <button data-cam="fps">FPS 主视角</button>
+        <button data-cam="wristL">左手腕特写</button>
+        <button data-cam="wristR">右手腕特写</button>
+        <button data-cam="underside">腕腹仰视</button>
+        <button data-cam="orbit">3/4 自由环视</button>
+      </div>
+      <div class="btn-row" style="margin-top:6px">
+        <button id="btn-compare" data-toggle="compare">同屏 A/B 对比</button>
+        <button id="btn-light-cyber" data-light="cyber">赛博夜景</button>
+        <button id="btn-light-harbor" data-light="harbor">海港日景</button>
+      </div>
+    </section>
+
+    <section class="group">
+      <div class="label">5. 材质与穿帮诊断通道</div>
+      <div class="btn-row" id="pass-tabs">
+        <button data-pass="pbr">标准 PBR</button>
+        <button data-pass="noglow">纯建模</button>
+        <button data-pass="clay">白模受光</button>
+        <button data-pass="wire">线框</button>
+        <button data-pass="magenta">品红查漏</button>
+      </div>
+    </section>
+
+    <footer class="stats" id="stats-bar"></footer>
+  </aside>
+
+  <script><!--BUNDLE--></script>
+</body>
+</html>

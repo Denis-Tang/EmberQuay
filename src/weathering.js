@@ -19,21 +19,24 @@ export function rainMarks(){
       const offset=(p.index%cols)*W+Math.floor(p.index/cols)*H*stride, du=(p.hi-p.lo)/W,dy=p.top/H;
       for(const {u,y,width} of p.sills){
         const seed=Math.sin(u*7.03+y*2.3), length=.54+(.5+.5*seed)*.86;
-        for(let iy=Math.max(0,Math.floor((y-length)/dy));iy<Math.min(H,Math.ceil(y/dy));iy++){
+        for(let iy=Math.max(4,Math.floor((y-length)/dy));iy<Math.min(H-4,Math.ceil(y/dy));iy++){
           const down=(y-(iy+.5)*dy)/length;if(down<0||down>1)continue;
-          for(let ix=Math.max(0,Math.floor((u-width-p.lo)/du));ix<Math.min(W,Math.ceil((u+width-p.lo)/du));ix++){
+          const fadeY=Math.min(1,Math.min(iy-3,H-4-iy)*.5);
+          for(let ix=Math.max(4,Math.floor((u-width-p.lo)/du));ix<Math.min(W-4,Math.ceil((u+width-p.lo)/du));ix++){
             const x=((ix+.5)*du+p.lo-u)/width, bank=x>0?1:-1;
             const reach=.72+.23*bank*seed, spread=.043+.035*down;
             const v=(x-bank*(.40+.026*Math.sin(down*7+seed*5)))/spread;
             const bead=Math.exp(-v*v)*Math.max(0,1-down/reach);
             const lip=Math.exp(-3.5*x*x)*Math.exp(-down*8);
-            const i=offset+iy*stride+ix;bytes[i]=Math.max(bytes[i],Math.round(218*Math.min(1,.80*bead+.46*lip)));
+            const fade=fadeY*Math.min(1,Math.min(ix-3,W-4-ix)*.5);
+            const i=offset+iy*stride+ix;bytes[i]=Math.max(bytes[i],Math.round(218*fade*Math.min(1,.80*bead+.46*lip)));
           }
         }
       }
     }
     const texture=new T.DataTexture(bytes,stride,H*rows,T.RedFormat);
-    texture.minFilter=texture.magFilter=T.LinearFilter;texture.unpackAlignment=1;texture.needsUpdate=true;
+    texture.minFilter=T.LinearMipmapLinearFilter;texture.magFilter=T.LinearFilter;
+    texture.generateMipmaps=true;texture.anisotropy=16;texture.unpackAlignment=1;texture.needsUpdate=true;
     function attribute(pos,norm){
       const out=new Float32Array(pos.count*3);
       for(let i=0;i<pos.count;i++){

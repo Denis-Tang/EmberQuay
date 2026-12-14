@@ -64,11 +64,11 @@ function utilityPerimeter(k,glow,signs){
     const coat=id==='market'?0x787875:id==='freight'?0x707779:0x656a79;
     const panels=id==='market'?[0x88827c,0x817d79]:id==='freight'?[0x7d8987,0x788183]:[0x6b7c83,0x6e7380];
     f.box(0,1.66,-.16,len,3.32,.80,coat);
-    f.box(0,.26,.23,len,.52,.14,lateral?0x687471:0x68747a);
-    f.box(0,3.31,.13,len,.18,.33,0x8b929b,'metal');
-    f.box(0,2.21,.28,len,.069,.06,lateral?0x7b8283:0x7e8a90,'metal');
+    f.box(0,.26,.22,len,.52,.12,lateral?0x687471:0x68747a);
+    f.box(0,3.31,.13,lateral?len:len-.04,.18,.36,0x8b929b,'metal');
+    f.box(0,2.21,.28,lateral?len:len-1.02,.069,.06,lateral?0x7b8283:0x7e8a90,'metal');
     for(let u=-len*.5+.65,j=0;u<len*.5-.3;u+=3.06,j++)k.withArt(`${id}-bay-${j}`,()=>{
-      f.box(u,1.71,.189,.207,3.41,.21,lateral?0x7e8584:0x82898d,'metal');
+      f.box(u,1.61,.189,.207,3.22,.21,lateral?0x7e8584:0x82898d,'metal');
       f.box(u+1.49,1.30,.255,2.65,1.45,.059,panels[j%3===0?0:1],'metal');
       if(j%2===0)f.box(u+1.5,2.66,.253,1.79,.34,.066,0x5d6b76,'metal');
       if(j%4===2)glow.add(f.px(u+.15,.306),2.64,f.pz(u+.15,.306),.19,.094,.057,0xd8c5ac,yaw);
@@ -131,21 +131,22 @@ function condenser(k,glow,signs){
 }
 
 function bridge(k,glow,signs){
-  const x=.50,z=-9.95,w=19,d=2.48;
-  solid(k,x,z,w,d,6.81,0x546674,'metal',4.24);
-  k.box(x,4.45,z,w+.08,.48,d+.19,0x83949a,'metal');
-  k.box(x,6.80,z,w+.20,.22,d+.24,0x8b9c9c,'metal');
+  const x=.50,z=-9.95,w=19,vw=18.92,d=2.48;
+  k.box(x,(6.81+4.24)*.5,z,vw,6.81-4.24,d,0x546674,'metal');
+  k.block(x-w*.5,x+w*.5,z-d*.5,z+d*.5,6.81,4.24);
+  k.box(x,4.45,z,vw,.48,d+.19,0x83949a,'metal');
+  k.box(x,6.80,z,vw,.22,d+.24,0x8b9c9c,'metal');
   for(const yaw of [0,PI]){
     const f=frontage(k,x,z,yaw);
-    f.box(0,5.57,1.249,w,1.82,.092,0x627d88,'glass');
-    f.box(0,4.76,1.31,w,.118,.095,ink.frame,'metal');
-    f.box(0,6.46,1.30,w,.141,.108,ink.frame,'metal');
-    glow.add(x,4.746,f.pz(0,1.367),w-.23,.046,.046,0x8abfbf);
+    f.box(0,5.57,1.249,vw-.04,1.82,.092,0x627d88,'glass');
+    f.box(0,4.75,1.335,vw,.118,.065,ink.frame,'metal');
+    f.box(0,6.46,1.30,vw,.141,.108,ink.frame,'metal');
+    glow.add(x,4.746,f.pz(0,1.405),w-1.0,.046,.046,0x8abfbf);
     for(let i=0;i<13;i++){
       const u=(i-6)*1.435;
-      f.box(u,5.60,1.32,.142,1.79,.127,ink.edge,'metal');
+      f.box(u,5.63,1.32,.142,1.76,.127,ink.edge,'metal');
       if(i%2===0)f.rod(u-.63,4.89,1.361,u+.57,6.36,1.361,.029,0x849ba0,'metal');
-      if(i%5===1)f.box(u+.32,5.40,1.304,.24,1.13,.04,0x51646b,'metal');
+      if(i%5===1)f.box(u+.32,5.40,1.342,.24,1.13,.024,0x51646b,'metal');
       if(i===1||i===2||i===7||i===9||i===10){
         const col=i===7?0x858b9e:i===2?0xa6ab97:0x8daba9;
         glow.add(f.px(u+.61,1.306),5.70,f.pz(u+.61,1.306),1.03,1.19,.035,col,yaw);
@@ -155,9 +156,9 @@ function bridge(k,glow,signs){
       }
     }
     const u=yaw===0?4.77:-3.62;
-    f.box(u,5.42,1.43,6.73,1.79,.169,0x546574,'metal');
-    way(k,signs,f,u,5.41,1.535,6.56,1.53,'TIDE LINK','NT / 02  ·  NETWORK','#addfce',{panel:'#304753',diagram:true});
-    for(const s of [-1,1])f.box(u+s*3.37,5.39,1.53,.097,1.64,.13,s<0?0xaca084:0x9d7c8a,'metal');
+    f.box(u,5.42,1.445,6.73,1.79,.170,0x546574,'metal');
+    way(k,signs,f,u,5.41,1.545,6.56,1.53,'TIDE LINK','NT / 02  ·  NETWORK','#addfce',{panel:'#304753',diagram:true});
+    for(const s of [-1,1])f.box(u+s*3.40,5.39,1.545,.097,1.64,.13,s<0?0xaca084:0x9d7c8a,'metal');
   }
   for(const u of [-6,-3,0,3,6])glow.add(x+u,4.224,z,.19,.047,1.74,0xd6ede0);
 }
@@ -166,14 +167,14 @@ function bridge(k,glow,signs){
 function transitBaffle(k,glow,signs,x,z,w,d,h,tint,accent,label){
   solid(k,x,z,w,d,h,0x55646c,'metal');
   k.box(x,.14,z,w+.03,.28,d+.03,0x434f56,'metal');
-  k.box(x,h-.05,z,w+.04,.10,d+.04,0x7d8c92,'metal');
+  k.box(x,h-.04,z,w+.04,.10,d+.04,0x7d8c92,'metal');
   const majorZ=d>w;
   const f1=frontage(k,x,z,majorZ?half:0), f2=frontage(k,x,z,majorZ?-half:PI);
-  const len=majorZ?d:w, v=(majorZ?w:d)/2+.012;
+  const len=majorZ?d:w, v=(majorZ?w:d)/2+.014;
   for(const f of [f1,f2]){
-    f.box(0,h*.52,v,len-.34,h*.62,.022,tint,'metal');
-    glow.add(f.px(0,v+.018),h-.26,f.pz(0,v+.018),len-.5,.045,.022,accent,f.angle);
-    if(label&&len>=3.2)signs.put(f,0,1.52,v+.022,Math.min(2.2,len-.8),.52,label,'NIGHT TIDE  /  SECTOR','#d6ede0',{panel:'#253846'});
+    f.box(0,h*.52,v,len-.34,h*.62,.024,tint,'metal');
+    glow.add(f.px(0,v+.020),h-.26,f.pz(0,v+.020),len-.5,.045,.022,accent,f.angle);
+    if(label&&len>=3.2)signs.put(f,0,1.52,v+.024,Math.min(2.2,len-.8),.52,label,'NIGHT TIDE  /  SECTOR','#d6ede0',{panel:'#253846'});
   }
 }
 
@@ -194,8 +195,8 @@ function pipeGantry(k){
   for(const s of [-1,1])for(const t of [-1,1])solid(k,x+s*1.16,z+t*1.22,.16,.21,bottom,0x778689,'metal');
   for(const s of [-1,1]){
     const f=frontage(k,x,z,s===1?0:PI);
-    f.box(0,1.60,1.39,2.51,.22,.075,0x8c8067,'metal');
-    for(let j=0;j<7;j++)f.tilt((j-3)*.319,1.60,1.431,.067,.202,.014,amber,'metal',0,-.38);
+    f.box(0,1.608,1.39,2.51,.204,.075,0x8c8067,'metal');
+    for(let j=0;j<7;j++)f.tilt((j-3)*.319,1.608,1.431,.067,.18,.014,amber,'metal',0,-.38);
   }
   k.rod(x-1.08,1.77,z-1.28,x-1.08,1.77,z+1.29,.076,0x82918e,'metal',10);
   k.rod(x-.80,1.77,z-1.28,x-.80,1.77,z+1.29,.064,0x8f9c99,'metal',10);
@@ -205,16 +206,16 @@ function pipeGantry(k){
 function loadingApron(k,glow,signs){
   k.withArt('apron-deck',()=>{
     solid(k,-12.7,-23.8,5.0,3.2,1.48,0x637378,'metal');
-    k.box(-12.7,1.44,-23.8,4.9,.08,3.1,0x7a8a8e,'metal');
+    k.box(-12.7,1.45,-23.8,4.9,.08,3.1,0x7a8a8e,'metal');
     glow.add(-12.7,1.41,-22.19,4.6,.05,.03,amber);
   });
   k.withArt('apron-step-west',()=>{
     solid(k,-16.1,-23.8,1.8,2.8,.74,0x707d79,'metal');
-    k.box(-16.1,.71,-23.8,1.82,.06,2.82,amber,'metal');
+    k.box(-16.1,.72,-23.8,1.82,.06,2.82,amber,'metal');
   });
   k.withArt('apron-step-east',()=>{
     solid(k,-9.3,-23.8,1.8,2.8,.74,0x707d79,'metal');
-    k.box(-9.3,.71,-23.8,1.82,.06,2.82,amber,'metal');
+    k.box(-9.3,.72,-23.8,1.82,.06,2.82,amber,'metal');
   });
   const dock=frontage(k,-12.7,-25.65,0);
   for(const u of [-4.4,4.4]){
@@ -230,12 +231,12 @@ function loadingApron(k,glow,signs){
 // Dual-approach East Market Elevated Transit Deck (0 -> 0.74 -> 1.48) with north & south steps.
 function marketDeck(k,glow,signs){
   solid(k,19.2,-1.4,3.6,4.8,1.48,0x676d7c,'metal');
-  k.box(19.2,1.44,-1.4,3.5,.08,4.7,0x848692,'metal');
+  k.box(19.2,1.45,-1.4,3.5,.08,4.7,0x848692,'metal');
   glow.add(17.39,1.41,-1.4,.03,.05,4.4,rose);
   glow.add(21.01,1.41,-1.4,.03,.05,4.4,rose);
   for(const [id,z] of [['south',1.9],['north',-4.7]])k.withArt(`market-deck-step-${id}`,()=>{
     solid(k,19.2,z,3.2,1.8,.74,0x787684,'metal');
-    k.box(19.2,.71,z,3.22,.06,1.82,rose,'metal');
+    k.box(19.2,.72,z,3.22,.06,1.82,rose,'metal');
   });
   const f=frontage(k,19.2,-1.4,-half);
   signs.put(f,0,.84,1.82,2.4,.54,'TRANSIT DECK','MARKET  ·  1.48 M','#f3bac1',{panel:'#453847'});
@@ -264,8 +265,8 @@ function routeSigns(k,glow,signs){
     k.withArt(`lamp-${id}`,()=>lamp(k,glow,x,z,x<0?half:-half,false));
   }
   k.withArt('south-concourse-gantry',()=>concourseGantry(k,glow,signs));
-  for(const [id,x,z,yaw,title,sub,tint] of [['freight',-17.05,-8.25,-half,'FREIGHT','01  /  SOUTH APRON','#f6d08e'],['market',16.52,-10.77,half,'MARKET','03  /  NIGHT SERVICE','#f6b6bd'],['exchange',6.88,5.86,-half,'TIDE EXCHANGE','02  /  PUBLIC CONCOURSE','#9cdfd5']]){
-    k.withArt(`marker-${id}`,()=>way(k,signs,frontage(k,x,z,yaw),0,2.5,.065,3.06,.58,title,sub,tint));
+  for(const [id,x,z,yaw,title,sub,tint] of [['freight',-17.05,-8.15,-half,'FREIGHT','01  /  SOUTH APRON','#f6d08e'],['market',16.52,-10.77,half,'MARKET','03  /  NIGHT SERVICE','#f6b6bd'],['exchange',6.88,5.86,-half,'TIDE EXCHANGE','02  /  PUBLIC CONCOURSE','#9cdfd5']]){
+    k.withArt(`marker-${id}`,()=>way(k,signs,frontage(k,x,z,yaw),0,2.5,.065,id==='freight'?2.50:3.06,.58,title,sub,tint));
   }
 }
 
@@ -331,7 +332,7 @@ export function createMap(scene,options){
     k.withArt('street-graffiti',()=>{
       // Cybernetic koi & wildstyle tags sprayed directly onto flat precast concrete facades
       murals.decal('/art/cyber/graffiti-koi.png',-16.025,1.56,9.5,-half,3.16,2.00,{emissive:.24});
-      murals.decal('/art/cyber/graffiti-koi.png',6.975,1.72,9.8,-half,3.16,2.00,{emissive:.24});
+      murals.decal('/art/cyber/graffiti-koi.png',6.975,1.24,14.40,-half,2.53,1.60,{emissive:.24});
       murals.decal('/art/cyber/graffiti-koi.png',1.465,1.36,-2.78,half,2.16,1.36,{emissive:.26});
       murals.decal('/art/cyber/graffiti-koi.png',-3.185,1.36,-2.78,-half,2.16,1.36,{emissive:.26});
       murals.decal('/art/cyber/graffiti-tag.png',-8.975,1.78,-13.0,half,3.66,1.90,{emissive:.24});

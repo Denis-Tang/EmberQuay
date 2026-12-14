@@ -6,7 +6,7 @@ import updaterPkg from 'electron-updater';
 const { autoUpdater } = updaterPkg;
 const CHECK_EVERY_MS = 4 * 60 * 60 * 1000;
 
-export function createUpdater({ log, feed = null, enabled = true, onChange = () => {} }) {
+export function createUpdater({ log, feed = null, channel = null, enabled = true, onChange = () => {} }) {
   let state = { state: enabled ? 'idle' : 'disabled' };
   const set = next => { state = next; onChange(state); };
   if (!enabled) return { status: () => state, check: async () => state, install: () => false, ready: () => false,
@@ -16,8 +16,15 @@ export function createUpdater({ log, feed = null, enabled = true, onChange = () 
     error: m => log.error(`[update] ${m}`), debug: () => {} };
   autoUpdater.autoDownload = true;
   autoUpdater.autoInstallOnAppQuit = false;
+  if (channel) {
+    // Custom channel (e.g. `preview`) stays sealed on its own prerelease tags and `<channel>.yml`.
+    // Reset allowDowngrade after assigning channel because electron-updater's channel setter enables it.
+    autoUpdater.allowPrerelease = true;
+    autoUpdater.channel = channel;
+    autoUpdater.allowDowngrade = false;
+  }
   if (feed) {
-    autoUpdater.setFeedURL({ provider: 'generic', url: feed });
+    autoUpdater.setFeedURL({ provider: 'generic', url: feed, ...(channel ? { channel } : {}) });
     autoUpdater.forceDevUpdateConfig = true; // An explicit test feed also works in an unpackaged checkout.
   }
 

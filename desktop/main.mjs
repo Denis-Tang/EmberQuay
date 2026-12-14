@@ -12,7 +12,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createLanHost } from './lan-host.mjs';
 import { createLogger } from './log.mjs';
-import { APP_ORIGIN, parseDesktopArgs, parseInvite, resolveWebPath, roomPolicy } from './paths.mjs';
+import { APP_ORIGIN, parseDesktopArgs, parseInvite, resolveWebPath, roomPolicy, updateChannelForVersion } from './paths.mjs';
 import { createUpdater } from './updater.mjs';
 
 // Ask for immediate playout and drain the sender queue within three 60 Hz
@@ -45,7 +45,8 @@ if (!app.requestSingleInstanceLock()) {
 
 async function start() {
   const webRoot = app.isPackaged ? join(process.resourcesPath, 'web') : join(here, '..', 'dist');
-  log.info(`Ember Quay ${app.getVersion()} (Electron ${process.versions.electron}, Chrome ${process.versions.chrome}) web=${webRoot}`);
+  const updateChannel = updateChannelForVersion(app.getVersion());
+  log.info(`Ember Quay ${app.getVersion()} (channel=${updateChannel ?? 'latest'}, Electron ${process.versions.electron}, Chrome ${process.versions.chrome}) web=${webRoot}`);
   let mainWindow = null;
   const lan = createLanHost({ webRoot, log, userData: app.getPath('userData'),
     onActivity({inMatch,friends}) {
@@ -57,7 +58,7 @@ async function start() {
   });
   let armoryWindow = null;
   const broadcast = (channel, value) => { for (const w of BrowserWindow.getAllWindows()) w.webContents.send(channel, value); };
-  const updater = createUpdater({ log, feed: args.updateFeed,
+  const updater = createUpdater({ log, feed: args.updateFeed, channel: updateChannel,
     enabled: (app.isPackaged || Boolean(args.updateFeed)) && !args.smoke && !args.smokeSecond,
     onChange: state => broadcast('update:changed', state) });
 
@@ -145,7 +146,7 @@ async function start() {
 
   function windowOptions(extra = {}) {
     return { minWidth: 1024, minHeight: 600, show: false, backgroundColor: '#0b1018', autoHideMenuBar: true,
-      title: '余烬港 · Ember Quay',
+      title: updateChannel === 'preview' ? '余烬港 体验服 · Ember Quay Preview' : '余烬港 · Ember Quay',
       webPreferences: { preload: join(here, 'preload.cjs'), contextIsolation: true, sandbox: true, nodeIntegration: false,
         spellcheck: false, backgroundThrottling: !args.hidden },
       ...extra };
@@ -239,6 +240,12 @@ async function start() {
   if (args.smokeSecond) { app.exit(0); return; } // Reached only if the lock was free: report "no conflict".
 
   mainWindow = new BrowserWindow(windowOptions(restoreBounds()));
+  if (updateChannel === 'preview') {
+    mainWindow.on('page-title-updated', (event, title) => {
+      event.preventDefault();
+      mainWindow.setTitle(`[体验服 ${app.getVersion()}] ${title}`);
+    });
+  }
   mainWindow.once('ready-to-show', () => mainWindow.show());
   mainWindow.webContents.on('before-input-event', (event, input) => {
     if (input.type === 'keyDown' && input.key === 'F11') {

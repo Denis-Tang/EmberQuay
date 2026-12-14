@@ -15,7 +15,7 @@ function block(start) {
 }
 const functions = ['cancelEntry', 'finish', 'applyLanState', 'lanEvents', 'lanSimulation']
   .map(name => block(main.indexOf(`  function ${name}(`))).join('\n');
-const listeners = block(main.lastIndexOf('  if(session){', main.indexOf('session.onRoomChange(')));
+const listeners = block(main.lastIndexOf('  if(legacy){', main.indexOf('session.onRoomChange(')));
 const shot = tick => ({ type: 'shot', shooter: 'bot', tick, eventIndex: 0 });
 const noop = () => {};
 
@@ -34,11 +34,11 @@ function fixture() {
     ${listeners}
     return { simulate: lanSimulation, startRamp(value) { mode='start'; pending='new'; ramp=value; } };
   })()`, {
-    session, bootRoom: room, lanShotTimeline: timeline, mode: 'playing', ramp: null, lanSelf: null, lanFrame: null,
+    session, legacy: true, bootRoom: room, lanShotTimeline: timeline, mode: 'playing', ramp: null, lanSelf: null, lanFrame: null,
     lanNames: new Map(), lanPendingShots: [], lanShots: { acknowledge: noop }, lanProbe: null,
     player: {}, mouseX: 0, mouseY: 0, reloadFor: 0, lanCorrection: { set: noop, multiplyScalar: noop, x: 0, y: 0, z: 0 },
     predictor: { reset: noop, reconcile: () => ({ snap: true }), sample: () => self },
-    equipment: { reset: noop, update: noop }, audio: { spawn: noop }, ui: { screen: noop, notice: noop },
+    equipment: { reset: noop, update: noop }, audio: { spawn: noop }, ui: { screen: noop, notice: noop, clearOnboarding: noop },
     document: { pointerLockElement: null }, surface: {}, sun: { shadow: {} }, guestCameras: null, fx: { update: noop },
     remote: { update: noop }, warmScene: { resume: noop }, syncLanWeapon: noop, inputsOff: noop, tickHud: noop, poseCamera: noop,
     rankRows: () => [], returnToLan: noop, performance, clamp: MathUtils.clamp, seq: 1, config: { tick: 2 },

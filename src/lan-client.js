@@ -253,6 +253,8 @@ export function openLanLobby(root, { district = 'cyber', owner = null, onSolo, p
     get primary() { return chosenPrimary; },
     get reconnecting() { return reconnecting ? { ...reconnecting } : null; },
     command(type, map) { return send({ type, map, matchId: room.matchId }); },
+    pause() { return Boolean(room?.phase === 'playing' && send({ type: 'pause', matchId: room.matchId })); },
+    resume() { return Boolean(room?.phase === 'playing' && send({ type: 'resume', matchId: room.matchId })); },
     startMatch(targetMap) {
       if (id == null) return false;
       return send({ type: 'start', ...(single && targetMap !== undefined ? { map: targetMap } : {}) });

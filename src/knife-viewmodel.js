@@ -944,7 +944,11 @@ function disposeSubtree(root) {
   for (const m of mats) m.dispose?.();
 }
 
-export function createKnifeViewmodel({ handStyle = DEFAULT_STYLES.hand, knifeStyle = DEFAULT_STYLES.knife } = {}) {
+export function createKnifeViewmodel({
+  handStyle = DEFAULT_STYLES.hand,
+  knifeStyle = DEFAULT_STYLES.knife,
+  handBuilder = createArticulatedHand,
+} = {}) {
   const clock = { value: 0 };
   const scene = new THREE.Scene();
   // Crisp 64-deg wide-angle viewmodel lens for authentic "near-big, far-small" 3D foreshortening.
@@ -997,6 +1001,7 @@ export function createKnifeViewmodel({ handStyle = DEFAULT_STYLES.hand, knifeSty
 
   let currentHandStyle = handStyle;
   let currentKnifeStyle = knifeStyle;
+  let currentHandBuilder = handBuilder;
   let rightHand, leftHand, knife;
   const trail = createBladeTrail(0xf4ffff, 0x2ce6ff, 54);
   rig.add(trail.mesh);
@@ -1019,8 +1024,8 @@ export function createKnifeViewmodel({ handStyle = DEFAULT_STYLES.hand, knifeSty
       disposeSubtree(leftHand.sleeve);
     }
     currentHandStyle = style;
-    rightHand = createArticulatedHand({ side: 'right', style, clock, sleeveParent: rig, extendForearm: true });
-    leftHand = createArticulatedHand({ side: 'left', style, clock, sleeveParent: rig, extendForearm: true });
+    rightHand = currentHandBuilder({ side: 'right', style, clock, sleeveParent: rig, extendForearm: true });
+    leftHand = currentHandBuilder({ side: 'left', style, clock, sleeveParent: rig, extendForearm: true });
     rightHand.root.position.set(0, 0, 0);
     rightHand.root.quaternion.copy(rightHandRestQuat);
     rightHand.root.add(spinHub);
@@ -1134,8 +1139,10 @@ export function createKnifeViewmodel({ handStyle = DEFAULT_STYLES.hand, knifeSty
     inspecting = false;
   }
 
-  function setStyles({ hand, knife: nextKnife } = {}) {
-    if (hand && hand !== currentHandStyle) rebuildHands(hand);
+  function setStyles({ hand, knife: nextKnife, handBuilder: nextHandBuilder } = {}) {
+    const changeHandBuilder = typeof nextHandBuilder === 'function' && nextHandBuilder !== currentHandBuilder;
+    if (changeHandBuilder) currentHandBuilder = nextHandBuilder;
+    if ((hand && hand !== currentHandStyle) || changeHandBuilder) rebuildHands(hand || currentHandStyle);
     if (nextKnife && nextKnife !== currentKnifeStyle) rebuildKnife(nextKnife);
     pose(0);
   }

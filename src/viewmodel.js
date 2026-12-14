@@ -81,6 +81,7 @@ export function createViewmodel(kind = 'rifle', {
   handStyle = DEFAULT_STYLES.hand,
   weaponStyle = kind === 'sniper' ? DEFAULT_STYLES.sniper : DEFAULT_STYLES.rifle,
   weaponBuilder = buildWeaponModel,
+  handBuilder = createArticulatedHand,
 } = {}) {
   const sniper = kind === 'sniper';
   const clock = { value: 0 };
@@ -107,6 +108,7 @@ export function createViewmodel(kind = 'rifle', {
   let currentHandStyle = handStyle;
   let currentWeaponStyle = weaponStyle;
   let currentWeaponBuilder = weaponBuilder;
+  let currentHandBuilder = handBuilder;
   let weaponBuild = null;
   let rightHand = null;
   let leftHand = null;
@@ -305,8 +307,8 @@ export function createViewmodel(kind = 'rifle', {
       }
     }
     currentHandStyle = style;
-    rightHand = createArticulatedHand({ side: 'right', style, clock, sleeveParent: rig, extendForearm: true });
-    leftHand = createArticulatedHand({ side: 'left', style, clock, sleeveParent: rig, extendForearm: true });
+    rightHand = currentHandBuilder({ side: 'right', style, clock, sleeveParent: rig, extendForearm: true });
+    leftHand = currentHandBuilder({ side: 'left', style, clock, sleeveParent: rig, extendForearm: true });
     leftPalmContact = new THREE.Object3D();
     leftPalmContact.name = 'LeftPalmContact';
     // Volar vertex on the mid-palm ring of the articulated left hand.
@@ -435,13 +437,15 @@ export function createViewmodel(kind = 'rifle', {
     update(0);
   }
 
-  function setStyles({ hand, weapon, weaponBuilder: nextBuilder } = {}) {
+  function setStyles({ hand, weapon, weaponBuilder: nextBuilder, handBuilder: nextHandBuilder } = {}) {
     const changeBuilder = typeof nextBuilder === 'function' && nextBuilder !== currentWeaponBuilder;
     if (changeBuilder) currentWeaponBuilder = nextBuilder;
+    const changeHandBuilder = typeof nextHandBuilder === 'function' && nextHandBuilder !== currentHandBuilder;
+    if (changeHandBuilder) currentHandBuilder = nextHandBuilder;
     const changeWeapon = (weapon && weapon !== currentWeaponStyle) || changeBuilder;
-    const changeHand = hand && hand !== currentHandStyle;
+    const changeHand = (hand && hand !== currentHandStyle) || changeHandBuilder;
     if (changeWeapon) rebuildWeapon(weapon || currentWeaponStyle);
-    if (changeHand) rebuildHands(hand);
+    if (changeHand) rebuildHands(hand || currentHandStyle);
     if (changeWeapon || changeHand) poseHands();
   }
 

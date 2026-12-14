@@ -25,9 +25,8 @@ for(const id of GATE_MAPS) {
       textures++;
       return new Texture({width,height});
     }});
-    // Ruins uses vertex colors. Garden only paints its atlas in a DOM.
-    if(id==='ruins'||id==='garden')assert.equal(textures,0);
-    else assert.ok(textures>0);
+    // Every district submits illustrated signage or wall-art textures in graphical mode.
+    assert.ok(textures>0);
     assert.ok(graphical.stat.triangles>0);
     assert.deepEqual(layout(world),layout(graphical));
     assert.equal(world.layoutVersion,layoutVersion(graphical));

@@ -2,6 +2,7 @@ import * as T from 'three';
 import {random} from './world-kit.js';
 import {flowerSprays} from './props.js';
 import {artCatalogFor} from './art-catalog.js';
+import {paintMapTexture} from './map-texture.js';
 
 const PI=Math.PI;
 const limestone=0xc7b296, pale=0xd4c5a8, iron=0x343b37, oak=0x695041, recess=0x332d28;
@@ -1134,11 +1135,23 @@ const HARBOR_ARTWORKS = {
   },
 };
 
-function createHeritageMaterial(paintTexture, artKey) {
+function createHeritageMaterial(paintTexture, artKey, pending) {
   const spec = HARBOR_ARTWORKS[artKey];
-  const placeholder = paintTexture(spec.width,spec.height,ctx=>spec.draw(ctx,spec.width,spec.height),{anisotropy:16});
+  let map;
+  if (paintTexture === paintMapTexture) {
+    const p = new Promise((resolve, reject) => {
+      map = new T.TextureLoader().load(`/art/harbor/${artKey}.jpg`, resolve, undefined, reject);
+    });
+    if (pending) pending.push(p);
+    if (map) {
+      map.colorSpace = T.SRGBColorSpace;
+      map.anisotropy = 16;
+    }
+  } else {
+    map = paintTexture(spec.width, spec.height, ctx => spec.draw(ctx, spec.width, spec.height), { anisotropy: 16 });
+  }
   const mat = new T.MeshStandardMaterial({
-    map: placeholder,
+    map,
     roughness: spec.roughness,
     metalness: 0.0,
   });
@@ -1148,10 +1161,10 @@ function createHeritageMaterial(paintTexture, artKey) {
 
 // Mounts offline Mediterranean heritage artwork inside a recessed stone or oak
 // wall frame. Strictly decorative: adds zero collision blocks.
-export function framedArtwork(k, x, y, z, yaw, w, h, artKey, {style = 'wood'} = {}) {
+export function framedArtwork(k, x, y, z, yaw, w, h, artKey, {style = 'wood', pending} = {}) {
   const f = frontage(k, x, z, yaw);
   const isStone = style === 'stone';
-  const mat = createHeritageMaterial(k.paintTexture,artKey);
+  const mat = createHeritageMaterial(k.paintTexture, artKey, pending);
 
   // Solid recessed backing flush with wall plane (v = 0..0.044)
   f.box(0, y, 0.022, w + 0.08, h + 0.08, 0.044, isStone ? 0xbaa88c : 0x45352a, isStone ? 'stone' : 'wood');

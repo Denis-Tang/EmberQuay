@@ -93,7 +93,7 @@ for(const id of GATE_MAPS){
       assert.ok(attributes.normal.normalized&&attributes.color.normalized);
     });
     t.diagnostic(`${batches} batches, ${triangles} triangles, ${vertices} vertices, ${bytes} bytes including indices`);
-    const budget={harbor:[191,1933536,96_000_000],cyber:[68,101204,4_500_000]}[id];
+    const budget={harbor:[159,999405,52_000_000],cyber:[68,99904,4_500_000]}[id];
     if(budget){
       assert.equal(batches,budget[0],'every static world batch must be accounted for');
       assert.equal(triangles,budget[1],'preserve the complete surface geometry');

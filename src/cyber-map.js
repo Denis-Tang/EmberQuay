@@ -60,8 +60,6 @@ function utilityPerimeter(k,glow,signs){
   const perimeter=[['north',0,-26.80,0,56],['south',0,26.94,PI,56],['freight',-27.8,0,half,53.8],['market',27.8,0,-half,53.8]];
   for(const [id,x,z,yaw,len] of perimeter)k.withArt(`floodwall-${id}`,()=>{
     const f=frontage(k,x,z,yaw), lateral=id==='freight'||id==='market';
-    // Low, quieter coats give silhouettes a backing without neutralizing the
-    // spill from street lights. Market panels read as warm enamel, freight as zinc.
     const coat=id==='market'?0x787875:id==='freight'?0x707779:0x656a79;
     const panels=id==='market'?[0x88827c,0x817d79]:id==='freight'?[0x7d8987,0x788183]:[0x6b7c83,0x6e7380];
     f.box(0,1.66,-.16,len,3.32,.80,coat);
@@ -87,19 +85,20 @@ function utilityPerimeter(k,glow,signs){
   });
 }
 
+// Solid transit clock pylon (h=2.68) eliminates open-brace vision mismatches and breaks
+// the central concourse sniper sightline while preserving the luminous iris landmark aloft.
 function condenser(k,glow,signs){
   const x=-.86,z=-2.78;
-  // The clock's iris is the luminous landmark. At pedestrian height, the
-  // lower machine and coping are neutral enough to separate boots and torsos.
-  solid(k,x,z,4.56,2.76,1.06,0x7f8988);
-  k.box(x,.957,z,4.60,.159,2.79,0x8d9691,'metal');
-  solid(k,x,z,1.47,1.21,4.40,0x707c7a,'metal');
+  solid(k,x,z,4.60,2.76,2.68,0x69767a,'metal');
+  k.box(x,.18,z,4.64,.36,2.80,0x515d63,'metal');
+  k.box(x,2.64,z,4.66,.12,2.82,0x8d9691,'metal');
+  solid(k,x,z,1.50,1.22,4.45,0x707c7a,'metal',2.68);
   for(const s of [-1,1]){
-    k.box(x+s*1.33,1.35,z,.35,.76,1.61,0x78796f,'metal');
-    k.rod(x+s*1.58,1.09,z+.33,x+s*2.37,4.73,z-.01,.125,0x849695,'metal',10);
-    k.rod(x+s*1.47,1.09,z-.30,x+s*2.31,4.48,z-.20,.111,0x53666c,'metal',10);
-    k.box(x+s*1.82,.583,z+1.407,.337,.42,.073,0x5f7477,'metal');
-    glow.add(x+s*1.83,.62,z+1.453,.23,.07,.024,0x91e2d4);
+    k.rod(x+s*1.65,2.68,z+.25,x+s*2.36,4.73,z-.01,.115,0x849695,'metal',10);
+    k.rod(x+s*1.55,2.68,z-.25,x+s*2.30,4.48,z-.20,.105,0x53666c,'metal',10);
+    k.box(x+s*1.92,1.35,z,.30,2.20,2.78,0x5a6a70,'metal');
+    glow.add(x+s*1.92,2.38,z+1.41,.36,.06,.024,0x91e2d4);
+    glow.add(x+s*1.92,2.38,z-1.41,.36,.06,.024,0x91e2d4);
   }
   const y=6.12;
   for(const [rad,tube,d,co] of [[2.70,.265,0,0x647c87],[2.68,.14,.257,0x8caaa7],[2.47,.095,.32,0x536d76],[2.34,.085,-.285,0x91a3a3],[1.99,.072,.216,0x87a6aa],[.91,.102,.23,0x899592]]){
@@ -116,26 +115,18 @@ function condenser(k,glow,signs){
     }
   }
   const f=frontage(k,x,z,0);
-  for(const yaw of [0,PI]){
-    const side=frontage(k,x,z,yaw);
-    way(k,signs,side,0,.54,1.411,2.42,.49,'NIGHT TIDE','夜汐枢纽  /  TIDAL EXCHANGE','#99decf');
-  }
-  // A transit clock reads from either approach. The bronze minute hand and
-  // counterweight are the only warm parts on its green-patinated open face.
   for(const side of [f,frontage(k,x,z,PI)]){
     const face=(u,h,v,a,b,c)=>glow.add(side.px(u,v),h,side.pz(u,v),a,b,.035,c,side.angle);
-    side.box(0,2.34,.634,1.26,2.27,.12,0x455657,'metal');
-    for(const yy of [1.38,3.31])side.box(0,yy,.713,1.14,.052,.055,0x849593,'metal');
-    signs.put(side,0,2.54,.703,1.10,.68,'03 : 20','LAST SERVICE','#aadfd3',{panel:'#183a42'});
-    for(let i=0;i<3;i++)face(-.40+i*.18,1.62,.718,.088,.035,0xefbc85);
+    way(k,signs,side,0,.78,1.39,2.80,.54,'NIGHT TIDE','夜汐枢纽  /  TIDAL EXCHANGE','#99decf');
+    side.box(0,1.88,1.39,2.30,.98,.05,0x3c4d52,'metal');
+    signs.put(side,0,1.88,1.425,2.14,.84,'03 : 20','LAST SERVICE','#aadfd3',{panel:'#183a42'});
+    for(let i=0;i<3;i++)face(-.40+i*.18,1.25,1.41,.088,.035,0xefbc85);
     for(let i=0;i<12;i++){
       const a=PI*i/6,u=Math.sin(a),v=Math.cos(a);side.rod(u*2.04,y+v*2.04,.45,u*2.29,y+v*2.29,.45,i%3===0?.044:.024,0xb5c9bd,'metal',8);
     }
     side.rod(-.38,y+.14,.48,1.60,y-.78,.48,.071,0xdbc48e,'metal',8);side.rod(-.22,y-.19,.52,-.95,y+1.24,.52,.10,0xd3e0ca,'metal',8);
     side.ball(0,y,.56,.19,.19,.10,0xb78c5b,'metal',2);face(0,y,.677,.063,.063,0xfedaba);
   }
-  // The lower end of the sculpture reads as machinery; the iris is above reachable eye height.
-  k.block(x-2.38,x+2.38,z-.48,z+.48,3.88,3.14);
 }
 
 function bridge(k,glow,signs){
@@ -154,8 +145,6 @@ function bridge(k,glow,signs){
       f.box(u,5.60,1.32,.142,1.79,.127,ink.edge,'metal');
       if(i%2===0)f.rod(u-.63,4.89,1.361,u+.57,6.36,1.361,.029,0x849ba0,'metal');
       if(i%5===1)f.box(u+.32,5.40,1.304,.24,1.13,.04,0x51646b,'metal');
-      // Back-lit passenger bays in the upper concourse. The sill cuts the
-      // silhouettes at different heights; this is not a solid glowing ribbon.
       if(i===1||i===2||i===7||i===9||i===10){
         const col=i===7?0x858b9e:i===2?0xa6ab97:0x8daba9;
         glow.add(f.px(u+.61,1.306),5.70,f.pz(u+.61,1.306),1.03,1.19,.035,col,yaw);
@@ -172,14 +161,28 @@ function bridge(k,glow,signs){
   for(const u of [-6,-3,0,3,6])glow.add(x+u,4.224,z,.19,.047,1.74,0xd6ede0);
 }
 
+// Flush transit shelter / power kiosk breaking long corridor & apron sightlines.
+function transitBaffle(k,glow,signs,x,z,w,d,h,tint,accent,label){
+  solid(k,x,z,w,d,h,0x55646c,'metal');
+  k.box(x,.14,z,w+.03,.28,d+.03,0x434f56,'metal');
+  k.box(x,h-.05,z,w+.04,.10,d+.04,0x7d8c92,'metal');
+  const majorZ=d>w;
+  const f1=frontage(k,x,z,majorZ?half:0), f2=frontage(k,x,z,majorZ?-half:PI);
+  const len=majorZ?d:w, v=(majorZ?w:d)/2+.012;
+  for(const f of [f1,f2]){
+    f.box(0,h*.52,v,len-.34,h*.62,.022,tint,'metal');
+    glow.add(f.px(0,v+.018),h-.26,f.pz(0,v+.018),len-.5,.045,.022,accent,f.angle);
+    if(label&&len>=3.2)signs.put(f,0,1.52,v+.022,Math.min(2.2,len-.8),.52,label,'NIGHT TIDE  /  SECTOR','#d6ede0',{panel:'#253846'});
+  }
+}
+
 function freight(k,glow,signs){
-  k.withArt('cargo-nt-018',()=>cargo(k,-24.45,-13.54,2.47,5.62,2.55,0x63827c,'NT 018',signs));
-  k.withArt('cargo-nt-026',()=>cargo(k,-21.95,-19.2,2.40,5.76,2.60,0x7f755e,'NT 026',signs));
-  k.withArt('cargo-nt-049',()=>cargo(k,-18.88,-5.06,2.57,4.91,2.48,0x777185,'NT 049',signs));
-  k.withArt('cargo-nt-071',()=>cargo(k,-24.98,20.87,2.62,5.92,2.63,0x628780,'NT 071',signs));
+  // Cleanly spaced freight containers (>=3.0m clear on both sides) eliminate the NW oscillation pocket.
+  k.withArt('cargo-nt-018',()=>cargo(k,-21.2,-13.2,2.50,5.20,2.55,0x63827c,'NT 018',signs));
+  k.withArt('cargo-nt-049',()=>cargo(k,-24.8,-2.4,2.50,4.80,2.50,0x777185,'NT 049',signs));
+  k.withArt('cargo-nt-071',()=>cargo(k,-25.0,20.6,2.50,5.40,2.60,0x628780,'NT 071',signs));
   k.withArt('case-svc-07',()=>casework(k,-19.7,11.4,1.49,1.22,.68,0x8b795e,'SVC 07',signs));
-  k.withArt('case-svc-12',()=>casework(k,-25.3,-.66,1.76,1.34,1.18,0x929271,'SVC 12',signs));
-  k.withArt('case-freight-inner',()=>casework(k,-17.38,1.73,1.03,1.06,.86,0x838376,'',signs));
+  k.withArt('case-freight-mid',()=>casework(k,-19.8,3.6,2.00,2.20,1.18,0x929271,'SVC 12',signs));
   k.withArt('pipe-gantry',()=>pipeGantry(k));
   k.withArt('loading-apron',()=>loadingApron(k,glow,signs));
 }
@@ -197,23 +200,44 @@ function pipeGantry(k){
   k.rod(x-.80,1.77,z-1.28,x-.80,1.77,z+1.29,.064,0x8f9c99,'metal',10);
 }
 
+// Dual-approach NW Freight Loading Deck (0 -> 0.74 -> 1.48) with west & east steps.
 function loadingApron(k,glow,signs){
-  // Jumpable staging on the inner side, leading up to the high loading deck.
-  k.withArt('apron-staging-case',()=>casework(k,-18.0,-22.75,1.25,1.31,.52,0x88917a,'',signs));
-  k.withArt('apron-staging-step',()=>solid(k,-16.58,-23.35,1.63,2.56,1.04,0x717d78,'metal'));
   k.withArt('apron-deck',()=>{
-    solid(k,-14.30,-23.52,3.04,2.92,1.56,0x687477,'metal');
-    k.box(-14.30,1.56,-24.87,3,.08,.211,amber,'metal');
+    solid(k,-12.7,-23.8,5.0,3.2,1.48,0x637378,'metal');
+    k.box(-12.7,1.44,-23.8,4.9,.08,3.1,0x7a8a8e,'metal');
+    glow.add(-12.7,1.41,-22.19,4.6,.05,.03,amber);
   });
-  const dock=frontage(k,-20.0,-24.43,0);
-  for(const u of [-4.98,4.98]){
-    dock.box(u,2.65,0,.38,5.30,.42,ink.frame,'metal');
-    k.block(dock.px(u,0)-.19,dock.px(u,0)+.19,-24.64,-24.22,5.3);
+  k.withArt('apron-step-west',()=>{
+    solid(k,-16.1,-23.8,1.8,2.8,.74,0x707d79,'metal');
+    k.box(-16.1,.71,-23.8,1.82,.06,2.82,amber,'metal');
+  });
+  k.withArt('apron-step-east',()=>{
+    solid(k,-9.3,-23.8,1.8,2.8,.74,0x707d79,'metal');
+    k.box(-9.3,.71,-23.8,1.82,.06,2.82,amber,'metal');
+  });
+  const dock=frontage(k,-12.7,-25.65,0);
+  for(const u of [-4.4,4.4]){
+    dock.box(u,2.65,0,.34,5.30,.38,ink.frame,'metal');
+    k.block(dock.px(u,0)-.17,dock.px(u,0)+.17,-25.84,-25.46,5.3);
   }
-  dock.box(0,5.13,0,10.17,.42,.45,0x887d6c,'metal');
-  k.block(-25.10,-14.90,-24.66,-24.21,5.35,4.92);
-  way(k,signs,dock,0,4.68,.224,6.08,.80,'FREIGHT  /  01','AMBER ROUTE  ·  BAY CLEARANCE','#ffd396');
-  glow.add(-20,4.883,-24.36,8,.081,.13,0xe7ba80);
+  dock.box(0,5.13,0,9.0,.40,.42,0x887d6c,'metal');
+  k.block(-17.2,-8.2,-25.86,-25.44,5.35,4.92);
+  way(k,signs,dock,0,4.68,.21,5.60,.76,'FREIGHT  /  01','AMBER ROUTE  ·  LOADING DECK','#ffd396');
+  glow.add(-12.7,4.88,-25.56,7.6,.08,.12,0xe7ba80);
+}
+
+// Dual-approach East Market Elevated Transit Deck (0 -> 0.74 -> 1.48) with north & south steps.
+function marketDeck(k,glow,signs){
+  solid(k,19.2,-1.4,3.6,4.8,1.48,0x676d7c,'metal');
+  k.box(19.2,1.44,-1.4,3.5,.08,4.7,0x848692,'metal');
+  glow.add(17.39,1.41,-1.4,.03,.05,4.4,rose);
+  glow.add(21.01,1.41,-1.4,.03,.05,4.4,rose);
+  for(const [id,z] of [['south',1.9],['north',-4.7]])k.withArt(`market-deck-step-${id}`,()=>{
+    solid(k,19.2,z,3.2,1.8,.74,0x787684,'metal');
+    k.box(19.2,.71,z,3.22,.06,1.82,rose,'metal');
+  });
+  const f=frontage(k,19.2,-1.4,-half);
+  signs.put(f,0,.84,1.82,2.4,.54,'TRANSIT DECK','MARKET  ·  1.48 M','#f3bac1',{panel:'#453847'});
 }
 
 function market(k,glow,signs){
@@ -224,9 +248,8 @@ function market(k,glow,signs){
     ['third-shift',22.74,-15.55,PI,['THIRD SHIFT','NOODLES  /  TAKE OUT',0x976e76,0xeeb8a0,'#f1c49c','UDON 23','udon']],
   ];
   stands.forEach(([id,x,z,a,style],i)=>k.withArt(`stall-${id}`,()=>storefront(k,glow,signs,x,z,a,style,1502+i)));
-  k.withArt('market-south-case',()=>casework(k,20.2,3.38,1.11,1.09,.66,0x8f7380,'',signs));
-  k.withArt('market-inner-case',()=>casework(k,18.55,-6.51,1.25,1.54,1.26,0x79737d,'',signs));
-  k.withArt('market-outer-case',()=>casework(k,24.74,-9.33,1.56,1.22,.91,0x936f79,'',signs));
+  k.withArt('market-transit-deck',()=>marketDeck(k,glow,signs));
+  k.withArt('market-south-case',()=>casework(k,18.6,8.2,1.80,2.00,1.18,0x8f7380,'',signs));
   for(const [id,z] of [['south',16.85],['north',-6.85]])k.withArt(`market-${id}-gantry`,()=>{
     const f=frontage(k,25.05,z,0);
     for(const yaw of [0,PI])way(k,signs,frontage(k,25.05,z,yaw),0,3.40,.209,3.02,.63,'NIGHT MARKET','ROSE ROUTE  /  03','#f3bac1',{arrow:yaw===0?'left':'right',panel:'#453847'});
@@ -237,7 +260,7 @@ function market(k,glow,signs){
 
 function routeSigns(k,glow,signs){
   for(const [id,x,z] of [['freight-entrance',-17.23,18.1],['concourse-entry',7.07,19.36],['lock-approach',-7.45,-17.94],['platform-apron',16.55,-22.63],['freight-mid',-24.57,-9.25],['market-entry',19.49,16.92],['clock-east',6.83,-2.21],['pump-north',-6.34,2.09]]){
-    k.withArt(`lamp-${id}`,()=>lamp(k,glow,x,z,x<0?half:-half));
+    k.withArt(`lamp-${id}`,()=>lamp(k,glow,x,z,x<0?half:-half,false));
   }
   k.withArt('south-concourse-gantry',()=>concourseGantry(k,glow,signs));
   for(const [id,x,z,yaw,title,sub,tint] of [['freight',-17.05,-8.25,-half,'FREIGHT','01  /  SOUTH APRON','#f6d08e'],['market',16.52,-10.77,half,'MARKET','03  /  NIGHT SERVICE','#f6b6bd'],['exchange',6.88,5.86,-half,'TIDE EXCHANGE','02  /  PUBLIC CONCOURSE','#9cdfd5']]){
@@ -261,31 +284,67 @@ export function createMap(scene,options){
   const extras=k.withArt('remote-skyline',()=>skyline(k));
   k.withArt('street-paving',()=>ground(k));
   k.withArt('utility-perimeter',()=>utilityPerimeter(k,glow,signs));
-  // These staggered blocks separate the three lanes. Gaps at both ends and
-  // between the blocks give the plaza two lateral routes on level ground.
+  // Preserve the four podium halls so metropolis towers, shop windows, neon marquees,
+  // and legacy testSites remain pixel-aligned.
   k.withArt('hall-pump-service',()=>hall(k,glow,signs,-16,-6,3.7,15.3,7.49,0x78868c,0x697a80,half,'PUMP SERVICE','TRANSFER  /  AUTHORIZED CREW','#c6d5d3'));
   k.withArt('hall-freight-control',()=>hall(k,glow,signs,-17,-9,-20.4,-6.45,10.10,0x7b8687,0x897e6a,-half,'FREIGHT CONTROL','01  /  AMBER CORRIDOR','#f5d5a2'));
   k.withArt('hall-night-service',()=>hall(k,glow,signs,7,14.4,3.85,17.02,8.95,0x807c8a,0x786d80,half,'NIGHT SERVICE','STORES  /  AFTER HOURS','#f3bbc6'));
   k.withArt('hall-platform-02',()=>hall(k,glow,signs,10,16.5,-20.9,-6.39,12.17,0x75838d,0x797982,half,'PLATFORM 02','SERVICE ENTRANCE','#badfdc'));
+  // Match thin solid pads to the four street-level occupiedArcade recesses in cyber-metropolis.js.
+  k.block(-13.25,-8.15,15.3,15.72,3.55);
+  k.block(8.13,13.23,17.02,17.46,3.55);
+  k.block(-13.4,-8.3,3.28,3.7,3.55);
+  k.block(10.61,15.71,-6.39,-5.92,3.55);
   k.withArt('freight',()=>freight(k,glow,signs));
   k.withArt('market',()=>market(k,glow,signs));
   k.withArt('concourse-clock',()=>condenser(k,glow,signs));
   k.withArt('tide-link-bridge',()=>bridge(k,glow,signs));
   k.withArt('route-fixtures',()=>routeSigns(k,glow,signs));
-  k.withArt('exchange-west-case',()=>casework(k,-6.11,-4.76,1.42,1.34,.89,0x70898b,'',signs));
-  k.withArt('link-north-case',()=>casework(k,5.75,-13.16,1.37,1.18,1.08,0x738796,'',signs));
-  k.withArt('exchange-south-case',()=>casework(k,3.54,5.53,1.29,1.21,.66,0x768c88,'',signs));
-  k.withArt('market-entry-case',()=>casework(k,19.45,20.17,1.42,1.65,.92,0x93818a,'',signs));
+  // Tactical transit kiosks & perimeter baffles breaking long lanes and protecting spawns.
+  k.withArt('transit-baffles',()=>{
+    for(const [x,z,w,d,h,tint,acc,lbl] of [
+      [-4.4,19.6,3.6,2.2,2.55,0x496166,mint,'GATE 01'],
+      [6.0,19.4,3.4,2.2,2.55,0x645463,rose,'GATE 03'],
+      [-17.2,20.4,2.2,3.8,2.55,0x615d4e,amber,'DOCK'],
+      [16.8,19.6,2.2,3.8,2.55,0x645463,rose,'MARKET'],
+      [1.4,-15.6,4.4,2.2,2.55,0x496166,mint,'TIDE 02'],
+      [-5.6,-12.6,2.2,4.0,2.55,0x55646c,mint,'LINK'],
+      [5.6,-23.6,2.2,4.2,2.55,0x496166,mint,'NORTH'],
+      [-21.4,-23.6,2.2,4.2,2.55,0x615d4e,amber,'BAY 01'],
+      [19.2,-23.4,2.2,4.2,2.55,0x645463,rose,'BAY 03'],
+      [-4.2,24.4,2.2,3.4,2.50,0x496166,mint,''],
+    ])transitBaffle(k,glow,signs,x,z,w,d,h,tint,acc,lbl);
+  });
+  k.withArt('exchange-west-case',()=>casework(k,-5.6,-4.8,2.0,1.8,1.18,0x70898b,'',signs));
+  k.withArt('exchange-east-jump',()=>casework(k,5.2,-5.2,2.2,1.8,.76,0x738796,'',signs));
+  k.withArt('exchange-south-east-case',()=>casework(k,4.4,6.2,2.2,1.8,1.18,0x768c88,'',signs));
+  k.withArt('exchange-south-jump',()=>casework(k,-2.2,6.2,2.2,1.6,.76,0x768c88,'',signs));
+  k.withArt('cross-west-case',()=>casework(k,-12.2,-1.4,2.6,1.8,1.22,0x8b795e,'',signs));
+  k.withArt('cross-east-case',()=>casework(k,12.4,-1.4,2.6,1.8,1.22,0x8f7380,'',signs));
   for(const [c,n,r,x,y,z] of [[0xffa14e,61,12,23.15,4.0,10.3],[0xff637f,35,9,23.2,3.17,-1.9],[0x52f2ed,61,13,-.85,5.2,-.15],[0xffb264,52,12,-21.9,4.6,-8.65],[0x38cce8,52,12,-9.55,4.54,16.45],[0xe44b9a,58,13,7.15,4.9,15.7]]){
     const light=new T.PointLight(c,n,r,2);light.position.set(x,y,z);k.world.add(light);
   }
-  // Custom metropolis batches attach their own submission ranges inside this scope.
   k.withArt('metropolis',()=>extras.push(...populateMetropolis(k,glow,signs)));
   extras.push(glow.flush(),signs.flush());
   const stat=k.flush();finishPavement(k.world);for(const s of extras){stat.batches+=s.batches;stat.triangles+=s.triangles;}
-  const candidates=[defaultSpawn,{x:-2.46,z:22.3,yaw:-.12},{x:-20.7,z:24.2,yaw:.12},{x:22.5,z:23.1,yaw:.42},
-    {x:-24.85,z:3.71,yaw:-.72},{x:21.95,z:.85,yaw:2.51},{x:-23.85,z:-23.21,yaw:3.10},{x:21.09,z:-22.91,yaw:2.84},
-    {x:6.7,z:-23.5,yaw:2.86},{x:-4.44,z:-20.1,yaw:-2.81},{x:8.0,z:1.05,yaw:.98},{x:-11.26,z:-2.78,yaw:2.12}];
+  const candidates=[
+    defaultSpawn,
+    {x:-10.8,z:24.2,yaw:half},
+    {x:-20.6,z:24.2,yaw:0},
+    {x:22.4,z:24.0,yaw:0},
+    {x:11.4,z:24.0,yaw:half},
+    {x:-25.4,z:4.0,yaw:PI},
+    {x:-25.4,z:-13.2,yaw:0},
+    {x:-25.0,z:-23.6,yaw:PI},
+    {x:-1.4,z:-24.2,yaw:half},
+    {x:11.4,z:-24.2,yaw:-half},
+    {x:24.4,z:-23.6,yaw:PI},
+    {x:23.4,z:-1.4,yaw:0},
+    {x:21.6,z:12.0,yaw:PI},
+    {x:-11.6,z:-4.2,yaw:-half},
+    {x:12.2,z:-4.2,yaw:half},
+    {x:-3.6,z:10.6,yaw:-half},
+  ];
   const collision=collisionWorld(k.blocks,bounds);
   return {bounds,blocks:k.blocks,stat,spawnPoints:candidates.filter(s=>!collision.blocked(s.x,s.z,.44)),...collision};
 }

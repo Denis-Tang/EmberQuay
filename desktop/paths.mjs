@@ -72,3 +72,13 @@ export function parseInvite(text) {
   if (url.protocol !== 'http:' || url.username || url.password || !isLanAddress(url.hostname)) return null;
   return url.origin;
 }
+
+/**
+ * Update channel derived from the app version. Preview builds (`x.y.z-preview.n`) stay sealed
+ * on the `preview` channel (`preview.yml` + `v*-preview.*` GitHub pre-releases) so they never
+ * cross-update with stable releases.
+ */
+export function updateChannelForVersion(version) {
+  return /^\d+\.\d+\.\d+-preview(?:\.[0-9A-Za-z-]+)*$/.test(String(version ?? '').trim()) ? 'preview' : null;
+}
+

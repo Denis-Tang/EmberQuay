@@ -101,3 +101,13 @@ git tag v1.1.0 && git push origin v1.1.0
 gh release create v1.1.0 release/EmberQuay-Setup-1.1.0.exe release/EmberQuay-Setup-1.1.0.exe.blockmap release/latest.yml \
   --title "Ember Quay 1.1.0" --notes-file RELEASE_NOTES.md
 ```
+
+## 体验服（`preview` 通道）
+
+体验服使用独立打包配置 [`desktop/preview-builder.json`](preview-builder.json)（版本号形如 `1.4.0-preview.1`），与正式版完全并行共存：
+
+- **独立安装与单实例**：安装到 `%LOCALAPPDATA%\Programs\ember-quay-preview`，数据目录与单实例锁位于 `%APPDATA%\Ember Quay Preview`，桌面快捷方式为「余烬港 体验服 Ember Quay Preview」，窗口标题带有 `[体验服 <版本>]` 前缀。重复打开体验服仍会触发单实例锁并切回已有体验服窗口，不会与正式版互相覆盖或争抢锁。
+- **独立自动更新**：版本含 `-preview` 标识时，`updater.mjs` 启用自定义 `preview` 通道（`allowPrerelease = true`、`channel = 'preview'`、`allowDowngrade = false`），仅跟踪 GitHub Pre-release 中带 `-preview` 标签的版本与 `preview.yml`，绝不会拉取正式版 `latest.yml`；正式版客户端也只跟踪非 Pre-release 的最新正式版，双方互不串线。
+- **本地打包**：`npm run dist:preview`（输出至 `release/preview/`，包含 `EmberQuay-Preview-Setup-<版本>.exe`、`.blockmap`、`preview.yml` 与免安装 `.zip`）。
+- **云端自动发版**：通过 GitHub Actions 手动工作流 `.github/workflows/preview-release.yml` 在 `windows-latest` 上校验、打包并发布 `v<版本>` Pre-release（含 `preview.yml` 与 `.blockmap`，供已安装体验服自动检查更新）。
+

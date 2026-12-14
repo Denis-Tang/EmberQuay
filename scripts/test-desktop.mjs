@@ -1,12 +1,15 @@
 // Desktop shell rules that do not need Electron: path safety, CLI parsing, LAN address rules,
 // invite parsing, and the app:// lobby endpoint. The packaged app is checked by `--smoke`.
 import assert from 'node:assert/strict';
-import { join, sep } from 'node:path';
+import { readFileSync } from 'node:fs';
+import { join, resolve, sep } from 'node:path';
 import { test } from 'node:test';
-import { isLanAddress, lanCandidates, parseDesktopArgs, parseInvite, resolveWebPath } from '../desktop/paths.mjs';
+import { fileURLToPath } from 'node:url';
+import { isLanAddress, lanCandidates, parseDesktopArgs, parseInvite, resolveWebPath, updateChannelForVersion } from '../desktop/paths.mjs';
 import { isLanHost } from '../server/index.mjs';
 import { desktopServer } from '../src/lan-endpoint.js';
 
+const repoRoot = resolve(fileURLToPath(import.meta.url), '../..');
 const root = join('C:', 'Program Files', 'Ember Quay', 'resources', 'web');
 
 test('app:// paths stay inside the web root', () => {
@@ -65,4 +68,32 @@ test('the lobby endpoint override applies only to the app:// origin', () => {
   assert.equal(desktopServer(new URL('http://192.168.1.23:4174/?lan=1&server=http://10.0.0.1:4174')), null, 'browsers ignore it');
   assert.equal(desktopServer(new URL('app://ember-quay/?lan=1&server=https://x:1')), null);
   assert.equal(desktopServer(new URL('app://ember-quay/?lan=1')), null);
+});
+
+test('preview versions activate the isolated preview update channel; stable and rc versions stay default', () => {
+  assert.equal(updateChannelForVersion('1.4.0-preview.1'), 'preview');
+  assert.equal(updateChannelForVersion('1.4.0-preview.12'), 'preview');
+  assert.equal(updateChannelForVersion('2.0.0-preview'), 'preview');
+  for (const other of ['1.3.0', '1.4.0', '1.1.0-rc.1', '1.4.0-beta.1', '1.4.0-alpha.1', '', null, undefined]) {
+    assert.equal(updateChannelForVersion(other), null, String(other));
+  }
+});
+
+test('preview builder config stays isolated from stable installs and seals updates to the preview channel', () => {
+  const pkg = JSON.parse(readFileSync(resolve(repoRoot, 'package.json'), 'utf8'));
+  const stable = pkg.build;
+  const preview = JSON.parse(readFileSync(resolve(repoRoot, 'desktop/preview-builder.json'), 'utf8'));
+
+  assert.notEqual(preview.appId, stable.appId, 'preview must use a separate Windows appId');
+  assert.notEqual(preview.productName, stable.productName, 'preview must use a separate userData productName');
+  assert.notEqual(preview.executableName, stable.executableName, 'preview must use a separate exe name');
+  assert.notEqual(preview.extraMetadata?.name, pkg.name, 'preview must install to a separate Programs folder');
+  assert.equal(preview.extraMetadata?.productName, preview.productName);
+  assert.equal(updateChannelForVersion(preview.extraMetadata?.version), 'preview');
+  assert.notEqual(preview.nsis?.shortcutName, stable.nsis?.shortcutName);
+  assert.notEqual(preview.nsis?.uninstallDisplayName, stable.nsis?.uninstallDisplayName);
+  assert.equal(preview.publish?.[0]?.provider, 'github');
+  assert.equal(preview.publish?.[0]?.releaseType, 'prerelease');
+  assert.equal(preview.publish?.[0]?.channel, 'preview');
+  assert.equal(preview.electronVersion, pkg.devDependencies.electron, 'preview Electron version matches package.json');
 });

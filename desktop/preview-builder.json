@@ -1,0 +1,79 @@
+{
+  "appId": "io.github.denis-tang.emberquay.preview",
+  "productName": "Ember Quay Preview",
+  "executableName": "EmberQuay-Preview",
+  "electronVersion": "45.5.0",
+  "copyright": "Copyright 2026 the Ember Quay contributors",
+  "extraMetadata": {
+    "name": "ember-quay-preview",
+    "productName": "Ember Quay Preview",
+    "version": "1.4.0-preview.1"
+  },
+  "directories": {
+    "output": "release/preview",
+    "buildResources": "build"
+  },
+  "files": [
+    "desktop/**",
+    "server/**",
+    "src/**",
+    {
+      "from": "node_modules/three/examples/jsm/utils",
+      "to": "node_modules/three/examples/jsm/utils",
+      "filter": [
+        "BufferGeometryUtils.js"
+      ]
+    },
+    "!src/**/*.css",
+    "package.json",
+    "LICENSE",
+    "NOTICE"
+  ],
+  "extraResources": [
+    {
+      "from": "dist",
+      "to": "web"
+    }
+  ],
+  "asar": true,
+  "generateUpdatesFilesForAllChannels": false,
+  "win": {
+    "target": [
+      {
+        "target": "nsis",
+        "arch": [
+          "x64"
+        ]
+      },
+      {
+        "target": "zip",
+        "arch": [
+          "x64"
+        ]
+      }
+    ],
+    "icon": "build/icon.ico",
+    "verifyUpdateCodeSignature": false,
+    "artifactName": "EmberQuay-Preview-${version}-win-${arch}.${ext}"
+  },
+  "nsis": {
+    "artifactName": "EmberQuay-Preview-Setup-${version}.${ext}",
+    "oneClick": true,
+    "perMachine": false,
+    "createDesktopShortcut": "always",
+    "createStartMenuShortcut": true,
+    "shortcutName": "余烬港 体验服 Ember Quay Preview",
+    "uninstallDisplayName": "余烬港 体验服 Ember Quay Preview",
+    "deleteAppDataOnUninstall": false,
+    "runAfterFinish": true
+  },
+  "publish": [
+    {
+      "provider": "github",
+      "owner": "Denis-Tang",
+      "repo": "EmberQuay",
+      "releaseType": "prerelease",
+      "channel": "preview"
+    }
+  ]
+}

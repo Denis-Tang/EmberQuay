@@ -3,6 +3,7 @@ import { frontage } from './facades.js';
 import { signPainter } from './cyber-props.js';
 import { collisionWorld, random, worldKit } from './world-kit.js';
 import { eyeHeight } from './player-collision.js';
+import { wallArt } from './wall-art.js';
 
 const TAU = 2 * Math.PI, half = Math.PI / 2;
 const canopyBase = 6.4;
@@ -418,7 +419,38 @@ export function createMap(scene, options) {
     art('bed/' + i, () => gardenBed(k, rng, box));
   });
 
+  let wallStat = null;
+  if (options?.batchGeometry !== false) {
+    const wa = wallArt(k, 'Sky Bloom');
+    const framed = (url, x, y, z, yaw, w, h, border = gold) => {
+      const f = frontage(k, x, z, yaw);
+      f.box(0, y, 0, w + .09, h + .09, .026, border, 'metal');
+      wa.poster(url, f.px(0, .016), y, f.pz(0, .016), yaw, w, h, { roughness: .62 });
+    };
+    art('wall-art', () => {
+      // Art Nouveau exhibition posters on all four faces of the central lotus conservatory
+      framed('/art/garden/poster-bloom.jpg', 0, 1.66, 2.625, 0, 1.20, 1.60);
+      framed('/art/garden/poster-bloom.jpg', 0, 1.66, -2.625, Math.PI, 1.20, 1.60);
+      framed('/art/garden/poster-bloom.jpg', 2.625, 1.66, 0, half, 1.20, 1.60);
+      framed('/art/garden/poster-bloom.jpg', -2.625, 1.66, 0, -half, 1.20, 1.60);
+      // Gilded emerald botanical conservatory signboards on inner courtyard screens
+      framed('/art/garden/sign-orchids.jpg', 4.8, 1.64, 10.925, 0, 2.24, 1.26);
+      framed('/art/garden/sign-orchids.jpg', -4.8, 1.64, -10.925, Math.PI, 2.24, 1.26);
+      // Botanical hummingbird & lotus spray murals on outer screens and viewing terraces
+      wa.decal('/art/garden/graffiti-flora.png', -5.2, 1.68, 21.425, 0, 2.36, 1.80, { opacity: .95 });
+      wa.decal('/art/garden/graffiti-flora.png', -5.2, 1.68, 18.975, Math.PI, 2.36, 1.80, { opacity: .95 });
+      wa.decal('/art/garden/graffiti-flora.png', 5.2, 1.68, -21.425, Math.PI, 2.36, 1.80, { opacity: .95 });
+      wa.decal('/art/garden/graffiti-flora.png', -14.275, .78, .4, half, 1.52, 1.16, { opacity: .95 });
+      wa.decal('/art/garden/graffiti-flora.png', 14.275, .78, -.4, -half, 1.52, 1.16, { opacity: .95 });
+    });
+    wallStat = wa.flush();
+  }
+
   const stat = k.flush();
+  if (wallStat) {
+    stat.batches += wallStat.batches;
+    stat.triangles += wallStat.triangles;
+  }
   const foliage = k.world.children.find(mesh => mesh.material.name === 'World / leaf')?.material;
   if (foliage) {
     foliage.side = T.DoubleSide;
@@ -443,5 +475,5 @@ export function createMap(scene, options) {
     stat.triangles += atlas.triangles;
     stat.batches += atlas.batches;
   }
-  return { bounds, blocks: k.blocks, stat, spawnPoints: spawns, ...collisionWorld(k.blocks, bounds) };
+  return { bounds, blocks: k.blocks, stat, ready: wallStat?.ready, spawnPoints: spawns, ...collisionWorld(k.blocks, bounds) };
 }

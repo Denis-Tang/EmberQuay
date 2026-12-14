@@ -2,6 +2,7 @@ import * as T from 'three';
 import {worldKit,collisionWorld,random} from './world-kit.js';
 import {house,frontage,portal,chapel,bellTower,loggia,streetSign,framedArtwork} from './facades.js';
 import {fountain,crateStack,wineBarrels,wineBarrelLayout,cafeTable,terracottaPlanter,oliveTree,cypress,flowerSprays,streetLamp,drainGrate,streetSetts,fishingBoat,cargoCart} from './props.js';
+import {wallArt} from './wall-art.js';
 
 const PI=Math.PI;
 const sand=0xc1af93, granite=0x9b9180, rope=0x776750, iron=0x3a3d37;
@@ -386,11 +387,13 @@ export function createMap(scene,options){
   k.withArt('harbor/sign/vico-del-sale',()=>streetSign(k,-8.42,2.44,4.4,-PI*.5,'VICO DEL SALE','','cream',1.43,.31));
   k.withArt('harbor/sign/san-vero',()=>streetSign(k,17.8,1.72,-10.12,0,'S. VERO','PIAZZA  DELLA  FONTE','cream',1.11,.37));
   k.withArt('harbor/sign/cantina-no-07',()=>streetSign(k,-8.42,2.82,5.3,-PI*.5,'CANTINA N. 07','VINO  ·  OLIO','rust',1.43,.39));
+  const pending=[];
+  let muralStat=null;
   if(options?.batchGeometry!==false){
-    k.withArt('harbor/artwork/east-piazza-fresco',()=>framedArtwork(k,20.48,1.92,3.4,-PI*.5,2.24,1.68,'fresco',{style:'stone'}));
-    k.withArt('harbor/artwork/vico-cantina',()=>framedArtwork(k,-5.0,1.86,6.32,0,1.05,1.40,'cantina'));
-    k.withArt('harbor/artwork/emporio-west',()=>framedArtwork(k,7.08,1.86,18.8,-PI*.5,1.05,1.40,'emporio'));
-    k.withArt('harbor/artwork/emporio-south',()=>framedArtwork(k,10.6,1.88,20.32,0,1.14,1.52,'emporio'));
+    k.withArt('harbor/artwork/east-piazza-fresco',()=>framedArtwork(k,20.48,1.92,3.4,-PI*.5,2.24,1.68,'fresco',{style:'stone',pending}));
+    k.withArt('harbor/artwork/vico-cantina',()=>framedArtwork(k,-5.0,1.86,6.32,0,1.05,1.40,'cantina',{pending}));
+    k.withArt('harbor/artwork/emporio-west',()=>framedArtwork(k,7.08,1.86,18.8,-PI*.5,1.05,1.40,'emporio',{pending}));
+    k.withArt('harbor/artwork/emporio-south',()=>framedArtwork(k,10.6,1.88,20.32,0,1.14,1.52,'emporio',{pending}));
   }
   boundary(k);
   k.withArt('harbor/boundary/south-seawall',()=>seawall(k,1,28.85,60.6,0));
@@ -402,7 +405,21 @@ export function createMap(scene,options){
   cover(k);
   harborDetails(k);
   pave(k,r);
+  if(options?.batchGeometry!==false){
+    const murals=wallArt(k,'Ember Quay');
+    k.withArt('harbor/mural/quay-octopus',()=>{
+      // Sun-faded cobalt & terracotta harbor street-art mural on quay plaster shelters
+      murals.decal('/art/harbor/graffiti-octopus.png',-1.6,1.42,13.022,0,1.58,1.58,{opacity:.92,roughness:.93});
+      murals.decal('/art/harbor/graffiti-octopus.png',-12.422,1.42,24.2,-PI*.5,1.58,1.58,{opacity:.92,roughness:.93});
+      murals.decal('/art/harbor/graffiti-octopus.png',-10.378,1.42,24.2,PI*.5,1.58,1.58,{opacity:.92,roughness:.93});
+      murals.decal('/art/harbor/graffiti-octopus.png',8.118,1.42,23.6,-PI*.5,1.58,1.58,{opacity:.92,roughness:.93});
+    });
+    muralStat=murals.flush();
+    if(muralStat.ready)pending.push(muralStat.ready);
+  }
   const stat=k.flush();
+  if(muralStat){stat.batches+=muralStat.batches;stat.triangles+=muralStat.triangles;}
+  const ready=pending.length?Promise.all(pending):undefined;
   // 16 sheltered balanced spawns (index 2 near east wall for test-lan-predict.mjs).
   const spawnPoints=[
     defaultSpawn,
@@ -423,5 +440,5 @@ export function createMap(scene,options){
     {x:6.6,z:-10.8,yaw:PI*.5},
   ];
   const collision=collisionWorld(k.blocks,bounds);
-  return {bounds,blocks:k.blocks,stat,spawnPoints:spawnPoints.filter(s=>!collision.blocked(s.x,s.z,.4)),...collision};
+  return {bounds,blocks:k.blocks,stat,ready,spawnPoints:spawnPoints.filter(s=>!collision.blocked(s.x,s.z,.4)),...collision};
 }

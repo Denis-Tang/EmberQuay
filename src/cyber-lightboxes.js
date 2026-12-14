@@ -1,6 +1,7 @@
 import * as T from 'three';
 import {random} from './world-kit.js';
 import {artCatalogFor} from './art-catalog.js';
+import {paintMapTexture} from './map-texture.js';
 
 // Four original, back-lit illustrations. The drawing coordinate system is editorial
 // (600 x 800), independent of texture resolution and of the face's physical size.
@@ -56,14 +57,25 @@ const POSTER_SLOTS = [
   {id: 'apogee',  draw: lunar, glowTint: [1.02, 1.00, 0.95]},
 ];
 
-// Dimensions used by the painting and the catalog's one-pixel-inset UVs.
-const posterWidth=864, posterHeight=1152;
-function createLightboxMaterial(paintTexture,slot) {
-  const placeholder=paintTexture(posterWidth,posterHeight,ctx=>{
-    ctx.scale(posterWidth/600,posterHeight/800);
-    slot.draw(ctx);
-  },{anisotropy:16});
-  const mat = new T.MeshBasicMaterial({map: placeholder, vertexColors: true});
+// Dimensions used by the illustrated posters and the catalog's one-pixel-inset UVs.
+const posterWidth=768, posterHeight=1024;
+function createLightboxMaterial(paintTexture,slot,pending) {
+  let map;
+  if (paintTexture === paintMapTexture) {
+    pending.push(new Promise((resolve, reject) => {
+      map = new T.TextureLoader().load(`/art/cyber/lightbox-${slot.id}.jpg`, resolve, undefined, reject);
+    }));
+    if (map) {
+      map.colorSpace = T.SRGBColorSpace;
+      map.anisotropy = 16;
+    }
+  } else {
+    map = paintTexture(posterWidth, posterHeight, ctx => {
+      ctx.scale(posterWidth / 600, posterHeight / 800);
+      slot.draw(ctx);
+    }, { anisotropy: 16 });
+  }
+  const mat = new T.MeshBasicMaterial({map, vertexColors: true});
   mat.name = `Night Tide / lightbox ${slot.id}`;
   mat.customProgramCacheKey = () => `nt-lightbox-2k-${slot.id}`;
   const [tr, tg, tb] = slot.glowTint;
@@ -93,6 +105,7 @@ function createLightboxMaterial(paintTexture,slot) {
 export function cityPosters(k){
   const art=artCatalogFor(k.world), material='Night Tide / commissioned city lightboxes';
   const buckets=POSTER_SLOTS.map(slot=>({slot,p:[],uv:[],idx:[],tints:[],ranges:[]}));
+  const pending=[];
 
   function put(id,x,y,z,w,h,angle,i,power=1.3){
     const b=buckets[i];
@@ -130,14 +143,14 @@ export function cityPosters(k){
         g.setAttribute('uv', new T.Float32BufferAttribute(bucket.uv, 2));
         g.setAttribute('color', new T.Float32BufferAttribute(bucket.tints, 3));
         g.setIndex(bucket.idx);
-        const mesh = new T.Mesh(g, createLightboxMaterial(k.paintTexture,bucket.slot));
+        const mesh = new T.Mesh(g, createLightboxMaterial(k.paintTexture,bucket.slot,pending));
         mesh.name = `Night Tide / city lightbox (${bucket.slot.id})`;
         if(art){mesh.userData.artAuditRanges=bucket.ranges;mesh.userData.artAuditDesigns=[bucket.design];}
         k.world.add(mesh);
         batches += 1;
         triangles += bucket.idx.length / 3;
       }
-      return {batches, triangles};
+      return {batches, triangles, ready: Promise.all(pending)};
     },
   };
 }

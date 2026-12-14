@@ -3,6 +3,7 @@ import {worldKit,collisionWorld,random} from './world-kit.js';
 import {frontage} from './facades.js';
 import {signPainter} from './cyber-props.js';
 import {artCatalogFor} from './art-catalog.js';
+import {wallArt} from './wall-art.js';
 
 const PI=Math.PI, tau=2*PI, half=PI/2;
 const ice=0xd9e5ed, steel=0x455567, shadow=0x293947, orange=0xe36526, ember=0xad3b18, slate=0x63798a;
@@ -356,8 +357,35 @@ export function createMap(scene,options={}){
     ])container(k,x,z,w,d,h,slate);
   });
   const extras=options.batchGeometry===false?[]:[k.withArt('snow-ridges',()=>peaks(k.world)),signs.flush()];
+  if(options.batchGeometry!==false){
+    const wa=wallArt(k,'Frost Peak');
+    const panel=(url,x,y,z,yaw,w,h)=>{
+      const f=frontage(k,x,z,yaw);
+      f.box(0,y,0,w+.08,h+.08,.026,shadow,'metal');
+      wa.poster(url,f.px(0,.016),y,f.pz(0,.016),yaw,w,h,{roughness:.68,metalness:.14});
+    };
+    k.withArt('station-graphics',()=>{
+      // Swiss Alpine expedition posters mounted on clean cabin side flanks
+      panel('/art/ridge/poster-observatory.jpg',-7.92,1.98,11.6,half,1.44,1.92);
+      panel('/art/ridge/poster-observatory.jpg',9.52,1.98,12.2,-half,1.44,1.92);
+      panel('/art/ridge/poster-observatory.jpg',7.62,1.98,-6.6,-half,1.44,1.92);
+      // Industrial telemetry & high-wind warning signboards on central windbreak containers
+      panel('/art/ridge/sign-weather.jpg',-3.8,1.38,14.955,0,2.66,1.50);
+      panel('/art/ridge/sign-weather.jpg',-3.8,1.38,12.645,PI,2.66,1.50);
+      panel('/art/ridge/sign-weather.jpg',4.8,1.38,-10.245,0,2.66,1.50);
+      panel('/art/ridge/sign-weather.jpg',4.8,1.38,-12.555,PI,2.66,1.50);
+      // Arctic wolf Outpost 04 stencil spray-paint graffiti on windbreak containers
+      wa.decal('/art/ridge/graffiti-wolf.png',-5.045,1.32,4.2,half,1.94,2.00,{opacity:.96,roughness:.88});
+      wa.decal('/art/ridge/graffiti-wolf.png',5.245,1.32,3.4,-half,1.94,2.00,{opacity:.96,roughness:.88});
+      wa.decal('/art/ridge/graffiti-wolf.png',-22.2,1.32,-10.845,0,1.94,2.00,{opacity:.96,roughness:.88});
+      wa.decal('/art/ridge/graffiti-wolf.png',22.2,1.32,13.355,0,1.94,2.00,{opacity:.96,roughness:.88});
+    });
+    extras.push(wa.flush());
+  }
   const stat=k.flush();
-  for(const s of extras){stat.batches+=s.batches;stat.triangles+=s.triangles;}
+  const readyList=[];
+  for(const s of extras){stat.batches+=s.batches;stat.triangles+=s.triangles;if(s.ready)readyList.push(s.ready);}
+  const ready=readyList.length?Promise.all(readyList):undefined;
   const collision=collisionWorld(k.blocks,bounds);
-  return {bounds,blocks:k.blocks,stat,spawnPoints:spawns.filter(p=>!collision.blocked(p.x,p.z,.45)),...collision};
+  return {bounds,blocks:k.blocks,stat,ready,spawnPoints:spawns.filter(p=>!collision.blocked(p.x,p.z,.45)),...collision};
 }

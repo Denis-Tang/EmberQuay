@@ -5,6 +5,7 @@ import {finishPavement} from './cyber-pavement.js';
 import {populateMetropolis} from './cyber-metropolis.js';
 import {ink,coloredBoxes,signPainter,casework,cargo,shutters,storefront,lamp} from './cyber-props.js';
 import {hall,skyline,solid,way} from './cyber-architecture.js';
+import {wallArt} from './wall-art.js';
 
 const PI=Math.PI, half=PI*.5;
 const bounds={minX:-28,maxX:28,minZ:-27,maxZ:27};
@@ -325,8 +326,24 @@ export function createMap(scene,options){
     const light=new T.PointLight(c,n,r,2);light.position.set(x,y,z);k.world.add(light);
   }
   k.withArt('metropolis',()=>extras.push(...populateMetropolis(k,glow,signs)));
+  if(options?.batchGeometry!==false){
+    const murals=wallArt(k,'Night Tide');
+    k.withArt('street-graffiti',()=>{
+      // Cybernetic koi & wildstyle tags sprayed directly onto flat precast concrete facades
+      murals.decal('/art/cyber/graffiti-koi.png',-16.025,1.56,9.5,-half,3.16,2.00,{emissive:.24});
+      murals.decal('/art/cyber/graffiti-koi.png',6.975,1.72,9.8,-half,3.16,2.00,{emissive:.24});
+      murals.decal('/art/cyber/graffiti-koi.png',1.465,1.36,-2.78,half,2.16,1.36,{emissive:.26});
+      murals.decal('/art/cyber/graffiti-koi.png',-3.185,1.36,-2.78,-half,2.16,1.36,{emissive:.26});
+      murals.decal('/art/cyber/graffiti-tag.png',-8.975,1.78,-13.0,half,3.66,1.90,{emissive:.24});
+      murals.decal('/art/cyber/graffiti-tag.png',9.975,1.68,-13.6,-half,3.66,1.90,{emissive:.24});
+    });
+    extras.push(murals.flush());
+  }
   extras.push(glow.flush(),signs.flush());
-  const stat=k.flush();finishPavement(k.world);for(const s of extras){stat.batches+=s.batches;stat.triangles+=s.triangles;}
+  const stat=k.flush();finishPavement(k.world);
+  const readyList=[];
+  for(const s of extras){stat.batches+=s.batches;stat.triangles+=s.triangles;if(s.ready)readyList.push(s.ready);}
+  const ready=readyList.length?Promise.all(readyList):undefined;
   const candidates=[
     defaultSpawn,
     {x:-10.8,z:24.2,yaw:half},
@@ -346,5 +363,5 @@ export function createMap(scene,options){
     {x:-3.6,z:10.6,yaw:-half},
   ];
   const collision=collisionWorld(k.blocks,bounds);
-  return {bounds,blocks:k.blocks,stat,spawnPoints:candidates.filter(s=>!collision.blocked(s.x,s.z,.44)),...collision};
+  return {bounds,blocks:k.blocks,stat,ready,spawnPoints:candidates.filter(s=>!collision.blocked(s.x,s.z,.44)),...collision};
 }

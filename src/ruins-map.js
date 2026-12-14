@@ -1,6 +1,7 @@
 import * as T from 'three';
 import {worldKit,collisionWorld,random} from './world-kit.js';
 import {frontage} from './facades.js';
+import {wallArt} from './wall-art.js';
 
 const PI=Math.PI, TAU=PI*2, half=PI/2;
 const sand=0xd6a771, ochre=0xb76d48, russet=0x92533c, cream=0xe4c493;
@@ -169,10 +170,11 @@ function masonry(k,[x,z,w,d,h],rng){
       k.box(x,h+.22+i*.44,z,Math.max(1.2,w-.5-i*.6),.44,Math.max(1.2,d-.5-i*.6),i%2?ochre:0xb77f5e);
     }
   }else if(h>2.2&&h<=3.0){
+    const hasMural=Math.abs(x)<7&&Math.abs(z)<15;
     for(const angle of [0,half,PI,PI*1.5]){
       const f=frontage(k,x,z,angle), length=angle%PI?d:w, depth=(angle%PI?w:d)*.5+.015;
       band(f,h-.55,depth,length-.16,angle%PI?brick:jade);
-      if(length>=3.2)seal(f,1.25,depth,.68);
+      if(length>=3.2&&!hasMural)seal(f,1.25,depth,.68);
     }
   }else if(h<2&&w<5){
     for(const angle of [0,half,PI,PI*1.5]){
@@ -406,6 +408,7 @@ export function createMap(scene,options={}){
   }
   for(const p of galleryPiers)solid(...p);
   solid(...galleryRoof);
+  let wallStat=null;
   if(draw){
     k.withArt('ruins/eastern-gallery',()=>easternGallery(k));
     for(const [x,z,yaw] of [
@@ -413,10 +416,34 @@ export function createMap(scene,options={}){
     ]){
       k.withArt('ruins/sealed-portal',()=>shrine(frontage(k,x,z,yaw)));
     }
+    const wa=wallArt(k,'Red Mesa');
+    k.withArt('ruins/wall-art',()=>{
+      // Framed 1950s Red Mesa canyon expedition posters on open temple flanks
+      for(const [x,y,z,yaw] of [
+        [-16.26,1.88,10.6,-half],[-16.56,1.98,-10.4,-half],[12.8,1.88,13.96,0],[-12.6,1.88,13.56,0],
+      ]){
+        const f=frontage(k,x,z,yaw);
+        f.box(0,y,0,1.34,1.76,.032,0x5a3a28,'wood');
+        wa.poster('/art/ruins/poster-mesa.jpg',f.px(0,.020),y,f.pz(0,.020),yaw,1.26,1.68,{roughness:.84});
+      }
+      // Ancient mineral-pigment sun-falcon murals painted onto weathered sandstone walls
+      wa.decal('/art/ruins/mural-sun.png',3.6,1.22,14.46,0,2.84,1.80,{opacity:.92,roughness:.94});
+      wa.decal('/art/ruins/mural-sun.png',3.6,1.22,12.34,PI,2.84,1.80,{opacity:.92,roughness:.94});
+      wa.decal('/art/ruins/mural-sun.png',-6.2,1.22,-5.54,0,2.52,1.60,{opacity:.92,roughness:.94});
+      wa.decal('/art/ruins/mural-sun.png',9.14,2.35,-10.6,-half,3.48,2.20,{opacity:.92,roughness:.94});
+      // Contemporary turquoise desert-serpent & sun-eye spray graffiti on gallery & courtyard walls
+      wa.decal('/art/ruins/graffiti-canyon.png',-4.54,1.24,4.8,half,2.36,1.70,{opacity:.95,roughness:.90});
+      wa.decal('/art/ruins/graffiti-canyon.png',4.74,1.24,2.2,-half,2.36,1.70,{opacity:.95,roughness:.90});
+      wa.decal('/art/ruins/graffiti-canyon.png',15.86,1.98,10.0,half,2.78,2.00,{opacity:.95,roughness:.90});
+      wa.decal('/art/ruins/graffiti-canyon.png',-9.44,2.15,-10.4,half,2.78,2.00,{opacity:.95,roughness:.90});
+    });
+    wallStat=wa.flush();
     k.withArt('ruins/oasis',()=>oasis(k,rng));
     k.withArt('ruins/horizon',()=>horizon(k,rng));
     k.withArt('ruins/ground',()=>paving(k,rng));
   }
+  const stat=k.flush();
+  if(wallStat){stat.batches+=wallStat.batches;stat.triangles+=wallStat.triangles;}
   const collision=collisionWorld(k.blocks,bounds);
-  return {bounds,blocks:k.blocks,stat:k.flush(),spawnPoints:spawns.filter(p=>!collision.blocked(p.x,p.z,.42)),...collision};
+  return {bounds,blocks:k.blocks,stat,ready:wallStat?.ready,spawnPoints:spawns.filter(p=>!collision.blocked(p.x,p.z,.42)),...collision};
 }

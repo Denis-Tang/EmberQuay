@@ -90,7 +90,7 @@ export function createBotGeometry() {
       texels[k]=rgb.charCodeAt(p);texels[k+1]=rgb.charCodeAt(p+1);texels[k+2]=rgb.charCodeAt(p+2);texels[k+3]=255;}});
   const complexion=new THREE.DataTexture(texels,width,height*faces.length);complexion.colorSpace=THREE.SRGBColorSpace;
   complexion.minFilter=THREE.LinearMipmapLinearFilter;complexion.magFilter=THREE.LinearFilter;complexion.generateMipmaps=true;complexion.wrapS=THREE.RepeatWrapping;complexion.needsUpdate=true;
-  const material = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .90, metalness: .02 });
+  const material = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .90, metalness: .02, shadowSide: THREE.BackSide });
   const invFaceScale = (1 / FACE_SCALE).toFixed(5);
   material.onBeforeCompile = shader => {
     shader.uniforms.botFaceAtlas={value:complexion};
@@ -121,21 +121,32 @@ export function createBotGeometry() {
         varying vec3 vBotWorldNormal;`)
       .replace('#include <color_fragment>', `#include <color_fragment>
         // Dual-scale woven loom + tactical ripstop check fabric grain & dye mottling.
+        // Band-limit every periodic pattern strictly below Nyquist (fwidth < 0.25 cycles/px)
+        // with mean-preserving fade so moving bots and rotating cameras never shimmer or Moiré.
         vec3 grainP = vBotPosition * 1260.0;
-        float grainAA = 1.0 - smoothstep(0.45, 2.25, length(fwidth(grainP)));
+        vec3 grainFW = fwidth(grainP);
+        float grainAA = 1.0 - smoothstep(0.35, 1.35, max(grainFW.x, max(grainFW.y, grainFW.z)));
         vec3 thread = cos(grainP + sin(grainP.yzx * 0.31));
         vec3 dyeP = vBotPosition * 72.0;
-        float mottling = sin(dyeP.x + cos(dyeP.z * 1.4)) * cos(dyeP.y - dyeP.z * 0.8);
-        vec2 loom = vec2(vBotPosition.x + 0.62*vBotPosition.z, vBotPosition.y + 0.29*vBotPosition.z) * 960.0;
-        vec2 warp = 1.0 - smoothstep(vec2(0.035), vec2(0.09) + fwidth(loom)*0.5, abs(fract(loom / 6.283)-0.5));
-        float grid = max(warp.x,warp.y)*(1.0-smoothstep(0.18,1.6,length(fwidth(loom))));
+        vec3 dyeFW = fwidth(dyeP);
+        float dyeAA = 1.0 - smoothstep(0.60, 1.80, max(dyeFW.x, max(dyeFW.y, dyeFW.z)));
+        float mottling = dyeAA * sin(dyeP.x + cos(dyeP.z * 1.4)) * cos(dyeP.y - dyeP.z * 0.8);
+        vec2 loomUV = vec2(vBotPosition.x + 0.62*vBotPosition.z, vBotPosition.y + 0.29*vBotPosition.z) * 152.8;
+        vec2 loomFW = fwidth(loomUV);
+        vec2 warp = 1.0 - smoothstep(vec2(0.04), vec2(0.10) + loomFW*0.75, abs(fract(loomUV)-0.5));
+        float loomAA = 1.0 - smoothstep(0.06, 0.22, max(loomFW.x, loomFW.y));
+        float grid = mix(0.14, max(warp.x, warp.y), loomAA) * (1.0 - smoothstep(0.12, 0.32, max(loomFW.x, loomFW.y)));
         vec2 ripUV = vec2(vBotPosition.x + 0.45*vBotPosition.z, vBotPosition.y) * 165.0;
-        vec2 ripLine = 1.0 - smoothstep(vec2(0.03), vec2(0.08) + fwidth(ripUV)*0.5, abs(fract(ripUV)-0.5));
-        float ripstop = max(ripLine.x,ripLine.y)*(1.0-smoothstep(0.25,1.4,length(fwidth(ripUV))));
+        vec2 ripFW = fwidth(ripUV);
+        vec2 ripLine = 1.0 - smoothstep(vec2(0.04), vec2(0.10) + ripFW*0.75, abs(fract(ripUV)-0.5));
+        float ripAA = 1.0 - smoothstep(0.06, 0.22, max(ripFW.x, ripFW.y));
+        float ripstop = mix(0.12, max(ripLine.x, ripLine.y), ripAA) * (1.0 - smoothstep(0.12, 0.32, max(ripFW.x, ripFW.y)));
         float wear = (0.105*mottling + 0.17*grid + 0.065*ripstop + 0.11*grainAA*thread.x*thread.y*thread.z) * max(0.0,vBotFinish.z);
         if (vBotFinish.w < -6.0 && vBotFinish.z > 0.0) {
           vec2 bias=vec2(vBotPosition.x*.77+vBotPosition.y*.42+vBotPosition.z*.38,vBotPosition.y*.83-vBotPosition.x*.48+vBotPosition.z*.25)*48.0;
-          vec2 band=1.0-smoothstep(vec2(.045),vec2(.078)+fwidth(bias)*.64,abs(fract(bias)-.5));
+          vec2 biasFW=fwidth(bias);
+          vec2 biasAA=1.0-smoothstep(vec2(0.08),vec2(0.28),biasFW);
+          vec2 band=mix(vec2(0.14),1.0-smoothstep(vec2(.045),vec2(.078)+biasFW*.75,abs(fract(bias)-.5)),biasAA);
           diffuseColor.rgb*=.82+.32*band.x+.20*band.y;
         }
         if (vBotFinish.z < -0.5) {

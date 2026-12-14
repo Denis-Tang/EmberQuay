@@ -31,9 +31,9 @@ function fan(f,u,y,v,c){
   f.geo(fanDisc,u,y,v+.338,0x3a454a,'metal');
   for(let i=0;i<5;i++){
     const a=i*PI*.4;
-    f.tilt(u+Math.cos(a)*.119,y+Math.sin(a)*.119,v+.353,.285,.088,.018,c,'metal',0,a-.51);
+    f.tilt(u+Math.cos(a)*.119,y+Math.sin(a)*.119,v+.360,.285,.088,.014,c,'metal',0,a-.51);
   }
-  for(let j=-3;j<=3;j++)f.box(u,y+j*.076,v+.38,.537,.015,.017,0x899493,'metal');
+  for(let j=-3;j<=3;j++)f.box(u,y+j*.076,v+.382,.537,.015,.017,0x899493,'metal');
   f.box(u+.31,y-.34,v+.347,.127,.06,.014,0xa3967f,'metal');
 }
 const fanRing=new T.TorusGeometry(.328,.036,6,24);
@@ -81,7 +81,7 @@ function northlight(f,u,y,n,w,lit,glow){
   glazing(f,u,y,w,1.60,0x667984,0x64858f);
   for(let i=0;i<n;i++){
     const a=u+((i+.5)/n-.5)*w;
-    f.box(a,y,.228,.088,1.62,.121,0x93a0a0,'metal');
+    f.box(a,y,.232,.088,1.62,.106,0x93a0a0,'metal');
     if(i%3===1&&lit)glow.add(f.px(a+.18,.206),y+.53,f.pz(a+.18,.206),.28,.035,.016,lit,f.angle);
   }
 }
@@ -135,8 +135,8 @@ export function hall(k,glow,signs,x0,x1,z0,z1,h,coat,trim,side,title,sub,tint){
     }else if(style==='station'){
       for(const [u,a,top] of [[-len*.295,.302,cap-.58],[len*.035,.282,cap-.95],[len*.32,.198,cap-.38]]){
         f.box(u,(top+2.9)*.5,.18,len*a,top-2.9,.36,0x6e858a,'metal');
-        f.box(u,(top+3.24)*.5,.371,len*a-.28,top-3.24,.044,0x556f7c,'glass');
-        for(let m=u-len*a*.37;m<u+len*a*.4;m+=.43)f.box(m,(top+2.99)*.5,.428,.083,top-2.99,.18,0x9aa4a0,'metal');
+        f.box(u,(top+3.20)*.5,.371,len*a-.28,top-3.30,.044,0x556f7c,'glass');
+        for(let m=u-len*a*.37;m<u+len*a*.4;m+=.43)f.box(m,(top+2.96)*.5,.428,.083,top-3.04,.18,0x9aa4a0,'metal');
         glow.add(f.px(u,.427),top-.41,f.pz(u,.427),len*a*.7,.044,.065,0xb3d3d9,yaw);
       }
       northlight(upper,span*.04,cap+1.06,Math.floor(span*.96),span*.79,0xa7cfcf,glow);

@@ -137,13 +137,13 @@ function shrine(f){
 
 // Flush ashlar masonry matching collision box bounds so vision-solid agreement stays near 100%.
 function masonry(k,[x,z,w,d,h],rng){
-  k.box(x,(h-.08)/2,z,w-.02,h-.08,d-.02,russet);
+  k.box(x,(h-.08)/2,z,w-.06,h-.08,d-.06,russet);
   const rows=Math.ceil(h/.70);
   const tint=[ochre,0xbf8259,0xc0855e,0xb77851,0xb47654];
   for(let i=0;i<rows;i++){
     const dh=h/rows;
     for(const side of [-1,1])for(const cross of [true,false]){
-      const length=cross?w:d, off=(cross?d:w)/2;
+      const length=cross?w:(d-.05), off=(cross?d:w)/2;
       if(Math.abs((cross?z:x)+side*off)>(cross?24.1:26.1))continue;
       const n=Math.max(1,Math.ceil(length/1.75)+(i%2));
       for(let j=0;j<n;j++){
@@ -153,35 +153,35 @@ function masonry(k,[x,z,w,d,h],rng){
       }
     }
   }
-  k.box(x,h-.11,z,w+(h>2.2?.14:.03),.22,d+(h>2.2?.14:.03),sand);
+  k.box(x,h-.10,z,w+(h>2.2?.14:.04),.22,d+(h>2.2?.14:.04),sand);
   if(h>3.5){
     k.box(x,h-.44,z,w+.10,.12,d+.10,russet);
     for(const s of [-1,1]){
-      band(frontage(k,x,z,s<0?PI:0),h-.88,d/2+.02,w-.2);
-      band(frontage(k,x,z,s*half),h-.88,w/2+.02,d-.2);
+      band(frontage(k,x,z,s<0?PI:0),h-.88,d/2+.024,w-.2);
+      band(frontage(k,x,z,s*half),h-.88,w/2+.024,d-.2);
     }
     for(const a of [-1,1])for(const b of [-1,1]){
       const u=x+a*(w/2-.38), v=z+b*(d/2-.38);
-      k.box(u,(h-1.1)/2,v,.80,h-1.1,.80,0xc28959);
-      k.box(u,.28,v,.84,.56,.84,sand);
+      k.box(u,(h-1.1)/2,v,.82,h-1.1,.82,0xc28959);
+      k.box(u,.28,v,.88,.56,.88,sand);
     }
     const tiers=Math.min(3,Math.floor(h-2));
     for(let i=0;i<tiers;i++){
-      k.box(x,h+.22+i*.44,z,Math.max(1.2,w-.5-i*.6),.44,Math.max(1.2,d-.5-i*.6),i%2?ochre:0xb77f5e);
+      k.box(x,h+.23+i*.44,z,Math.max(1.2,w-.5-i*.6),.44,Math.max(1.2,d-.5-i*.6),i%2?ochre:0xb77f5e);
     }
   }else if(h>2.2&&h<=3.0){
     const hasMural=Math.abs(x)<7&&Math.abs(z)<15;
     for(const angle of [0,half,PI,PI*1.5]){
-      const f=frontage(k,x,z,angle), length=angle%PI?d:w, depth=(angle%PI?w:d)*.5+.015;
+      const f=frontage(k,x,z,angle), length=angle%PI?d:w, depth=(angle%PI?w:d)*.5+.022;
       band(f,h-.55,depth,length-.16,angle%PI?brick:jade);
-      if(length>=3.2&&!hasMural)seal(f,1.25,depth,.68);
+      if(length>=3.2&&!hasMural)seal(f,1.25,depth+.006,.68);
     }
   }else if(h<2&&w<5){
     for(const angle of [0,half,PI,PI*1.5]){
-      const f=frontage(k,x,z,angle), length=angle%PI?d:w, depth=(angle%PI?w:d)*.5+.012;
+      const f=frontage(k,x,z,angle), side=Boolean(angle%PI), length=side?d-.02:w+.04, depth=(side?w:d)*.5+.020;
       f.box(0,.10,depth,length,.20,.03,sand);
       f.box(0,h-.28,depth,length,.09,.03,brick);
-      if(h>1)seal(f,(h-.16)/2,depth,.42);
+      if(h>1)seal(f,(h-.16)/2,depth+.006,.42);
     }
   }
 }
@@ -242,23 +242,23 @@ function gate(k,[x,z,yaw,r,main]){
 
 function buildTerrace(k,[x,z,w,d,h,kind]){
   k.box(x,h/2,z,w,h,d,ochre);
-  k.box(x,h-.06,z,w+.02,.12,d+.02,sand);
+  k.box(x,h-.05,z,w+.03,.12,d+.03,sand);
   for(const angle of [0,half,PI,PI*1.5]){
-    const f=frontage(k,x,z,angle), len=angle%PI?d:w, depth=(angle%PI?w:d)/2+.012;
+    const f=frontage(k,x,z,angle), side=Boolean(angle%PI), len=side?d-.02:w+.04, depth=(side?w:d)/2+.015;
     f.box(0,.12,depth,len,.24,.03,russet);
-    if(h>1.1)band(f,h-.36,depth,len-.1,kind==='oasis'?jade:brick);
+    if(h>1.1)band(f,h-.36,depth+.006,len-.1,kind==='oasis'?jade:brick);
   }
   if(kind==='oasis'){
     // Recessed turquoise oasis basin inlaid cleanly on the West Reservoir Terrace deck.
-    k.box(x,h-.004,z,w-.65,.02,d-.85,0x25968d,'water');
+    k.box(x,h+.014,z,w-.65,.012,d-.85,0x25968d,'water');
     for(const s of [-1,1]){
-      k.box(x+s*(w/2-.24),h+.01,z,.24,.03,d-.35,cream);
-      k.box(x,h+.01,z+s*(d/2-.28),w-.28,.03,.24,cream);
+      k.box(x+s*(w/2-.24),h+.025,z,.24,.03,d-.35,cream);
+      k.box(x,h+.025,z+s*(d/2-.28),w-.52,.03,.24,cream);
     }
   }else if(kind==='gallery'){
     // Inlaid sun-stone paving border on the East Gallery Terrace.
-    k.box(x,h-.003,z,w-.55,.018,d-.65,cream,'pave');
-    k.box(x,h+.002,z,w-1.2,.016,d-1.4,jade,'pave');
+    k.box(x,h+.015,z,w-.55,.014,d-.65,cream,'pave');
+    k.box(x,h+.026,z,w-1.2,.012,d-1.4,jade,'pave');
   }
 }
 
@@ -372,8 +372,8 @@ function paving(k,rng){
 
 function easternGallery(k){
   for(const [px,pz] of galleryPiers){
-    for(let i=0;i<7;i++)k.cyl(px,(i+.5)*.5,pz,.44,.47,.498,i%2?sand:0xcf9265,'stone',10);
-    for(const y of [.17,3.33])k.box(px,y,pz,1.00,.34,1.00,cream);
+    for(let i=0;i<7;i++)k.cyl(px,(i+.5)*.5,pz,.44,.47,.496,i%2?sand:0xcf9265,'stone',10);
+    for(const y of [.17,3.34])k.box(px,y,pz,1.00,.34,1.00,cream);
     k.box(19.4,3.75,pz,7.6,.48,.64,russet);
   }
   k.box(22.8,4.08,10.0,1.06,.48,8.2,sand);
@@ -391,7 +391,8 @@ export function createMap(scene,options={}){
   const masonryList=[...perimeterWalls,...temples,...screenWalls,...lowCover];
   for(const [i,wall] of masonryList.entries()){
     solid(...wall);
-    if(draw)k.withArt('ruins/masonry/'+i,()=>masonry(k,wall,rng));
+    const vis=i===2||i===3?[wall[0],wall[1],wall[2],47.96,wall[4]]:wall;
+    if(draw)k.withArt('ruins/masonry/'+i,()=>masonry(k,vis,rng));
   }
   for(const [i,arch] of arches.entries()){
     const [x,z,yaw,r,main]=arch, base=main?3.1:2.62;
@@ -424,7 +425,7 @@ export function createMap(scene,options={}){
       ]){
         const f=frontage(k,x,z,yaw);
         f.box(0,y,0,1.34,1.76,.032,0x5a3a28,'wood');
-        wa.poster('/art/ruins/poster-mesa.jpg',f.px(0,.020),y,f.pz(0,.020),yaw,1.26,1.68,{roughness:.84});
+        wa.poster('/art/ruins/poster-mesa.jpg',f.px(0,.024),y,f.pz(0,.024),yaw,1.26,1.68,{roughness:.84});
       }
       // Ancient mineral-pigment sun-falcon murals painted onto weathered sandstone walls
       wa.decal('/art/ruins/mural-sun.png',3.6,1.22,14.46,0,2.84,1.80,{opacity:.92,roughness:.94});

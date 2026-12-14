@@ -8,6 +8,40 @@ import {loadDistrict} from './districts.js';
 import {highlands,createHighlandSky} from './highland-sky.js';
 import {createBots} from './bots.js';
 
+// Three.js r187 PCFShadowMap rotates a 5-tap Vogel disk with screen-space
+// interleavedGradientNoise(gl_FragCoord.xy), which requires TAA to denoise.
+// Without TAA it produces crawling crosshatch flicker across shadow penumbrae
+// and bot clothing whenever the camera turns or a bot moves. Replace it with a
+// deterministic 3x3 tent-weighted hardware sampler2DShadow PCF filter.
+const PCF_VOGEL_BLOCK = [
+  '\t\t\t\tvec2 radius = shadowRadius * texelSize;',
+  '\t\t\t\tfloat phi = interleavedGradientNoise( gl_FragCoord.xy ) * PI2;',
+  '\t\t\t\tshadow = (',
+  '\t\t\t\t\ttexture( shadowMap, vec3( shadowCoord.xy + vogelDiskSample( 0, 5, phi ) * radius, shadowCoord.z ) ) +',
+  '\t\t\t\t\ttexture( shadowMap, vec3( shadowCoord.xy + vogelDiskSample( 1, 5, phi ) * radius, shadowCoord.z ) ) +',
+  '\t\t\t\t\ttexture( shadowMap, vec3( shadowCoord.xy + vogelDiskSample( 2, 5, phi ) * radius, shadowCoord.z ) ) +',
+  '\t\t\t\t\ttexture( shadowMap, vec3( shadowCoord.xy + vogelDiskSample( 3, 5, phi ) * radius, shadowCoord.z ) ) +',
+  '\t\t\t\t\ttexture( shadowMap, vec3( shadowCoord.xy + vogelDiskSample( 4, 5, phi ) * radius, shadowCoord.z ) )',
+  '\t\t\t\t) * 0.2;',
+].join('\n');
+const PCF_STABLE_TENT = [
+  '\t\t\t\tvec2 stepUV = texelSize * clamp( shadowRadius * 0.5, 0.5, 1.0 );',
+  '\t\t\t\tshadow = (',
+  '\t\t\t\t\ttexture( shadowMap, vec3( shadowCoord.xy + vec2( -1.0, -1.0 ) * stepUV, shadowCoord.z ) ) +',
+  '\t\t\t\t\ttexture( shadowMap, vec3( shadowCoord.xy + vec2(  0.0, -1.0 ) * stepUV, shadowCoord.z ) ) * 2.0 +',
+  '\t\t\t\t\ttexture( shadowMap, vec3( shadowCoord.xy + vec2(  1.0, -1.0 ) * stepUV, shadowCoord.z ) ) +',
+  '\t\t\t\t\ttexture( shadowMap, vec3( shadowCoord.xy + vec2( -1.0,  0.0 ) * stepUV, shadowCoord.z ) ) * 2.0 +',
+  '\t\t\t\t\ttexture( shadowMap, vec3( shadowCoord.xy, shadowCoord.z ) ) * 4.0 +',
+  '\t\t\t\t\ttexture( shadowMap, vec3( shadowCoord.xy + vec2(  1.0,  0.0 ) * stepUV, shadowCoord.z ) ) * 2.0 +',
+  '\t\t\t\t\ttexture( shadowMap, vec3( shadowCoord.xy + vec2( -1.0,  1.0 ) * stepUV, shadowCoord.z ) ) +',
+  '\t\t\t\t\ttexture( shadowMap, vec3( shadowCoord.xy + vec2(  0.0,  1.0 ) * stepUV, shadowCoord.z ) ) * 2.0 +',
+  '\t\t\t\t\ttexture( shadowMap, vec3( shadowCoord.xy + vec2(  1.0,  1.0 ) * stepUV, shadowCoord.z ) )',
+  '\t\t\t\t) * 0.0625;',
+].join('\n');
+if (T.ShaderChunk.shadowmap_pars_fragment.includes(PCF_VOGEL_BLOCK)) {
+  T.ShaderChunk.shadowmap_pars_fragment = T.ShaderChunk.shadowmap_pars_fragment.replace(PCF_VOGEL_BLOCK, PCF_STABLE_TENT);
+}
+
 // Shared rigs and effects are detached first. The remaining graph belongs to this district.
 // A single texture can be the sky, environment, a material slot and a custom uniform.
 export function disposeMapScene(scene) {
@@ -39,7 +73,7 @@ export async function createMatchScene(district, {renderReference, effectsRoot, 
   scene.background=new T.Color(0xb8c5c5);
   scene.fog=air?.far?new T.Fog(air.fog,air.near,air.far)
     :new T.FogExp2(air?.fog??(cyber?0x53647a:0xbdc6be),air?.density??(cyber?.011:.0078));
-  const camera=new T.PerspectiveCamera(65,1,.045,265);
+  const camera=new T.PerspectiveCamera(65,1,.12,265);
   camera.rotation.order='YXZ';
   const sunDirection=new T.Vector3(...(air?.direction??[-.52,.75,.35])).normalize();
   const sun=new T.DirectionalLight(...(air?.sun??(cyber?[0xbcdcff,2.05]:[0xffebd5,3.85])));

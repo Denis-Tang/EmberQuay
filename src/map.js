@@ -89,9 +89,9 @@ function lowWall(k,x,z,length,yaw,height=.92){
 function quayShelter(k,x,z,w,d,h=2.45){
   k.box(x,h*.5,z,w,h,d,0xb8a388,'plaster');
   k.box(x,.28,z,w+.03,.56,d+.03,0x9e8f79,'stone');
-  k.box(x,h-.09,z,w+.06,.18,d+.06,sand,'stone');
+  k.box(x,h-.08,z,w+.06,.18,d+.06,sand,'stone');
   for(const sx of [-1,1])for(const sz of [-1,1]){
-    k.box(x+sx*(w*.5-.15),h*.5,z+sz*(d*.5-.15),.32,h,.32,0xc5b396,'stone');
+    k.box(x+sx*(w*.5-.15),(h-.18)*.5,z+sz*(d*.5-.15),.34,h-.18,.34,0xc5b396,'stone');
   }
   k.block(x-w*.5,x+w*.5,z-d*.5,z+d*.5,h);
 }
@@ -100,12 +100,12 @@ function quayShelter(k,x,z,w,d,h=2.45){
 function stoneTerrace(k,x,z,topW,topD,stepW,stepD){
   const build=(cx,cz,w,d,h)=>{
     k.box(cx,h*.5,cz,w,h,d,0xb7a488,'stone');
-    k.box(cx,h-.06,cz,w+.03,.12,d+.03,sand,'stone');
+    k.box(cx,h-.05,cz,w+.03,.12,d+.03,sand,'stone');
     k.box(cx,.16,cz,w+.02,.32,d+.02,granite,'stone');
     k.block(cx-w*.5,cx+w*.5,cz-d*.5,cz+d*.5,h);
   };
   build(x,z,topW,topD,1.48);
-  k.box(x,1.47,z,topW-.36,.03,topD-.36,flags[2],'pave');
+  k.box(x,1.495,z,topW-.36,.018,topD-.36,flags[2],'pave');
   for(const s of [-1,1])build(x,z+s*(topD*.5+stepD*.5),stepW,stepD,.74);
 }
 

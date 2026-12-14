@@ -65,10 +65,10 @@ function utilityPerimeter(k,glow,signs){
     const panels=id==='market'?[0x88827c,0x817d79]:id==='freight'?[0x7d8987,0x788183]:[0x6b7c83,0x6e7380];
     f.box(0,1.66,-.16,len,3.32,.80,coat);
     f.box(0,.26,.23,len,.52,.14,lateral?0x687471:0x68747a);
-    f.box(0,3.31,.13,len,.18,.33,0x8b929b,'metal');
+    f.box(0,3.31,.13,len,.18,.36,0x8b929b,'metal');
     f.box(0,2.21,.28,len,.069,.06,lateral?0x7b8283:0x7e8a90,'metal');
     for(let u=-len*.5+.65,j=0;u<len*.5-.3;u+=3.06,j++)k.withArt(`${id}-bay-${j}`,()=>{
-      f.box(u,1.71,.189,.207,3.41,.21,lateral?0x7e8584:0x82898d,'metal');
+      f.box(u,1.61,.189,.207,3.22,.21,lateral?0x7e8584:0x82898d,'metal');
       f.box(u+1.49,1.30,.255,2.65,1.45,.059,panels[j%3===0?0:1],'metal');
       if(j%2===0)f.box(u+1.5,2.66,.253,1.79,.34,.066,0x5d6b76,'metal');
       if(j%4===2)glow.add(f.px(u+.15,.306),2.64,f.pz(u+.15,.306),.19,.094,.057,0xd8c5ac,yaw);
@@ -131,15 +131,16 @@ function condenser(k,glow,signs){
 }
 
 function bridge(k,glow,signs){
-  const x=.50,z=-9.95,w=19,d=2.48;
-  solid(k,x,z,w,d,6.81,0x546674,'metal',4.24);
-  k.box(x,4.45,z,w+.08,.48,d+.19,0x83949a,'metal');
-  k.box(x,6.80,z,w+.20,.22,d+.24,0x8b9c9c,'metal');
+  const x=.50,z=-9.95,w=19,vw=18.92,d=2.48;
+  k.box(x,(6.81+4.24)*.5,z,vw,6.81-4.24,d,0x546674,'metal');
+  k.block(x-w*.5,x+w*.5,z-d*.5,z+d*.5,6.81,4.24);
+  k.box(x,4.45,z,vw,.48,d+.19,0x83949a,'metal');
+  k.box(x,6.80,z,vw,.22,d+.24,0x8b9c9c,'metal');
   for(const yaw of [0,PI]){
     const f=frontage(k,x,z,yaw);
-    f.box(0,5.57,1.249,w,1.82,.092,0x627d88,'glass');
-    f.box(0,4.76,1.31,w,.118,.095,ink.frame,'metal');
-    f.box(0,6.46,1.30,w,.141,.108,ink.frame,'metal');
+    f.box(0,5.57,1.249,vw-.04,1.82,.092,0x627d88,'glass');
+    f.box(0,4.76,1.31,vw,.118,.095,ink.frame,'metal');
+    f.box(0,6.46,1.30,vw,.141,.108,ink.frame,'metal');
     glow.add(x,4.746,f.pz(0,1.367),w-.23,.046,.046,0x8abfbf);
     for(let i=0;i<13;i++){
       const u=(i-6)*1.435;
@@ -166,14 +167,14 @@ function bridge(k,glow,signs){
 function transitBaffle(k,glow,signs,x,z,w,d,h,tint,accent,label){
   solid(k,x,z,w,d,h,0x55646c,'metal');
   k.box(x,.14,z,w+.03,.28,d+.03,0x434f56,'metal');
-  k.box(x,h-.05,z,w+.04,.10,d+.04,0x7d8c92,'metal');
+  k.box(x,h-.04,z,w+.04,.10,d+.04,0x7d8c92,'metal');
   const majorZ=d>w;
   const f1=frontage(k,x,z,majorZ?half:0), f2=frontage(k,x,z,majorZ?-half:PI);
-  const len=majorZ?d:w, v=(majorZ?w:d)/2+.012;
+  const len=majorZ?d:w, v=(majorZ?w:d)/2+.014;
   for(const f of [f1,f2]){
-    f.box(0,h*.52,v,len-.34,h*.62,.022,tint,'metal');
-    glow.add(f.px(0,v+.018),h-.26,f.pz(0,v+.018),len-.5,.045,.022,accent,f.angle);
-    if(label&&len>=3.2)signs.put(f,0,1.52,v+.022,Math.min(2.2,len-.8),.52,label,'NIGHT TIDE  /  SECTOR','#d6ede0',{panel:'#253846'});
+    f.box(0,h*.52,v,len-.34,h*.62,.024,tint,'metal');
+    glow.add(f.px(0,v+.020),h-.26,f.pz(0,v+.020),len-.5,.045,.022,accent,f.angle);
+    if(label&&len>=3.2)signs.put(f,0,1.52,v+.024,Math.min(2.2,len-.8),.52,label,'NIGHT TIDE  /  SECTOR','#d6ede0',{panel:'#253846'});
   }
 }
 
@@ -205,16 +206,16 @@ function pipeGantry(k){
 function loadingApron(k,glow,signs){
   k.withArt('apron-deck',()=>{
     solid(k,-12.7,-23.8,5.0,3.2,1.48,0x637378,'metal');
-    k.box(-12.7,1.44,-23.8,4.9,.08,3.1,0x7a8a8e,'metal');
+    k.box(-12.7,1.45,-23.8,4.9,.08,3.1,0x7a8a8e,'metal');
     glow.add(-12.7,1.41,-22.19,4.6,.05,.03,amber);
   });
   k.withArt('apron-step-west',()=>{
     solid(k,-16.1,-23.8,1.8,2.8,.74,0x707d79,'metal');
-    k.box(-16.1,.71,-23.8,1.82,.06,2.82,amber,'metal');
+    k.box(-16.1,.72,-23.8,1.82,.06,2.82,amber,'metal');
   });
   k.withArt('apron-step-east',()=>{
     solid(k,-9.3,-23.8,1.8,2.8,.74,0x707d79,'metal');
-    k.box(-9.3,.71,-23.8,1.82,.06,2.82,amber,'metal');
+    k.box(-9.3,.72,-23.8,1.82,.06,2.82,amber,'metal');
   });
   const dock=frontage(k,-12.7,-25.65,0);
   for(const u of [-4.4,4.4]){
@@ -230,12 +231,12 @@ function loadingApron(k,glow,signs){
 // Dual-approach East Market Elevated Transit Deck (0 -> 0.74 -> 1.48) with north & south steps.
 function marketDeck(k,glow,signs){
   solid(k,19.2,-1.4,3.6,4.8,1.48,0x676d7c,'metal');
-  k.box(19.2,1.44,-1.4,3.5,.08,4.7,0x848692,'metal');
+  k.box(19.2,1.45,-1.4,3.5,.08,4.7,0x848692,'metal');
   glow.add(17.39,1.41,-1.4,.03,.05,4.4,rose);
   glow.add(21.01,1.41,-1.4,.03,.05,4.4,rose);
   for(const [id,z] of [['south',1.9],['north',-4.7]])k.withArt(`market-deck-step-${id}`,()=>{
     solid(k,19.2,z,3.2,1.8,.74,0x787684,'metal');
-    k.box(19.2,.71,z,3.22,.06,1.82,rose,'metal');
+    k.box(19.2,.72,z,3.22,.06,1.82,rose,'metal');
   });
   const f=frontage(k,19.2,-1.4,-half);
   signs.put(f,0,.84,1.82,2.4,.54,'TRANSIT DECK','MARKET  ·  1.48 M','#f3bac1',{panel:'#453847'});

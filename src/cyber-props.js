@@ -142,18 +142,21 @@ export function casework(k,x,z,w,d,h,color,label,signs){
       signs.put(f,len*.23,h*.49,front+.04,.425,.153,label,'TIDE SERVICE','#f1cc8b');
     }
   }
-  for(const s of [-1,1])k.box(x+s*w*.32,h-.002,z,.062,.004,d*.88,0x778486,'metal');
+  for(const s of [-1,1])k.box(x+s*w*.32,h+.004,z,.062,.008,d*.88,0x778486,'metal');
   k.block(x-w*.5,x+w*.5,z-d*.5,z+d*.5,h);
 }
 
 export function cargo(k,x,z,w,d,h,color,serial,signs){
-  k.box(x,h*.50,z,w-.13,h*.96,d-.14,color,'metal');
+  k.box(x,h*.50,z,w-.14,h-.04,d-.14,color,'metal');
+  // Four corner posts placed once so adjacent walls never double-draw or Z-fight at corners or roofline.
+  for(const sx of [-1,1])for(const sz of [-1,1]){
+    k.box(x+sx*(w*.5-.085),h*.5,z+sz*(d*.5-.085),.17,h,.17,ink.frame,'metal');
+  }
   for(const [a,len,depth] of [[0,w,d],[PI,w,d],[half,d,w],[-half,d,w]]){
     const f=frontage(k,x,z,a), v=depth*.5;
-    for(const y of [.13,h-.12])f.box(0,y,v-.06,len,.24,.12,0x5c6970,'metal');
-    for(const u of [-len*.5+.076,len*.5-.076]){
-      f.box(u,h*.5,v-.078,.152,h,.151,ink.frame,'metal');
-      for(const y of [.15,h-.15])f.box(u,y,v+.001,.127,.104,.019,ink.edge,'metal');
+    for(const y of [.125,h-.125])f.box(0,y,v-.06,len-.34,.22,.10,0x5c6970,'metal');
+    for(const u of [-len*.5+.085,len*.5-.085]){
+      for(const y of [.15,h-.15])f.box(u,y,v+.006,.127,.104,.019,ink.edge,'metal');
     }
     const gates=len<depth;
     if(gates){
@@ -166,7 +169,7 @@ export function cargo(k,x,z,w,d,h,color,serial,signs){
     }else{
       for(let u=-len*.5+.3;u<len*.5-.18;u+=.235)f.box(u,h*.51,v-.03,.105,h-.43,.092,color,'metal');
       f.box(-len*.21,h*.66,v+.04,len*.37,.42,.08,0x384a51,'metal');
-      signs.put(f,-len*.21,h*.66,v+.082,len*.355,.385,serial,'TIDAL FREIGHT  /  NT','#edd496');
+      signs.put(f,-len*.21,h*.66,v+.086,len*.355,.385,serial,'TIDAL FREIGHT  /  NT','#edd496');
     }
   }
   k.block(x-w*.5,x+w*.5,z-d*.5,z+d*.5,h);

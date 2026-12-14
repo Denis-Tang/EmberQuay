@@ -165,19 +165,21 @@ function rotunda(k, rng) {
   // Solid conservatory core blocks cross-map sightlines while the giant lotus
   // blooms above it under the open glass dome.
   k.box(x, h * .5, z, w, h, d, 0x245a65, 'glass');
-  k.box(x, .42, z, w + .01, .84, d + .01, ivory, 'stone');
-  k.box(x, .92, z, w + .02, .10, d + .02, gold, 'metal');
-  k.box(x, h - .22, z, w + .02, .44, d + .02, ivory, 'stone');
-  k.box(x, h - .05, z, w + .03, .08, d + .03, teal, 'metal');
+  k.box(x, .42, z, w + .02, .84, d + .02, ivory, 'stone');
+  k.box(x, .92, z, w + .06, .10, d + .06, gold, 'metal');
+  k.box(x, h - .21, z, w + .05, .44, d + .05, ivory, 'stone');
+  k.box(x, h - .05, z, w + .07, .08, d + .07, teal, 'metal');
+  for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
+    k.box(x + sx * (w * .5 - .12), (h - .42) * .5, z + sz * (d * .5 - .12), .28, h - .42, .28, ivory, 'metal');
+  }
   faces(k, centerCore, (f, len) => {
-    for (const s of [-1, 1]) f.box(s * (len * .5 - .14), h * .5, .006, .28, h, .016, ivory, 'metal');
     for (let u = -len * .3; u <= len * .31; u += len * .3) {
-      f.box(u, h * .54, .006, .10, h - 1.0, .016, ivory, 'metal');
+      f.box(u, h * .54, .006, .10, h - 1.0, .032, ivory, 'metal');
     }
   });
   // Giant glowing lotus mounted cleanly above the plinth top (y >= 2.8).
   const baseY = h;
-  k.box(x, baseY + .01, z, w - .4, .02, d - .4, 0x204934, 'leaf');
+  k.box(x, baseY + .022, z, w - .4, .024, d - .4, 0x204934, 'leaf');
   k.cyl(0, baseY + 1.15, 0, .34, .60, 2.3, 0x297452, 'leaf');
   for (let i = 0; i < 9; i++) {
     const a = i * TAU / 9;
@@ -197,7 +199,7 @@ function rotunda(k, rng) {
   }
   for (let j = 0; j < 16; j++) {
     const a = TAU * j / 16;
-    rosette(k, rng, 1.9 * Math.sin(a), baseY, 1.9 * Math.cos(a), .62, 6, .7);
+    rosette(k, rng, 1.9 * Math.sin(a), baseY + .02, 1.9 * Math.cos(a), .62, 6, .7);
   }
   // Open glass dome spanning the four conservatory piers.
   dome(k, 0, canopyBase, 0, Math.hypot(7.8, 7.8), 13.2 - canopyBase);
@@ -214,7 +216,7 @@ function domePier(k, [x, z, w, d, h]) {
   k.box(x, h * .5, z, w, h, d, ivory, 'metal');
   k.box(x, .35, z, w + .02, .70, d + .02, ink, 'metal');
   k.box(x, 1.15, z, w + .02, .16, d + .02, gold, 'metal');
-  k.box(x, h - .28, z, w + .18, .56, d + .18, ivory, 'metal');
+  k.box(x, h - .27, z, w + .18, .56, d + .18, ivory, 'metal');
   k.box(x, h - .62, z, w + .08, .12, d + .08, gold, 'metal');
 }
 
@@ -223,27 +225,28 @@ function pavilion(k, rng, signs, { box, id, title, main }) {
   const west = x < 0, accent = west ? teal : gold, tint = west ? '#94ffdf' : '#ffd88c';
   // Flush architectural skin at body/eye height; overhangs sit strictly above y = 3.2.
   k.box(x, h * .5, z, w, h, d, 0x245a65, 'glass');
-  k.box(x, .42, z, w + .01, .84, d + .01, ivory, 'stone');
-  k.box(x, .92, z, w + .02, .09, d + .02, accent, 'metal');
+  k.box(x, .42, z, w + .016, .84, d + .016, ivory, 'stone');
+  k.box(x, .92, z, w + .032, .09, d + .032, accent, 'metal');
   k.box(x, h - .56, z, w + .06, .16, d + .06, ink, 'metal');
-  k.box(x, h - .26, z, w + .24, .52, d + .24, ivory, 'metal');
+  k.box(x, h - .25, z, w + .24, .52, d + .24, ivory, 'metal');
   k.box(x, h - .11, z, w + .28, .07, d + .28, accent, 'metal');
+  for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
+    const cx = x + sx * (w * .5 - .12), cz = z + sz * (d * .5 - .12);
+    k.box(cx, (h - .54) * .5, cz, .28, h - .54, .28, ivory, 'metal');
+    k.box(cx, 1.32, cz, .30, .24, .30, accent, 'metal');
+  }
   faces(k, box, (f, len) => {
-    for (const s of [-1, 1]) {
-      f.box(s * (len * .5 - .14), h * .5, .006, .28, h, .016, ivory, 'metal');
-      f.box(s * (len * .5 - .14), 1.32, .010, .29, .24, .018, accent, 'metal');
-    }
     const cols = Math.max(2, Math.round(len / 1.65));
     for (let i = 1; i < cols; i++) {
       const u = (i / cols - .5) * (len - .4);
-      f.box(u, h * .5, .006, .10, h - .4, .016, ivory, 'metal');
+      f.box(u, (h - .54) * .5, .006, .10, h - .54, .032, ivory, 'metal');
     }
     // High-mounted conservatory identification bands (strictly above eye height).
     if (main && len >= 5.5) {
       const sw = Math.min(3.5, len - 1.2);
-      f.box(0, 2.52, .018, sw + .08, 1.02, .036, ink, 'metal');
-      f.box(0, 2.00, .022, sw + .08, .06, .042, accent, 'metal');
-      signs?.put(f, 0, 2.52, .040, sw, .94, id + '  /  ' + title, 'SKY BLOOM    •    CONSERVATORY', tint,
+      f.box(0, 2.52, .014, sw + .08, 1.02, .048, ink, 'metal');
+      f.box(0, 2.00, .022, sw + .08, .06, .048, accent, 'metal');
+      signs?.put(f, 0, 2.52, .046, sw, .94, id + '  /  ' + title, 'SKY BLOOM    •    CONSERVATORY', tint,
         { panel: west ? '#134343' : '#60442d' });
     }
   });
@@ -251,7 +254,7 @@ function pavilion(k, rng, signs, { box, id, title, main }) {
   const crown = main ? 14 : 8;
   for (let i = 0; i < crown; i++) {
     const a = TAU * i / crown;
-    rosette(k, rng, x + Math.sin(a) * w * .38, h, z + Math.cos(a) * d * .38, .92, 6);
+    rosette(k, rng, x + Math.sin(a) * w * .38, h + .01, z + Math.cos(a) * d * .38, .92, 6);
   }
   if (main) {
     const r = Math.min(w, d) * .32;
@@ -265,34 +268,40 @@ function terrace(k, { box, upper }) {
   const [x, z, w, d, h] = box;
   const accent = x < 0 ? teal : gold;
   k.box(x, h * .5, z, w, h, d, ivory, 'stone');
-  k.box(x, .14, z, w + .01, .28, d + .01, ink, 'metal');
-  k.box(x, h - .09, z, w + .02, .12, d + .02, accent, 'metal');
+  k.box(x, .14, z, w + .016, .28, d + .016, ink, 'metal');
+  k.box(x, h - .09, z, w + .03, .12, d + .03, accent, 'metal');
   // Slatted conservatory viewing deck clearly reads as a climbable tactical terrace.
-  k.box(x, h - .016, z, w - .12, .032, d - .12, upper ? 0x6f8d88 : 0x8ea69f, 'pave');
+  k.box(x, h + .001, z, w - .12, .018, d - .12, upper ? 0x6f8d88 : 0x8ea69f, 'pave');
   const slats = Math.max(4, Math.floor(d / .48));
   for (let i = 0; i < slats; i++) {
     const sz = z + ((i + .5) / slats - .5) * (d - .22);
-    k.box(x, h + .002, sz, w - .24, .008, .05, ink, 'metal');
+    k.box(x, h + .014, sz, w - .24, .008, .05, ink, 'metal');
   }
-  faces(k, box, (f, len) => {
-    for (const s of [-1, 1]) f.box(s * (len * .5 - .12), h * .5, .008, .20, h, .018, ink, 'metal');
-    if (upper) f.box(0, h * .52, .008, len - .5, h * .42, .016, 0x2c646d, 'glass');
-  });
+  for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
+    k.box(x + sx * (w * .5 - .09), (h - .04) * .5, z + sz * (d * .5 - .09), .22, h - .04, .22, ink, 'metal');
+  }
+  if (upper) {
+    faces(k, box, (f, len) => {
+      f.box(0, h * .52, .006, len - .5, h * .42, .028, 0x2c646d, 'glass');
+    });
+  }
 }
 
 function trellisScreen(k, rng, box) {
   const [x, z, w, d, h] = box;
   const west = x < 0, accent = west ? teal : gold;
   k.box(x, h * .5, z, w, h, d, 0x2a6169, 'glass');
-  k.box(x, .42, z, w + .01, .84, d + .01, ivory, 'stone');
-  k.box(x, .90, z, w + .02, .08, d + .02, accent, 'metal');
-  k.box(x, h - .14, z, w + .02, .28, d + .02, ivory, 'stone');
-  k.box(x, h + .003, z, w - .26, .016, d - .26, 0x204934, 'leaf');
+  k.box(x, .42, z, w + .016, .84, d + .016, ivory, 'stone');
+  k.box(x, .90, z, w + .032, .08, d + .032, accent, 'metal');
+  k.box(x, h - .13, z, w + .03, .28, d + .03, ivory, 'stone');
+  k.box(x, h + .019, z, w - .26, .016, d - .26, 0x204934, 'leaf');
+  for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
+    k.box(x + sx * (w * .5 - .10), (h - .26) * .5, z + sz * (d * .5 - .10), .24, h - .26, .24, ivory, 'metal');
+  }
   faces(k, box, (f, len) => {
-    for (const s of [-1, 1]) f.box(s * (len * .5 - .11), h * .5, .007, .22, h, .016, ivory, 'metal');
     const bays = Math.max(2, Math.round(len / 1.3));
     for (let i = 1; i < bays; i++) {
-      f.box((i / bays - .5) * (len - .3), h * .52, .007, .08, h - .95, .016, ivory, 'metal');
+      f.box((i / bays - .5) * (len - .3), h * .52, .006, .08, h - .95, .028, ivory, 'metal');
     }
   });
   // Lush botanical crest sits strictly above y = h (>= 2.45), clear of all sightlines.
@@ -300,17 +309,17 @@ function trellisScreen(k, rng, box) {
   for (let i = 0; i < nx; i++) for (let j = 0; j < nz; j++) {
     const bx = x + (i / (nx - 1) - .5) * Math.max(.4, w - .9);
     const bz = z + (j / (nz - 1) - .5) * Math.max(.4, d - .9);
-    rosette(k, rng, bx, h, bz, .46 + rng() * .16, 6, .62);
-    if ((i + j) % 2 === 0) bloom(k, bx, h + .14, bz, .32 + rng() * .10, west ? corals : sunset);
+    rosette(k, rng, bx, h + .02, bz, .46 + rng() * .16, 6, .62);
+    if ((i + j) % 2 === 0) bloom(k, bx, h + .16, bz, .32 + rng() * .10, west ? corals : sunset);
   }
 }
 
 function gardenBed(k, rng, [x, z, w, d, h]) {
   const accent = x < 0 ? teal : gold;
   k.box(x, h * .50, z, w, h, d, ivory, 'stone');
-  k.box(x, .11, z, w + .01, .22, d + .01, ink, 'metal');
-  k.box(x, h - .13, z, w + .015, .075, d + .015, accent, 'metal');
-  k.box(x, h + .003, z, w - .3, .016, d - .3, 0x204934, 'leaf');
+  k.box(x, .11, z, w + .016, .22, d + .016, ink, 'metal');
+  k.box(x, h - .13, z, w + .026, .075, d + .026, accent, 'metal');
+  k.box(x, h + .011, z, w - .3, .018, d - .3, 0x204934, 'leaf');
   // Keep every plant inside the planter rim and strictly below the lowest eye
   // plane that can see over the rim (crouch for low jumpable beds, stand for mid beds).
   const clearance = eyeHeight(h < eyeHeight(1) ? 1 : 0) - h - .03;
@@ -318,7 +327,7 @@ function gardenBed(k, rng, [x, z, w, d, h]) {
   for (let i = 0; i < nx; i++) for (let j = 0; j < nz; j++) {
     const bx = x + (i / (nx - 1) - .5) * Math.max(.4, w - 1.0);
     const bz = z + (j / (nz - 1) - .5) * Math.max(.4, d - 1.0);
-    rosette(k, rng, bx, h, bz, .32 + rng() * .12, 6, clearance);
+    rosette(k, rng, bx, h + .015, bz, .32 + rng() * .12, 6, clearance);
     if (rng() < .32) bloom(k, bx, h + clearance * .18, bz, clearance * (.45 + rng() * .18), x > 0 ? sunset : corals);
   }
 }
@@ -338,18 +347,18 @@ function floor(k, rng) {
       k.box(x + .22, .005, side * 16.5, .04, .01, 17, route, 'pave');
     }
     if (side > 0) {
-      for (const radius of [4.1, 4.5, 8.2]) ring(k, 0, .004, 0, radius, .04, radius === 4.1 ? gold : teal, 56);
+      for (const radius of [4.1, 4.5, 8.2]) ring(k, 0, .008, 0, radius, .036, radius === 4.1 ? gold : teal, 56);
     }
     // Perimeter conservatory balustrade sits cleanly outside the +-26 playable deck.
     k.box(0, .26, side * 26.25, 53, .52, .50, ivory, 'metal');
-    k.box(side * 26.25, .26, 0, .50, .52, 53, ivory, 'metal');
+    k.box(side * 26.25, .26, 0, .50, .52, 51.96, ivory, 'metal');
     for (const y of [.80, 1.09]) {
       k.box(0, y, side * 26.25, 53, .08, .12, ink, 'metal');
-      k.box(side * 26.25, y, 0, .12, .08, 53, ink, 'metal');
+      k.box(side * 26.25, y, 0, .12, .08, 52.34, ink, 'metal');
     }
     for (let i = -25.5; i <= 25.5; i += 3) {
-      k.box(i, .74, side * 26.25, .10, .82, .12, ink, 'metal');
-      k.box(side * 26.25, .74, i, .12, .82, .10, ink, 'metal');
+      k.box(i, .74, side * 26.25, .10, .82, .15, ink, 'metal');
+      k.box(side * 26.25, .74, i, .15, .82, .10, ink, 'metal');
     }
   }
 }
@@ -425,7 +434,7 @@ export function createMap(scene, options) {
     const framed = (url, x, y, z, yaw, w, h, border = gold) => {
       const f = frontage(k, x, z, yaw);
       f.box(0, y, 0, w + .09, h + .09, .026, border, 'metal');
-      wa.poster(url, f.px(0, .016), y, f.pz(0, .016), yaw, w, h, { roughness: .62 });
+      wa.poster(url, f.px(0, .021), y, f.pz(0, .021), yaw, w, h, { roughness: .62 });
     };
     art('wall-art', () => {
       // Art Nouveau exhibition posters on all four faces of the central lotus conservatory

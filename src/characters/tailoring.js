@@ -135,10 +135,12 @@ export function cutUniform(material,bones,palette,variant){
       +.105*ridge((y+4.19+.21*Math.sin(legAng+.35))/.16)+.095*ridge((y+6.24-.26*Math.sin(legAng))/.13)+.085*ridge((y+6.67+.20*Math.sin(legAng-.4))/.13)
       +.085*ridge((y+.54-.55*Math.sin(legAng+.31))/.16)*front;
 
-    // Fitted athletic Crye-style combat drape: trims baggy bulk & rear seat puffiness.
+    // Fitted athletic Crye-style combat drape: trims baggy bulk & rear seat puffiness,
+    // and tucks lower ankle fabric cleanly inside the rigid leather boot collar.
     const seatTrim=1-.65*rear*bell((y+.35)/1.4);
-    const slack=(.072+.052*bell((y+1.8)/2)+.082*bell((y+6.3)/.85))*seatTrim;
-    const shift=THREE.MathUtils.lerp(THREE.MathUtils.lerp(.11+.07*bell((y-2.4)/1.0)+torsoCrease,slack+kneeCreases,ease(1.4-y,0,1.24)),sleeveEase+armCreases,sleeve);
+    const bootTuck=ease(-y,6.1,7.0);
+    const slack=(.072+.052*bell((y+1.8)/2)+.082*bell((y+6.3)/.85)*(1-bootTuck))*seatTrim;
+    const shift=THREE.MathUtils.lerp(THREE.MathUtils.lerp(.11+.07*bell((y-2.4)/1.0)+torsoCrease,slack+kneeCreases*(1-.7*bootTuck),ease(1.4-y,0,1.24)),sleeveEase+armCreases,sleeve);
     let px=x+nx*shift, py=y+ny*shift*.42, pz=z+nz*shift;
     px+=s*(.16*bell((y-4.85)/1.0)*ease(a,.55,1.55))*(1-sleeve);
     pz+=.08*front*bell((y-4.10)/1.2)*(1-sleeve);
@@ -146,6 +148,16 @@ export function cutUniform(material,bones,palette,variant){
     const under=(1-sleeve)*ease(y,1.85,2.55)*(1-ease(y,5.15,5.85));
     const backSafe=front*.20+(1-front)*.02;
     pz=.35+(pz-.35)*(1-backSafe*under);px*=1-.10*under;
+    const neckTuck=(1-sleeve)*ease(y,5.30,5.85);
+    if(neckTuck>.01){
+      px*=1-.22*neckTuck;
+      pz=.26+(pz-.26)*(1-.22*neckTuck);
+    }
+    if(bootTuck>.01){
+      const ax=s*pivot.ankle[0], az=pivot.ankle[2];
+      px=THREE.MathUtils.lerp(px,ax,.22*bootTuck);
+      pz=THREE.MathUtils.lerp(pz,az,.22*bootTuck);
+    }
 
     const p=point(px,py,pz);xyz.push(p.x,p.y,p.z);
     const e=sleeve*(.22+.78*ease(nz,-.32,.67))*(.009*ridge((along-2.08-.24*Math.sin(turn+.8))/.14)+.008*ridge((along-2.48+.22*Math.sin(turn))/.16));

@@ -31,7 +31,7 @@ export function createTransit(scene){
   }
   const rail=batch(track);
   rail.withArt('outer-loop-viaduct-deck',()=>{
-    rail.beam(0,9.71,0,126,.83,2.33,0x596774);rail.beam(0,10.14,0,126,.18,2.58,0x9aabb3);
+    rail.beam(0,9.71,0,126,.83,2.33,0x596774);rail.beam(0,10.14,0,126.06,.18,2.58,0x9aabb3);
   });
   for(let x=-60;x<=60;x+=12)rail.withArt(`outer-loop-viaduct-bay-${x}`,()=>{
     rail.beam(x,4.6,0,1.05,9.2,1.51,0x566472);rail.beam(x,8.7,0,2.1,1.2,1.8,0x687a87);

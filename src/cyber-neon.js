@@ -32,9 +32,10 @@ export function neonStreet(k,glow){
   function blade(x,y,z,w,h,yaw,id,bracket){
     const f=frontage(k,x,z,yaw),tube=[0x6effe3,0xff74b8,0xffba69,0x86ecdd,0xffa575,0xff809c][id];
     f.box(0,y,0,w+.11,h+.10,.26,0x293643,'metal');
-    face(f.px(0,.138),y,f.pz(0,.138),w,h,yaw,id,'front');face(f.px(0,-.138),y,f.pz(0,-.138),w,h,yaw+PI,id,'rear');
+    face(f.px(0,.142),y,f.pz(0,.142),w,h,yaw,id,'front');face(f.px(0,-.142),y,f.pz(0,-.142),w,h,yaw+PI,id,'rear');
     for(const a of [-.35,.36]){f.box(bracket*.51,y+a*h,0,Math.abs(bracket)+.12,.09,.14,0x394650,'metal');f.rod(bracket,y+(a+.12)*h,0,bracket*.37,y+a*h,0,.041,0x536266,'metal');}
-    f.box(-Math.sign(bracket)*w*.49,y,0,.095,h,.29,0x586775,'metal');for(const a of [-.40,.42])glow.add(f.px(-Math.sign(bracket)*w*.508,0),y+h*a,f.pz(-Math.sign(bracket)*w*.508,0),.041,h*.101,.29,tube,yaw);
+    const edgeSign=-Math.sign(bracket);
+    f.box(edgeSign*(w*.5+.092),y,0,.080,h+.124,.30,0x586775,'metal');for(const a of [-.40,.42])glow.add(f.px(edgeSign*(w*.5+.142),0),y+h*a,f.pz(edgeSign*(w*.5+.142),0),.042,h*.101,.324,tube,yaw);
   }
   for(const [site,...params] of [
     ['pump-audio',-5.41,5.49,6.35,1.02,4.24,.06,0,-1.1],['night-service-hotel',6.22,6.74,3.95,1.21,5.76,-.18,1,1.4],
@@ -50,7 +51,8 @@ export function neonStreet(k,glow){
   const points=[];for(let j=0;j<=10;j++){const t=j/10;points.push([25.1-.39*Math.sin(PI*t),5.42-.70*Math.sin(PI*t),14.4-14.2*t]);if(j)k.rod(...points[j-1],...points[j],.013,0x374049,'metal',6);}
   for(const i of [1,2,4,7,8]){const [x,y,z]=points[i],drop=i===4?.58:.39;k.rod(x,y,z,x,y-drop,z,.016,0x414a50,'metal',6);const cy=y-drop-.22,r=i===4?.24:.18;
     k.cyl(x,cy,z,r*.72,r, .34,0xa05a53,'fabric',12);k.cyl(x,cy-.21,z,r,r*.52,.10,0xb26b51,'fabric',12);
-    for(const a of [-.15,.16]){k.cyl(x,cy+a,z,r*(a<0?.99:.76),r*(a<0?.99:.76),.025,0x5d4943,'metal',12);glow.add(x-r*.94,cy+a*.26,z,.015,.026,r*.72,0xffc78b);}
+    k.cyl(x,cy-.162,z,r*1.04,r*1.04,.036,0x5d4943,'metal',12);k.cyl(x,cy+.172,z,r*.78,r*.78,.030,0x5d4943,'metal',12);
+    for(const a of [-.15,.16])glow.add(x-r*.94,cy+a*.26,z,.015,.026,r*.72,0xffc78b);
     glow.add(x-r*.85,cy,z,.03,.166,r*.67,0xffaa64);}
   return {batches:1,triangles:idx.length/3};
 }

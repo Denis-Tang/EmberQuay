@@ -58,7 +58,11 @@ export function wallArt(k, prefix = 'Wall Art') {
     }
     if (texture) {
       texture.colorSpace = T.SRGBColorSpace;
-      texture.anisotropy = 8;
+      texture.minFilter = T.LinearMipmapLinearFilter;
+      texture.magFilter = T.LinearFilter;
+      texture.generateMipmaps = true;
+      texture.wrapS = texture.wrapT = T.ClampToEdgeWrapping;
+      texture.anisotropy = 16;
     }
     return texture;
   }
@@ -88,26 +92,37 @@ export function wallArt(k, prefix = 'Wall Art') {
             map,
             transparent: true,
             opacity: b.opts.opacity ?? 0.96,
+            alphaTest: b.opts.alphaTest ?? 0.01,
             roughness: b.opts.roughness ?? 0.90,
             metalness: 0.02,
             depthWrite: false,
             polygonOffset: true,
             polygonOffsetFactor: -2,
-            polygonOffsetUnits: -2,
+            polygonOffsetUnits: -4,
             ...(em > 0 ? { emissiveMap: map, emissive: new T.Color(0xffffff), emissiveIntensity: em } : {}),
           });
         } else if (b.opts.backlit) {
-          mat = new T.MeshBasicMaterial({ map, toneMapped: false });
+          mat = new T.MeshBasicMaterial({
+            map,
+            toneMapped: false,
+            polygonOffset: true,
+            polygonOffsetFactor: -1,
+            polygonOffsetUnits: -2,
+          });
         } else {
           mat = new T.MeshStandardMaterial({
             map,
             roughness: b.opts.roughness ?? 0.72,
             metalness: b.opts.metalness ?? 0.06,
+            polygonOffset: true,
+            polygonOffsetFactor: -1,
+            polygonOffsetUnits: -2,
           });
         }
         mat.name = matName;
         const mesh = new T.Mesh(g, mat);
         mesh.name = matName;
+        mesh.castShadow = false;
         mesh.receiveShadow = !b.opts.backlit;
         if (b.kind === 'decal') mesh.renderOrder = 1;
         if (art) mesh.userData.artAuditRanges = b.ranges;

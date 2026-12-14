@@ -226,8 +226,8 @@ export function cargoCart(kit, x, z, { yaw = 0, seed = 1 } = {}) {
     for (let i = 0; i < segments; i++) {
       const a = i * TAU / segments, b = (i + 1) * TAU / segments;
       const pt = (r, t, dx = 0) => [wx + dx, cy + Math.cos(t) * r, Math.sin(t) * r];
-      p.rod(pt(.442, a), pt(.442, b), .037, 0x795a3e, 'wood', 5);
-      p.rod(pt(.467, a), pt(.467, b), .013, iron, 'metal', 5);
+      p.rod(pt(.432, a), pt(.432, b), .032, 0x795a3e, 'wood', 5);
+      p.rod(pt(.468, a), pt(.468, b), .013, iron, 'metal', 5);
       if (i % 2 === 0) p.rod(pt(.085, a), pt(.425, a), .025, 0x96704b, 'wood', 5);
     }
     p.rod([wx - .085, cy, 0], [wx + .085, cy, 0], .09, darkWood, 'wood', 10);
@@ -284,7 +284,7 @@ const BARREL_RADIUS = Math.max(...barrelStaves.map(([r]) => r), ...barrelHoops.m
 const HEAD_Y = .949, HEAD_THICKNESS = .026;
 
 function barrel(p, rng, rotation) {
-  p.mesh(lathe([[0, .003], [.349, .003], [.365, .024], ...barrelStaves.map(([r, h]) => [r - .013, h]), [0, .957]], 24), 0x564131, 'wood');
+  p.mesh(lathe([[0, .003], [.349, .003], [.365, .024], ...barrelStaves.map(([r, h]) => [r - .013, Math.min(h, .936)]), [.32, .918], [0, .918]], 24), 0x564131, 'wood');
   const step = TAU / 26;
   for (let i = 0; i < 26; i++) {
     const a = i * step + rotation;
@@ -471,8 +471,8 @@ export function terracottaPlanter(kit, x, z, { scale = 1, seed = 1, flowers = tr
   const terracotta = pick(rng, [0xb27453, 0xa35b45, 0xb16a4e, 0xa36f52]);
   p.mesh(lathe([[0, .006], [.217, .006], [.241, .045], [.245, .095], [.261, .127], [.298, .273], [.334, .419],
     [.366, .471], [.374, .482], [.375, .525], [.356, .55], [.318, .55], [.301, .515], [.292, .463], [.261, .292], [0, .28]], 26), terracotta, 'roof');
-  p.mesh(lathe([[.261, .139], [.265, .147], [.261, .155], [.259, .157]], 26), 0xc38b66, 'roof');
-  p.mesh(lathe([[.357, .476], [.378, .487], [.378, .503], [.361, .513]], 26), 0xc58b66, 'roof');
+  p.mesh(lathe([[.258, .139], [.278, .145], [.278, .154], [.260, .159]], 26), 0xc38b66, 'roof');
+  p.mesh(lathe([[.368, .476], [.389, .486], [.389, .504], [.370, .514]], 26), 0xc58b66, 'roof');
   p.cyl(0, .449, 0, .306, .285, .039, 0x4b4231, 'wood', 24);
   for (let i = 0; i < 8; i++) {
     const a = i * TAU / 8 + rng() * .17, s = Math.sin(a), c = Math.cos(a);
@@ -785,7 +785,7 @@ const boatSections = [ // z, half-beam at sheer, freeboard relative to the sea
 ];
 
 // Closed-bottom hull geometry with rows from keel to gunwale. The side-normal winding flips for port.
-function hullStrip(p, rows, color, mat, inward = false) {
+function hullStrip(p, rows, color, mat, inward = false, offset = 0) {
   const pos = [], tri = [];
   for (const side of [-1, 1]) {
     const start = pos.length / 3;
@@ -794,7 +794,7 @@ function hullStrip(p, rows, color, mat, inward = false) {
       for (let j = 0; j < rows.length; j++) {
         const [width, height] = rows[j];
         const tuck = Math.max(0, -z - 1.10) * (1 - height) * .23;
-        pos.push(side * (w * width * (inward ? .965 : 1)), mix(-.39 + .125 * (Math.abs(z) / 2.49) ** 2, y, height), z + tuck);
+        pos.push(side * (w * width * (inward ? .965 : 1) + offset), mix(-.39 + .125 * (Math.abs(z) / 2.49) ** 2, y, height), z + tuck);
         if (i && j) {
           const c = start + i * rows.length + j, b = c - 1, d = c - rows.length, a = d - 1;
           if ((side === 1) !== inward) tri.push(a, d, c, a, c, b);
@@ -810,8 +810,8 @@ export function fishingBoat(kit, x, z, { yaw = 0, scale = 1 } = {}) {
   const p = at(kit, x, z, yaw, scale, -1.02);
   hullStrip(p, [[0, 0], [.56, .15], [.80, .35], [.87, .48]], 0x8b5949, 'wood');
   hullStrip(p, [[.87, .48], [.94, .62], [.98, .80], [1, .965]], 0x447d79, 'wood');
-  hullStrip(p, [[.897, .529], [.910, .556]], 0x396863, 'wood');
-  hullStrip(p, [[.968, .722], [.978, .756]], 0x64958e, 'wood');
+  hullStrip(p, [[.897, .529], [.910, .556]], 0x396863, 'wood', false, .015);
+  hullStrip(p, [[.968, .722], [.978, .756]], 0x64958e, 'wood', false, .015);
   hullStrip(p, [[1, .963], [1.019, .984], [1.018, 1.028], [.976, 1.041]], 0xd0bd96, 'wood');
   hullStrip(p, [[.74, .32], [.86, .51], [.95, .78], [.982, 1.022]], 0x745f47, 'wood', true);
   for (const side of [-1, 1]) {

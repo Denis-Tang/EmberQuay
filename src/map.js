@@ -60,10 +60,11 @@ function pave(kit,rng){
     ['east-lanes',20.0,31.0,-27.0,21.0,.62,.84,setts,.60],
   ])kit.withArt(`harbor/paving/${id}`,()=>field(...args));
   kit.withArt('harbor/paving/piazza-border',()=>{
-    for(let x=-3.2;x<13.6;x+=.52)for(const z of [-9.4,10.2]){
-      kit.box(x+.24,.014,z,.48,.055,.32,x%2<1?0xb4a48b:0xa49780,'stone');
+    for(let i=0;i<33;i++)for(const z of [-9.4,10.2]){
+      const x=-3.12+i*.5115;
+      kit.box(x+.24,.014,z,.48,.055,.32,i%2?0xa49780:0xb4a48b,'stone');
     }
-    for(let z=-9.1;z<9.9;z+=.52)for(const x of [-3.2,13.6])
+    for(let z=-8.98;z<9.8;z+=.52)for(const x of [-2.96,13.6])
       kit.box(x,.014,z,.32,.055,.48,z%2<1?0xa89a87:0xafa28c,'stone');
   });
   kit.withArt('harbor/paving/quay-curb',()=>{
@@ -74,10 +75,10 @@ function pave(kit,rng){
 function lowWall(k,x,z,length,yaw,height=.92){
   const f=frontage(k,x,z,yaw);
   f.box(0,height*.48,0,length,height*.96,.48,0xa29682,'stone');
-  const layers=Math.round(height/.24);
+  const layers=Math.round(height/.24), faceH=height-.065;
   for(const side of [-1,1])for(let j=0;j<layers;j++)for(let u=-length*.5+.26;u<length*.5-.12;u+=.54){
     const a=u+(j%2)*.10, width=Math.max(.16,Math.min(.50,2*(length*.5-Math.abs(a))));
-    f.box(a,(j+.5)*height/layers,side*.245,width,height/layers-.015,.038,flags[(j+Math.round(Math.abs(u)*7))%flags.length]);
+    f.box(a,(j+.5)*faceH/layers,side*.245,width,faceH/layers-.015,.038,flags[(j+Math.round(Math.abs(u)*7))%flags.length]);
   }
   const n=Math.ceil(length/.72);
   for(let i=0;i<n;i++)f.box((i+.5-n/2)*length/n,height,0,length/n-.014,.12,.56,sand);
@@ -89,9 +90,10 @@ function lowWall(k,x,z,length,yaw,height=.92){
 function quayShelter(k,x,z,w,d,h=2.45){
   k.box(x,h*.5,z,w,h,d,0xb8a388,'plaster');
   k.box(x,.28,z,w+.03,.56,d+.03,0x9e8f79,'stone');
-  k.box(x,h-.09,z,w+.06,.18,d+.06,sand,'stone');
+  k.box(x,h-.08,z,w+.06,.18,d+.06,sand,'stone');
+  const ph=h-.73;
   for(const sx of [-1,1])for(const sz of [-1,1]){
-    k.box(x+sx*(w*.5-.15),h*.5,z+sz*(d*.5-.15),.32,h,.32,0xc5b396,'stone');
+    k.box(x+sx*(w*.5-.15),.56+ph*.5,z+sz*(d*.5-.15),.34,ph,.34,0xc5b396,'stone');
   }
   k.block(x-w*.5,x+w*.5,z-d*.5,z+d*.5,h);
 }
@@ -100,12 +102,12 @@ function quayShelter(k,x,z,w,d,h=2.45){
 function stoneTerrace(k,x,z,topW,topD,stepW,stepD){
   const build=(cx,cz,w,d,h)=>{
     k.box(cx,h*.5,cz,w,h,d,0xb7a488,'stone');
-    k.box(cx,h-.06,cz,w+.03,.12,d+.03,sand,'stone');
+    k.box(cx,h-.05,cz,w+.03,.12,d+.03,sand,'stone');
     k.box(cx,.16,cz,w+.02,.32,d+.02,granite,'stone');
     k.block(cx-w*.5,cx+w*.5,cz-d*.5,cz+d*.5,h);
   };
   build(x,z,topW,topD,1.48);
-  k.box(x,1.47,z,topW-.36,.03,topD-.36,flags[2],'pave');
+  k.box(x,1.495,z,topW-.36,.018,topD-.36,flags[2],'pave');
   for(const s of [-1,1])build(x,z+s*(topD*.5+stepD*.5),stepW,stepD,.74);
 }
 
@@ -137,8 +139,8 @@ function boundary(k){
   for(const [id,f,len,h] of [['north',n,60.6,3.67],['west',west,56.2,4.12]])k.withArt(`harbor/boundary/${id}-curtain-wall`,()=>{
     f.box(0,h*.5,-.08,len,h,.48,0xb4a58d,'plaster');
     f.box(0,h+.072,-.03,len+.11,.15,.64,0x9d8772);
-    f.box(0,.32,.105,len,.67,.25,0xa69782);
-    for(let u=-len*.5+.48;u<len*.5-.24;u+=4.8){
+    f.box(0,.32,.105,len+.04,.67,.25,0xa69782);
+    for(let u=-len*.5+.60;u<len*.5-.24;u+=4.8){
       f.box(u,h*.49,.16,.50,h*.98,.38,0xbba991);
       f.box(u,h+.08,.15,.66,.22,.50,0xc2b299);
       f.box(u,.21,.14,.68,.42,.56,0xae9d84);
@@ -381,18 +383,18 @@ export function createMap(scene,options){
   k.withArt('harbor/detail/market-laundry',()=>laundry(k,-8.1,6.65,14.8,7.1,6.65,14.2));
   k.withArt('harbor/detail/vico-laundry',()=>laundry(k,-12.6,5.45,2.4,-8.4,5.30,1.6));
   k.withArt('harbor/detail/emporio-awning',()=>awning(k,7.08,16.4,-PI*.5,4.2,{seed:15,height:3.08,reach:1.40}));
-  k.withArt('harbor/detail/forno-awning',()=>awning(k,-16.2,5.32,0,3.0,{seed:24,height:3.06,drop:.30,reach:1.15,striped:false}));
+  k.withArt('harbor/detail/forno-awning',()=>awning(k,-16.2,5.32,0,3.0,{seed:24,height:3.00,drop:.30,reach:1.15,striped:false}));
   // 4 Street signs + 4 Framed artworks (+ 10 house plates = 18 painted planes for test-districts.mjs).
   k.withArt('harbor/sign/via-del-faro',()=>streetSign(k,-8.08,1.94,18.4,PI*.5,'VIA DEL FARO','PORTO DI ROCCA','cream',1.01,.308));
   k.withArt('harbor/sign/vico-del-sale',()=>streetSign(k,-8.42,2.44,4.4,-PI*.5,'VICO DEL SALE','','cream',1.43,.31));
   k.withArt('harbor/sign/san-vero',()=>streetSign(k,17.8,1.72,-10.12,0,'S. VERO','PIAZZA  DELLA  FONTE','cream',1.11,.37));
-  k.withArt('harbor/sign/cantina-no-07',()=>streetSign(k,-8.42,2.82,5.3,-PI*.5,'CANTINA N. 07','VINO  ·  OLIO','rust',1.43,.39));
+  k.withArt('harbor/sign/cantina-no-07',()=>streetSign(k,-8.42,2.92,5.3,-PI*.5,'CANTINA N. 07','VINO  ·  OLIO','rust',1.43,.39));
   const pending=[];
   let muralStat=null;
   if(options?.batchGeometry!==false){
     k.withArt('harbor/artwork/east-piazza-fresco',()=>framedArtwork(k,20.48,1.92,3.4,-PI*.5,2.24,1.68,'fresco',{style:'stone',pending}));
-    k.withArt('harbor/artwork/vico-cantina',()=>framedArtwork(k,-5.0,1.86,6.32,0,1.05,1.40,'cantina',{pending}));
-    k.withArt('harbor/artwork/emporio-west',()=>framedArtwork(k,7.08,1.86,18.8,-PI*.5,1.05,1.40,'emporio',{pending}));
+    k.withArt('harbor/artwork/vico-cantina',()=>framedArtwork(k,-4.42,1.86,6.32,0,1.00,1.34,'cantina',{pending}));
+    k.withArt('harbor/artwork/emporio-west',()=>framedArtwork(k,7.08,1.86,16.22,-PI*.5,1.02,1.36,'emporio',{pending}));
     k.withArt('harbor/artwork/emporio-south',()=>framedArtwork(k,10.6,1.88,20.32,0,1.14,1.52,'emporio',{pending}));
   }
   boundary(k);

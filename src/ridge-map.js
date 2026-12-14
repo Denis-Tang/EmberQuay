@@ -70,16 +70,16 @@ function peaks(world){
 function campus(k){
   const r=random(7352);
   k.box(0,-.37,0,66,.74,62,0xc6d5e1,'pave');
-  for(const [x,z,angle,length] of [[0,-24.25,0,52.5],[0,24.25,PI,52.5],[-26.25,0,half,48.5],[26.25,0,-half,48.5]]){
+  for(const [x,z,angle,length,colLen] of [[0,-24.25,0,52.5,52.5],[0,24.25,PI,52.5,52.5],[-26.25,0,half,48.0,48.5],[26.25,0,-half,48.0,48.5]]){
     const f=frontage(k,x,z,angle);
     f.box(0,.50,0,length,1,.5,slate,'metal');
     f.box(0,1.06,0,length,.12,.52,ice,'pave');
-    f.box(0,.71,.255,length,.113,.025,orange,'metal');
+    f.box(0,.71,.256,length,.113,.022,orange,'metal');
     const lateral=!!x;
-    k.block(x-(lateral?.25:length/2),x+(lateral?.25:length/2),z-(lateral?length/2:.25),z+(lateral?length/2:.25),1.12);
+    k.block(x-(lateral?.25:colLen/2),x+(lateral?.25:colLen/2),z-(lateral?colLen/2:.25),z+(lateral?colLen/2:.25),1.12);
     for(let u=-length/2+.42;u<length/2;u+=3.6){
-      f.box(u,.57,0,.26,1.14,.52,steel,'metal');
-      f.box(u,1.16,0,.3,.08,.54,ice,'pave');
+      f.box(u,.565,0,.26,1.13,.56,steel,'metal');
+      f.box(u,1.16,0,.32,.08,.60,ice,'pave');
       const h=1.2+2.3*r();
       f.ball(u,h*.2,-2.2,2.8,h,2,slate,'stone',0);
       f.ball(u,h*.53,-2.4,2.79,h*.77,2.03,ice,'pave',0);
@@ -95,13 +95,17 @@ function campus(k){
     }
   }
   // Service road lanes & snowcat tread marks across the tightened courtyard.
-  for(const [x,z,yaw,length] of [[1.4,13.5,0,17],[-.4,-11.2,0,11],[-18.8,0,0,38],[19.0,0,0,38],[0,21.0,half,44],[0,-21.2,half,44]]){
+  // Separate N-S and E-W strips cleanly so lanes never intersect coplanarly or sit within 2mm of snow.
+  for(const [x,z,yaw,length,lift] of [[1.4,13.5,0,11.6,0],[-.4,-11.2,0,11,0],[-18.8,0,0,38.8,0],[19.0,0,0,38.8,0],[0,21.0,half,44,.008],[0,-21.2,half,44,.008]]){
     const f=frontage(k,x,z,yaw);
-    f.box(0,.001,0,3.2,.002,length,0xbccbd8,'pave');
+    f.box(0,.004+lift,0,3.2,.008,length,0xbccbd8,'pave');
     for(const side of [-1,1]){
-      f.box(side*.92,.003,0,.36,.005,length,0xadbfcf,'pave');
-      for(let s=-length/2+.56;s<length/2;s+=2.6)
-        f.box(side*2.05,.004,s,.09,.008,1.05,0xbc722c,'metal');
+      f.box(side*.92,.011+lift,0,.36,.006,length,0xadbfcf,'pave');
+      for(let s=-length/2+.56;s<length/2;s+=2.6){
+        const wx=f.px(side*2.05,s), wz=f.pz(side*2.05,s);
+        if(Math.abs(wx+1.0)<1.7&&Math.abs(wz-7.6)<1.15)continue;
+        f.box(side*2.05,.012+lift,s,.09,.008,1.05,0xbc722c,'metal');
+      }
     }
   }
   // Broken safety arc around the rotating instrument at z=-1.
@@ -138,12 +142,13 @@ function weatherMast(k,x,z,h){
 }
 
 function westLink(k,signs){
-  solid(k,-12.0,-.6,3.0,11.6,5.35,orange,3.5);
-  k.box(-12.0,5.46,-.6,3.3,.22,11.65,ice,'pave');
+  k.box(-12.0,4.425,-.6,3.0,1.85,11.54,orange,'metal');
+  k.block(-13.5,-10.5,-6.4,5.2,5.35,3.5);
+  k.box(-12.0,5.46,-.6,3.3,.22,11.50,ice,'pave');
   for(const s of [-1,1]){
     const f=frontage(k,-12.0,-.6,s*half);
-    f.box(0,4.46,1.51,11.6,1.38,.08,shadow,'metal');
-    f.box(0,3.55,1.54,11.6,.26,.18,steel,'metal');
+    f.box(0,4.46,1.51,11.50,1.38,.08,shadow,'metal');
+    f.box(0,3.55,1.54,11.50,.26,.18,steel,'metal');
     for(let i=0;i<9;i++){
       const u=(i-4)*1.24;
       f.box(u,4.45,1.56,1.14,1.20,.038,0x5f879b,'glass');
@@ -152,22 +157,28 @@ function westLink(k,signs){
     }
     f.box(0,4.42,1.69,3.71,1.22,.12,steel,'metal');
     signs.put(f,0,4.42,1.76,3.53,1.09,'WEST LINK','HABITAT  /  THERMAL','#f8dca3',{arrow:s>0?'right':'left'});
-    f.rod(-5.76,3.60,1.56,5.76,3.60,1.56,.11,steel);
+    f.rod(-5.74,3.60,1.56,5.74,3.60,1.56,.11,steel);
     for(let i=-5;i<=5;i+=2.5)f.box(i,3.62,1.57,.12,.30,.28,orange,'metal');
   }
 }
 
 function cabin(k,signs,x,z,w,d,h,color,title,code){
   solid(k,x,z,w,d,h,color);
-  k.box(x,.45,z,w+.06,.9,d+.06,steel,'metal');
+  k.box(x,.45,z,w+.09,.9,d+.09,steel,'metal');
   k.box(x,h-.07,z,w+.28,.24,d+.28,shadow,'metal');
   k.box(x,h+.12,z,w+.32,.17,d+.32,ice,'pave');
+  // Four corner structural columns placed once (below the roofline fascia) so corners never double-draw or Z-fight with the roof.
+  for(const sx of [-1,1])for(const sz of [-1,1]){
+    k.box(x+sx*(w/2-.04),(h-.18)/2,z+sz*(d/2-.04),.24,h-.18,.24,steel,'metal');
+  }
   for(const yaw of [0,PI,half,-half]){
     const f=frontage(k,x,z,yaw),side=Math.abs(yaw)===half;
     const width=side?d:w,v=(side?w:d)/2;
-    for(let i=-width/2+.15;i<width/2;i+=.68)
-      f.box(i,h*.49,v,.036,h-.45,.05,color===orange?ember:slate,'metal');
-    for(const s of [-1,1])f.box(s*(width/2-.14),h/2,v,.24,h,.16,steel,'metal');
+    for(let i=-width/2+.36;i<width/2-.32;i+=.68){
+      const y0=side?(Math.abs(i)<1.38?2.26:.92):(Math.abs(i+width*.23)<1.12?2.70:.92);
+      const y1=h-.20;
+      if(y1>y0+.05)f.box(i,(y0+y1)*.5,v+.012,.036,y1-y0,.04,color===orange?ember:slate,'metal');
+    }
     const y=h-1.36;
     f.box(0,y,v+.025,width-.46,1.34,.12,shadow,'metal');
     const n=Math.floor(width/1.5),gap=(width-.8)/n;
@@ -183,17 +194,17 @@ function cabin(k,signs,x,z,w,d,h,color,title,code){
       f.cyl(u,h+.022-len/2,v+.13,.042,0,len,0xc3ddeb,'pave',5);
     }
     for(const s of [-1,1]){
-      const u=s*(width/2-.18);
-      f.box(u,1.38,v+.05,.11,1.92,.05,orange,'metal');
-      for(let j=0;j<4;j++)f.box(u,.71+j*.31,v+.08,.11,.13,.02,ice,'metal');
+      const u=s*(width/2-.08);
+      f.box(u,1.38,v+.095,.11,1.92,.03,orange,'metal');
+      for(let j=0;j<4;j++)f.box(u,.71+j*.31,v+.116,.11,.13,.016,ice,'metal');
     }
     if(!side){
       const u=-width*.23;
-      f.box(u,1.29,v+.04,2.16,2.56,.10,steel,'metal');
-      f.box(u,1.23,v+.10,1.86,2.36,.06,shadow,'metal');
-      f.box(u,1.19,v+.135,.055,2.36,.025,slate,'metal');
-      for(const s of [-1,1])f.box(u+s*.48,1.59,v+.138,.66,.46,.04,0x7c9cb1,'glass');
-      f.box(u,2.63,v+.14,2.40,.13,.32,ice,'pave');
+      f.box(u,1.29,v+.055,2.16,2.56,.10,steel,'metal');
+      f.box(u,1.23,v+.115,1.86,2.36,.06,shadow,'metal');
+      f.box(u,1.19,v+.150,.055,2.36,.025,slate,'metal');
+      for(const s of [-1,1])f.box(u+s*.48,1.59,v+.153,.66,.46,.04,0x7c9cb1,'glass');
+      f.box(u,2.63,v+.155,2.40,.13,.32,ice,'pave');
       signs.put(f,width*.21,1.84,v+.055,width*.39,1.03,title,'FROST PEAK   /   0'+code,'#f6c985',{panel:'#233342'});
     }else{
       f.box(0,1.66,v+.04,2.68,1.16,.12,steel,'metal');
@@ -208,7 +219,7 @@ function cabin(k,signs,x,z,w,d,h,color,title,code){
     for(let j=-3;j<=3;j++)k.box(cx+j*.2,h+.55,z+.58,.068,.48,.04,shadow,'metal');
   }
   const pole=x+w*.34,bay=z+d*.30;
-  k.cyl(pole,h+.34,bay,.18,.31,.60,steel,'metal',8);
+  k.cyl(pole,h+.40,bay,.18,.31,.48,steel,'metal',8);
   k.cyl(pole,h+1.76,bay,.035,.08,3.0,steel,'metal',8);
   k.cyl(pole,h+3.23,bay,.072,.065,.22,orange,'metal',8);
   if(code%2===0){
@@ -225,7 +236,7 @@ function cabin(k,signs,x,z,w,d,h,color,title,code){
 function telescope(k,signs){
   const z=-1.0;
   for(const s of [-1,1]){
-    solid(k,s*2.8,z,1.8,4.8,3.95,steel);
+    solid(k,s*2.8,z,1.8,4.8,3.90,steel);
     k.box(s*2.8,2.79,z,1.85,.50,4.85,orange,'metal');
     k.box(s*2.8,.22,z,1.84,.44,4.84,slate,'metal');
     for(const side of [-1,1]){
@@ -242,24 +253,41 @@ function telescope(k,signs){
   // Parabolic collector, local normal (0, .6, .8).
   const at=(a,r,t=0)=>[Math.cos(a)*r,9.47+.8*Math.sin(a)*r+.6*(r*r*.089+t),z-.6*Math.sin(a)*r+.8*(r*r*.089+t)];
   const tip=at(0,0,4.72);
+  // Uniform center hub disc (r=0..0.84) avoids 32-way pie-seam aliasing at the dish apex;
+  // segmented alternating panels begin cleanly at r=0.84.
+  const hubP=[],hubPb=[],hubI=[];
   for(let i=0;i<32;i++){
-    const a=i*tau/32,b=(i+1)*tau/32,p=[],index=[];
-    for(let j=0;j<=7;j++){
+    const a=i*tau/32,b=(i+1)*tau/32,v=3*i;
+    hubP.push(...at(a,0),...at(a,.84),...at(b,.84));
+    hubPb.push(...at(a,0,-.03),...at(a,.84,-.03),...at(b,.84,-.03));
+    hubI.push(v,v+1,v+2);
+  }
+  const hubG=new T.BufferGeometry();
+  hubG.setAttribute('position',new T.Float32BufferAttribute(hubP,3));hubG.setIndex(hubI);hubG.computeVertexNormals();
+  k.mesh(hubG,0,0,0,1,1,1,0,0,0,0xc1d1de,'metal');hubG.dispose();
+  const hubBack=new T.BufferGeometry();
+  hubBack.setAttribute('position',new T.Float32BufferAttribute(hubPb,3));hubBack.setIndex(hubI.slice().reverse());hubBack.computeVertexNormals();
+  k.mesh(hubBack,0,0,0,1,1,1,0,0,0,slate,'metal');hubBack.dispose();
+  for(let i=0;i<32;i++){
+    const a=i*tau/32,b=(i+1)*tau/32,p=[],pb=[],index=[];
+    for(let j=1;j<=7;j++){
       const r=j*.84;
       p.push(...at(a,r),...at(b,r));
-      const v=2*j;
-      if(j){index.push(v-2,v,v+1);if(j>1)index.push(v-2,v+1,v-1);}
+      pb.push(...at(a,r,-.03),...at(b,r,-.03));
+      const v=2*(j-1);
+      if(j>1)index.push(v-2,v,v+1,v-2,v+1,v-1);
     }
     const g=new T.BufferGeometry();
     g.setAttribute('position',new T.Float32BufferAttribute(p,3));g.setIndex(index);g.computeVertexNormals();
-    k.mesh(g,0,0,0,1,1,1,0,0,0,i%4===0?0xc1d1de:ice,'metal');
-    const back=g.clone();back.setIndex(index.reverse());back.computeVertexNormals();
-    k.mesh(back,0,0,0,1,1,1,0,0,0,slate,'metal');
+    k.mesh(g,0,0,0,1,1,1,0,0,0,i%4===0?0xc1d1de:ice,'metal');g.dispose();
+    const back=new T.BufferGeometry();
+    back.setAttribute('position',new T.Float32BufferAttribute(pb,3));back.setIndex(index.slice().reverse());back.computeVertexNormals();
+    k.mesh(back,0,0,0,1,1,1,0,0,0,slate,'metal');back.dispose();
     k.rod(...at(a,5.88),...at(b,5.88),.105,orange,'metal',8);
     for(const radius of [2.52,4.2,5.04])
       k.rod(...at(a,radius,.006),...at(b,radius,.006),.025,slate,'metal',5);
     if(i%2===0){
-      for(let j=0;j<7;j++)k.rod(...at(a,j*.84,-.05),...at(a,(j+1)*.84,-.05),.083,steel);
+      for(let j=0;j<7;j++)k.rod(...at(a,j*.84,-.13),...at(a,(j+1)*.84,-.13),.083,steel);
       const collar=at(a,2.1,-1.72);
       k.rod(0,6.9,z,...collar,.092,steel);
       k.rod(...collar,...at(a,4.2,-.13),.092,steel);
@@ -273,13 +301,13 @@ function telescope(k,signs){
 // Dual-approach elevated arctic snowcat loading deck (0 -> 0.74 -> 1.48).
 function loadingDeck(k,x,z,topW,topD,stepW,stepD,label,signs){
   solid(k,x,z,topW,topD,1.48,0x556c7d);
-  k.box(x,1.44,z,topW-.12,.09,topD-.12,0x8ca3b3,'metal');
+  k.box(x,1.45,z,topW-.12,.08,topD-.12,0x8ca3b3,'metal');
   k.box(x,1.38,z,topW+.05,.12,topD+.05,orange,'metal');
   for(const s of [-1,1]){
     const sz=z+s*(topD/2+stepD/2);
     solid(k,x,sz,stepW,stepD,.74,slate);
-    k.box(x,.70,sz,stepW+.04,.09,stepD+.04,ice,'pave');
-    k.box(x,.60,sz+s*(stepD/2-.04),stepW-.1,.12,.06,orange,'metal');
+    k.box(x,.71,sz,stepW+.04,.08,stepD+.04,ice,'pave');
+    k.box(x,.59,sz+s*(stepD/2-.01),stepW-.1,.12,.06,orange,'metal');
   }
   const f=frontage(k,x,z,x<0?half:-half);
   signs.put(f,0,.80,topW/2+.03,2.2,.56,label,'LOADING DECK  ·  1.48 M','#f8dca3',{panel:'#233342'});
@@ -287,13 +315,18 @@ function loadingDeck(k,x,z,topW,topD,stepW,stepD,label,signs){
 
 function container(k,x,z,w,d,h,color=steel){
   solid(k,x,z,w,d,h,color);
-  k.box(x,h-.04,z,w+.03,.10,d+.03,ice,'pave');
+  // Snow cap sits cleanly proud of the container roof (+2cm) so roof & cap never Z-fight.
+  k.box(x,h-.02,z,w+.03,.08,d+.03,ice,'pave');
+  // Orange lashing straps wrap proud of the dark rim bars (+15mm) and terminate under the snow cap.
   for(const s of [-1,1]){
-    k.box(x+s*w*.36,h*.5,z,.14,h,d+.05,orange,'metal');
+    k.box(x+s*w*.36,(h-.05)*.5,z,.14,h-.05,d+.074,orange,'metal');
     for(const side of [0,half]){
       const f=frontage(k,x,z,side+(s>0?0:PI)),width=side?d:w,v=(side?w:d)/2;
-      for(const y of [.10,h-.15])f.box(0,y,v,width,.09,.05,shadow,'metal');
-      for(let j=0;j<5;j++)f.box((j-2)*width*.14,h*.48,v,.075,h-.34,.04,steel,'metal');
+      // Mitered perimeter rim bars (Z-side spans corners, X-side tucks inside) eliminate corner overlap.
+      const barW=side?d-.03:w+.044;
+      for(const y of [.09,h-.14])f.box(0,y,v,barW,.09,.044,shadow,'metal');
+      const ribH=Math.max(.12,h-.334), ribY=.142+ribH*.5;
+      for(let j=0;j<5;j++)f.box((j-2)*width*.14,ribY,v+.004,.075,ribH,.026,steel,'metal');
     }
   }
 }
@@ -362,13 +395,13 @@ export function createMap(scene,options={}){
     const panel=(url,x,y,z,yaw,w,h)=>{
       const f=frontage(k,x,z,yaw);
       f.box(0,y,0,w+.08,h+.08,.026,shadow,'metal');
-      wa.poster(url,f.px(0,.016),y,f.pz(0,.016),yaw,w,h,{roughness:.68,metalness:.14});
+      wa.poster(url,f.px(0,.021),y,f.pz(0,.021),yaw,w,h,{roughness:.68,metalness:.14});
     };
     k.withArt('station-graphics',()=>{
       // Swiss Alpine expedition posters mounted on clean cabin side flanks
       panel('/art/ridge/poster-observatory.jpg',-7.92,1.98,11.6,half,1.44,1.92);
-      panel('/art/ridge/poster-observatory.jpg',9.52,1.98,12.2,-half,1.44,1.92);
-      panel('/art/ridge/poster-observatory.jpg',7.62,1.98,-6.6,-half,1.44,1.92);
+      panel('/art/ridge/poster-observatory.jpg',9.54,1.98,12.60,-half,1.44,1.92);
+      panel('/art/ridge/poster-observatory.jpg',7.62,1.98,-6.40,-half,1.44,1.92);
       // Industrial telemetry & high-wind warning signboards on central windbreak containers
       panel('/art/ridge/sign-weather.jpg',-3.8,1.38,14.955,0,2.66,1.50);
       panel('/art/ridge/sign-weather.jpg',-3.8,1.38,12.645,PI,2.66,1.50);

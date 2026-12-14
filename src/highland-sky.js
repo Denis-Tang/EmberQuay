@@ -45,6 +45,7 @@ function cloudTexture(seed) {
   texture.wrapS = texture.wrapT = T.RepeatWrapping;
   texture.minFilter = T.LinearMipmapLinearFilter;
   texture.magFilter = T.LinearFilter;
+  texture.anisotropy = 16;
   texture.generateMipmaps = texture.needsUpdate = true;
   return texture;
 }
@@ -53,12 +54,13 @@ export function createHighlandSky(scene, id, sunDirection) {
   const air = highlands[id];
   const clock = { value: 0 };
   const tint = hex => ({ value: new T.Color(hex) });
+  const vapor = cloudTexture(air.seed);
   const sky = new T.Mesh(new T.SphereGeometry(1, 24, 12), new T.ShaderMaterial({
     side: T.BackSide, depthWrite: false, toneMapped: false,
     uniforms: {
       zenith: tint(air.sky), horizon: tint(air.fog), middle: tint(air.low), cloud: tint(air.cloud),
       sunDir: {value: sunDirection}, cover: {value: air.cover}, stretch: {value: air.stretch},
-      vapor: {value: cloudTexture(air.seed)}, clock, cloudSea: {value: id === 'garden'},
+      vapor: {value: vapor}, clock, cloudSea: {value: id === 'garden'},
     },
     vertexShader: /* glsl */ `
       varying vec3 ray;
@@ -98,6 +100,7 @@ export function createHighlandSky(scene, id, sunDirection) {
       }`,
   }));
   sky.name = id + ' / sky';
+  sky.material.userData.anisoTextures = [vapor];
   sky.frustumCulled = false;
   sky.renderOrder = 500;
   const art = artCatalogFor(sky);

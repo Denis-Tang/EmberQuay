@@ -53,7 +53,7 @@ export function createMap(scene,options){
       solid(k,0,s*24.3,53.2,.6,3.6,0x586580,'metal');
     }
   });
-  k.withArt('deck',()=>k.box(0,-.1,0,53,.2,49,0x53647c,'pave'));
+  k.withArt('deck',()=>k.box(0,-.114,0,53,.2,49,0x53647c,'pave'));
   for(const [id,list,paint] of [
     ['shop',shops,0x676b83],['radio',[booth],0x48516c],['kiosk',stalls,0x67597a],
     ['landing',landings,0x608394],['case',freight,0x987061],

@@ -125,21 +125,21 @@ export function shopWindows(k,glow,signs){
   const pos=[],uv=[],idx=[],norm=[],ranges=[],art=artCatalogFor(k.world),material='Night Tide / occupied shop leases';
   function window(x,z,yaw,w,style,title,sub){
     const f=frontage(k,x,z,yaw),y=1.66,h=1.34;
-    f.box(0,y,.060,w+.20,h+.19,.106,0x31434a,'metal');
+    f.box(0,y,.054,w+.20,h+.19,.108,0x31434a,'metal');
     const a=pos.length/3,first=idx.length;
-    for(const [u,v] of [[0,0],[1,0],[1,1],[0,1]]){pos.push(f.px((u-.5)*w,.119),y+(v-.5)*h,f.pz((u-.5)*w,.119));uv.push(.055+u*.89,1-(style+.95-v*.90)*.5);norm.push(Math.sin(yaw),0,Math.cos(yaw));}idx.push(a,a+1,a+2,a,a+2,a+3);
+    for(const [u,v] of [[0,0],[1,0],[1,1],[0,1]]){pos.push(f.px((u-.5)*w,.120),y+(v-.5)*h,f.pz((u-.5)*w,.120));uv.push(.055+u*.89,1-(style+.95-v*.90)*.5);norm.push(Math.sin(yaw),0,Math.cos(yaw));}idx.push(a,a+1,a+2,a,a+2,a+3);
     // This is a painted room below a parallax glaze, not a fixed-UV sign.
     if(art)ranges.push(art.record('geometry',{
       part:'painted-interior',designKey:style?'tea-shelves':'bookshelves',atlasTile:{x:0,y:style*tileHeight,width:atlasWidth,height:tileHeight},
       first,count:idx.length-first,firstVertex:a,vertexCount:pos.length/3-a,material,materialSlot:0,
     }));
-    for(const u of [-.33,-.02,.32]){f.box(u*w,y,.15,.06,h+.10,.062,0x475b5a,'metal');f.box(u*w+.024,y+.04,.186,.013,h*.95,.01,0x7b8b80,'metal');}
-    f.box(0,y-h*.50,.153,w+.27,.092,.17,0x8c9389,'metal');f.box(0,y+h*.31,.16,w,.031,.072,0x617778,'metal');
-    f.box(0,2.66,.10,w+.23,.519,.19,0x34434b,'metal');signs.put(f,.025,2.67,.201,w-.05,.39,title,sub,style?'#a6e6d6':'#ffca91',{panel:style?'#234749':'#543b36'});
+    for(const u of [-.33,-.02,.32]){f.box(u*w,y+.06,.148,.06,h+.06,.056,0x475b5a,'metal');f.box(u*w+.024,y+.04,.183,.013,h*.95,.014,0x7b8b80,'metal');}
+    f.box(0,y-h*.50,.153,w+.27,.092,.17,0x8c9389,'metal');f.box(0,y+h*.31,.168,w,.031,.068,0x617778,'metal');
+    f.box(0,2.66,.095,w+.23,.519,.18,0x34434b,'metal');signs.put(f,.025,2.67,.197,w-.05,.39,title,sub,style?'#a6e6d6':'#ffca91',{panel:style?'#234749':'#543b36'});
     for(const u of [-.35,.35])glow.add(f.px(u*w,.12),2.38,f.pz(u*w,.12),w*.23,.037,.066,style?0x9ce5cc:0xffc188,yaw);
   }
   k.withArt('paper-moon',()=>window(6.998,9.56,-Math.PI/2,5.05,0,'PAPER MOON','夜读书局   /   PAPERBACKS UNTIL DAWN'));
-  k.withArt('infusion-04',()=>window(-16.995,-10.15,-Math.PI/2,3.46,1,'INFUSION 04','散茶   /   TEA DISPENSARY'));
+  k.withArt('infusion-04',()=>window(-16.995,-11.35,-Math.PI/2,3.46,1,'INFUSION 04','散茶   /   TEA DISPENSARY'));
   k.withArt('green-cup',()=>window(13.60,-20.904,Math.PI,3.54,1,'GREEN CUP','TEA AND ROASTED RICE'));
   const mat=new T.MeshBasicMaterial({map:texture,color:new T.Color(1.21,1.21,1.21)});
   mat.userData.anisoTextures=[texture];

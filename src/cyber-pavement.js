@@ -105,10 +105,14 @@ export function finishPavement(world){
       .replace('#include <normal_fragment_maps>',`#include <normal_fragment_maps>
         vec3 pdx=dFdx(-vViewPosition), pdy=dFdy(-vViewPosition);
         vec3 pR1=cross(pdy,normal), pR2=cross(normal,pdx);
-        float pDet=dot(pdx,pR1);
+        float pDet=dot(pdx,pR1), pScale=abs(pDet);
         vec2 pD=vec2(dFdx(aggHeight),dFdy(aggHeight))*.0085;
-        vec3 pGrad=sign(pDet)*(pD.x*pR1+pD.y*pR2);
-        if(abs(pDet)>1e-9) normal=normalize(abs(pDet)*normal-pGrad);`)
+        if(pScale>1e-7){
+          vec3 pGrad=sign(pDet)*(pD.x*pR1+pD.y*pR2);
+          float pLen=length(pGrad);
+          if(pLen>pScale*.45) pGrad*=pScale*.45/pLen;
+          normal=normalize(pScale*normal-pGrad);
+        }`)
       .replace('#include <opaque_fragment>',`
         if(wet>0.){
           vec3 viewRay=normalize(streetP-cameraPosition);

@@ -6,7 +6,7 @@ import {ink,coloredBoxes,shutters,venetians} from './cyber-props.js';
 const PI=Math.PI, half=PI*.5;
 
 export function way(k,signs,f,u,y,v,w,h,title,sub,tint,opts){
-  f.box(u,y,v,w+.11,h+.09,.12,ink.frame,'metal');
+  f.box(u,y,v-.005,w+.11,h+.09,.11,ink.frame,'metal');
   signs.put(f,u,y,v+.062,w,h,title,sub,tint,opts);
 }
 
@@ -17,24 +17,24 @@ export function solid(k,x,z,w,d,h,c,m='stone',bottom=0){
 
 function pad(f,u,y,v,width,depth){
   f.box(u,y,v,width,.16,depth,0x747c7d,'metal');
-  f.box(u,y+.015,v+depth*.5,width,.11,.081,0xa7a59a,'metal');
+  f.box(u,y+.015,v+depth*.5,width+.028,.11,.081,0xa7a59a,'metal');
   f.rod(u-width*.45,y+.10,v+depth*.44,u-width*.45,y-.55,v-depth*.32,.041,ink.frame,'metal');
   f.rod(u+width*.45,y+.10,v+depth*.44,u+width*.45,y-.55,v-depth*.32,.041,ink.frame,'metal');
-  for(const offset of [-.5,-.22,.22,.5])f.box(u+offset*width,y+.42,v+depth*.42,.04,.76,.045,0x7d8a86,'metal');
-  for(const a of [.28,.78])f.box(u,y+a,v+depth*.42,width,.041,.042,0x9ba6a4,'metal');
+  for(const offset of [-.5,-.22,.22,.5])f.box(u+offset*width,y+.43,v+depth*.49,.04,.70,.044,0x7d8a86,'metal');
+  for(const a of [.28,.78])f.box(u,y+a,v+depth*.535,width+.064,.044,.044,0x9ba6a4,'metal');
 }
 
 function fan(f,u,y,v,c){
   f.box(u,y,v,1.01,1.03,.49,0x616d70,'metal');
-  f.box(u,y,v+.283,.88,.90,.108,0x81908e,'metal');
-  f.geo(fanRing,u,y,v+.352,0x465957,'metal');
-  f.geo(fanDisc,u,y,v+.338,0x3a454a,'metal');
+  f.box(u,y,v+.275,.88,.90,.100,0x81908e,'metal');
+  f.geo(fanRing,u,y,v+.356,0x465957,'metal');
+  f.geo(fanDisc,u,y,v+.337,0x3a454a,'metal');
   for(let i=0;i<5;i++){
     const a=i*PI*.4;
-    f.tilt(u+Math.cos(a)*.119,y+Math.sin(a)*.119,v+.360,.285,.088,.014,c,'metal',0,a-.51);
+    f.tilt(u+Math.cos(a)*.119,y+Math.sin(a)*.119,v+.358,.285,.088,.014,c,'metal',0,a-.51);
   }
-  for(let j=-3;j<=3;j++)f.box(u,y+j*.076,v+.382,.537,.015,.017,0x899493,'metal');
-  f.box(u+.31,y-.34,v+.347,.127,.06,.014,0xa3967f,'metal');
+  for(let j=-3;j<=3;j++)f.box(u,y+j*.076,v+.396,.537,.015,.017,0x899493,'metal');
+  f.box(u+.31,y-.34,v+.335,.127,.06,.020,0xa3967f,'metal');
 }
 const fanRing=new T.TorusGeometry(.328,.036,6,24);
 const fanDisc=new T.CircleGeometry(.318,24);
@@ -42,11 +42,12 @@ const fanDisc=new T.CircleGeometry(.318,24);
 function conduit(f,route,r,c,strap=0x809192){
   for(let j=1;j<route.length;j++){
     f.rod(...route[j-1],...route[j],r,c,'metal',8);
-    if(j<route.length-1)f.ball(...route[j],r*1.03,r*1.03,r*1.03,c,'metal',1);
+    if(j<route.length-1)f.ball(...route[j],r+.010,r+.010,r+.010,c,'metal',1);
     const [x,y,z]=route[j], [a,b,d]=route[j-1];
+    const sr=Math.max(r*1.38,r+.013);
     for(const t of [.18,.72]){
       const u=T.MathUtils.lerp(a,x,t), v=T.MathUtils.lerp(b,y,t), w=T.MathUtils.lerp(d,z,t);
-      f.rod(u+(x-a)*.013,v+(y-b)*.013,w+(z-d)*.013,u-(x-a)*.013,v-(y-b)*.013,w-(z-d)*.013,r*1.27,strap,'metal',8);
+      f.rod(u-(x-a)*.013,v-(y-b)*.013,w-(z-d)*.013,u+(x-a)*.013,v+(y-b)*.013,w+(z-d)*.013,sr,strap,'metal',8);
     }
   }
 }
@@ -54,7 +55,7 @@ function conduit(f,route,r,c,strap=0x809192){
 function mechanicalBay(f,glow,signs,k,len,live,tint){
   const h=3.37,a=len*.22,y=4.225;
   f.box(a,3.40,.115,len*.49,3.14,.23,0x667579,'metal');
-  f.box(a,3.40,.247,len*.45,2.96,.045,0x505f65,'metal');
+  f.box(a,3.40,.230,len*.45,2.96,.080,0x505f65,'metal');
   pad(f,a,h,.49,len*.47,.76);
   for(const x of [-.26,.25])fan(f,a+x*len*.38,y,.47,0x758b88);
   for(const [i,c] of [0x9a7c58,0x7c8d87,0x587a79].entries()){
@@ -62,8 +63,8 @@ function mechanicalBay(f,glow,signs,k,len,live,tint){
     conduit(f,[[u,.99,v],[u,b-.13,v],[u+.13,b,v],[len*.43,b,v],[len*.46,b+.14,v],[len*.46,5.3+i*.21,v]],i===0?.061:.039,c);
     f.box(u,.89,v,.17,.29,.16,ink.frame,'metal');
   }
-  f.box(-len*.18,2.71,.32,.41,.55,.312,0x879799,'metal');
-  glow.add(f.px(-len*.18,.489),2.83,f.pz(-len*.18,.489),.25,.081,.029,tint,f.angle);
+  f.box(-len*.37,2.71,.32,.41,.55,.312,0x879799,'metal');
+  glow.add(f.px(-len*.37,.489),2.83,f.pz(-len*.37,.489),.25,.081,.029,tint,f.angle);
   if(live){
     way(k,signs,f,a,2.50,.316,2.53,.46,'PUMP BUS','01  /  TIDAL RETURN','#e5bb81',{panel:'#47504d'});
     const pts=[f.px(a-len*.24,.10),f.px(a+len*.24,.90)], zs=[f.pz(a-len*.24,.10),f.pz(a+len*.24,.90)];
@@ -74,7 +75,7 @@ function mechanicalBay(f,glow,signs,k,len,live,tint){
 function glazing(f,u,y,w,h,frame=0x78868c,glass=0x617c85){
   f.box(u,y,.086,w+.096,h+.116,.177,frame,'metal');
   f.box(u,y,.183,w,h,.032,glass,'glass');
-  f.box(u,y-h*.5+.02,.226,w+.11,.078,.12,0x889498,'metal');
+  f.box(u,y-h*.5+.02,.220,w+.126,.078,.160,0x889498,'metal');
 }
 
 function northlight(f,u,y,n,w,lit,glow){
@@ -82,7 +83,7 @@ function northlight(f,u,y,n,w,lit,glow){
   for(let i=0;i<n;i++){
     const a=u+((i+.5)/n-.5)*w;
     f.box(a,y,.232,.088,1.62,.106,0x93a0a0,'metal');
-    if(i%3===1&&lit)glow.add(f.px(a+.18,.206),y+.53,f.pz(a+.18,.206),.28,.035,.016,lit,f.angle);
+    if(i%3===1&&lit)glow.add(f.px(a+.18,.212),y+.53,f.pz(a+.18,.212),.28,.035,.016,lit,f.angle);
   }
 }
 
@@ -108,7 +109,7 @@ export function hall(k,glow,signs,x0,x1,z0,z1,h,coat,trim,side,title,sub,tint){
     const upper=frontage(k,xUp+sn*(Math.abs(sn)>.5?wUp:dUp)*.5,zUp+cs*(Math.abs(cs)>.5?dUp:wUp)*.5,yaw);
     // Keep the darker splash course below body height on the freight-facing wall.
     const freightFoot=style==='freight'&&live;
-    f.box(0,freightFoot?.231:.17,.045,len,freightFoot?.462:.34,.09,freightFoot?0x6a7470:0x626d75);
+    f.box(0,freightFoot?.231:.17,.045,len-.74,freightFoot?.462:.34,.09,freightFoot?0x6a7470:0x626d75);
     for(const u of [-len*.5+.19,len*.5-.19]){
       f.box(u,cap*.50,.15,.38,cap,.31,style==='market'?0x9e8088:0x859599,'metal');
       f.box(u,1.32,.32,.052,2.1,.051,style==='market'?0xb28b91:0x869c98,'metal');
@@ -128,7 +129,7 @@ export function hall(k,glow,signs,x0,x1,z0,z1,h,coat,trim,side,title,sub,tint){
       }
       for(const u of [-span*.25,span*.26])glazing(upper,u,cap+.86,span*.36,.97,0x746979,0x6b7588);
       if(yaw===-half||live){
-        for(const [u,y] of [[len*.34,2.52],[len*.36,3.12]])fan(f,u,y,.32,0x8e8187);
+        for(const [u,y] of [[len*.30,2.68],[len*.41,2.68]])fan(f,u,y,.32,0x8e8187);
         conduit(f,[[-len*.39,1.10,.30],[-len*.39,3.30,.30],[-len*.31,3.49,.30],[len*.44,3.49,.30]],.042,0x856b77);
         conduit(f,[[-len*.35,.98,.37],[-len*.35,3.16,.37],[-len*.25,3.33,.37],[len*.34,3.33,.37]],.030,0xa18a8d);
       }
@@ -141,19 +142,19 @@ export function hall(k,glow,signs,x0,x1,z0,z1,h,coat,trim,side,title,sub,tint){
       }
       northlight(upper,span*.04,cap+1.06,Math.floor(span*.96),span*.79,0xa7cfcf,glow);
     }else{
-      for(const y of [3.42,cap-.88])f.box(0,y,.085,len,.16,.169,0x928776,'metal');
+      for(const y of [3.42,cap-.88])f.box(0,y,.085,len-.74,.16,.169,0x928776,'metal');
       for(const [u,a,y] of [[-len*.277,.34,4.6],[len*.10,.33,cap-1.62]]){
         f.box(u,y,.18,len*a,1.49,.36,0x647477,'metal');
         venetians(f,u,y,.372,len*a-.29,1.27,0x84908c);
       }
-      for(let u=-len*.46;u<=len*.46;u+=len*.115)f.box(u,(cap+3.6)*.5,.133,.108,cap-3.78,.216,0x788282,'metal');
+      for(let u=-len*.42;u<=len*.421;u+=len*.105)f.box(u,(cap+3.6)*.5,.133,.108,cap-3.78,.216,0x788282,'metal');
       upper.box(0,cap+.75,.088,span*.82,.91,.176,0x6c797c,'metal');
       for(let u=-span*.37;u<span*.39;u+=.26)upper.box(u,cap+.76,.208,.053,.78,.11,0x858a80,'metal');
     }
     if(live){
       shutters(f,-len*.18,Math.min(3.2,len*.38),2.58,trim);
-      way(k,signs,f,-len*.15,2.96,.187,Math.min(4.4,len*.65),.51,title,sub,tint);
-      if(style!=='pump')venetians(f,len*.28,1.69,.088,Math.min(1.69,len*.23),.82);
+      way(k,signs,f,-len*.15,2.96,style==='pump'?.300:.187,Math.min(4.4,len*.65),.51,title,sub,tint);
+      if(style!=='pump')venetians(f,style==='freight'?-len*.39:len*.28,1.69,.088,Math.min(1.69,len*.23),.82);
     }
   });
 }
@@ -191,26 +192,26 @@ export function skyline(k){
         mass(face*.25,h+3.10,-depth*.19,.115,4.7,.115,0x657187);
         mass(face*.25,h+5.48,-depth*.19,.18,.18,.16,0xc88e92);
       }else if(kind===3){
-        mass(face*.34,top-1.77,0,face*.32,.49,depth*1.115,0x728095);
-        mass(-face*.34,top-3.8,0,face*.31,.39,depth*1.11,0x657386);
-        for(let y=top+.89;y<h-.24;y+=1.71)slab(0,y,depth*.305,face*.43,.12,0x93aab2);
+        mass(face*.34,top-1.77,0,face*.32,.49,depth*1.16,0x728095);
+        mass(-face*.34,top-3.8,0,face*.31,.39,depth*1.15,0x657386);
+        for(let y=top+.89;y<h-.24;y+=1.71)slab(0,y,depth*.303+(distant?.22:.12),face*.43,.12,0x93aab2);
       }else{
         mass(-face*.20,h-.36,-depth*.096,face*.25,.81,depth*.92,0x655f76);
         mass(face*.21,h-.36,-depth*.099,face*.25,.81,depth*.92,0x655f76);
       }
       if(!distant){
-        const a=depth*.5+.026;
+        const a=depth*.5+.08;
         if(kind!==4)for(let y=4.3;y<top-1;y+=1.48+(kind%2)*.20)slab(0,y,a,face*.984,.073,0x647182);
         else for(let u=-face*.41;u<face*.42;u+=face*.158)slab(u,(top+3)*.5,a,.066,top-3,0x727384);
         if(kind===2||kind===3){
-          slab(face*.34,(top+5)*.5,a+.014,.08,top-5,0x82aebd);
-          slab(face*.382,(top+7)*.5,a+.015,.030,top-7,0xabb8bf);
+          slab(face*.34,(top+5)*.5,a+.12,.08,top-5,0x82aebd);
+          slab(face*.382,(top+7)*.5,a+.16,.030,top-7,0xabb8bf);
         }
       }
       for(const floorOffset of [0,1]){
         const cols=kind===3?4:kind===2?6:kind===4?7:5;
         const ys=distant?2.73:kind===0?1.62:1.44;
-        const onFace=depth*.5+.036;
+        const onFace=depth*.5+(distant?.24:.14);
         const dy=floorOffset*.48;
         for(let y=5+dy;y<top-.65;y+=ys)for(let j=0;j<cols;j++){
           const bright=r();if(bright<(floorOffset===0?.40:.87))continue;
@@ -218,7 +219,7 @@ export function skyline(k){
           slab(u,y,onFace,face/cols*(kind===4?.58:kind===2?.27:.49),.16+r()*.21,c);
           if(!distant&&floorOffset===0&&r()>.87){
             const flank=j%2?half:-half,sub=depth/cols*(kind===2?.28:.51);
-            lines.add(x+cs*Math.sign(j-cols*.5)*(face*.5+.018)+sn*u,y,z-sn*Math.sign(j-cols*.5)*(face*.5+.018)+cs*u,sub,.21,1,c,yaw+flank);
+            lines.add(x+cs*Math.sign(j-cols*.5)*(face*.5+.12)+sn*u,y,z-sn*Math.sign(j-cols*.5)*(face*.5+.12)+cs*u,sub,.21,1,c,yaw+flank);
           }
         }
       }

@@ -174,7 +174,7 @@ function rotunda(k, rng) {
   }
   faces(k, centerCore, (f, len) => {
     for (let u = -len * .3; u <= len * .31; u += len * .3) {
-      f.box(u, h * .54, .006, .10, h - 1.0, .032, ivory, 'metal');
+      f.box(u, (h + .54) * .5, .006, .10, h - 1.40, .032, ivory, 'metal');
     }
   });
   // Giant glowing lotus mounted cleanly above the plinth top (y >= 2.8).
@@ -226,7 +226,7 @@ function pavilion(k, rng, signs, { box, id, title, main }) {
   // Flush architectural skin at body/eye height; overhangs sit strictly above y = 3.2.
   k.box(x, h * .5, z, w, h, d, 0x245a65, 'glass');
   k.box(x, .42, z, w + .016, .84, d + .016, ivory, 'stone');
-  k.box(x, .92, z, w + .032, .09, d + .032, accent, 'metal');
+  k.box(x, .92, z, w + .024, .09, d + .024, accent, 'metal');
   k.box(x, h - .56, z, w + .06, .16, d + .06, ink, 'metal');
   k.box(x, h - .25, z, w + .24, .52, d + .24, ivory, 'metal');
   k.box(x, h - .11, z, w + .28, .07, d + .28, accent, 'metal');
@@ -237,9 +237,10 @@ function pavilion(k, rng, signs, { box, id, title, main }) {
   }
   faces(k, box, (f, len) => {
     const cols = Math.max(2, Math.round(len / 1.65));
+    const m0 = .97, m1 = h - .64;
     for (let i = 1; i < cols; i++) {
       const u = (i / cols - .5) * (len - .4);
-      f.box(u, (h - .54) * .5, .006, .10, h - .54, .032, ivory, 'metal');
+      f.box(u, (m0 + m1) * .5, .006, .10, m1 - m0, .032, ivory, 'metal');
     }
     // High-mounted conservatory identification bands (strictly above eye height).
     if (main && len >= 5.5) {
@@ -278,11 +279,11 @@ function terrace(k, { box, upper }) {
     k.box(x, h + .014, sz, w - .24, .008, .05, ink, 'metal');
   }
   for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
-    k.box(x + sx * (w * .5 - .09), (h - .04) * .5, z + sz * (d * .5 - .09), .22, h - .04, .22, ink, 'metal');
+    k.box(x + sx * (w * .5 - .09), (h - .15) * .5, z + sz * (d * .5 - .09), .22, h - .15, .22, ink, 'metal');
   }
   if (upper) {
     faces(k, box, (f, len) => {
-      f.box(0, h * .52, .006, len - .5, h * .42, .028, 0x2c646d, 'glass');
+      f.box(0, h * .52, .003, len - .5, h * .42, .020, 0x2c646d, 'glass');
     });
   }
 }
@@ -292,16 +293,17 @@ function trellisScreen(k, rng, box) {
   const west = x < 0, accent = west ? teal : gold;
   k.box(x, h * .5, z, w, h, d, 0x2a6169, 'glass');
   k.box(x, .42, z, w + .016, .84, d + .016, ivory, 'stone');
-  k.box(x, .90, z, w + .032, .08, d + .032, accent, 'metal');
+  k.box(x, .90, z, w + .024, .08, d + .024, accent, 'metal');
   k.box(x, h - .13, z, w + .03, .28, d + .03, ivory, 'stone');
   k.box(x, h + .019, z, w - .26, .016, d - .26, 0x204934, 'leaf');
   for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
-    k.box(x + sx * (w * .5 - .10), (h - .26) * .5, z + sz * (d * .5 - .10), .24, h - .26, .24, ivory, 'metal');
+    k.box(x + sx * (w * .5 - .10), (h - .27) * .5, z + sz * (d * .5 - .10), .24, h - .27, .24, ivory, 'metal');
   }
   faces(k, box, (f, len) => {
     const bays = Math.max(2, Math.round(len / 1.3));
+    const m0 = .94, m1 = h - .27;
     for (let i = 1; i < bays; i++) {
-      f.box((i / bays - .5) * (len - .3), h * .52, .006, .08, h - .95, .028, ivory, 'metal');
+      f.box((i / bays - .5) * (len - .3), (m0 + m1) * .5, .004, .08, m1 - m0, .024, ivory, 'metal');
     }
   });
   // Lush botanical crest sits strictly above y = h (>= 2.45), clear of all sightlines.
@@ -310,7 +312,7 @@ function trellisScreen(k, rng, box) {
     const bx = x + (i / (nx - 1) - .5) * Math.max(.4, w - .9);
     const bz = z + (j / (nz - 1) - .5) * Math.max(.4, d - .9);
     rosette(k, rng, bx, h + .02, bz, .46 + rng() * .16, 6, .62);
-    if ((i + j) % 2 === 0) bloom(k, bx, h + .16, bz, .32 + rng() * .10, west ? corals : sunset);
+    if ((i + j) % 2 === 0) bloom(k, bx, h + .24, bz, .32 + rng() * .10, west ? corals : sunset);
   }
 }
 

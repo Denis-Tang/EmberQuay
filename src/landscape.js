@@ -394,7 +394,7 @@ export function createLandscape(scene, { sunDirection } = {}) {
 
   // A submerged solid plinth closes tiny pavement seams without replacing the
   // town's finished opaque surface or adding playable collision outside it.
-  const underlay = new T.Mesh(new T.BoxGeometry(60.4, 1.57, 55.8), new T.MeshStandardMaterial({ color: 0x777266, roughness: 0.96 }));
+  const underlay = new T.Mesh(new T.BoxGeometry(60.2, 1.57, 55.6), new T.MeshStandardMaterial({ color: 0x777266, roughness: 0.96 }));
   underlay.name = 'Quay / stone foundation';
   underlay.position.set(1.0, -0.895, 0.8);
   recordMesh(art, underlay, 'foundation/quay-plinth', 'submerged-quay-foundation', 'quay-stone');

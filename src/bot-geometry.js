@@ -89,8 +89,9 @@ export function createBotGeometry() {
     for(let i=0;i<data.length;i++){const p=data.charCodeAt(i)*3,k=(layer*width*height+i)*4;
       texels[k]=rgb.charCodeAt(p);texels[k+1]=rgb.charCodeAt(p+1);texels[k+2]=rgb.charCodeAt(p+2);texels[k+3]=255;}});
   const complexion=new THREE.DataTexture(texels,width,height*faces.length);complexion.colorSpace=THREE.SRGBColorSpace;
-  complexion.minFilter=THREE.LinearMipmapLinearFilter;complexion.magFilter=THREE.LinearFilter;complexion.generateMipmaps=true;complexion.wrapS=THREE.RepeatWrapping;complexion.needsUpdate=true;
+  complexion.minFilter=THREE.LinearMipmapLinearFilter;complexion.magFilter=THREE.LinearFilter;complexion.generateMipmaps=true;complexion.anisotropy=8;complexion.wrapS=THREE.RepeatWrapping;complexion.needsUpdate=true;
   const material = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .90, metalness: .02, shadowSide: THREE.BackSide });
+  material.userData.anisoTextures = [complexion];
   const invFaceScale = (1 / FACE_SCALE).toFixed(5);
   material.onBeforeCompile = shader => {
     shader.uniforms.botFaceAtlas={value:complexion};
@@ -110,7 +111,22 @@ export function createBotGeometry() {
         vBotZone = botZone;
         vBotPosition = position;`)
       .replace('#include <worldpos_vertex>', `#include <worldpos_vertex>
-        vBotWorldNormal = normalize(mat3(modelMatrix) * objectNormal);`);
+        vBotWorldNormal = normalize(mat3(modelMatrix) * objectNormal);`)
+      .replace('#include <shadowmap_vertex>', `#include <shadowmap_vertex>
+        // Moving bots travel 18-62cm between tick=3/5/8 shadow updates; clear their own
+        // stale BackSide shadow depth proportionally to shadowMapSize (4096/2048/1024)
+        // while preserving world building/arch/wall/crate shadows and bot ground shadows.
+        #if defined( USE_SHADOWMAP ) && NUM_DIR_LIGHT_SHADOWS > 0
+          #pragma unroll_loop_start
+          for ( int i = 0; i < NUM_DIR_LIGHT_SHADOWS; i ++ ) {
+            #ifdef USE_REVERSED_DEPTH_BUFFER
+              vDirectionalShadowCoord[ i ].z += ( 0.0020 + 0.0016 * ( clamp( 4096.0 / max( directionalLightShadows[ i ].shadowMapSize.x, 1.0 ), 1.0, 4.0 ) - 1.0 ) ) * vDirectionalShadowCoord[ i ].w;
+            #else
+              vDirectionalShadowCoord[ i ].z -= ( 0.0020 + 0.0016 * ( clamp( 4096.0 / max( directionalLightShadows[ i ].shadowMapSize.x, 1.0 ), 1.0, 4.0 ) - 1.0 ) ) * vDirectionalShadowCoord[ i ].w;
+            #endif
+          }
+          #pragma unroll_loop_end
+        #endif`);
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <common>', `#include <common>
         uniform sampler2D botFaceAtlas;
@@ -121,59 +137,69 @@ export function createBotGeometry() {
         varying vec3 vBotWorldNormal;`)
       .replace('#include <color_fragment>', `#include <color_fragment>
         // Dual-scale woven loom + tactical ripstop check fabric grain & dye mottling.
-        // Band-limit every periodic pattern strictly below Nyquist (fwidth < 0.25 cycles/px)
-        // with mean-preserving fade so moving bots and rotating cameras never shimmer or Moiré.
+        // Band-limit every periodic pattern strictly below Nyquist with mean-preserving
+        // attenuation so moving bots and rotating cameras never shimmer or Moiré.
         vec3 grainP = vBotPosition * 1260.0;
         vec3 grainFW = fwidth(grainP);
-        float grainAA = 1.0 - smoothstep(0.35, 1.35, max(grainFW.x, max(grainFW.y, grainFW.z)));
+        float grainAA = 1.0 - smoothstep(0.55, 1.65, grainFW.x + grainFW.y + grainFW.z);
         vec3 thread = cos(grainP + sin(grainP.yzx * 0.31));
         vec3 dyeP = vBotPosition * 72.0;
         vec3 dyeFW = fwidth(dyeP);
-        float dyeAA = 1.0 - smoothstep(0.60, 1.80, max(dyeFW.x, max(dyeFW.y, dyeFW.z)));
+        float dyeAA = 1.0 - smoothstep(0.50, 1.45, length(vec3(dyeFW.x, dyeFW.y, dyeFW.z * 1.6)));
         float mottling = dyeAA * sin(dyeP.x + cos(dyeP.z * 1.4)) * cos(dyeP.y - dyeP.z * 0.8);
         vec2 loomUV = vec2(vBotPosition.x + 0.62*vBotPosition.z, vBotPosition.y + 0.29*vBotPosition.z) * 152.8;
         vec2 loomFW = fwidth(loomUV);
-        vec2 warp = 1.0 - smoothstep(vec2(0.04), vec2(0.10) + loomFW*0.75, abs(fract(loomUV)-0.5));
-        float loomAA = 1.0 - smoothstep(0.06, 0.22, max(loomFW.x, loomFW.y));
-        float grid = mix(0.14, max(warp.x, warp.y), loomAA) * (1.0 - smoothstep(0.12, 0.32, max(loomFW.x, loomFW.y)));
+        vec2 warp = 1.0 - smoothstep(vec2(0.04), vec2(0.10) + loomFW*0.85, abs(fract(loomUV)-0.5));
+        float loomAA = 1.0 - smoothstep(0.05, 0.18, max(loomFW.x, loomFW.y));
+        float grid = mix(0.14, max(warp.x, warp.y), loomAA) * (1.0 - smoothstep(0.12, 0.30, max(loomFW.x, loomFW.y)));
         vec2 ripUV = vec2(vBotPosition.x + 0.45*vBotPosition.z, vBotPosition.y) * 165.0;
         vec2 ripFW = fwidth(ripUV);
-        vec2 ripLine = 1.0 - smoothstep(vec2(0.04), vec2(0.10) + ripFW*0.75, abs(fract(ripUV)-0.5));
-        float ripAA = 1.0 - smoothstep(0.06, 0.22, max(ripFW.x, ripFW.y));
-        float ripstop = mix(0.12, max(ripLine.x, ripLine.y), ripAA) * (1.0 - smoothstep(0.12, 0.32, max(ripFW.x, ripFW.y)));
+        vec2 ripLine = 1.0 - smoothstep(vec2(0.04), vec2(0.10) + ripFW*0.85, abs(fract(ripUV)-0.5));
+        float ripAA = 1.0 - smoothstep(0.05, 0.18, max(ripFW.x, ripFW.y));
+        float ripstop = mix(0.12, max(ripLine.x, ripLine.y), ripAA) * (1.0 - smoothstep(0.12, 0.30, max(ripFW.x, ripFW.y)));
         float wear = (0.105*mottling + 0.17*grid + 0.065*ripstop + 0.11*grainAA*thread.x*thread.y*thread.z) * max(0.0,vBotFinish.z);
         if (vBotFinish.w < -6.0 && vBotFinish.z > 0.0) {
           vec2 bias=vec2(vBotPosition.x*.77+vBotPosition.y*.42+vBotPosition.z*.38,vBotPosition.y*.83-vBotPosition.x*.48+vBotPosition.z*.25)*48.0;
           vec2 biasFW=fwidth(bias);
-          vec2 biasAA=1.0-smoothstep(vec2(0.08),vec2(0.28),biasFW);
-          vec2 band=mix(vec2(0.14),1.0-smoothstep(vec2(.045),vec2(.078)+biasFW*.75,abs(fract(bias)-.5)),biasAA);
+          vec2 biasAA=1.0-smoothstep(vec2(0.06),vec2(0.18),biasFW);
+          vec2 band=mix(vec2(0.123),1.0-smoothstep(vec2(.045),vec2(.078)+biasFW*.90,abs(fract(bias)-.5)),biasAA);
           diffuseColor.rgb*=.82+.32*band.x+.20*band.y;
         }
         if (vBotFinish.z < -0.5) {
           vec3 p=vBotPosition*${invFaceScale};
           float u=atan(p.x,p.z-.0162)/6.2831853+.5;
           float v=clamp((p.y/.108+.31)/3.0,.005,.995);
-          diffuseColor.rgb *= texture2D(botFaceAtlas,vec2(u,(v+(-vBotFinish.w-1.0))/3.0)).rgb;
+          vec2 fUV=vec2(u,(v+(-vBotFinish.w-1.0))/3.0);
+          vec2 fDx=dFdx(fUV), fDy=dFdy(fUV);
+          if (abs(fDx.x) > 0.5) fDx.x -= sign(fDx.x);
+          if (abs(fDy.x) > 0.5) fDy.x -= sign(fDy.x);
+          diffuseColor.rgb *= textureGrad(botFaceAtlas,fUV,fDx,fDy).rgb;
           vec3 pores=p*1350.0;
           float follicles=sin(pores.y+sin(pores.x*1.7))*cos(pores.x+pores.z+sin(pores.y*0.84));
           float cheekLine=0.085+0.62*abs(p.x)+0.003*sin(82.0*p.x+25.0*p.z);
           float beard=(1.0-smoothstep(cheekLine-.008,cheekLine+.003,p.y))*smoothstep(.038,.096,p.z)*smoothstep(.010,.052,p.y);
-          float aa=1.0-smoothstep(.4,3.0,length(fwidth(pores)));
-          diffuseColor.rgb *= 1.0 - beard*(0.10+0.24*aa*smoothstep(-.40,.55,follicles));
-          diffuseColor.rgb *= 1.0 + aa*.024*follicles;
+          float faceAA=1.0-smoothstep(.35,1.35,length(fwidth(pores)));
+          diffuseColor.rgb *= 1.0 - beard*(0.10+0.24*mix(0.55,smoothstep(-.40,.55,follicles),faceAA));
+          diffuseColor.rgb *= 1.0 + faceAA*.024*follicles;
         }
         // Double-stitched reinforcement insert seams on elbows & knees.
         float aa = max(0.0008, fwidth(vBotPanel));
         float panel = smoothstep(-aa, aa, vBotPanel);
-        float welt = 1.0 - smoothstep(0.0015, 0.0015 + aa, abs(vBotPanel + 0.003));
-        float stitch = (1.0 - smoothstep(0.0009, 0.0009 + aa, abs(vBotPanel - 0.004))) * (1.0 - smoothstep(0.002, 0.016, aa));
-        float dash = 0.76 + 0.24 * smoothstep(-0.2, 0.2, sin(dot(vBotPosition, vec3(485.0, 311.0, 373.0))));
+        float welt = (1.0 - smoothstep(0.0015, 0.0015 + aa, abs(vBotPanel + 0.003))) * clamp(0.003 / max(0.003, aa), 0.0, 1.0);
+        float stitch = (1.0 - smoothstep(0.0009, 0.0009 + aa, abs(vBotPanel - 0.004))) * clamp(0.0018 / max(0.0018, aa), 0.0, 1.0) * (1.0 - smoothstep(0.002, 0.014, aa));
+        float dashPhase = dot(vBotPosition, vec3(485.0, 311.0, 373.0));
+        float dashAA = 1.0 - smoothstep(0.45, 1.40, fwidth(dashPhase));
+        float dash = 0.88 + 0.12 * dashAA * (2.0 * smoothstep(-0.2, 0.2, sin(dashPhase)) - 1.0);
         diffuseColor.rgb *= (1.0 + wear) * mix(vec3(1.0), vec3(0.68, 0.72, 0.75), panel) * (1.0 - 0.20*welt);
         diffuseColor.rgb += 0.042 * dash * stitch * vec3(0.96, 0.90, 0.78);
         // Subtle solid head-shoulder value hierarchy (100% opaque matte fabric).
         diffuseColor.rgb *= (1.0 + 0.08 * vBotZone);`)
       .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
         roughnessFactor = clamp(vBotFinish.x + wear * 0.30 + panel * 0.06, 0.16, 0.98);`)
+      .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
+        vec3 bNdx = dFdx(normal), bNdy = dFdy(normal);
+        float bSpecAA = clamp(0.25 * (dot(bNdx, bNdx) + dot(bNdy, bNdy)), 0.0, 0.18);
+        roughnessFactor = sqrt(clamp(roughnessFactor * roughnessFactor + bSpecAA, 0.0256, 0.9604));`)
       .replace('#include <metalnessmap_fragment>', `#include <metalnessmap_fragment>
         metalnessFactor = clamp(vBotFinish.y, 0.0, 0.85);`)
       .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
@@ -193,7 +219,8 @@ export function createBotGeometry() {
         gl_FragColor.rgb += (gl_FragColor.rgb * 0.62 + vec3(0.64, 0.71, 0.78) * 0.38) * fillAmt;
         // 2) Restrained outer grazing catchlight strictly capped <= 0.195.
         float rimF = pow(1.0 - rimNdotV, mix(3.45, 2.65, rimDistT));
-        float rimEdge = smoothstep(0.25, 0.88, rimF);
+        float rimAA = 1.0 - 0.55 * smoothstep(0.18, 0.65, fwidth(rimNdotV));
+        float rimEdge = smoothstep(0.25, 0.88, rimF) * rimAA;
         float rimUp = 0.54 + 0.46 * clamp(rimWN.y * 0.5 + 0.5, 0.0, 1.0);
         float rimZone = mix(0.66, 1.22, vBotZone);
         float maxRim = mix(0.14, 0.195, rimDistT);

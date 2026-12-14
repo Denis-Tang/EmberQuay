@@ -174,8 +174,11 @@ function cabin(k,signs,x,z,w,d,h,color,title,code){
   for(const yaw of [0,PI,half,-half]){
     const f=frontage(k,x,z,yaw),side=Math.abs(yaw)===half;
     const width=side?d:w,v=(side?w:d)/2;
-    for(let i=-width/2+.36;i<width/2-.32;i+=.68)
-      f.box(i,(h+.72)*.5,v+.012,.036,h-1.12,.04,color===orange?ember:slate,'metal');
+    for(let i=-width/2+.36;i<width/2-.32;i+=.68){
+      const y0=side?(Math.abs(i)<1.38?2.26:.92):(Math.abs(i+width*.23)<1.12?2.70:.92);
+      const y1=h-.20;
+      if(y1>y0+.05)f.box(i,(y0+y1)*.5,v+.012,.036,y1-y0,.04,color===orange?ember:slate,'metal');
+    }
     const y=h-1.36;
     f.box(0,y,v+.025,width-.46,1.34,.12,shadow,'metal');
     const n=Math.floor(width/1.5),gap=(width-.8)/n;
@@ -216,7 +219,7 @@ function cabin(k,signs,x,z,w,d,h,color,title,code){
     for(let j=-3;j<=3;j++)k.box(cx+j*.2,h+.55,z+.58,.068,.48,.04,shadow,'metal');
   }
   const pole=x+w*.34,bay=z+d*.30;
-  k.cyl(pole,h+.34,bay,.18,.31,.60,steel,'metal',8);
+  k.cyl(pole,h+.40,bay,.18,.31,.48,steel,'metal',8);
   k.cyl(pole,h+1.76,bay,.035,.08,3.0,steel,'metal',8);
   k.cyl(pole,h+3.23,bay,.072,.065,.22,orange,'metal',8);
   if(code%2===0){
@@ -250,26 +253,41 @@ function telescope(k,signs){
   // Parabolic collector, local normal (0, .6, .8).
   const at=(a,r,t=0)=>[Math.cos(a)*r,9.47+.8*Math.sin(a)*r+.6*(r*r*.089+t),z-.6*Math.sin(a)*r+.8*(r*r*.089+t)];
   const tip=at(0,0,4.72);
+  // Uniform center hub disc (r=0..0.84) avoids 32-way pie-seam aliasing at the dish apex;
+  // segmented alternating panels begin cleanly at r=0.84.
+  const hubP=[],hubPb=[],hubI=[];
+  for(let i=0;i<32;i++){
+    const a=i*tau/32,b=(i+1)*tau/32,v=3*i;
+    hubP.push(...at(a,0),...at(a,.84),...at(b,.84));
+    hubPb.push(...at(a,0,-.03),...at(a,.84,-.03),...at(b,.84,-.03));
+    hubI.push(v,v+1,v+2);
+  }
+  const hubG=new T.BufferGeometry();
+  hubG.setAttribute('position',new T.Float32BufferAttribute(hubP,3));hubG.setIndex(hubI);hubG.computeVertexNormals();
+  k.mesh(hubG,0,0,0,1,1,1,0,0,0,0xc1d1de,'metal');hubG.dispose();
+  const hubBack=new T.BufferGeometry();
+  hubBack.setAttribute('position',new T.Float32BufferAttribute(hubPb,3));hubBack.setIndex(hubI.slice().reverse());hubBack.computeVertexNormals();
+  k.mesh(hubBack,0,0,0,1,1,1,0,0,0,slate,'metal');hubBack.dispose();
   for(let i=0;i<32;i++){
     const a=i*tau/32,b=(i+1)*tau/32,p=[],pb=[],index=[];
-    for(let j=0;j<=7;j++){
+    for(let j=1;j<=7;j++){
       const r=j*.84;
       p.push(...at(a,r),...at(b,r));
       pb.push(...at(a,r,-.03),...at(b,r,-.03));
-      const v=2*j;
-      if(j){index.push(v-2,v,v+1);if(j>1)index.push(v-2,v+1,v-1);}
+      const v=2*(j-1);
+      if(j>1)index.push(v-2,v,v+1,v-2,v+1,v-1);
     }
     const g=new T.BufferGeometry();
     g.setAttribute('position',new T.Float32BufferAttribute(p,3));g.setIndex(index);g.computeVertexNormals();
-    k.mesh(g,0,0,0,1,1,1,0,0,0,i%4===0?0xc1d1de:ice,'metal');
+    k.mesh(g,0,0,0,1,1,1,0,0,0,i%4===0?0xc1d1de:ice,'metal');g.dispose();
     const back=new T.BufferGeometry();
     back.setAttribute('position',new T.Float32BufferAttribute(pb,3));back.setIndex(index.slice().reverse());back.computeVertexNormals();
-    k.mesh(back,0,0,0,1,1,1,0,0,0,slate,'metal');
+    k.mesh(back,0,0,0,1,1,1,0,0,0,slate,'metal');back.dispose();
     k.rod(...at(a,5.88),...at(b,5.88),.105,orange,'metal',8);
     for(const radius of [2.52,4.2,5.04])
       k.rod(...at(a,radius,.006),...at(b,radius,.006),.025,slate,'metal',5);
     if(i%2===0){
-      for(let j=0;j<7;j++)k.rod(...at(a,j*.84,-.05),...at(a,(j+1)*.84,-.05),.083,steel);
+      for(let j=0;j<7;j++)k.rod(...at(a,j*.84,-.13),...at(a,(j+1)*.84,-.13),.083,steel);
       const collar=at(a,2.1,-1.72);
       k.rod(0,6.9,z,...collar,.092,steel);
       k.rod(...collar,...at(a,4.2,-.13),.092,steel);
@@ -307,7 +325,8 @@ function container(k,x,z,w,d,h,color=steel){
       // Mitered perimeter rim bars (Z-side spans corners, X-side tucks inside) eliminate corner overlap.
       const barW=side?d-.03:w+.044;
       for(const y of [.09,h-.14])f.box(0,y,v,barW,.09,.044,shadow,'metal');
-      for(let j=0;j<5;j++)f.box((j-2)*width*.14,h*.48,v+.004,.075,h-.32,.026,steel,'metal');
+      const ribH=Math.max(.12,h-.334), ribY=.142+ribH*.5;
+      for(let j=0;j<5;j++)f.box((j-2)*width*.14,ribY,v+.004,.075,ribH,.026,steel,'metal');
     }
   }
 }
@@ -381,8 +400,8 @@ export function createMap(scene,options={}){
     k.withArt('station-graphics',()=>{
       // Swiss Alpine expedition posters mounted on clean cabin side flanks
       panel('/art/ridge/poster-observatory.jpg',-7.92,1.98,11.6,half,1.44,1.92);
-      panel('/art/ridge/poster-observatory.jpg',9.54,1.98,12.40,-half,1.44,1.92);
-      panel('/art/ridge/poster-observatory.jpg',7.62,1.98,-6.6,-half,1.44,1.92);
+      panel('/art/ridge/poster-observatory.jpg',9.54,1.98,12.60,-half,1.44,1.92);
+      panel('/art/ridge/poster-observatory.jpg',7.62,1.98,-6.40,-half,1.44,1.92);
       // Industrial telemetry & high-wind warning signboards on central windbreak containers
       panel('/art/ridge/sign-weather.jpg',-3.8,1.38,14.955,0,2.66,1.50);
       panel('/art/ridge/sign-weather.jpg',-3.8,1.38,12.645,PI,2.66,1.50);

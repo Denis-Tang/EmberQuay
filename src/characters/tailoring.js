@@ -138,9 +138,9 @@ export function cutUniform(material,bones,palette,variant){
     // Fitted athletic Crye-style combat drape: trims baggy bulk & rear seat puffiness,
     // and tucks lower ankle fabric cleanly inside the rigid leather boot collar.
     const seatTrim=1-.65*rear*bell((y+.35)/1.4);
-    const bootTuck=ease(-y,6.1,7.0);
-    const slack=(.072+.052*bell((y+1.8)/2)+.082*bell((y+6.3)/.85)*(1-bootTuck))*seatTrim;
-    const shift=THREE.MathUtils.lerp(THREE.MathUtils.lerp(.11+.07*bell((y-2.4)/1.0)+torsoCrease,slack+kneeCreases*(1-.7*bootTuck),ease(1.4-y,0,1.24)),sleeveEase+armCreases,sleeve);
+    const bootTuck=ease(-y,6.40,7.20);
+    const slack=(.072+.052*bell((y+1.8)/2)+.065*bell((y+6.1)/.75)*(1-bootTuck))*seatTrim;
+    const shift=THREE.MathUtils.lerp(THREE.MathUtils.lerp(.11+.07*bell((y-2.4)/1.0)+torsoCrease,slack+kneeCreases*(1-.8*bootTuck),ease(1.4-y,0,1.24)),sleeveEase+armCreases,sleeve);
     let px=x+nx*shift, py=y+ny*shift*.42, pz=z+nz*shift;
     px+=s*(.16*bell((y-4.85)/1.0)*ease(a,.55,1.55))*(1-sleeve);
     pz+=.08*front*bell((y-4.10)/1.2)*(1-sleeve);
@@ -155,8 +155,8 @@ export function cutUniform(material,bones,palette,variant){
     }
     if(bootTuck>.01){
       const ax=s*pivot.ankle[0], az=pivot.ankle[2];
-      px=THREE.MathUtils.lerp(px,ax,.22*bootTuck);
-      pz=THREE.MathUtils.lerp(pz,az,.22*bootTuck);
+      px=THREE.MathUtils.lerp(px,ax,.52*bootTuck);
+      pz=THREE.MathUtils.lerp(pz,az,.52*bootTuck);
     }
 
     const p=point(px,py,pz);xyz.push(p.x,p.y,p.z);

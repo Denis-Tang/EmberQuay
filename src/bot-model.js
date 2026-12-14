@@ -119,11 +119,11 @@ export function createBotModelKit(){
       sleevePocket(builder,upper,s,pal,i);
       // Woven ribbed wristband & tactical GPS watch on support wrist (+X).
       const cuff=builder(lower,'Cuff turnback',.56),l2=elbow.distanceTo(wrist);
-      cuff.form(pal.shirt,[[-l2-.004,.042,.041],[-l2+.004,.048,.047],[-l2+.028,.051,.052],[-l2+.044,.051,.052]],{sides:18,sculpt:(x,y,z,a,f)=>[x,y+.003*Math.sin(a),z,1+.07*f]},WEBBING,.56);
+      cuff.form(pal.shirt,[[-l2-.004,.045,.044],[-l2+.004,.053,.052],[-l2+.028,.057,.058],[-l2+.044,.057,.058]],{sides:18,sculpt:(x,y,z,a,f)=>[x,y+.003*Math.sin(a),z,1+.07*f]},WEBBING,.56);
       if(s>0){
         if(remote)offhand=freeGlove(builder,lower,l2);
-        cuff.part('pad',0x9aa4ac,.010,-l2+.018,.047,.025,.027,.011,0,.30,0,METAL,.66);
-        cuff.part('box',0x456b78,.011,-l2+.018,.053,.017,.019,.004,0,.30,0,LENS,.70);
+        cuff.part('pad',0x9aa4ac,.010,-l2+.018,.057,.025,.027,.011,0,.30,0,METAL,.66);
+        cuff.part('box',0x456b78,.011,-l2+.018,.0635,.017,.019,.003,0,.30,0,LENS,.70);
       }
       cuff.finish();
       limbs.push({s,upper,lower,thigh,shin,foot,elbowFlex,kneeFlex,sole,heel,toe,ankle:new THREE.Vector3(),

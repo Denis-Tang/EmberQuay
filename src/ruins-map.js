@@ -116,8 +116,8 @@ function band(f,y,z,w,base=jade){
 
 function seal(f,y,z,scale){
   const diamond=(size,offset,c)=>f.tilt(0,y,z+offset,size*scale,size*scale,.018,c,'stone',0,PI/4);
-  diamond(.74,0,indigo);diamond(.58,.012,cream);diamond(.44,.022,jade);
-  f.ball(0,y,z+.030,.17*scale,.17*scale,.035,gold,'stone',1);
+  diamond(.74,0,indigo);diamond(.58,.014,cream);diamond(.44,.028,jade);
+  f.ball(0,y,z+.042,.17*scale,.17*scale,.016,gold,'stone',1);
 }
 
 function shrine(f){
@@ -127,21 +127,21 @@ function shrine(f){
     for(const y of [.63,1.95])f.ball(i*.30,y,.07,.032,.032,.015,gold,'stone',0);
   }
   for(const s of [-1,1]){
-    f.box(s*1.22,1.41,.06,.30,2.76,.12,sand);
-    f.box(s*1.22,1.41,.125,.08,2.58,.025,brick);
+    f.box(s*1.22,1.30,.06,.30,2.60,.12,sand);
+    f.box(s*1.22,1.30,.125,.08,2.46,.025,brick);
   }
-  f.box(0,2.72,.08,3.1,.28,.16,sand);
-  f.box(0,2.90,.09,3.3,.10,.20,cream);
-  seal(f,1.31,.075,1.18);
+  f.box(0,2.74,.08,3.1,.28,.16,sand);
+  f.box(0,2.92,.09,3.3,.10,.20,cream);
+  seal(f,1.31,.072,1.18);
 }
 
 // Flush ashlar masonry matching collision box bounds so vision-solid agreement stays near 100%.
 function masonry(k,[x,z,w,d,h],rng){
   k.box(x,(h-.08)/2,z,w-.06,h-.08,d-.06,russet);
-  const rows=Math.ceil(h/.70);
+  const bodyH=h-.21, rows=Math.max(1,Math.ceil(bodyH/.70));
   const tint=[ochre,0xbf8259,0xc0855e,0xb77851,0xb47654];
   for(let i=0;i<rows;i++){
-    const dh=h/rows;
+    const dh=bodyH/rows;
     for(const side of [-1,1])for(const cross of [true,false]){
       const length=cross?w:(d-.05), off=(cross?d:w)/2;
       if(Math.abs((cross?z:x)+side*off)>(cross?24.1:26.1))continue;
@@ -173,7 +173,7 @@ function masonry(k,[x,z,w,d,h],rng){
     const hasMural=Math.abs(x)<7&&Math.abs(z)<15;
     for(const angle of [0,half,PI,PI*1.5]){
       const f=frontage(k,x,z,angle), length=angle%PI?d:w, depth=(angle%PI?w:d)*.5+.022;
-      band(f,h-.55,depth,length-.16,angle%PI?brick:jade);
+      band(f,h-.52,depth,length-.16,angle%PI?brick:jade);
       if(length>=3.2&&!hasMural)seal(f,1.25,depth+.006,.68);
     }
   }else if(h<2&&w<5){
@@ -197,7 +197,7 @@ function gate(k,[x,z,yaw,r,main]){
   for(const s of [-1,1]){
     const u=s*(r+.57);
     f.box(u,rise/2,0,1.08,rise,1.26,ochre);
-    for(const t of [-1,1])for(const a of [-.24,0,.24])f.box(u+a,rise/2,t*.635,.14,rise-.65,.04,sand);
+    for(const t of [-1,1])for(const a of [-.24,0,.24])f.box(u+a,rise/2,t*.635,.14,rise-1.00,.04,sand);
     for(const t of [-1,1]){
       const side=frontage(k,f.px(u,0),f.pz(u,0),yaw+t*half);
       for(const y of [.66,rise-.68])side.box(0,y,.545,1.22,.06,.03,sand);
@@ -207,15 +207,23 @@ function gate(k,[x,z,yaw,r,main]){
   }
   const n=15, pt=(a,R)=>[R*Math.cos(a),rise+R*Math.sin(a)];
   if(main){
-    const fill=[[-3.82,rise],[-3.82,7.2],[3.82,7.2],[3.82,rise]];
+    const fill=[[-3.76,rise],[-3.76,7.2],[3.76,7.2],[3.76,rise]];
     for(let i=0;i<=n;i++)fill.push(pt(PI*i/n,r+.42));
     relief(f,fill,1.24,russet);
   }
+  // Recessed mortar core seals voussoir joints cleanly without coplanar overlaps.
+  const core=[];
+  for(let i=0;i<=n;i++)core.push(pt(.004+i*(PI-.008)/n,r+.04));
+  for(let i=n;i>=0;i--)core.push(pt(.004+i*(PI-.008)/n,r+.89));
+  relief(f,core,1.18,russet);
   for(let i=0;i<n;i++){
-    const a=i*PI/n, b=(i+1)*PI/n;
+    const a=i===0?0:i*PI/n+.006, b=i===n-1?PI:(i+1)*PI/n-.006;
     relief(f,[pt(a,r),pt(b,r),pt(b,r+.95),pt(a,r+.95)],i===7?1.52:1.36,
       i===7?gold:i%2?0xc68d5e:sand);
-    relief(f,[pt(a,r+.62),pt(b,r+.62),pt(b,r+.75),pt(a,r+.75)],1.40,i%3===1?jade:cream);
+    if(i!==7){
+      const ia=a+.016, ib=b-.016;
+      relief(f,[pt(ia,r+.62),pt(ib,r+.62),pt(ib,r+.75),pt(ia,r+.75)],1.42,i%3===1?jade:cream);
+    }
   }
   if(main){
     for(const s of [-1,1])f.box(3.56*s,5.1,0,.52,4.35,1.34,ochre);
@@ -330,12 +338,15 @@ function oasis(k,rng){
     k.sphere(x,h-.16,z,.34,.45,.34,0x80542a,'stone',1);
     leaves(k,x,h,z,2.45+.30*rng(),rng,true);
   }
+  const pebbles=[];
   for(const [x,z,w,d] of temples){
     for(let i=0;i<(w+d);i++){
       const s=rng()<.5?-1:1;
       const u=x+s*(w*.5+.18+rng()*.24), v=z+(rng()-.5)*(d-.4);
       if(Math.abs(u)>25.5||Math.abs(v)>23.5)continue;
       const r=.035+.09*rng();
+      if(pebbles.some(([px,pz,pr])=>Math.hypot(u-px,v-pz)<r+pr+.04))continue;
+      pebbles.push([u,v,r]);
       k.sphere(u,.012,v,r,r*.75,r*1.2,i%3?ochre:sand,'stone',0);
       if(i%4===1)leaves(k,u,.014,v,.26+rng()*.34,rng,false);
     }
@@ -357,7 +368,7 @@ function paving(k,rng){
   const point=(a,r)=>[Math.sin(a)*r,2.2+Math.cos(a)*r];
   const tile=(points,c)=>{
     const g=new T.BufferGeometry();
-    g.setAttribute('position',new T.Float32BufferAttribute(points.flatMap(([x,z])=>[x,.015,z]),3));
+    g.setAttribute('position',new T.Float32BufferAttribute(points.flatMap(([x,z])=>[x,.017,z]),3));
     g.setIndex(points.length===3?[0,1,2]:[0,1,2,0,2,3]);g.computeVertexNormals();
     k.mesh(g,0,0,0,1,1,1,0,0,0,c,'pave');g.dispose();
   };
@@ -428,15 +439,16 @@ export function createMap(scene,options={}){
         wa.poster('/art/ruins/poster-mesa.jpg',f.px(0,.024),y,f.pz(0,.024),yaw,1.26,1.68,{roughness:.84});
       }
       // Ancient mineral-pigment sun-falcon murals painted onto weathered sandstone walls
-      wa.decal('/art/ruins/mural-sun.png',3.6,1.22,14.46,0,2.84,1.80,{opacity:.92,roughness:.94});
-      wa.decal('/art/ruins/mural-sun.png',3.6,1.22,12.34,PI,2.84,1.80,{opacity:.92,roughness:.94});
-      wa.decal('/art/ruins/mural-sun.png',-6.2,1.22,-5.54,0,2.52,1.60,{opacity:.92,roughness:.94});
-      wa.decal('/art/ruins/mural-sun.png',9.14,2.35,-10.6,-half,3.48,2.20,{opacity:.92,roughness:.94});
+      // Seated cleanly below screen-wall frieze bands (y < 1.855) with 15mm ashlar clearance.
+      wa.decal('/art/ruins/mural-sun.png',3.6,.98,14.432,0,2.56,1.62,{opacity:.92,roughness:.94});
+      wa.decal('/art/ruins/mural-sun.png',3.6,.98,12.368,PI,2.56,1.62,{opacity:.92,roughness:.94});
+      wa.decal('/art/ruins/mural-sun.png',-6.2,.98,-5.568,0,2.46,1.56,{opacity:.92,roughness:.94});
+      wa.decal('/art/ruins/mural-sun.png',9.165,2.35,-10.6,-half,3.48,2.20,{opacity:.92,roughness:.94});
       // Contemporary turquoise desert-serpent & sun-eye spray graffiti on gallery & courtyard walls
-      wa.decal('/art/ruins/graffiti-canyon.png',-4.54,1.24,4.8,half,2.36,1.70,{opacity:.95,roughness:.90});
-      wa.decal('/art/ruins/graffiti-canyon.png',4.74,1.24,2.2,-half,2.36,1.70,{opacity:.95,roughness:.90});
-      wa.decal('/art/ruins/graffiti-canyon.png',15.86,1.98,10.0,half,2.78,2.00,{opacity:.95,roughness:.90});
-      wa.decal('/art/ruins/graffiti-canyon.png',-9.44,2.15,-10.4,half,2.78,2.00,{opacity:.95,roughness:.90});
+      wa.decal('/art/ruins/graffiti-canyon.png',-4.568,.98,4.8,half,2.22,1.60,{opacity:.95,roughness:.90});
+      wa.decal('/art/ruins/graffiti-canyon.png',4.768,.98,2.2,-half,2.22,1.60,{opacity:.95,roughness:.90});
+      wa.decal('/art/ruins/graffiti-canyon.png',15.835,1.98,10.0,half,2.78,2.00,{opacity:.95,roughness:.90});
+      wa.decal('/art/ruins/graffiti-canyon.png',-9.465,2.15,-10.4,half,2.78,2.00,{opacity:.95,roughness:.90});
     });
     wallStat=wa.flush();
     k.withArt('ruins/oasis',()=>oasis(k,rng));

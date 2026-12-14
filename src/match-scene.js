@@ -25,7 +25,7 @@ const PCF_VOGEL_BLOCK = [
   '\t\t\t\t) * 0.2;',
 ].join('\n');
 const PCF_STABLE_TENT = [
-  '\t\t\t\tvec2 stepUV = texelSize * clamp( shadowRadius * 0.5, 0.5, 1.0 );',
+  '\t\t\t\tvec2 stepUV = texelSize * clamp( shadowRadius * 0.5, 0.5, 1.0 ) * mix( 0.80, 1.0, clamp( ( shadowMapSize.x - 1024.0 ) / 1024.0, 0.0, 1.0 ) );',
   '\t\t\t\tshadow = (',
   '\t\t\t\t\ttexture( shadowMap, vec3( shadowCoord.xy + vec2( -1.0, -1.0 ) * stepUV, shadowCoord.z ) ) +',
   '\t\t\t\t\ttexture( shadowMap, vec3( shadowCoord.xy + vec2(  0.0, -1.0 ) * stepUV, shadowCoord.z ) ) * 2.0 +',
@@ -38,8 +38,85 @@ const PCF_STABLE_TENT = [
   '\t\t\t\t\ttexture( shadowMap, vec3( shadowCoord.xy + vec2(  1.0,  1.0 ) * stepUV, shadowCoord.z ) )',
   '\t\t\t\t) * 0.0625;',
 ].join('\n');
+const SHADOW_BIAS_BLOCK = [
+  '\t\t\t#ifdef USE_REVERSED_DEPTH_BUFFER',
+  '\t\t\t\tshadowCoord.z -= shadowBias;',
+  '\t\t\t#else',
+  '\t\t\t\tshadowCoord.z += shadowBias;',
+  '\t\t\t#endif',
+].join('\n');
+const SHADOW_BIAS_SCALED = [
+  '\t\t\tfloat scaledShadowBias = shadowBias * clamp( sqrt( 4096.0 / max( shadowMapSize.x, 1.0 ) ), 1.0, 2.0 );',
+  '\t\t\t#ifdef USE_REVERSED_DEPTH_BUFFER',
+  '\t\t\t\tshadowCoord.z -= scaledShadowBias;',
+  '\t\t\t#else',
+  '\t\t\t\tshadowCoord.z += scaledShadowBias;',
+  '\t\t\t#endif',
+].join('\n');
 if (T.ShaderChunk.shadowmap_pars_fragment.includes(PCF_VOGEL_BLOCK)) {
-  T.ShaderChunk.shadowmap_pars_fragment = T.ShaderChunk.shadowmap_pars_fragment.replace(PCF_VOGEL_BLOCK, PCF_STABLE_TENT);
+  T.ShaderChunk.shadowmap_pars_fragment = T.ShaderChunk.shadowmap_pars_fragment
+    .replace(SHADOW_BIAS_BLOCK, SHADOW_BIAS_SCALED)
+    .replace(PCF_VOGEL_BLOCK, PCF_STABLE_TENT);
+}
+// Scale directional shadowNormalBias proportionally when balanced (2048) or fast (1024)
+// lowers shadowMapSize so wider shadow texels never introduce sloped-surface acne stripes.
+const DIR_NORMAL_BIAS_LINE = '\t\t\tshadowWorldPosition = worldPosition + vec4( shadowWorldNormal * directionalLightShadows[ i ].shadowNormalBias, 0 );';
+const DIR_NORMAL_BIAS_SCALED = '\t\t\tshadowWorldPosition = worldPosition + vec4( shadowWorldNormal * ( directionalLightShadows[ i ].shadowNormalBias * clamp( 4096.0 / max( directionalLightShadows[ i ].shadowMapSize.x, 1.0 ), 1.0, 3.2 ) ), 0 );';
+if (T.ShaderChunk.shadowmap_vertex.includes(DIR_NORMAL_BIAS_LINE)) {
+  T.ShaderChunk.shadowmap_vertex = T.ShaderChunk.shadowmap_vertex.replace(DIR_NORMAL_BIAS_LINE, DIR_NORMAL_BIAS_SCALED);
+}
+
+function stabilizeGTAO(ao) {
+  // 1) Three.js r187 PoissonDenoiseShader constructs a singular mat2(sin, -cos, sin, cos)
+  //    instead of an orthogonal rotation, collapsing the denoise disk to a 1D slit on ~30%
+  //    of pixels and leaking 5x5 magic-square stipple flicker when turning the camera.
+  const brokenRot = 'mat2 rotationMatrix = mat2(noiseVec.x, -noiseVec.y, noiseVec.x, noiseVec.y);';
+  const fixedRot = 'mat2 rotationMatrix = mat2(noiseVec.y, -noiseVec.x, noiseVec.x, noiseVec.y);';
+  if (ao.pdMaterial.fragmentShader.includes(brokenRot)) {
+    ao.pdMaterial.fragmentShader = ao.pdMaterial.fragmentShader.replace(brokenRot, fixedRot);
+    ao.pdMaterial.needsUpdate = true;
+  }
+  // 2) Replace GTAOShader's hard binary thickness cutoff with a smooth attenuation, skip
+  //    same-texel NearestFilter self-hits that create false 0-deg horizon flicker on angled
+  //    mid/far walls, guard normalize(viewDelta), and clamp cosHorizons before acos/sqrt.
+  let gtaoFrag = ao.gtaoMaterial.fragmentShader;
+  const hardX = [
+    '\t\t\t\t\tif (abs(viewDelta.z) < thickness) {',
+    '\t\t\t\t\t\tfloat sampleCosHorizon = dot(viewDir, normalize(viewDelta));',
+    '\t\t\t\t\t\tcosHorizons.x += max(0., (sampleCosHorizon - cosHorizons.x) * mix(1., 2. / float(j + 2), distanceFallOff));',
+    '\t\t\t\t\t}',
+  ].join('\n');
+  const smoothX = [
+    '\t\t\t\t\tfloat vLen2X = dot(viewDelta, viewDelta);',
+    '\t\t\t\t\tfloat thickWX = 1.0 - smoothstep(thickness * 0.45, thickness, abs(viewDelta.z));',
+    '\t\t\t\t\tif (thickWX > 0.0 && vLen2X > 1e-6 && any(notEqual(ivec2(sampleSceneUvDepth.xy * resolution), ivec2(vUv * resolution)))) {',
+    '\t\t\t\t\t\tfloat sampleCosHorizon = dot(viewDir, viewDelta * inversesqrt(vLen2X));',
+    '\t\t\t\t\t\tcosHorizons.x += max(0., (sampleCosHorizon - cosHorizons.x) * mix(1., 2. / float(j + 2), distanceFallOff) * thickWX);',
+    '\t\t\t\t\t}',
+  ].join('\n');
+  const hardY = [
+    '\t\t\t\t\tif (abs(viewDelta.z) < thickness) {',
+    '\t\t\t\t\t\tfloat sampleCosHorizon = dot(viewDir, normalize(viewDelta));',
+    '\t\t\t\t\t\tcosHorizons.y += max(0., (sampleCosHorizon - cosHorizons.y) * mix(1., 2. / float(j + 2), distanceFallOff));',
+    '\t\t\t\t\t}',
+  ].join('\n');
+  const smoothY = [
+    '\t\t\t\t\tfloat vLen2Y = dot(viewDelta, viewDelta);',
+    '\t\t\t\t\tfloat thickWY = 1.0 - smoothstep(thickness * 0.45, thickness, abs(viewDelta.z));',
+    '\t\t\t\t\tif (thickWY > 0.0 && vLen2Y > 1e-6 && any(notEqual(ivec2(sampleSceneUvDepth.xy * resolution), ivec2(vUv * resolution)))) {',
+    '\t\t\t\t\t\tfloat sampleCosHorizon = dot(viewDir, viewDelta * inversesqrt(vLen2Y));',
+    '\t\t\t\t\t\tcosHorizons.y += max(0., (sampleCosHorizon - cosHorizons.y) * mix(1., 2. / float(j + 2), distanceFallOff) * thickWY);',
+    '\t\t\t\t\t}',
+  ].join('\n');
+  const sinLine = '\t\t\t\tvec2 sinHorizons = sqrt(1. - cosHorizons * cosHorizons);';
+  const sinSafe = '\t\t\t\tcosHorizons = clamp(cosHorizons, -1.0, 1.0);\n\t\t\t\tvec2 sinHorizons = sqrt(max(vec2(0.0), 1. - cosHorizons * cosHorizons));';
+  if (gtaoFrag.includes(hardX) && gtaoFrag.includes(hardY) && gtaoFrag.includes(sinLine)) {
+    ao.gtaoMaterial.fragmentShader = gtaoFrag
+      .replace(hardX, smoothX)
+      .replace(hardY, smoothY)
+      .replace(sinLine, sinSafe);
+    ao.gtaoMaterial.needsUpdate = true;
+  }
 }
 
 // Shared rigs and effects are detached first. The remaining graph belongs to this district.
@@ -100,6 +177,7 @@ export async function createMatchScene(district, {renderReference, effectsRoot, 
   // the viewmodel is composited afterwards, so it doesn't occlude the world.
   const ao=new GTAOPass(scene,camera,1,1,undefined,{radius:.50,thickness:.80,distanceExponent:1.28,samples:14},
     {radius:4.1,lumaPhi:8,depthPhi:2.0,normalPhi:2.8,samples:12});
+  stabilizeGTAO(ao);
   ao.blendIntensity=.67;
   ao.setSceneClipBox(new T.Box3(new T.Vector3(map.bounds.minX-3,-.32,map.bounds.minZ-3),new T.Vector3(map.bounds.maxX+3,cyber?35:21,map.bounds.maxZ+3)));
   const highComposite=createHighQualityComposite(scene,camera,ao,{reference:renderReference});

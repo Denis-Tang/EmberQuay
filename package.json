@@ -35,6 +35,7 @@
     "bench:lan-timing": "node scripts/bench-lan-timing.mjs",
     "bench:compare": "node scripts/compare-bench.mjs",
     "shots": "node scripts/capture-quality-shots.mjs",
+    "demo:build": "node scripts/build-map-demo.mjs",
     "verify:visual": "node scripts/verify-visual.mjs",
     "verify:lan-smooth": "node scripts/verify-lan-smooth.mjs",
     "verify:audio-levels": "node scripts/verify-audio-levels.mjs",

@@ -144,7 +144,9 @@ export function disposeMapScene(scene) {
   for (const resource of resources) resource.dispose();
 }
 
-export async function createMatchScene(district, {renderReference, effectsRoot, botPool, botCount, botDifficulty, onShot, onKill, onStep}) {
+// Shared by the match and the walk-through. A tour needs the real sky,
+// lighting, surfaces and collision layout without starting a round.
+export async function createMapScene(district) {
   const cyber=district==='cyber'||district==='arcade', harbor=district==='harbor', air=highlands[district];
   const scene=new T.Scene();
   scene.background=new T.Color(0xb8c5c5);
@@ -171,8 +173,16 @@ export async function createMatchScene(district, {renderReference, effectsRoot, 
     :createHighlandSky(scene,district,sunDirection);
   if(cyber)createCyberSky(scene);
   const map=createMap(scene);
-  if(map.ready)await map.ready;
+  if(map.ready){
+    try { await map.ready; }
+    catch(error){ disposeMapScene(scene); throw error; }
+  }
   const streetMirror=district==='cyber'?createStreetReflection(scene):null;
+  return {scene,camera,sun,landscape,map,defaultSpawn,shots,streetMirror,cyber};
+}
+
+export async function createMatchScene(district, {renderReference, effectsRoot, botPool, botCount, botDifficulty, onShot, onKill, onStep}) {
+  const {scene,camera,sun,landscape,map,defaultSpawn,shots,streetMirror,cyber}=await createMapScene(district);
   // The map uses a high-clarity geometry AO pass at the 2K high preset;
   // the viewmodel is composited afterwards, so it doesn't occlude the world.
   const ao=new GTAOPass(scene,camera,1,1,undefined,{radius:.50,thickness:.80,distanceExponent:1.28,samples:14},

@@ -2,6 +2,7 @@ import * as T from 'three';
 import {worldKit,collisionWorld,random} from './world-kit.js';
 import {frontage} from './facades.js';
 import {wallArt} from './wall-art.js';
+import {calendar,carving,masonryTints} from './mesa-carvings.js';
 
 const PI=Math.PI, TAU=PI*2, half=PI/2;
 const sand=0xd6a771, ochre=0xb76d48, russet=0x92533c, cream=0xe4c493;
@@ -50,20 +51,20 @@ const terraces=[
   [17.6,2.6,3.2,1.8,.72,'step'],
 ];
 
-// Tall sandstone courtyard screens & perimeter ruin baffles
+// Carvings and their regional variants share the first five layout fields.
 const screenWalls=[
-  [3.6,13.4,4.4,2.0,2.65],
-  [-5.6,4.8,2.0,3.8,2.65],
-  [5.8,2.2,2.0,3.8,2.65],
-  [-6.2,-6.6,3.6,2.0,2.65],
-  [-8.6,20.6,2.2,4.2,2.60],
-  [8.6,20.6,2.2,4.2,2.65],
-  [-9.2,-20.6,2.2,4.2,2.65],
-  [9.2,-20.6,2.2,4.2,2.65],
-  [-22.2,12.0,4.2,2.2,2.55],
-  [-22.2,-12.4,4.2,2.2,2.55],
-  [22.2,-12.0,4.2,2.2,2.55],
-  [22.2,17.0,4.2,2.2,2.55],
+  [3.6,13.4,4.4,2.0,2.65,'sun'],
+  [-5.6,4.8,2.0,3.8,2.65,'stair'],
+  [5.8,2.2,2.0,3.8,2.65,'sun'],
+  [-6.2,-6.6,3.6,2.0,2.65,'moon'],
+  [-8.6,20.6,2.2,4.2,2.60,'spring'],
+  [8.6,20.6,2.2,4.2,2.65,'sun','dawn'],
+  [-9.2,-20.6,2.2,4.2,2.65,'moon','full'],
+  [9.2,-20.6,2.2,4.2,2.65,'moon','waning'],
+  [-22.2,12.0,4.2,2.2,2.55,'spring'],
+  [-22.2,-12.4,4.2,2.2,2.55,'spring','pool'],
+  [22.2,-12.0,4.2,2.2,2.55,'stair'],
+  [22.2,17.0,4.2,2.2,2.55,'sun','dawn'],
 ];
 
 const galleryPiers=[6.5,10.0,13.5].map(z=>[22.8,z,1.0,1.0,3.5]);
@@ -136,10 +137,11 @@ function shrine(f){
 }
 
 // Flush ashlar masonry matching collision box bounds so vision-solid agreement stays near 100%.
-function masonry(k,[x,z,w,d,h],rng){
+function masonry(k,[x,z,w,d,h,kind,variant],rng){
   k.box(x,(h-.08)/2,z,w-.06,h-.08,d-.06,russet);
   const bodyH=h-.21, rows=Math.max(1,Math.ceil(bodyH/.70));
-  const tint=[ochre,0xbf8259,0xc0855e,0xb77851,0xb47654];
+  const tint=kind?masonryTints(kind):[ochre,0xbf8259,0xc0855e,0xb77851,0xb47654];
+  const recess=kind?.036:.012;
   for(let i=0;i<rows;i++){
     const dh=bodyH/rows;
     for(const side of [-1,1])for(const cross of [true,false]){
@@ -147,7 +149,7 @@ function masonry(k,[x,z,w,d,h],rng){
       if(Math.abs((cross?z:x)+side*off)>(cross?24.1:26.1))continue;
       const n=Math.max(1,Math.ceil(length/1.75)+(i%2));
       for(let j=0;j<n;j++){
-        const u=(j+.5-n/2)*length/n, b=side*(off-.012);
+        const u=(j+.5-n/2)*length/n, b=side*(off-recess);
         k.box(x+(cross?u:b),(i+.5)*dh,z+(cross?b:u),length/n-.02,dh-.016,.042+rng()*.016,
           tint[Math.floor(rng()*tint.length)],'stone',cross?0:half);
       }
@@ -169,18 +171,14 @@ function masonry(k,[x,z,w,d,h],rng){
     for(let i=0;i<tiers;i++){
       k.box(x,h+.23+i*.44,z,Math.max(1.2,w-.5-i*.6),.44,Math.max(1.2,d-.5-i*.6),i%2?ochre:0xb77f5e);
     }
-  }else if(h>2.2&&h<=3.0){
-    const hasMural=Math.abs(x)<7&&Math.abs(z)<15;
-    for(const angle of [0,half,PI,PI*1.5]){
-      const f=frontage(k,x,z,angle), length=angle%PI?d:w, depth=(angle%PI?w:d)*.5+.022;
-      band(f,h-.52,depth,length-.16,angle%PI?brick:jade);
-      if(length>=3.2&&!hasMural)seal(f,1.25,depth+.006,.68);
-    }
+  }else if(kind){
+    carving(k,[x,z,w,d,h],kind,variant);
   }else if(h<2&&w<5){
+    if(h<1)calendar(k,[x,z,w,d,h]);
     for(const angle of [0,half,PI,PI*1.5]){
       const f=frontage(k,x,z,angle), side=Boolean(angle%PI), length=side?d-.02:w+.04, depth=(side?w:d)*.5+.020;
       f.box(0,.10,depth,length,.20,.03,sand);
-      f.box(0,h-.28,depth,length,.09,.03,brick);
+      f.box(0,h-.28,depth,length,.09,.03,h<1?gold:x<0?jade:brick);
       if(h>1)seal(f,(h-.16)/2,depth+.006,.42);
     }
   }
@@ -401,7 +399,7 @@ export function createMap(scene,options={}){
 
   const masonryList=[...perimeterWalls,...temples,...screenWalls,...lowCover];
   for(const [i,wall] of masonryList.entries()){
-    solid(...wall);
+    solid(...wall.slice(0,5));
     const vis=i===2||i===3?[wall[0],wall[1],wall[2],47.96,wall[4]]:wall;
     if(draw)k.withArt('ruins/masonry/'+i,()=>masonry(k,vis,rng));
   }
@@ -430,25 +428,12 @@ export function createMap(scene,options={}){
     }
     const wa=wallArt(k,'Red Mesa');
     k.withArt('ruins/wall-art',()=>{
-      // Framed 1950s Red Mesa canyon expedition posters on open temple flanks
-      for(const [x,y,z,yaw] of [
-        [-16.26,1.88,10.6,-half],[-16.56,1.98,-10.4,-half],[12.8,1.88,13.96,0],[-12.6,1.88,13.56,0],
-      ]){
-        const f=frontage(k,x,z,yaw);
-        f.box(0,y,0,1.34,1.76,.032,0x5a3a28,'wood');
-        wa.poster('/art/ruins/poster-mesa.jpg',f.px(0,.024),y,f.pz(0,.024),yaw,1.26,1.68,{roughness:.84});
-      }
-      // Ancient mineral-pigment sun-falcon murals painted onto weathered sandstone walls
-      // Seated cleanly below screen-wall frieze bands (y < 1.855) with 15mm ashlar clearance.
-      wa.decal('/art/ruins/mural-sun.png',3.6,.98,14.432,0,2.56,1.62,{opacity:.92,roughness:.94});
-      wa.decal('/art/ruins/mural-sun.png',3.6,.98,12.368,PI,2.56,1.62,{opacity:.92,roughness:.94});
-      wa.decal('/art/ruins/mural-sun.png',-6.2,.98,-5.568,0,2.46,1.56,{opacity:.92,roughness:.94});
+      // The expedition poster, sun mural and serpent each mark a single site.
+      const f=frontage(k,-16.26,10.6,-half);
+      f.box(0,1.88,0,1.34,1.76,.032,0x5a3a28,'wood');
+      wa.poster('/art/ruins/poster-mesa.jpg',f.px(0,.024),1.88,f.pz(0,.024),-half,1.26,1.68,{roughness:.84});
       wa.decal('/art/ruins/mural-sun.png',9.165,2.35,-10.6,-half,3.48,2.20,{opacity:.92,roughness:.94});
-      // Contemporary turquoise desert-serpent & sun-eye spray graffiti on gallery & courtyard walls
-      wa.decal('/art/ruins/graffiti-canyon.png',-4.568,.98,4.8,half,2.22,1.60,{opacity:.95,roughness:.90});
-      wa.decal('/art/ruins/graffiti-canyon.png',4.768,.98,2.2,-half,2.22,1.60,{opacity:.95,roughness:.90});
-      wa.decal('/art/ruins/graffiti-canyon.png',15.835,1.98,10.0,half,2.78,2.00,{opacity:.95,roughness:.90});
-      wa.decal('/art/ruins/graffiti-canyon.png',-9.465,2.15,-10.4,half,2.78,2.00,{opacity:.95,roughness:.90});
+      wa.decal('/art/ruins/graffiti-canyon.png',-4.595,1.13,4.8,half,2.22,1.60,{opacity:.95,roughness:.90});
     });
     wallStat=wa.flush();
     k.withArt('ruins/oasis',()=>oasis(k,rng));

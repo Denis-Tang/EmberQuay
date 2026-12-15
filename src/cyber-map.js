@@ -6,6 +6,8 @@ import {populateMetropolis} from './cyber-metropolis.js';
 import {ink,coloredBoxes,signPainter,casework,cargo,shutters,storefront,lamp} from './cyber-props.js';
 import {hall,skyline,solid,way} from './cyber-architecture.js';
 import {wallArt} from './wall-art.js';
+import {coverAtlas} from './cover-art.js';
+import {station,tideWall} from './cyber-stations.js';
 
 const PI=Math.PI, half=PI*.5;
 const bounds={minX:-28,maxX:28,minZ:-27,maxZ:27};
@@ -57,7 +59,7 @@ function ground(k){
   });
 }
 
-function utilityPerimeter(k,glow,signs){
+function utilityPerimeter(k,glow,signs,atlas){
   const perimeter=[['north',0,-26.80,0,56],['south',0,26.94,PI,56],['freight',-27.8,0,half,53.8],['market',27.8,0,-half,53.8]];
   for(const [id,x,z,yaw,len] of perimeter)k.withArt(`floodwall-${id}`,()=>{
     const f=frontage(k,x,z,yaw), lateral=id==='freight'||id==='market';
@@ -69,7 +71,10 @@ function utilityPerimeter(k,glow,signs){
     f.box(0,2.21,.28,lateral?len:len-1.02,.069,.06,lateral?0x7b8283:0x7e8a90,'metal');
     for(let u=-len*.5+.65,j=0;u<len*.5-.3;u+=3.06,j++)k.withArt(`${id}-bay-${j}`,()=>{
       f.box(u,1.61,.189,.207,3.22,.21,lateral?0x7e8584:0x82898d,'metal');
-      f.box(u+1.49,1.30,.255,2.65,1.45,.059,panels[j%3===0?0:1],'metal');
+      const wallBay=(id==='north'||id==='market')?3:12;
+      const mural=j===wallBay||j===wallBay+1;
+      f.box(u+1.49,1.30,mural?.243:.255,2.65,1.45,.059,panels[j%3===0?0:1],'metal');
+      if(mural&&atlas)tideWall(atlas,f,u+1.49,id,j-wallBay);
       if(j%2===0)f.box(u+1.5,2.66,.253,1.79,.34,.066,0x5d6b76,'metal');
       if(j%4===2)glow.add(f.px(u+.15,.306),2.64,f.pz(u+.15,.306),.19,.094,.057,0xd8c5ac,yaw);
     });
@@ -161,21 +166,6 @@ function bridge(k,glow,signs){
     for(const s of [-1,1])f.box(u+s*3.40,5.39,1.545,.097,1.64,.13,s<0?0xaca084:0x9d7c8a,'metal');
   }
   for(const u of [-6,-3,0,3,6])glow.add(x+u,4.224,z,.19,.047,1.74,0xd6ede0);
-}
-
-// Flush transit shelter / power kiosk breaking long corridor & apron sightlines.
-function transitBaffle(k,glow,signs,x,z,w,d,h,tint,accent,label){
-  solid(k,x,z,w,d,h,0x55646c,'metal');
-  k.box(x,.14,z,w+.03,.28,d+.03,0x434f56,'metal');
-  k.box(x,h-.04,z,w+.04,.10,d+.04,0x7d8c92,'metal');
-  const majorZ=d>w;
-  const f1=frontage(k,x,z,majorZ?half:0), f2=frontage(k,x,z,majorZ?-half:PI);
-  const len=majorZ?d:w, v=(majorZ?w:d)/2+.014;
-  for(const f of [f1,f2]){
-    f.box(0,h*.52,v,len-.34,h*.62,.024,tint,'metal');
-    glow.add(f.px(0,v+.020),h-.26,f.pz(0,v+.020),len-.5,.045,.022,accent,f.angle);
-    if(label&&len>=3.2)signs.put(f,0,1.52,v+.024,Math.min(2.2,len-.8),.52,label,'NIGHT TIDE  /  SECTOR','#d6ede0',{panel:'#253846'});
-  }
 }
 
 function freight(k,glow,signs){
@@ -285,7 +275,8 @@ export function createMap(scene,options){
   const glow=coloredBoxes(k.world,'Night Tide / practical fixtures',1.32),signs=signPainter(k.world,k.paintTexture);
   const extras=k.withArt('remote-skyline',()=>skyline(k));
   k.withArt('street-paving',()=>ground(k));
-  k.withArt('utility-perimeter',()=>utilityPerimeter(k,glow,signs));
+  const stations=options?.batchGeometry===false?null:coverAtlas(k,'Night Tide / station enamel',{light:.42,roughness:.54});
+  k.withArt('utility-perimeter',()=>utilityPerimeter(k,glow,signs,stations));
   // Preserve the four podium halls so metropolis towers, shop windows, neon marquees,
   // and legacy testSites remain pixel-aligned.
   k.withArt('hall-pump-service',()=>hall(k,glow,signs,-16,-6,3.7,15.3,7.49,0x78868c,0x697a80,half,'PUMP SERVICE','TRANSFER  /  AUTHORIZED CREW','#c6d5d3'));
@@ -304,19 +295,20 @@ export function createMap(scene,options){
   k.withArt('route-fixtures',()=>routeSigns(k,glow,signs));
   // Tactical transit kiosks & perimeter baffles breaking long lanes and protecting spawns.
   k.withArt('transit-baffles',()=>{
-    for(const [x,z,w,d,h,tint,acc,lbl] of [
-      [-4.4,19.6,3.6,2.2,2.55,0x496166,mint,'GATE 01'],
-      [6.0,19.4,3.4,2.2,2.55,0x645463,rose,'GATE 03'],
-      [-17.2,20.4,2.2,3.8,2.55,0x615d4e,amber,'DOCK'],
-      [16.8,19.6,2.2,3.8,2.55,0x645463,rose,'MARKET'],
-      [1.4,-15.6,4.4,2.2,2.55,0x496166,mint,'TIDE 02'],
-      [-5.6,-12.6,2.2,4.0,2.55,0x55646c,mint,'LINK'],
-      [5.6,-23.6,2.2,4.2,2.55,0x496166,mint,'NORTH'],
-      [-21.4,-23.6,2.2,4.2,2.55,0x615d4e,amber,'BAY 01'],
-      [19.2,-23.4,2.2,4.2,2.55,0x645463,rose,'BAY 03'],
-      [-4.2,24.4,2.2,3.4,2.50,0x496166,mint,''],
-    ])transitBaffle(k,glow,signs,x,z,w,d,h,tint,acc,lbl);
+    for(const bay of [
+      [-4.4,19.6,3.6,2.2,2.55,'GATE 01','parcel'],
+      [6.0,19.4,3.4,2.2,2.55,'GATE 03','tea'],
+      [-17.2,20.4,2.2,3.8,2.55,'DOCK','dock'],
+      [16.8,19.6,2.2,3.8,2.55,'MARKET','rain'],
+      [1.4,-15.6,4.4,2.2,2.55,'TIDE 02','link'],
+      [-5.6,-12.6,2.2,4.0,2.55,'LINK','pass'],
+      [5.6,-23.6,2.2,4.2,2.55,'NORTH','shuttle'],
+      [-21.4,-23.6,2.2,4.2,2.55,'BAY 01','parcel'],
+      [19.2,-23.4,2.2,4.2,2.55,'BAY 03','tea'],
+      [-4.2,24.4,2.2,3.4,2.50,'SOUTH','link'],
+    ])station(k,stations,glow,signs,bay);
   });
+  if(stations)extras.push(stations.flush());
   k.withArt('exchange-west-case',()=>casework(k,-5.6,-4.8,2.0,1.8,1.18,0x70898b,'',signs));
   k.withArt('exchange-east-jump',()=>casework(k,5.2,-5.2,2.2,1.8,.76,0x738796,'',signs));
   k.withArt('exchange-south-east-case',()=>casework(k,4.4,6.2,2.2,1.8,1.18,0x768c88,'',signs));

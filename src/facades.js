@@ -25,7 +25,7 @@ export function frontage(k,x,z,angle=0) {
     cyl(u,y,v,t,b,h,c,m='stone',n=12) {k.cyl(px(u,v),y,pz(u,v),t,b,h,c,m,n,angle);},
     ball(u,y,v,rx,ry,rz,c,m='leaf',detail=1){k.sphere(px(u,v),y,pz(u,v),rx,ry,rz,c,m,detail);},
     rod(u,y,v,a,b,d,r,c,m='metal',s=6) {k.rod(px(u,v),y,pz(u,v),px(a,d),b,pz(a,d),r,c,m,s);},
-    geo(geom,u,y,v,c,m='stone',sx=1,sy=1,sz=1){k.mesh(geom,px(u,v),y,pz(u,v),sx,sy,sz,0,angle,0,c,m);},
+    geo(geom,u,y,v,c,m='stone',sx=1,sy=1,sz=1,roll=0){k.mesh(geom,px(u,v),y,pz(u,v),sx,sy,sz,0,angle,roll,c,m);},
   };
 }
 

@@ -23,6 +23,8 @@ npm run preview   # 在本机预览 dist/
 |---|---|
 | `src/main.js` | 入口：渲染循环、视角与操控、枪械数值、对局规则 |
 | `src/match-scene.js` | 创建地图、碰撞、光照、反射、角色状态与后处理。卸载时先摘下复用的特效和角色模型，再释放地图资源 |
+| `src/cover-art.js` | 按掩体原有的四个面定位装饰。每张图的同类画面共用图集，服务器只构建碰撞布局 |
+| `map-demo/` | 六图街景、同机位对比和无锁鼠漫游。漫游通过 `createMapScene` 加载真实地图和光照，用 `stepPlayer` 处理移动 |
 | `src/render-budget.js` | 画质档位、渲染分辨率、空闲降帧、自动选档（纯函数，可在 Node 中测试） |
 | `src/map.js` | 余烬港地图 |
 | `src/districts.js` | 浏览器、服务端与桌面自检共用的地图注册表，按需加载场景 |
@@ -75,6 +77,39 @@ npm run shots -- --out .cache/shots-before --quality high
 npm run shots -- --out .cache/shots-after --quality high
 python scripts/compare-shots.py .cache/shots-before .cache/shots-after --diff-out .cache/shots-diff
 ```
+
+### 地图美术与漫游演示
+
+主路和路口的掩体保留原占地和高度。远处靠轮廓、色带和大图案分区，近处看柜内陈列、窗框和浮雕。每处立面沿用原有墙角，玻璃陈列有不透明背板，避免把实墙看成通道。
+
+| 地图 | 建议先看 | 路线上的区别 |
+|---|---|---|
+| 夜汐枢纽 | 南门双站 | 吊机、灯塔、灯笼对应 01 码头、02 换乘、03 夜市 |
+| 弧光夜市 | 街角面摊和快递街口 | 八种摊位陈列。黄边标出台阶，货箱有不同的格栅和锁扣 |
+| 余烬港 | 帆船瓷画 | 西岸章鱼、东岸帆船、市场鱼铺，波纹瓷砖沿墙脚延续 |
+| 雪岭观测站 | 散热机组和北部设备区 | 单风扇、双风扇、气象表、采样柜和方位标牌 |
+| 赤岩遗迹 | 翼日石墙 | 翼日、月相、绿洲纹、阶纹。矮台上嵌历法刻度 |
+| 云端温室 | 兰花花房 | 兰花、蕨类、柑橘和棕榈使用不同的窗框和植物层次 |
+
+用 `node scripts/compare-map-art.mjs --base 旧版源码目录` 复核。脚本使用相同采样方法检查两版，逐项比较边界、碰撞盒、出生点、原有镜头和布局版本，出现差异时退出码为 1。它还会列出站姿和蹲姿下的遮挡差异与静态网格开销。旧版目录需要能解析项目依赖。可用 `--maps arcade,cyber` 缩小复核范围。几何检查不衡量材质可读性或硬件帧率。
+
+在改图前后各拍一次。普通模式保留每张图的四个原有视角，`--cover` 使用 `scripts/cover-views.mjs` 中的四个街边机位。前后使用相同的浏览器、分辨率和画质。采集命令会拒绝覆盖已有目录。本轮基线是 `4c599f6`，重现时只需在旧版副本里加入当前的 `scripts/capture-quality-shots.mjs` 和 `scripts/cover-views.mjs`，使用同一输出根目录。
+
+```bash
+npm run shots -- --out .cache/map-art/hd/before --quality high --size 1920x1080
+npm run shots -- --cover --out .cache/map-art/hd/cover-before --quality high --size 1920x1080
+# 修改场景后
+npm run shots -- --out .cache/map-art/hd/after --quality high --size 1920x1080
+npm run shots -- --cover --out .cache/map-art/hd/cover-after --quality high --size 1920x1080
+node --test scripts/test-map-demo.mjs scripts/test-map-surfaces.mjs scripts/test-districts.mjs
+npm run demo:build
+```
+
+`npm run demo:build` 读取上面四组截图，检查机位、画质和分辨率，使用 ImageMagick 转码为 WebP。可将 `.cache/map-demo/` 作为 HTTP 服务根目录，或直接打开单文件离线版 `.cache/EmberQuay-Maps.html`。用 `npm run demo:build -- --source 目录` 选择另一组截图。用 `python scripts/compare-shots.py .cache/map-art/hd/cover-before .cache/map-art/hd/cover-after --cover` 量化街景变化。大面积重绘会降低 SSIM，视线和通行性应另用 `npm run gate:ffa` 检验。
+
+街景里点机位名或左右滑动切换视角。自动播放每轮走过六张图，再换下一组机位。前后对比支持拖动分隔线和按住空格查看原版。3D 漫游用拖动转头、WASD 或触摸摇杆移动、空格跳跃、C 蹲下、R 复位。按 M 打开小地图，可点数字前往四个街景机位。为便于观察墙角，所有机位进入漫游时都从地面站姿起步。网页支持直接定位，例如 `#cyber/gates/compare` 和 `#garden/orchids/walk`。
+
+### 其他无窗口检查
 
 美术和动作改动另有一组无窗口截图（军械库握持与重刺、狙击弹道、人物比例、击杀徽章），结果写在 `report.json`：
 

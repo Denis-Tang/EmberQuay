@@ -1,6 +1,6 @@
 """Compare two capture-quality-shots.mjs directories image by image.
 
-    python scripts/compare-shots.py BASE_DIR CANDIDATE_DIR [--maps all] [--min-ssim 0.97] [--diff-out DIR]
+    python scripts/compare-shots.py BASE_DIR CANDIDATE_DIR [--maps all] [--cover] [--min-ssim 0.97] [--diff-out DIR]
 
 Reports mean absolute difference (0-255), PSNR and luminance SSIM (8x8 windows) per shot.
 SSIM approximates perceived structural similarity, so it tolerates the small noise changes
@@ -32,7 +32,7 @@ def ssim(x, y, win=8):
     return float((((2 * mx * my + c1) * (2 * cov + c2)) / ((mx ** 2 + my ** 2 + c1) * (vx + vy + c2))).mean())
 
 
-def read_capture(root):
+def read_capture(root, cover_views=None):
     manifest = root / 'shots.json'
     if manifest.is_symlink():
         raise ValueError(f'{manifest}: expected a local manifest')
@@ -62,11 +62,15 @@ def read_capture(root):
             raise ValueError(f'{path}: invalid drawing buffer dimensions')
         if not isinstance(shot['quality'], str) or not shot['quality'] or (quality != 'auto' and shot['quality'] != quality):
             raise ValueError(f'{path}: unexpected quality {shot["quality"]!r}')
+        if cover_views is not None:
+            camera = cover_views.get(shot['map'], {}).get(shot['name'])
+            if not camera or shot.get('camera') != camera:
+                raise ValueError(f'{path}: street camera mismatch')
         shots[file] = shot['map'], shot['name'], shot['quality'], viewport
-    # capture-quality-shots.mjs permits a subset of maps, but always takes
-    # these four views. Catch a view omitted from both manifests as well.
+    # Catch views omitted from both manifests. The default set stays strict.
     for district in {shot[0] for shot in shots.values()}:
-        missing = {f'{district}-{view}.png' for view in ('vista', 'facade', 'quay', 'lane')} - shots.keys()
+        views = cover_views[district] if cover_views is not None else ('vista', 'facade', 'quay', 'lane')
+        missing = {f'{district}-{view}.png' for view in views} - shots.keys()
         if missing:
             raise ValueError(f'{manifest}: missing shots {sorted(missing)}')
     return quality, size, shots
@@ -76,6 +80,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('base'); ap.add_argument('candidate')
     ap.add_argument('--maps', default='all')
+    ap.add_argument('--cover', action='store_true', help='compare the four fixed street-level views per map')
     ap.add_argument('--min-ssim', type=float, default=0.97)
     ap.add_argument('--diff-out')
     args = ap.parse_args()
@@ -85,15 +90,20 @@ def main():
     selection = subprocess.run([
         'node', '--input-type=module', '-e',
         "import { GATE_MAPS, gateMaps } from './gate-maps.mjs';"
-        "console.log(JSON.stringify([GATE_MAPS, gateMaps(process.argv[1])]))",
-        '--', args.maps
+        "let poses = null;"
+        "if (process.argv[2] === 'cover') {"
+        "  const {coverViews} = await import('./cover-views.mjs');"
+        "  poses = Object.fromEntries(GATE_MAPS.map(m => [m, Object.fromEntries(coverViews(m).map(([k,,v]) => [k,v]))]));"
+        "}"
+        "console.log(JSON.stringify([GATE_MAPS, gateMaps(process.argv[1]), poses]))",
+        '--', args.maps, 'cover' if args.cover else 'default'
     ], cwd=Path(__file__).resolve().parent, capture_output=True, encoding='utf-8')
     if selection.returncode:
         raise ValueError(selection.stderr.strip())
-    registered, maps = json.loads(selection.stdout)
+    registered, maps, poses = json.loads(selection.stdout)
     base, cand = Path(args.base), Path(args.candidate)
-    quality, size, shots = read_capture(base)
-    other_quality, other_size, other = read_capture(cand)
+    quality, size, shots = read_capture(base, poses)
+    other_quality, other_size, other = read_capture(cand, poses)
     if (quality, size) != (other_quality, other_size):
         raise ValueError(f'capture mismatch: {quality} {size} vs {other_quality} {other_size}')
     baseline = {shot[0] for shot in shots.values()}
@@ -136,7 +146,8 @@ def main():
     sys.exit(1 if failed else 0)
 
 
-try:
-    main()
-except (OSError, ValueError, KeyError, TypeError) as error:
-    sys.exit(f'cannot compare shots: {error}')
+if __name__ == '__main__':
+    try:
+        main()
+    except (OSError, ValueError, KeyError, TypeError) as error:
+        sys.exit(f'cannot compare shots: {error}')

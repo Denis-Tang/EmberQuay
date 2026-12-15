@@ -5,26 +5,13 @@ import {coloredBoxes,signPainter} from './cyber-props.js';
 import {frontage} from './facades.js';
 import {paintMapTexture} from './map-texture.js';
 import {random} from './world-kit.js';
+import {coverAtlas,coverFaces as faces} from './cover-art.js';
+import {counterBoard,marketCounters,marketMural,windowDisplay} from './market-windows.js';
 
 const {PI}=Math, half=PI/2;
 const ink=0x283048,steel=0x8796ae,aqua=0x46ffeb,mango=0xffad54,pink=0xff537c;
-const colors=[mango,aqua,pink,0x76cfff];
-const titles=[
-  ['夜食堂','MIDNIGHT NOODLES'],['唱片社','VINYL CLUB'],
-  ['霓光街机','ARCADE  /  24 H'],['蓝线快递','BLUE LINE'],
-];
 
-// All four walls use local coordinates measured from the collision surface.
-// At body height keep trims flush, leaving no freestanding visual blockers.
-function faces(k,[x,z,w,d,h],draw){
-  for(const angle of [0,PI,half,-half]){
-    const side=Math.abs(angle)===half;
-    const length=side?d:w, r=(side?w:d)*.5;
-    draw(frontage(k,x+Math.sin(angle)*r,z+Math.cos(angle)*r,angle),length,h);
-  }
-}
-
-function deck(k,glow){
+function deck(k,glow,atlas){
   const rng=random(488);
   for(let x=-25;x<26;x+=2)for(let z=-23;z<24;z+=2){
     const tile=new T.Color(x<-7?0x776777:x>7?0x536f80:0x64677e);
@@ -51,12 +38,18 @@ function deck(k,glow){
     const f=frontage(k,-Math.sin(angle)*r,-Math.cos(angle)*r,angle);
     f.box(0,.28,.012,wide?2*size:2*size-.048,.56,.024,ink,'metal');
     f.box(0,3.5,.078,wide?2*size:2*size-.312,.23,.156,steel,'metal');
-    for(let u=-size+2;u<size;u+=4){
-      f.box(u,1.72,.008,3.83,1.96,.022,0x707995,'metal');
+    for(let u=-size+2,j=0;u<size;u+=4,j++){
+      const mural=j===1||j===2||j===8||j===9;
+      f.box(u,1.72,.008,3.83,1.96,.022,[0x767f97,0x818ca2,0x6b8298][j%3],'metal');
       f.box(u,2.88,.024,3.83,.34,.048,ink,'metal');
       glow.add(f.px(u,.052),2.9,f.pz(u,.052),2.54,.055,.04,u%3?aqua:pink,angle);
       f.box(u-1.97,1.68,.016,.17,3.36,.04,steel,'metal');
-      for(let j=0;j<4;j++)f.box(u+1.46,1.94+j*.13,.023,.44,.048,.015,ink,'metal');
+      if(mural)marketMural(atlas,f,u,angle,j<4?j-1:j-8);
+      else if(j%3===0){
+        for(let t=0;t<4;t++)f.box(u+1.46,1.94+t*.13,.023,.44,.048,.015,ink,'metal');
+      }else{
+        for(const s of [-1,1])f.box(u,1.03+s*.077,.022,3.8,.067,.016,s>0?steel:0x445674,'metal');
+      }
     }
   }
 }
@@ -121,19 +114,27 @@ function displays(k){
   return {poster,record,stats:()=>({batches,triangles,ready:Promise.all(pending)})};
 }
 
-function store(k,glow,signs,display,box,i){
-  const color=colors[i], [x,z,w,d,h]=box;
-  const base=[0x93524a,0x346b80,0x894460,0x43598b][i];
+function store(k,glow,signs,display,atlas,box,i){
+  const [title,sub,,base,color]=marketCounters[i], [x,z,w,d,h]=box;
   const tint='#'+color.toString(16).padStart(6,'0');
   faces(k,box,(f,len)=>{
     const lit=(u,y,v,width,height,c=color)=>glow.add(f.px(u,v),y,f.pz(u,v),width,height,.045,c,f.angle);
-    // Large fascia, steel sill and closed slatted service windows.
+    // Sales windows face the two inner streets. The back alleys retain
+    // a wider, quiet shutter bay beside the lit service counter.
+    const front=x<0?half:-half;
+    const inner=f.angle===front||f.angle===(z<0?0:PI);
     f.box(0,.42,.012,len-.08,.84,.024,base,'metal');
     f.box(0,1.565,.011,len-.35,1.45,.022,ink,'metal');
     for(const s of [-1,1])f.box(s*(len/2-.13),1.36,.022,.2,2.72,.044,steel,'metal');
-    for(let j=0;j<9;j++)f.box(0,.93+j*.156,.018,len-.5,.119,.036,0x545872,'metal');
-    const mullions=Math.floor((len-.6)/1.28)+1;
-    for(let j=0;j<mullions;j++)f.box((j-(mullions-1)/2)*1.28,1.56,.026,.084,1.46,.052,ink,'metal');
+    const bay=Math.min(3.48,(len-.76)*(inner?.54:.40));
+    const u=(len-.66-bay)/2*(i%2?1:-1);
+    if(inner)windowDisplay(atlas,f,i,u,1.573,.034,bay,1.34);
+    else counterBoard(atlas,f,i,bay+.49,u,1.575);
+    const closed=len-.72-bay, mid=(bay+.06)*Math.sign(-u)/2;
+    for(let j=0;j<7;j++)f.box(mid,.99+j*.191,.017,closed,.168,.034,j%2?0x747c97:0x7b839b,'metal');
+    for(const s of [-1,1])f.box(u+s*(bay+.055)/2,1.56,.025,.089,1.42,.05,steel,'metal');
+    for(const s of [-1,1])f.box(mid+s*closed*.34,1.16,.043,.34,.064,.022,ink,'metal');
+    if(inner)lit(u,2.23,.054,bay-.14,.037);
     f.box(0,.84,.04,len-.04,.066,.08,steel,'metal');
     f.box(0,2.61,.06,len,.46,.12,base,'metal');
     f.box(0,2.97,.24,len+.55,.22,.68,ink,'metal');
@@ -142,8 +143,7 @@ function store(k,glow,signs,display,box,i){
     }
     lit(0,2.99,.589,len+.54,.086);
     lit(0,2.365,.088,len-.42,.048,0xffd9ac);
-    signs.put(f,0,2.61,.132,4.18,.46,titles[i][0],titles[i][1],tint,{panel:'#231d36'});
-    const front=x<0?half:-half;
+    signs.put(f,u,2.61,.132,bay+.22,.46,title,sub,tint,{panel:'#362b4b'});
     const billboard=i===0&&f.angle===0||i===3&&f.angle===front;
     if(billboard)display.poster(i===0?'midnight':'arc-fm',f,(h+3.22)/2,Math.min(len-.42,(h-3.65)*16/9));
     else{
@@ -164,10 +164,9 @@ function store(k,glow,signs,display,box,i){
     f.box(0,h-.08,.06,len+.23,.24,.24,ink,'metal');
     lit(0,h,.192,len+.19,.071);
     if(f.angle===front){
-      for(const u of [-len/2+.56,len/2-.56]){
-        f.box(u,1.81,.036,.33,1.14,.072,base,'metal');
-        for(let j=0;j<6;j++)lit(u,1.86+j*.094,.088,.16,.036);
-      }
+      const end=Math.sign(-u)*(len/2-.56);
+      f.box(end,1.81,.036,.33,1.14,.072,base,'metal');
+      for(let j=0;j<6;j++)lit(end,1.86+j*.094,.088,.16,.036);
     }
   });
   // Stagger the rooflines so they read across the market.
@@ -181,15 +180,16 @@ function store(k,glow,signs,display,box,i){
   glow.add(x,h+4+i,z,.16,.24,.16,pink);
 }
 
-function kiosk(k,glow,signs,box,i){
-  const [x,z,w,d,h]=box, color=i===-1?aqua:colors[i%4];
-  const trim=i===-1?0x415676:i%2?0x8f4868:0x42738a;
+function kiosk(k,glow,signs,atlas,box,i){
+  const kind=[0,4,1,2,5,6,7,3][i];
+  const [title,sub,,trim,color]=marketCounters[kind]??['ARC FM','弧光电台   /   ON AIR',null,0x415676,aqua];
+  const [x,z,w,d,h]=box;
   const abut=i===6?1:i===7?-1:0;
   faces(k,box,(f,len)=>{
     if(abut&&f.angle===abut*half)return;
     f.box(0,.47,.014,len-.14,.93,.028,trim,'metal');
     f.box(0,1.5,.012,len-.16,1.12,.024,0x314057,'glass');
-    for(let j=0;j<5;j++)f.box((j-2)*len*.185,1.505,.019,.052,1.01,.038,steel,'metal');
+    for(const s of [-1,1])f.box(s*(len*.5-.19),1.505,.019,.063,1.01,.038,steel,'metal');
     for(const y of [.28,.94,2.07])f.box(0,y,.025,len,.12,.05,ink,'metal');
     for(const s of [-1,1])f.box(s*(len/2-.085),h/2,.019,.12,h,.038,steel,'metal');
     const fasciaTop=h-.04, fasciaBot=Math.max(2.14,h-.34);
@@ -199,8 +199,14 @@ function kiosk(k,glow,signs,box,i){
     const glowW=side?len+.4:abut?len+.24:len+.56;
     glow.add(f.px(glowU,.24),h-.08,f.pz(glowU,.24),glowW,.076,.08,color,f.angle);
     const y=(h+1.77)*.5;
-    const [title,sub]=i===-1?['ARC FM','弧光电台   /   ON AIR']:i%2?['OPEN 24','便利店  /  24 H']:['夜  市','ARC MARKET'];
-    if(h>2.9)signs.put(f,0,y,.054,len-.34,Math.min(.98,h-2.5),title,sub,i%2?'#ffcf81':'#7ffff2',{panel:'#261c3d',diagram:i===-1});
+    const sales=!side;
+    if(h>2.9&&(sales||i===-1)){
+      signs.put(f,0,y,.054,len-.34,Math.min(.98,h-2.5),title,sub,'#'+color.toString(16),{panel:'#362649',diagram:i===-1});
+    }else if(h>2.9){
+      const slats=Math.floor(len/.165);
+      for(let j=0;j<slats;j++)f.box((j+.5-slats/2)*.165,y,.021,.1,h-2.51,.04,trim,'metal');
+      glow.add(f.px(0,.045),y,f.pz(0,.045),len*.46,.035,.024,color,f.angle);
+    }
     // Recessed displays sit flush with the collision hull. Dark bands leave
     // quiet backgrounds behind the characters on either side of the counter.
     if(i===-1){
@@ -208,15 +214,15 @@ function kiosk(k,glow,signs,box,i){
         const u=j*len/25, height=.08+.4*Math.cos(j*1.46)**2*(1-Math.abs(j)/14);
         glow.add(f.px(u,.045),1.38+height/2,f.pz(u,.045),.061,height,.018,j%4?0x48969e:0xcb6a8a,f.angle);
       }
+    }else if(sales){
+      const width=Math.min(len-.49,2.95);
+      windowDisplay(atlas,f,kind,0,1.50,.038,width,.99);
+      for(const s of [-1,1])f.box(s*(width+.03)/2,1.51,.026,.06,1.02,.047,steel,'metal');
+      f.box(0,.955,.026,len-.19,.075,.052,steel,'metal');
     }else{
-      for(const level of [1.06,1.45]){
-        for(let j=0;j<9;j++){
-          const u=(j-4)*len/11, width=len/14;
-          f.box(u,level+.135,.035,width,.22,.034,[0xa84d64,0x5a899f,0xbe9764][(i+j)%3],'metal');
-          f.box(u,level+.135,.056,width,.068,.016,0xb0a189,'metal');
-        }
-        f.box(0,level,.044,len-.35,.05,.044,ink,'metal');
-      }
+      if(h>2.9)counterBoard(atlas,f,kind,len);
+      else signs.put(f,0,1.55,.036,len-.41,.78,title,sub,'#'+color.toString(16),{panel:'#334158'});
+      for(const s of [-1,1])glow.add(f.px(s*(len*.5-.25),.043),1.53,f.pz(s*(len*.5-.25),.043),.038,.73,.019,color,f.angle);
     }
     glow.add(f.px(0,.052),1.99,f.pz(0,.052),len-.36,.026,.023,0xdaaa92,f.angle);
     for(const s of [-1,1])for(let j=0;j<4;j++)f.box(s*(len*.5-.48),.46+j*.066,.034,.44,.028,.03,ink,'metal');
@@ -224,19 +230,41 @@ function kiosk(k,glow,signs,box,i){
   k.box(x-abut*.1,h-.06,z,w+(abut?.2:.4),.16,d+.4,ink,'metal');
 }
 
-function cargo(k,glow,box,jump){
+function cargo(k,glow,box,jump,index){
   const [x,z,w,d,h]=box;
-  const stripe=jump?0xf6c65b:h>2?0xce775f:0x8a91a7;
-  k.box(x,h-.042,z,w+.024,.112,d+.024,steel,'metal');
-  for(let i=0;i<w-.25;i+=.25)k.box(x-w/2+.18+i,h+.02,z,.047,.012,d-.18,ink,'metal');
-  faces(k,box,(f,len)=>{
-    f.box(0,h*.49,.012,len-.17,h*.7,.024,jump?0x485978:0x665e72,'metal');
-    f.box(0,h*.83,.018,len-.36,.11,.036,stripe,'metal');
-    for(const s of [-1,1]){
-      f.box(s*(len/2-.105),h/2,.024,.14,h,.048,ink,'metal');
-      f.tilt(s*.16,h*.46,.02,.39,.072,.04,stripe,'metal',0,jump?-s*.55:0);
+  const cold=index%3===0||index===7;
+  const paint=jump?0x617991:cold?0x5ba2ac:x<0?0xbb6a58:0x686ca5;
+  const stripe=jump?0xf6c65b:cold?0xaee6da:0xf4b17f;
+  k.box(x,h-.042,z,w+.024,.112,d+.024,jump?steel:paint,'metal');
+  const ribs=Math.floor(w/.27);
+  for(let i=0;i<ribs;i++)k.box(x+((i+.5)/ribs-.5)*(w-.17),h+.02,z,.047,.012,d-.18,jump?ink:steel,'metal');
+  faces(k,box,(f,len,top,long)=>{
+    f.box(0,h*.48,.009,len-.17,h*.88,.018,paint,'metal');
+    for(const s of [-1,1])f.box(s*(len/2-.105),h/2,.019,.14,h,.038,ink,'metal');
+    if(jump){
+      for(const s of [-1,1])f.tilt(s*.16,h*.46,.027,.39,.072,.035,stripe,'metal',0,-s*.55);
+      f.box(0,h*.77,.014,len-.36,.073,.028,stripe,'metal');
+      glow.add(f.px(0,.031),h-.06,f.pz(0,.031),len-.21,.052,.062,mango,f.angle);
+      return;
     }
-    if(jump)glow.add(f.px(0,.031),h-.06,f.pz(0,.031),len-.21,.052,.062,mango,f.angle);
+    // Chilled delivery bins and stacked flight cases have different hardware.
+    const rows=h>2?2:1;
+    for(let i=0;i<rows;i++){
+      const dh=h/rows, mid=(i+.5)*dh;
+      f.box(0,mid+dh*.38,.014,len-.26,.08,.028,stripe,'metal');
+      if(rows>1&&i===0)f.box(0,dh,.019,len-.16,.068,.038,ink,'metal');
+      for(const s of [-1,1]){
+        const latch=s*len*.30;
+        f.box(latch,mid,.017,cold?.14:.071,dh*.77,.034,cold?steel:ink,'metal');
+        f.box(latch,mid+.16,.026,.19,.15,.03,steel,'metal');
+      }
+      if(cold&&long){
+        for(let j=-2;j<=2;j++)f.box(0,mid+.084*j,.013,len*.32,.035,.026,ink,'metal');
+      }else{
+        f.box(0,mid,.015,.61,.22,.03,ink,'metal');
+        f.box(0,mid+.04,.023,.43,.055,.03,steel,'metal');
+      }
+    }
   });
 }
 
@@ -265,14 +293,15 @@ function lanterns(k,glow){
 
 export function dressMarket(k,{shops,booth,stalls,landings,freight}){
   const glow=coloredBoxes(k.world,'Arc Market / light strips',1.45);
+  const atlas=coverAtlas(k,'Arc Market / shop windows',{light:.45,roughness:.44});
   const signs=signPainter(k.world,k.paintTexture),display=displays(k);
   const stats=k.withArt('skyline',()=>skyline(k));
-  k.withArt('paving',()=>deck(k,glow));
-  shops.forEach((box,i)=>k.withArt('front-'+i,()=>store(k,glow,signs,display,box,i)));
-  stalls.forEach((box,i)=>k.withArt('stand-'+i,()=>kiosk(k,glow,signs,box,i)));
-  for(const list of [landings,freight])list.forEach((box,i)=>k.withArt((list===landings?'step-':'freight-')+i,()=>cargo(k,glow,box,list===landings)));
+  k.withArt('paving',()=>deck(k,glow,atlas));
+  shops.forEach((box,i)=>k.withArt('front-'+i,()=>store(k,glow,signs,display,atlas,box,i)));
+  stalls.forEach((box,i)=>k.withArt('stand-'+i,()=>kiosk(k,glow,signs,atlas,box,i)));
+  for(const list of [landings,freight])list.forEach((box,i)=>k.withArt((list===landings?'step-':'freight-')+i,()=>cargo(k,glow,box,list===landings,i)));
   k.withArt('radio-disc',()=>{
-    kiosk(k,glow,signs,booth,-1);
+    kiosk(k,glow,signs,atlas,booth,-1);
     for(const x of [-1.36,1.36])k.box(x,4.94,0,.23,1.5,.28,steel,'metal');
     const shell=new T.CylinderGeometry(3.19,3.19,.42,72);
     k.mesh(shell,0,7.45,0,1,1,1,half,0,0,ink,'metal');
@@ -285,7 +314,7 @@ export function dressMarket(k,{shops,booth,stalls,landings,freight}){
     light.position.set(x,3.42,z);k.world.add(light);
   }
   const total=display.stats();
-  for(const s of [...stats,signs.flush(),glow.flush()]){
+  for(const s of [...stats,atlas.flush(),signs.flush(),glow.flush()]){
     total.batches+=s.batches;
     total.triangles+=s.triangles;
   }

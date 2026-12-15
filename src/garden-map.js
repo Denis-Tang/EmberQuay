@@ -4,13 +4,14 @@ import { signPainter } from './cyber-props.js';
 import { collisionWorld, random, worldKit } from './world-kit.js';
 import { eyeHeight } from './player-collision.js';
 import { wallArt } from './wall-art.js';
+import { coverAtlas, coverFaces as faces } from './cover-art.js';
+import { collection, gallery, glasshouse, transom } from './garden-glass.js';
 
 const TAU = 2 * Math.PI, half = Math.PI / 2;
 const canopyBase = 6.4;
 const ivory = 0xf1eee0, teal = 0x087e79, ink = 0x24475a, gold = 0xeaa443;
 const leaves = [0x146451, 0x278556, 0x7eb73c, 0x309966, 0x195a4c, 0x9ccc55];
 const corals = [0xe82861, 0xff4c63, 0xff7971, 0xffab80];
-const sunset = [0xeb591d, 0xff802e, 0xffae27, 0xffdc57];
 
 // Single-source-of-truth spatial layout ([x, z, w, d, h]).
 // Every collider and visible architectural body shares the exact same footprint.
@@ -152,15 +153,7 @@ function dome(k, x, y, z, radius, height) {
   panels.dispose();
 }
 
-function faces(k, [x, z, w, d, h], draw) {
-  for (const angle of [0, Math.PI, half, -half]) {
-    const side = Math.abs(angle) === half;
-    const len = side ? d : w, r = (side ? w : d) * .5;
-    draw(frontage(k, x + Math.sin(angle) * r, z + Math.cos(angle) * r, angle), len, h, side);
-  }
-}
-
-function rotunda(k, rng) {
+function rotunda(k, rng, atlas) {
   const [x, z, w, d, h] = centerCore;
   // Solid conservatory core blocks cross-map sightlines while the giant lotus
   // blooms above it under the open glass dome.
@@ -173,6 +166,7 @@ function rotunda(k, rng) {
     k.box(x + sx * (w * .5 - .12), (h - .42) * .5, z + sz * (d * .5 - .12), .28, h - .42, .28, ivory, 'metal');
   }
   faces(k, centerCore, (f, len) => {
+    glasshouse(atlas,f,'LOTUS',len,.97,h-.43);
     for (let u = -len * .3; u <= len * .31; u += len * .3) {
       f.box(u, (h + .54) * .5, .006, .10, h - 1.40, .032, ivory, 'metal');
     }
@@ -220,9 +214,9 @@ function domePier(k, [x, z, w, d, h]) {
   k.box(x, h - .62, z, w + .08, .12, d + .08, gold, 'metal');
 }
 
-function pavilion(k, rng, signs, { box, id, title, main }) {
+function pavilion(k, rng, signs, atlas, { box, id, title, main }) {
   const [x, z, w, d, h] = box;
-  const west = x < 0, accent = west ? teal : gold, tint = west ? '#94ffdf' : '#ffd88c';
+  const {trim:accent, panel, tint, petals} = collection(title);
   // Flush architectural skin at body/eye height; overhangs sit strictly above y = 3.2.
   k.box(x, h * .5, z, w, h, d, 0x245a65, 'glass');
   k.box(x, .42, z, w + .016, .84, d + .016, ivory, 'stone');
@@ -235,20 +229,21 @@ function pavilion(k, rng, signs, { box, id, title, main }) {
     k.box(cx, (h - .54) * .5, cz, .28, h - .54, .28, ivory, 'metal');
     k.box(cx, 1.32, cz, .30, .24, .30, accent, 'metal');
   }
-  faces(k, box, (f, len) => {
+  faces(k, box, (f, len, height, long) => {
     const cols = Math.max(2, Math.round(len / 1.65));
     const m0 = .97, m1 = h - .64;
+    glasshouse(atlas,f,title,len,m0,m1,main?'gallery':long?'bed':'specimen');
+    transom(f,title,len-.4,cols,m1);
     for (let i = 1; i < cols; i++) {
       const u = (i / cols - .5) * (len - .4);
       f.box(u, (m0 + m1) * .5, .006, .10, m1 - m0, .032, ivory, 'metal');
     }
     // High-mounted conservatory identification bands (strictly above eye height).
-    if (main && len >= 5.5) {
+    if (main && long) {
       const sw = Math.min(3.5, len - 1.2);
       f.box(0, 2.52, .014, sw + .08, 1.02, .048, ink, 'metal');
       f.box(0, 2.00, .022, sw + .08, .06, .048, accent, 'metal');
-      signs?.put(f, 0, 2.52, .046, sw, .94, id + '  /  ' + title, 'SKY BLOOM    •    CONSERVATORY', tint,
-        { panel: west ? '#134343' : '#60442d' });
+      signs?.put(f, 0, 2.52, .046, sw, .94, id + '  /  ' + title, 'SKY BLOOM    •    CONSERVATORY', tint, {panel});
     }
   });
   // Rooftop botanical silhouette (strictly above y = h >= 3.9).
@@ -261,7 +256,7 @@ function pavilion(k, rng, signs, { box, id, title, main }) {
     const r = Math.min(w, d) * .32;
     k.cyl(x, h + .42, z, r * .92, r, .84, 0x59a8a2, 'glass', 20);
     dome(k, x, h + .84, z, r * 1.04, r * .88);
-    bloom(k, x, h + .86, z, r * .68, west ? corals : sunset);
+    bloom(k, x, h + .86, z, r * .68, petals);
   }
 }
 
@@ -288,22 +283,32 @@ function terrace(k, { box, upper }) {
   }
 }
 
-function trellisScreen(k, rng, box) {
+function trellisScreen(k, rng, atlas, box) {
   const [x, z, w, d, h] = box;
-  const west = x < 0, accent = west ? teal : gold;
+  const key = gallery(x,z);
+  const {trim:accent, petals} = collection(key);
+  const wood = key==='FERNS' || key==='PALMS';
   k.box(x, h * .5, z, w, h, d, 0x2a6169, 'glass');
   k.box(x, .42, z, w + .016, .84, d + .016, ivory, 'stone');
   k.box(x, .90, z, w + .024, .08, d + .024, accent, 'metal');
-  k.box(x, h - .13, z, w + .03, .28, d + .03, ivory, 'stone');
+  k.box(x, h - .13, z, w + .03, .28, d + .03, wood?0xb89266:ivory, wood?'wood':'stone');
+  k.box(x, h - .19, z, w + .038, .04, d + .038, accent, 'metal');
   k.box(x, h + .019, z, w - .26, .016, d - .26, 0x204934, 'leaf');
   for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
     k.box(x + sx * (w * .5 - .10), (h - .27) * .5, z + sz * (d * .5 - .10), .24, h - .27, .24, ivory, 'metal');
   }
-  faces(k, box, (f, len) => {
+  faces(k, box, (f, len, height, long) => {
     const bays = Math.max(2, Math.round(len / 1.3));
     const m0 = .94, m1 = h - .27;
+    glasshouse(atlas,f,key,len,m0,m1,long?'bed':'specimen');
+    transom(f,key,len-.3,bays,m1);
     for (let i = 1; i < bays; i++) {
-      f.box((i / bays - .5) * (len - .3), (m0 + m1) * .5, .004, .08, m1 - m0, .024, ivory, 'metal');
+      f.box((i / bays - .5) * (len - .3), (m0 + m1) * .5, .004, .067, m1 - m0, .024, wood?0xad8155:ivory, wood?'wood':'metal');
+    }
+    if (wood) {
+      for (let j=0;j<4;j++) f.box(0,.18+j*.17,.009,len-.46,.11,.014,0xbd9468,'wood');
+    } else {
+      f.box(0,.17,.01,len-.46,.053,.018,accent,'metal');
     }
   });
   // Lush botanical crest sits strictly above y = h (>= 2.45), clear of all sightlines.
@@ -312,12 +317,12 @@ function trellisScreen(k, rng, box) {
     const bx = x + (i / (nx - 1) - .5) * Math.max(.4, w - .9);
     const bz = z + (j / (nz - 1) - .5) * Math.max(.4, d - .9);
     rosette(k, rng, bx, h + .02, bz, .46 + rng() * .16, 6, .62);
-    if ((i + j) % 2 === 0) bloom(k, bx, h + .24, bz, .32 + rng() * .10, west ? corals : sunset);
+    if ((i + j) % 2 === 0) bloom(k, bx, h + .24, bz, .32 + rng() * .10, petals);
   }
 }
 
 function gardenBed(k, rng, [x, z, w, d, h]) {
-  const accent = x < 0 ? teal : gold;
+  const {trim:accent, petals} = collection(gallery(x,z));
   k.box(x, h * .50, z, w, h, d, ivory, 'stone');
   k.box(x, .11, z, w + .016, .22, d + .016, ink, 'metal');
   k.box(x, h - .13, z, w + .026, .075, d + .026, accent, 'metal');
@@ -330,7 +335,7 @@ function gardenBed(k, rng, [x, z, w, d, h]) {
     const bx = x + (i / (nx - 1) - .5) * Math.max(.4, w - 1.0);
     const bz = z + (j / (nz - 1) - .5) * Math.max(.4, d - 1.0);
     rosette(k, rng, bx, h + .015, bz, .32 + rng() * .12, 6, clearance);
-    if (rng() < .32) bloom(k, bx, h + clearance * .18, bz, clearance * (.45 + rng() * .18), x > 0 ? sunset : corals);
+    if (rng() < .32) bloom(k, bx, h + clearance * .18, bz, clearance * (.45 + rng() * .18), petals);
   }
 }
 
@@ -389,6 +394,7 @@ export function createMap(scene, options) {
   const k = worldKit(scene, options);
   k.world.name = 'Sky Bloom / conservatory';
   const rng = random(4319);
+  const atlas = options?.batchGeometry === false ? null : coverAtlas(k,'Sky Bloom / botanical glass',{light:.14,roughness:.36});
   const signs = options?.batchGeometry !== false && typeof document !== 'undefined'
     ? signPainter(k.world, k.paintTexture) : null;
   // Keep the server collision layout independent of decorative random draws.
@@ -403,7 +409,7 @@ export function createMap(scene, options) {
   }
 
   solid(...centerCore);
-  art('landmark/rotunda', () => rotunda(k, rng));
+  art('landmark/rotunda', () => rotunda(k, rng, atlas));
 
   domePiers.forEach((p, i) => {
     solid(...p);
@@ -412,7 +418,7 @@ export function createMap(scene, options) {
 
   pavilions.forEach(item => {
     solid(...item.box);
-    art('house/' + item.id, () => pavilion(k, rng, signs, item));
+    art('house/' + item.id, () => pavilion(k, rng, signs, atlas, item));
   });
 
   terraces.forEach((item, i) => {
@@ -422,7 +428,7 @@ export function createMap(scene, options) {
 
   screens.forEach((box, i) => {
     solid(...box);
-    art('screen/' + i, () => trellisScreen(k, rng, box));
+    art('screen/' + i, () => trellisScreen(k, rng, atlas, box));
   });
 
   planters.forEach((box, i) => {
@@ -439,25 +445,22 @@ export function createMap(scene, options) {
       wa.poster(url, f.px(0, .021), y, f.pz(0, .021), yaw, w, h, { roughness: .62 });
     };
     art('wall-art', () => {
-      // Art Nouveau exhibition posters on all four faces of the central lotus conservatory
+      // Exhibition posters at the two main approaches to the rotunda.
       framed('/art/garden/poster-bloom.jpg', 0, 1.66, 2.625, 0, 1.20, 1.60);
       framed('/art/garden/poster-bloom.jpg', 0, 1.66, -2.625, Math.PI, 1.20, 1.60);
-      framed('/art/garden/poster-bloom.jpg', 2.625, 1.66, 0, half, 1.20, 1.60);
-      framed('/art/garden/poster-bloom.jpg', -2.625, 1.66, 0, -half, 1.20, 1.60);
-      // Gilded emerald botanical conservatory signboards on inner courtyard screens
-      framed('/art/garden/sign-orchids.jpg', 4.8, 1.64, 10.925, 0, 2.24, 1.26);
-      framed('/art/garden/sign-orchids.jpg', -4.8, 1.64, -10.925, Math.PI, 2.24, 1.26);
-      // Botanical hummingbird & lotus spray murals on outer screens and viewing terraces
-      wa.decal('/art/garden/graffiti-flora.png', -5.2, 1.68, 21.425, 0, 2.36, 1.80, { opacity: .95 });
-      wa.decal('/art/garden/graffiti-flora.png', -5.2, 1.68, 18.975, Math.PI, 2.36, 1.80, { opacity: .95 });
-      wa.decal('/art/garden/graffiti-flora.png', 5.2, 1.68, -21.425, Math.PI, 2.36, 1.80, { opacity: .95 });
+      framed('/art/garden/sign-orchids.jpg', -8.675, 1.61, 4.8, half, 2.04, 1.15);
+      // A single hummingbird landmark on the west terrace.
       wa.decal('/art/garden/graffiti-flora.png', -14.275, .78, .4, half, 1.52, 1.16, { opacity: .95 });
-      wa.decal('/art/garden/graffiti-flora.png', 14.275, .78, -.4, -half, 1.52, 1.16, { opacity: .95 });
     });
     wallStat = wa.flush();
   }
 
   const stat = k.flush();
+  if (atlas) {
+    const glass = atlas.flush();
+    stat.batches += glass.batches;
+    stat.triangles += glass.triangles;
+  }
   if (wallStat) {
     stat.batches += wallStat.batches;
     stat.triangles += wallStat.triangles;
@@ -481,10 +484,10 @@ export function createMap(scene, options) {
     }
   }
   if (signs) {
-    const atlas = signs.flush();
+    const labels = signs.flush();
     k.world.children.at(-1).name = 'Sky Bloom / conservatory labels';
-    stat.triangles += atlas.triangles;
-    stat.batches += atlas.batches;
+    stat.triangles += labels.triangles;
+    stat.batches += labels.batches;
   }
   return { bounds, blocks: k.blocks, stat, ready: wallStat?.ready, spawnPoints: spawns, ...collisionWorld(k.blocks, bounds) };
 }

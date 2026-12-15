@@ -15,6 +15,11 @@ export const POLYMER = [.54, .08, .26, 0];
 export const COATED = [.83, .005, .84, 0];
 export const LENS = [.16, .28, .04, 0];
 export const LAMP = [.32, .02, 0, 1.85];
+export const CERAMIC = [.22, .16, .06, 0];
+export const CARBON = [.38, .22, .38, 0];
+export const GLOW_CYAN = [.24, .05, 0, 1.75];
+export const GLOW_CRIMSON = [.28, .05, 0, 1.65];
+export const GLOW_AMBER = [.30, .05, 0, 1.40];
 
 // Profile rows are [height, half-width, half-depth, z-offset, x-offset].
 // The seam is at the front (+Z); the rings are shared to keep normals smooth.

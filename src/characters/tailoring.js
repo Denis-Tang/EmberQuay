@@ -105,9 +105,12 @@ const tmp=new THREE.Vector3(),rgb=new THREE.Color();
 function ridge(v){return bell(v)-.65*bell((v+.93)*1.25);}
 
 export function cutUniform(material,bones,palette,variant){
+  const arch=palette.archetype??'tactical';
+  const isLuminous=arch==='luminous', isShadow=arch==='shadow';
   const [pants,jacket,yoke,mark]=[palette.trouser,palette.shirt,palette.yoke??palette.shirt,palette.mark].map(c=>new THREE.Color(c));
   const xyz=[],color=[],finish=[],panel=[],zone=[],skinIndex=[],skinWeight=[];
   const wrinkles=Array.from({length:4},()=>new Float32Array(cloth.length));
+  const creaseScale=isLuminous?.56:isShadow?.76:1.0;
   for(let i=0;i<cloth.length;i+=3){const x=cloth[i],y=cloth[i+1],z=cloth[i+2],a=Math.abs(x),n=i/3,s=x<0?-1:1,j=s<0?2:8;
     const nx=block.attributes.normal.getX(n),ny=block.attributes.normal.getY(n),nz=block.attributes.normal.getZ(n);
     const chest=ease(y,.59,2.55), liftArm=ease(y,1.48,2.45);
@@ -124,23 +127,23 @@ export function cutUniform(material,bones,palette,variant){
     order.forEach(k=>{skinIndex.push(ids[k]);skinWeight.push(w[k]/sum);});
 
     const wrap=Math.atan2(x,z-.27), front=ease(nz,-.4,.62), rear=ease(-nz,-.25,.78);
-    const armCreases=.065*ridge((along-1.32-.30*Math.sin(turn+.5))/.12)+.115*ridge((along-1.92+.24*Math.sin(turn-1.23))/.14)
+    const armCreases=(.065*ridge((along-1.32-.30*Math.sin(turn+.5))/.12)+.115*ridge((along-1.92+.24*Math.sin(turn-1.23))/.14)
       +.105*ridge((along-2.35-.24*Math.sin(turn+.36))/.125)+.070*ridge((along-3.43+.26*Math.sin(turn+.77))/.11)
-      +.072*ridge((along-3.90-.14*Math.sin(turn+.42))/.13);
-    const sleeveEase=.08+.09*bell((along-1.25)/1.15)+.07*bell((along-3.50)/.8)-.13*ease(along,4.20,4.60);
-    const torsoCrease=.072*ridge((y-2.02-.30*Math.sin(wrap*2+.5))/.15)+.095*ridge((y-1.48+.20*Math.sin(wrap*2.4))/.13)
-      +.115*ridge((y-3.89-.85*(a-1.12)-.32*(z-.3))/.18)*ease(a,.62,1.33);
+      +.072*ridge((along-3.90-.14*Math.sin(turn+.42))/.13))*creaseScale;
+    const sleeveEase=(.08+.09*bell((along-1.25)/1.15)+.07*bell((along-3.50)/.8)-.13*ease(along,4.20,4.60))*(isLuminous?.78:isShadow?.88:1);
+    const torsoCrease=(.072*ridge((y-2.02-.30*Math.sin(wrap*2+.5))/.15)+.095*ridge((y-1.48+.20*Math.sin(wrap*2.4))/.13)
+      +.115*ridge((y-3.89-.85*(a-1.12)-.32*(z-.3))/.18)*ease(a,.62,1.33))*creaseScale;
     const legAng=Math.atan2(nx*s,nz);
-    const kneeCreases=.105*ridge((y+3.20+.34*Math.sin(legAng+.35))/.19)+(.065+.085*rear)*ridge((y+3.81-.24*Math.sin(legAng+1))/.14)
+    const kneeCreases=(.105*ridge((y+3.20+.34*Math.sin(legAng+.35))/.19)+(.065+.085*rear)*ridge((y+3.81-.24*Math.sin(legAng+1))/.14)
       +.105*ridge((y+4.19+.21*Math.sin(legAng+.35))/.16)+.095*ridge((y+6.24-.26*Math.sin(legAng))/.13)+.085*ridge((y+6.67+.20*Math.sin(legAng-.4))/.13)
-      +.085*ridge((y+.54-.55*Math.sin(legAng+.31))/.16)*front;
+      +.085*ridge((y+.54-.55*Math.sin(legAng+.31))/.16)*front)*creaseScale;
 
     // Fitted athletic Crye-style combat drape: trims baggy bulk & rear seat puffiness,
     // and tucks lower ankle fabric cleanly inside the rigid leather boot collar.
     const seatTrim=1-.65*rear*bell((y+.35)/1.4);
     const bootTuck=ease(-y,6.40,7.20);
-    const slack=(.072+.052*bell((y+1.8)/2)+.065*bell((y+6.1)/.75)*(1-bootTuck))*seatTrim;
-    const shift=THREE.MathUtils.lerp(THREE.MathUtils.lerp(.11+.07*bell((y-2.4)/1.0)+torsoCrease,slack+kneeCreases*(1-.8*bootTuck),ease(1.4-y,0,1.24)),sleeveEase+armCreases,sleeve);
+    const slack=(.072+.052*bell((y+1.8)/2)+.065*bell((y+6.1)/.75)*(1-bootTuck))*seatTrim*(isLuminous?.78:isShadow?.86:1);
+    const shift=THREE.MathUtils.lerp(THREE.MathUtils.lerp((isLuminous?.08:.11)+.07*bell((y-2.4)/1.0)+torsoCrease,slack+kneeCreases*(1-.8*bootTuck),ease(1.4-y,0,1.24)),sleeveEase+armCreases,sleeve);
     let px=x+nx*shift, py=y+ny*shift*.42, pz=z+nz*shift;
     px+=s*(.16*bell((y-4.85)/1.0)*ease(a,.55,1.55))*(1-sleeve);
     pz+=.08*front*bell((y-4.10)/1.2)*(1-sleeve);
@@ -165,19 +168,33 @@ export function cutUniform(material,bones,palette,variant){
     const off=s<0?0:2;wrinkles[off].set([e*nx,e*ny,e*nz],i);wrinkles[off+1].set([k*nx,k*ny,k*nz],i);
 
     const coat=ease(y,1.10,1.25), shoulderYoke=ease(y,4.46-.16*a,4.79-.16*a);
-    rgb.copy(pants).lerp(jacket,coat).lerp(yoke,shoulderYoke*.84);
+    rgb.copy(pants).lerp(jacket,coat).lerp(yoke,shoulderYoke*(isLuminous?.94:.84));
     // Bake broad seams and contact shade into the undeformed cloth. These
     // values follow the skin and survive the LAN uniform's luminance tint.
     const seam=bell((y-4.46+.16*a)/.095)*ease(a,.66,1.62);
     const underVest=bell((y-2.32)/.67)*(1-sleeve);
     const shinBand=bell((y+4.48)/.31)*leg;
     rgb.multiplyScalar(1-.21*seam-.18*underVest-.22*shinBand);
+    if(isLuminous){
+      // Crisp bright ceramic-white athletic seam paneling on outer thighs & sleeves.
+      const thighStripe=leg*ease(nx*s,.72,.96)*bell((y+1.85)/1.75);
+      const sleeveStripe=sleeve*ease(nx*s,.74,.96)*bell((along-2.4)/1.1);
+      rgb.lerp(yoke,Math.min(.55,thighStripe*.38+sleeveStripe*.44));
+    }else if(isShadow){
+      // Subtle crimson-copper techwear seam highlight along shoulder yoke & outer thigh.
+      const yokePiping=bell((y-4.48+.16*a)/.065)*ease(a,.50,1.65);
+      const sidePiping=leg*ease(nx*s,.84,.98)*bell((y+1.45)/1.45);
+      rgb.lerp(mark,Math.min(.52,yokePiping*.46+sidePiping*.32));
+    }
     const salt=Math.sin(2.6*x+1.7*y+Math.sin(z*3.8+y*.96))*.5+Math.cos(2.3*z-1.37*y+Math.cos(x*2.9))*.5;
     const pigment=ease(salt+.21*Math.sin(5.13*y+4.03*x-z),-.02,.36);
-    rgb.multiplyScalar(1-(variant===1||variant===3?.24:.14)*pigment);
-    const shade=clamp(1.01+.50*(sleeve*armCreases+(1-sleeve)*(y>1.21?torsoCrease:kneeCreases))+.075*ny,.70,1.30)*(1+.09*salt);
+    const mottle=isLuminous?.04:isShadow?.06:(variant===1||variant===3?.24:.14);
+    rgb.multiplyScalar(1-mottle*pigment);
+    const shade=clamp(1.01+.50*(sleeve*armCreases+(1-sleeve)*(y>1.21?torsoCrease:kneeCreases))+.075*ny,.70,1.30)*(1+(isLuminous?.03:isShadow?.05:.09)*salt);
     color.push(rgb.r*shade,rgb.g*shade,rgb.b*shade);
-    finish.push(.92,0,1,0);
+    if(isLuminous) finish.push(.72,.08,.36,0);
+    else if(isShadow) finish.push(.78,.06,.58,0);
+    else finish.push(.92,0,1,0);
 
     const outer=nx*s;
     const patch=sleeve>.65 ? .065*(1-Math.hypot((along-2.24)/.86,(outer-.90)/.62)) : y<.8 ? .058*(1-Math.hypot((y+3.68)/1.02,(nz-.91)/.62)) : -.3;

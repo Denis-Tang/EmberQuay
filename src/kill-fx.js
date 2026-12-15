@@ -1135,24 +1135,24 @@ export function createKillFinisherSystem(root, { maxConcurrent = 6, quality = 'f
   sharedGeos.halo.rotateX(Math.PI * 0.5);
   sharedGeos.voidHalo.rotateX(-Math.PI * 0.5);
 
-  // Build 4 global partitioned InstancedMesh pools.
+  // Build fixed-capacity pools. Every evaluation repacks the live particles
+  // into a dense prefix so empty slots cost no draw instances or buffer updates.
   function createInstancedPool(geometry, material, perSlot, name) {
     const cap = perSlot * poolSize;
     const mesh = new THREE.InstancedMesh(geometry, material, cap);
     mesh.name = name;
+    // The combat warmup temporarily reveals this mesh to issue a real draw.
+    // One zero-sized instance is enough to prewarm the shader and buffers.
+    mesh.count = 1;
+    mesh.setMatrixAt(0, _zeroMat4);
     mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     const tintArray = new Float32Array(cap * 4);
     const tintAttr = new THREE.InstancedBufferAttribute(tintArray, 4);
     tintAttr.setUsage(THREE.DynamicDrawUsage);
     geometry.setAttribute('aTint', tintAttr);
-    for (let i = 0; i < cap; i++) {
-      mesh.setMatrixAt(i, _zeroMat4);
-    }
-    mesh.instanceMatrix.needsUpdate = true;
-    tintAttr.needsUpdate = true;
     prepMesh(mesh);
     systemGroup.add(mesh);
-    return { mesh, material, tintArray, tintAttr, perSlot, cap, visibleCount: 0, dirty: false };
+    return { mesh, material, tintArray, tintAttr, visibleCount: 0 };
   }
 
   const sparkPool = createInstancedPool(sharedGeos.spark, createInstancedSparkMaterial(), SPARKS_PER_SLOT, 'KillFxSparkPool');
@@ -1165,32 +1165,17 @@ export function createKillFinisherSystem(root, { maxConcurrent = 6, quality = 'f
   const disposableMaterials = [sparkPool.material, flakePool.material, crystalPool.material, voxelPool.material];
   const disposableSlotGeos = [];
 
-  function setPoolInstance(pool, idx, px, py, pz, quat, sx, sy, sz, color, alpha) {
+  function pushPoolInstance(pool, px, py, pz, quat, sx, sy, sz, color, alpha) {
     _pos.set(px, py, pz);
     _scale.set(sx, sy, sz);
     _mat4.compose(_pos, quat, _scale);
-    pool.mesh.setMatrixAt(idx, _mat4);
-    const o = idx * 4;
+    const index = pool.visibleCount++;
+    pool.mesh.setMatrixAt(index, _mat4);
+    const o = index * 4;
     pool.tintArray[o] = color.r;
     pool.tintArray[o + 1] = color.g;
     pool.tintArray[o + 2] = color.b;
     pool.tintArray[o + 3] = alpha;
-    pool.dirty = true;
-  }
-
-  function clearPoolInstance(pool, idx) {
-    const alpha = idx * 4 + 3;
-    if (!pool.tintArray[alpha]) return;
-    pool.mesh.setMatrixAt(idx, _zeroMat4);
-    pool.tintArray[alpha] = 0;
-    pool.dirty = true;
-  }
-
-  function clearSlotParticles(slotIndex) {
-    for (const pool of allPools) {
-      const base = slotIndex * pool.perSlot;
-      for (let i = 0; i < pool.perSlot; i++) clearPoolInstance(pool, base + i);
-    }
   }
 
   // Pre-allocate per-slot hero meshes and flat typed particle descriptors (ZERO GC).
@@ -1296,7 +1281,6 @@ export function createKillFinisherSystem(root, { maxConcurrent = 6, quality = 'f
     // Layout per particle (12 floats): x0, y0, z0, vx, vy, vz, life, delay, size, spin, colorMix, extra
     const STRIDE = 12;
     slots.push({
-      index: s,
       id: 0,
       active: false,
       archetypeId: 'ash_burst',
@@ -1796,7 +1780,6 @@ export function createKillFinisherSystem(root, { maxConcurrent = 6, quality = 'f
     slot.group.position.set(ox, oy, oz);
     slot.group.visible = distFade > 0.002;
     if (!slot.group.visible) {
-      clearSlotParticles(slot.index);
       _evalOut.heroDraws = 0;
       _evalOut.sightlineMax = 0;
       _evalOut.particles = 0;
@@ -2135,25 +2118,16 @@ export function createKillFinisherSystem(root, { maxConcurrent = 6, quality = 'f
       }
     }
 
-    // 5. Evaluate Analytical Instanced Particle Pools (partitioned by slot.index)
+    // 5. Evaluate analytical particles and append only visible instances.
     let activeParticles = 0;
 
     // 5A. Spark Pool
-    const sparkBase = slot.index * SPARKS_PER_SLOT;
-    for (let i = 0; i < SPARKS_PER_SLOT; i++) {
-      const idx = sparkBase + i;
-      if (i >= slot.sparkCount) {
-        clearPoolInstance(sparkPool, idx);
-        continue;
-      }
+    for (let i = 0; i < slot.sparkCount; i++) {
       const o = i * P_STRIDE;
       const delay = slot.sparkData[o + 7];
       const life = slot.sparkData[o + 6];
       const u = t - delay;
-      if (u < 0 || u >= life) {
-        clearPoolInstance(sparkPool, idx);
-        continue;
-      }
+      if (u < 0 || u >= life) continue;
       const p = u / life;
       const extra = slot.sparkData[o + 11];
       let lx, ly, lz, vx, vy, vz, sx, sy, sz, alpha;
@@ -2216,10 +2190,7 @@ export function createKillFinisherSystem(root, { maxConcurrent = 6, quality = 'f
         alpha *= eyeEnv;
       }
 
-      if (alpha < 0.004) {
-        clearPoolInstance(sparkPool, idx);
-        continue;
-      }
+      if (alpha < 0.004) continue;
 
       _vel.set(vx, vy, vz);
       if (_vel.lengthSq() > 1e-6) {
@@ -2237,28 +2208,18 @@ export function createKillFinisherSystem(root, { maxConcurrent = 6, quality = 'f
       else if (mixV < 0.78) _colOut.copy(_colB).lerp(_colC, p * 0.7);
       else _colOut.copy(_colC).lerp(_colA, (1 - p) * 0.5);
 
-      setPoolInstance(sparkPool, idx, ox + lx, oy + ly, oz + lz, _quat, sx, sy, sz, _colOut, alpha);
-      sparkPool.visibleCount++;
+      pushPoolInstance(sparkPool, ox + lx, oy + ly, oz + lz, _quat, sx, sy, sz, _colOut, alpha);
       activeParticles++;
       trackSightline(ly, halfH, alpha);
     }
 
     // 5B. Flake / Feather Pool
-    const flakeBase = slot.index * FLAKES_PER_SLOT;
-    for (let i = 0; i < FLAKES_PER_SLOT; i++) {
-      const idx = flakeBase + i;
-      if (i >= slot.flakeCount) {
-        clearPoolInstance(flakePool, idx);
-        continue;
-      }
+    for (let i = 0; i < slot.flakeCount; i++) {
       const o = i * P_STRIDE;
       const delay = slot.flakeData[o + 7];
       const life = slot.flakeData[o + 6];
       const u = t - delay;
-      if (u < 0 || u >= life) {
-        clearPoolInstance(flakePool, idx);
-        continue;
-      }
+      if (u < 0 || u >= life) continue;
       const p = u / life;
       let lx, ly, lz, alpha;
       const spin = slot.flakeData[o + 9];
@@ -2305,35 +2266,22 @@ export function createKillFinisherSystem(root, { maxConcurrent = 6, quality = 'f
         alpha *= eyeEnv;
       }
 
-      if (alpha < 0.004 || size < 0.002) {
-        clearPoolInstance(flakePool, idx);
-        continue;
-      }
+      if (alpha < 0.004 || size < 0.002) continue;
 
       _euler.set(phase + u * spin, phase * 0.7 + u * spin * 0.65, Math.sin(u * 5.0 + phase) * 0.9);
       _quat.setFromEuler(_euler);
-      setPoolInstance(flakePool, idx, ox + lx, oy + ly, oz + lz, _quat, size, size * yStretch, size, _colOut, alpha);
-      flakePool.visibleCount++;
+      pushPoolInstance(flakePool, ox + lx, oy + ly, oz + lz, _quat, size, size * yStretch, size, _colOut, alpha);
       activeParticles++;
       trackSightline(ly, halfH, alpha);
     }
 
     // 5C. Faceted Crystal Shard Pool (Cryo Shatter + Ash silhouette shards)
-    const crystalBase = slot.index * CRYSTALS_PER_SLOT;
-    for (let i = 0; i < CRYSTALS_PER_SLOT; i++) {
-      const idx = crystalBase + i;
-      if (i >= slot.crystalCount) {
-        clearPoolInstance(crystalPool, idx);
-        continue;
-      }
+    for (let i = 0; i < slot.crystalCount; i++) {
       const o = i * P_STRIDE;
       const delay = slot.crystalData[o + 7];
       const life = slot.crystalData[o + 6];
       const u = t - delay;
-      if (u < 0 || u >= life) {
-        clearPoolInstance(crystalPool, idx);
-        continue;
-      }
+      if (u < 0 || u >= life) continue;
       const p = u / life;
       const x0 = slot.crystalData[o + 0];
       const y0 = slot.crystalData[o + 1];
@@ -2364,10 +2312,7 @@ export function createKillFinisherSystem(root, { maxConcurrent = 6, quality = 'f
       if (overlapsEye(ly, halfH)) {
         alpha *= eyeEnv;
       }
-      if (alpha < 0.004 || size < 0.002) {
-        clearPoolInstance(crystalPool, idx);
-        continue;
-      }
+      if (alpha < 0.004 || size < 0.002) continue;
 
       const spin = slot.crystalData[o + 9];
       _euler.set(u * spin, u * spin * 0.72, u * spin * 0.45);
@@ -2381,28 +2326,18 @@ export function createKillFinisherSystem(root, { maxConcurrent = 6, quality = 'f
         _colOut.copy(pal.dark).lerp(pal.primary, Math.max(0.25, 1 - p * 1.1));
       }
 
-      setPoolInstance(crystalPool, idx, ox + lx, oy + ly, oz + lz, _quat, size, size, size, _colOut, alpha);
-      crystalPool.visibleCount++;
+      pushPoolInstance(crystalPool, ox + lx, oy + ly, oz + lz, _quat, size, size, size, _colOut, alpha);
       activeParticles++;
       trackSightline(ly, halfH, alpha);
     }
 
     // 5D. Digital Voxel Pool (Cyber De-Rez quantized rising cubes)
-    const voxelBase = slot.index * VOXELS_PER_SLOT;
-    for (let i = 0; i < VOXELS_PER_SLOT; i++) {
-      const idx = voxelBase + i;
-      if (i >= slot.voxelCount) {
-        clearPoolInstance(voxelPool, idx);
-        continue;
-      }
+    for (let i = 0; i < slot.voxelCount; i++) {
       const o = i * P_STRIDE;
       const delay = slot.voxelData[o + 7];
       const life = slot.voxelData[o + 6];
       const u = t - delay;
-      if (u < 0 || u >= life) {
-        clearPoolInstance(voxelPool, idx);
-        continue;
-      }
+      if (u < 0 || u >= life) continue;
       const p = u / life;
       // Quantized discrete vertical step ticks (26 Hz digital stair-step feel!)
       const uq = Math.floor(u * 26) / 26;
@@ -2426,10 +2361,7 @@ export function createKillFinisherSystem(root, { maxConcurrent = 6, quality = 'f
       if (overlapsEye(ly, halfH)) {
         alpha *= eyeEnv;
       }
-      if (alpha < 0.004 || size < 0.002) {
-        clearPoolInstance(voxelPool, idx);
-        continue;
-      }
+      if (alpha < 0.004 || size < 0.002) continue;
 
       // Snap voxel rotations in crisp 90-degree / quantized steps
       const stepRot = Math.floor(u * 12) * 0.38;
@@ -2438,8 +2370,7 @@ export function createKillFinisherSystem(root, { maxConcurrent = 6, quality = 'f
 
       const mixV = slot.voxelData[o + 10];
       _colOut.copy(mixV < 0.45 ? pal.primary : (mixV < 0.78 ? pal.secondary : (mixV < 0.90 ? pal.core : pal.dark)));
-      setPoolInstance(voxelPool, idx, ox + lx, oy + ly, oz + lz, _quat, size, size, size, _colOut, alpha);
-      voxelPool.visibleCount++;
+      pushPoolInstance(voxelPool, ox + lx, oy + ly, oz + lz, _quat, size, size, size, _colOut, alpha);
       activeParticles++;
       trackSightline(ly, halfH, alpha);
     }
@@ -2450,17 +2381,31 @@ export function createKillFinisherSystem(root, { maxConcurrent = 6, quality = 'f
     return _evalOut;
   }
 
+  function uploadPoolPrefix(attribute, count) {
+    // Several triggers can run before the renderer consumes the last range.
+    // The latest pass rewrites every live instance, so replace, don't append.
+    attribute.clearUpdateRanges();
+    attribute.addUpdateRange(0, count * attribute.itemSize);
+    attribute.needsUpdate = true;
+  }
+
   function flushPoolsAndStats(activeCount, totalParticles, totalHeroDraws, maxSightlineOpacity) {
     let poolDraws = 0;
-    for (let i = 0; i < allPools.length; i++) {
-      const pool = allPools[i];
-      pool.mesh.visible = pool.visibleCount > 0;
-      if (pool.mesh.visible) poolDraws++;
-      if (pool.dirty) {
-        pool.mesh.instanceMatrix.needsUpdate = true;
-        pool.tintAttr.needsUpdate = true;
-        pool.dirty = false;
+    for (const pool of allPools) {
+      const count = pool.visibleCount;
+      if (count) {
+        poolDraws++;
+        uploadPoolPrefix(pool.mesh.instanceMatrix, count);
+        uploadPoolPrefix(pool.tintAttr, count);
+      } else if (pool.mesh.visible) {
+        // Return to the warmup placeholder without touching the unused buffer tail.
+        pool.mesh.setMatrixAt(0, _zeroMat4);
+        pool.tintArray[3] = 0;
+        uploadPoolPrefix(pool.mesh.instanceMatrix, 1);
+        uploadPoolPrefix(pool.tintAttr, 1);
       }
+      pool.mesh.count = Math.max(1, count);
+      pool.mesh.visible = count > 0;
     }
     lastStats.activeCount = activeCount;
     lastStats.activeParticles = totalParticles;
@@ -2474,7 +2419,6 @@ export function createKillFinisherSystem(root, { maxConcurrent = 6, quality = 'f
     slot.group.visible = false;
     slot.onCorpseHide = null;
     for (let i = 0; i < slot.heroMeshes.length; i++) slot.heroMeshes[i].visible = false;
-    clearSlotParticles(slot.index);
   }
 
   function trigger({

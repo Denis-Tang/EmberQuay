@@ -23,6 +23,7 @@ const tests = [
   'scripts/test-map-surfaces.mjs', 'scripts/test-hand-art.mjs', 'scripts/test-hand-motion.mjs', 'scripts/test-districts.mjs', 'scripts/test-gate-maps.mjs', 'scripts/test-host-gates.mjs', 'scripts/test-visual-staging.mjs', 'scripts/test-isolated-gates.mjs', 'scripts/test-style-rewarm.mjs', 'scripts/test-lan-protocol.mjs',
   // gameplay and rendering budgets
   'scripts/test-kill-fx.mjs', 'scripts/test-combat-kill-fx.mjs', 'scripts/test-kill-feedback.mjs',
+  'scripts/test-finisher-soak.mjs',
   'scripts/test-audio-levels.mjs',
   'scripts/test-gameplay-audio.mjs', 'scripts/test-crosshair.mjs', 'scripts/test-sniper-scope.mjs', 'scripts/test-render-budget.mjs', 'scripts/test-high-quality-composite.mjs',
   'scripts/test-effects-pools.mjs', 'scripts/test-reflection-pass.mjs', 'scripts/test-2k-load.mjs', 'scripts/test-match-scene.mjs',

@@ -5,7 +5,7 @@ export const BINDING_LABELS = Object.freeze({
   forward: '向前', back: '向后', left: '向左', right: '向右',
   sprint: '疾跑', crouch: '蹲下', jump: '跳跃', reload: '换弹', scores: '查看战绩',
   rifle: '切换主武器', knife: '切换近战武器', lastWeapon: '切回上一件武器', backpack: '打开 / 关闭背包',
-  inspect: '检视 / 连续转刀',
+  inspect: '检视 / 收回',
 });
 
 export const DEFAULT_BINDINGS = Object.freeze({

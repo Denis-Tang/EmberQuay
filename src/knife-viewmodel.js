@@ -20,13 +20,45 @@ export const KNIFE_HEAVY_HIT_DELAY = 0.72 * 0.32;
 export const KNIFE_LIGHT_HIT_DELAY = 0.42 * 0.29;
 
 const DRAW_VISUAL_TIME = 0.62;
-const SLASH_TIME_A = 0.42;
-const SLASH_TIME_B = 0.46;
-const HEAVY_TIME = 0.72;
-const INSPECT_CYCLE = 1.48;
+const STRIKE_SUBSTEPS = 3;
+
+// Camera-space offsets and local rotations. Time is in seconds. The two fast
+// accents share the same glove socket as the longer, stationary final pose.
+const INSPECT_TRACK = [
+  // t      x       y       z    turn  tilt   roll   blade   fan  open
+  [0.00,  .000,  .000,  .000,  .00,  .00,   .00,  .00,  .00, .00],
+  [0.06, -.007, -.014, -.009,  .06, -.05,  -.06, -.06, -.03, .10],
+  [0.18, -.053,  .068,  .026,  .95,  .03,  -.76, -.31,  .32, .74],
+  [0.29, -.009,  .089, -.070, 1.00, -.04,  1.05, -.22,  .04, .99],
+  [0.40, -.021,  .047,  .001,  .80,  .18,  -.08, -.65,  .31, .63],
+  [0.53, -.063,  .038, -.046,  .77,  .26, -3.16, -.09, -.29, .65],
+  [0.67,  .013,  .091, -.083, 1.00, -.12,  1.25 - TAU, -.25,  .12, .98],
+  [0.79, -.029,  .051, -.006,  .82,  .12,  -.13 - TAU, -.64,  .31, .61],
+  [0.92, -.070,  .037, -.046,  .77,  .24, -3.17 - TAU, -.10, -.31, .64],
+  [1.04,  .009,  .074, -.079, 1.00, -.09,  1.29 - 2 * TAU, -.27,  .13, .96],
+  [1.17, -.054,  .012,  .004,  .93,  .14,  -.20 - 2 * TAU, -.58,  .22, .75],
+  [1.30, -.095, -.005, -.021,  .77, -.02,  -.81 - 2 * TAU, -.16,  .02, .38],
+  [1.51, -.068,  .065,  .060, 1.00,  .06,  -.14 - 2 * TAU, -.70,  .24, .97],
+  [1.68, -.062,  .061,  .067, 1.00,  .00,   -2 * TAU, -.72,  .31, 1.0],
+];
+const INSPECT_REVEAL_TIME = INSPECT_TRACK.at(-1)[0];
+const DISPLAY_POSE = {
+  Index:  { mcp: .80, pip: 1.81, dip: .72, splay:  .53 },
+  Middle: { mcp: .26, pip: .32, dip: .20, splay:  .02 },
+  Ring:   { mcp: .24, pip: .44, dip: .34, splay: -.04 },
+  Pinky:  { mcp: .18, pip: .45, dip: .45, splay: -.12 },
+  Thumb:  { cmcX: .84, cmcY: .00, cmcZ: -.20, mcpOpp: -2.95, mcp: .45, ip: .24 },
+};
+const TRANSITION_POSE = {
+  Index:  { mcp: .79, pip: 1.99, dip: .60, splay:  .53 },
+  Middle: { mcp: .02, pip: .20, dip: .12, splay:  .02 },
+  Ring:   { mcp: .04, pip: .22, dip: .14, splay: -.08 },
+  Pinky:  { mcp: .06, pip: .30, dip: .22, splay: -.18 },
+  Thumb:  { cmcX: 1.06, cmcY: .00, cmcZ: -.16, mcpOpp: -3.12, mcp: .74, ip: .31 },
+};
 const BASE_FOV = 64;
 
-// Monotone cubic Hermite spline sampler for smooth draw flourish curves.
+// Monotone cubic Hermite spline sampler for animation tracks.
 function sampleTrack(track, time, out) {
   let i = 1;
   while (i < track.length - 1 && time > track[i][0]) i++;
@@ -51,47 +83,6 @@ function sampleTrack(track, time, out) {
   }
 }
 
-// Nonlinear ballistic easing per combat segment: coiled ease-out windup,
-// power-law ease-in acceleration peaking at impact, hard hit-stop, and weighted follow-through.
-function evalCombatEase(t, mode) {
-  const u = clamp(t, 0, 1);
-  switch (mode) {
-    case 'easeOut':
-      return 1 - Math.pow(1 - u, 2.5);
-    case 'easeOutHard':
-      return 1 - Math.pow(1 - u, 3.4);
-    case 'coilHold':
-      return u * u * (3 - 2 * u);
-    case 'accelSlash':
-      return Math.pow(u, 2.85);
-    case 'accelHeavy':
-      return Math.pow(u, 3.45);
-    case 'accelSnap':
-      return Math.pow(u, 2.45);
-    case 'linear':
-      return u;
-    case 'smooth':
-    default:
-      return u * u * u * (u * (u * 6 - 15) + 10);
-  }
-}
-
-function sampleCombatTrack(track, time, out) {
-  let i = 1;
-  while (i < track.length - 1 && time > track[i][0]) i++;
-  const a = track[i - 1];
-  const b = track[i];
-  const duration = Math.max(1e-6, b[0] - a[0]);
-  const rawT = clamp((time - a[0]) / duration, 0, 1);
-  const mode = typeof b[b.length - 1] === 'string' ? b[b.length - 1] : 'smooth';
-  const k = evalCombatEase(rawT, mode);
-  const count = typeof a[a.length - 1] === 'string' ? a.length - 1 : a.length;
-  for (let j = 1; j < count; j++) {
-    out[j - 1] = a[j] + (b[j] - a[j]) * k;
-  }
-}
-
-// 1. Silky CS:GO Balisong Draw (Y2K Thumb Rollover -> Whip Open -> Snap Lock into Showcase Idle).
 // [t, dx, dy, dz, wristPitch, wristYaw, wristRoll, hubSpinZ, hubTiltX, bladeAngle, biteAngle, openGrip, extRollover]
 const DRAW_TRACK = [
   [0.00,  0.12, -0.28,  0.12,  0.44,  0.38, -0.68,  0.00,  0.00, -3.14,  3.14, 1.00, 1.00],
@@ -105,45 +96,57 @@ const DRAW_TRACK = [
   [1.00,  0.00,  0.00,  0.00,  0.00,  0.00,  0.00, -6.28,  0.00,  0.00,  0.00, 0.00, 0.00],
 ];
 
-// 2A. LMB1 — Wide Forward-Reaching Forehand Whip-Slash (Large Left-Right Arc + Near-Big -> Far-Small Depth).
-// [t, dx, dy, dz, pitch, yaw, roll, leftLift, bladeFlip, biteFlip, trailEnergy, camPunch, easeMode]
+// Normalized time, camera-space translation, YXZ rotation (pitch, yaw, roll),
+// support hand, glove tension, trail, camera. Both arcs reach furthest into
+// the scene at the match's light contact time, then sweep across and return.
 const SLASH_A = [
-  [0.00,  0.000,  0.000,  0.000,  0.00,  0.00,  0.00,  0.00,  0.00,  0.00, 0.00,  0.00, 'smooth'],
-  [0.14,  0.098, -0.012,  0.088,  0.14, -0.24, -0.22,  0.76,  0.00,  0.00, 0.08, -0.24, 'easeOut'],
-  [0.19,  0.108, -0.015,  0.098,  0.16, -0.28, -0.25,  0.84,  0.00,  0.00, 0.12, -0.28, 'coilHold'],
-  [0.29, -0.158,  0.040, -0.355, -0.22,  0.48,  0.44, -0.95,  0.00,  0.00, 1.00,  0.80, 'accelSlash'],
-  [0.44, -0.345, -0.072, -0.295, -0.30,  0.84,  0.66, -1.10,  0.00,  0.00, 0.48,  0.38, 'easeOutHard'],
-  [0.77, -0.036, -0.018, -0.024, -0.04,  0.09,  0.08, -0.06,  0.00,  0.00, 0.04,  0.00, 'smooth'],
-  [0.90,  0.008,  0.005,  0.006,  0.02, -0.02, -0.02,  0.00,  0.00,  0.00, 0.00,  0.00, 'easeOut'],
-  [1.00,  0.000,  0.000,  0.000,  0.00,  0.00,  0.00,  0.00,  0.00,  0.00, 0.00,  0.00, 'smooth'],
+  [0.000,  .000,  .000,  .000,  .00,  .00,  .00,  .00,  .00,  .00,  .00],
+  [0.080,  .073,  .053,  .022, -.39, -.15, -.64,  .51,  .08,  .00, -.12],
+  [0.145,  .149,  .094, -.021, -.36,  .00, -1.03,  .45,  .36,  .00, -.09],
+  [0.205,  .182,  .128, -.193, -.33, -.40, -.38, -.34,  .75,  .17,  .18],
+  [0.290, -.015,  .116, -.391, -.36,  .04,  .14, -.98,  1.00,  .69,  .64],
+  [0.380, -.343,  .106, -.348, -.38,  .32,  .39, -1.22,  .94,  .61,  .56],
+  [0.500, -.494,  .073, -.245, -.34,  .39,  .57, -1.06,  .60,  .28,  .23],
+  [0.580, -.439,  .044, -.171, -.32,  .37,  .51, -.90,  .30,  .05,  .08],
+  [0.690, -.278,  .027, -.079, -.23,  .37,  .35, -.52,  .09,  .00, -.06],
+  [0.840, -.019,  .005,  .006,  .00, -.01,  .00,  .08,  .00,  .00, -.04],
+  [0.915,  .016,  .006,  .007,  .00, -.08, -.09,  .05,  .00,  .00,  .01],
+  [1.000,  .000,  .000,  .000,  .00,  .00,  .00,  .00,  .00,  .00,  .00],
 ];
 
-// 2B. LMB2 — Wide Forward-Reaching Backhand Whip-Return + CF Micro-Snap Recovery.
 const SLASH_B = [
-  [0.00,  0.000,  0.000,  0.000,  0.00,  0.00,  0.00,  0.00,  0.00,  0.00, 0.00,  0.00, 'smooth'],
-  [0.14, -0.182, -0.012,  0.084, -0.04,  0.58,  0.52, -0.95,  0.00,  0.00, 0.12, -0.22, 'easeOut'],
-  [0.19, -0.196, -0.014,  0.094, -0.05,  0.64,  0.56, -1.05,  0.00,  0.00, 0.16, -0.26, 'coilHold'],
-  [0.29,  0.072,  0.052, -0.365, -0.16, -0.34, -0.50, -0.45,  0.00,  0.00, 1.00,  0.78, 'accelSlash'],
-  [0.44,  0.258, -0.042, -0.285, -0.02, -0.70, -0.78,  0.38,  0.00,  0.00, 0.48,  0.34, 'easeOutHard'],
-  [0.65,  0.052, -0.028, -0.012,  0.06, -0.12, -0.22,  0.08, -0.26,  0.88, 0.34,  0.00, 'smooth'],
-  [0.77,  0.010, -0.005,  0.004,  0.04, -0.02, -0.04,  0.02,  0.05, -0.05, 0.16,  0.00, 'accelSnap'],
-  [0.90, -0.004,  0.006, -0.003, -0.02,  0.01,  0.02,  0.00,  0.00,  0.00, 0.00,  0.00, 'easeOut'],
-  [1.00,  0.000,  0.000,  0.000,  0.00,  0.00,  0.00,  0.00,  0.00,  0.00, 0.00,  0.00, 'smooth'],
+  [0.000,  .000,  .000,  .000,  .00,  .00,  .00,  .00,  .00,  .00,  .00],
+  [0.090, -.225,  .035, -.009, -.12,  .25,  .30, -.58,  .14,  .00, -.10],
+  [0.150, -.351,  .056, -.077, -.20,  .40,  .37, -1.03,  .38,  .02, -.13],
+  [0.214, -.275,  .093, -.252, -.29,  .30,  .42, -1.19,  .80,  .21,  .18],
+  [0.290,  .022,  .111, -.387, -.30, -.11,  .03, -1.04,  1.00,  .69,  .64],
+  [0.380,  .255,  .110, -.309, -.30, -.52, -.92, -.24,  .86,  .56,  .52],
+  [0.490,  .296,  .102, -.169, -.16, -.63, -1.14,  .49,  .56,  .19,  .20],
+  [0.587,  .233,  .058, -.093, -.04, -.42, -1.06,  .58,  .32,  .02,  .07],
+  [0.726,  .092,  .025, -.007, -.04, -.29, -.42,  .19,  .15,  .00, -.08],
+  [0.880, -.007, -.014, -.006, -.01,  .05,  .03, -.06,  .00,  .00,  .02],
+  [1.000,  .000,  .000,  .000,  .00,  .00,  .00,  .00,  .00,  .00,  .00],
 ];
 
-// 3. RMB — Full-Extension Near-Big -> Far-Small Explosive Forward Lunge Thrust + Hard Hit-Stop + Whip V-Flip!
-// [t, dx, dy, dz, pitch, yaw, roll, thrustAim, leftSwing, bladeFlip, biteFlip, gripOpen, trailEnergy, camLunge, flashEnergy, easeMode]
+// A near, high anticipation followed by a low, distant hold. Animate the
+// actual wrist in camera space throughout, including the contact frames.
+// [t, x, y, z, pitch, yaw, roll, glove, leftSwing, blade, rail, open, trail, camera, flash]
 const HEAVY_THRUST = [
-  [0.00,  0.000,  0.000,  0.000,  0.00,  0.00,  0.00, 0.00,  0.00,  0.00,  0.00, 0.00, 0.00,  0.00, 0.00, 'smooth'],
-  [0.16,  0.064, -0.072,  0.096,  0.16, -0.18, -0.16, 0.03,  0.88,  0.00,  0.00, 0.00, 0.14, -0.32, 0.00, 'easeOut'],
-  [0.22,  0.070, -0.078,  0.106,  0.18, -0.20, -0.18, 0.04,  0.96,  0.00,  0.00, 0.00, 0.18, -0.38, 0.00, 'coilHold'],
-  [0.32, -0.042,  0.072, -0.365, -0.20, -0.02, -0.02, 1.00, -0.84,  0.00,  0.00, 0.00, 1.00,  1.15, 1.00, 'accelHeavy'],
-  [0.39, -0.045,  0.068, -0.375, -0.21, -0.02, -0.02, 0.99, -0.88,  0.00,  0.00, 0.00, 0.68,  0.96, 0.58, 'linear'],
-  [0.51,  0.028, -0.054, -0.025,  0.18,  0.08,  0.18, 0.00, -0.18, -0.50,  2.30, 0.80, 0.62,  0.12, 0.02, 'easeOutHard'],
-  [0.65,  0.040, -0.022,  0.014,  0.10, -0.08, -0.14, 0.00, -0.04,  0.24,  1.52, 0.64, 0.58, -0.06, 0.00, 'smooth'],
-  [0.76,  0.012,  0.005, -0.005, -0.04, -0.03, -0.05, 0.00,  0.00, -0.05,  0.06, 0.08, 0.28,  0.00, 0.00, 'accelSnap'],
-  [0.88, -0.005,  0.007, -0.003, -0.02,  0.01,  0.02, 0.00,  0.00,  0.01, -0.01, 0.00, 0.04,  0.00, 0.00, 'easeOut'],
-  [1.00,  0.000,  0.000,  0.000,  0.00,  0.00,  0.00, 0.00,  0.00,  0.00,  0.00, 0.00, 0.00,  0.00, 0.00, 'smooth'],
+  [0.000,  .000,  .000,  .000,  .00,  .00,  .00,  .00,  .00,  .00,  .00,  .00,  .00,  .00,  .00],
+  [0.063,  .049,  .101,  .012, -.13, -.16, -.07,  .05,  .45,  .00,  .00,  .00,  .00, -.19,  .00],
+  [0.122,  .054,  .236,  .013, -.38, -.08,  .17,  .08,  .83,  .00,  .00,  .00,  .00, -.32,  .00],
+  [0.177,  .014,  .293,  .046, -.34, -.43,  .43,  .20,  1.04,  .00,  .00,  .00,  .00, -.38,  .00],
+  [0.208,  .021,  .295,  .029, -.38, -.41,  .48,  .29,  .88,  .00,  .00,  .00,  .03, -.32,  .00],
+  [0.262,  .068,  .251, -.179, -.70, -.22,  .56,  .73, -.15,  .00,  .00,  .00,  .23,  .25,  .00],
+  [0.320,  .005,  .089, -.426, -.74, -.38,  .79,  1.00, -1.26,  .00,  .00,  .00,  .59,  1.12,  .83],
+  [0.360, -.020,  .057, -.440, -.77, -.38,  .81,  1.00, -1.29,  .00,  .00,  .00,  .21,  1.05,  .38],
+  [0.412, -.024,  .063, -.422, -.76, -.41,  .81,  .93, -1.16,  .00,  .00,  .00,  .01,  .91,  .03],
+  [0.480, -.034,  .033, -.336, -.73, -.15,  .74,  .69, -.87, -.02,  .04,  .02,  .00,  .49,  .00],
+  [0.570, -.023, -.007, -.180, -.54,  .09,  .48,  .34, -.54, -.11,  .53,  .21,  .00,  .06,  .00],
+  [0.690,  .017, -.004, -.028, -.14,  .05,  .03,  .06,  .03, -.24,  1.87,  .66,  .00, -.09,  .00],
+  [0.772,  .026,  .031,  .029,  .04, -.15, -.15,  .00,  .21,  .05,  .71,  .32,  .00, -.05,  .00],
+  [0.890, -.002, -.013, -.007,  .01,  .04,  .02,  .00, -.09,  .00, -.02,  .03,  .00,  .01,  .00],
+  [1.000,  .000,  .000,  .000,  .00,  .00,  .00,  .00,  .00,  .00,  .00,  .00,  .00,  .00,  .00],
 ];
 
 // Sculpted multi-bevel slimmed CS2/Benchmade balisong blade geometry (~24% slimmer, longer tapered clip-point).
@@ -741,12 +744,17 @@ function buildKnifeAssembly(style, clock) {
   const blade = new THREE.Group();
   blade.name = 'Blade';
   blade.position.set(-0.0115, 0, 0);
+  // The authored edge is on local -X. Present the outside face in the
+  // first-person rig, keeping all finish details and trail markers together.
+  blade.rotation.y = Math.PI;
   bladeAxis.add(blade);
 
   const { rows, geometries } = buildBladeGeometry(style);
   const mats = [edgeMat, bladeMat, fullerMat, spineMat];
   geometries.forEach((geo, idx) => {
-    blade.add(new THREE.Mesh(geo, mats[idx]));
+    const surface = new THREE.Mesh(geo, mats[idx]);
+    surface.name = ['BladeEdge', 'BladeFace', 'BladeFuller', 'BladeSpine'][idx];
+    blade.add(surface);
   });
 
   const tangBridge = new THREE.Mesh(
@@ -974,8 +982,9 @@ export function createKnifeViewmodel({
   leftCluster.name = 'Left glove';
   rig.add(rightCluster, leftCluster);
 
-  // Mounted directly inside RightHand local space so idle palm seating, outer-thumb rollover,
-  // and outer-index Chaplin inspect stay mathematically anchored to hand anatomy.
+  // The socket follows a mesh marker after posing the hand, including during interrupts.
+  const restContact = new THREE.Vector3(.004, -.001, -.010);
+  const displayContact = new THREE.Vector3(.0115, -.013, -.010);
   const spinHub = new THREE.Group();
   spinHub.name = 'BalisongSpinHub';
 
@@ -983,10 +992,8 @@ export function createKnifeViewmodel({
   knifeMount.name = 'BalisongMount';
   spinHub.add(knifeMount);
 
-  // CS2 x CFHD Showcase Overhand Basis:
-  // Preserves exact zero-clipping hand-local grip as a rigid unit while rolling -34 deg around blade axis
-  // and lifting slightly so wide sculpted blade bevels, fuller, glowing edge, and twin pivot rings ("OO")
-  // catch full studio light and angle cleanly toward the center crosshair.
+  // Rest orientation in the viewmodel camera. Keep this separate from the
+  // presentation rotation so the wrist can move without detaching the prop.
   const _hx = new THREE.Vector3();
   const _hy = new THREE.Vector3(0.426, 0.376, -0.823).normalize();
   const _hz = new THREE.Vector3(0.154, 0.866, 0.476);
@@ -996,8 +1003,13 @@ export function createKnifeViewmodel({
   const _qMountRef = new THREE.Quaternion().setFromEuler(new THREE.Euler(0.02, -0.02, 1.24, 'ZXY'));
   const _bladeAxisV2 = new THREE.Vector3(0, 1, 0).applyQuaternion(_qMountRef).applyQuaternion(_qV2).normalize();
   const _qRollShowcase = new THREE.Quaternion().setFromAxisAngle(_bladeAxisV2, THREE.MathUtils.degToRad(-34));
-  const _qLiftShowcase = new THREE.Quaternion().setFromEuler(new THREE.Euler(0.12, 0.14, 0.08, 'YXZ'));
+  const _qLiftShowcase = new THREE.Quaternion().setFromEuler(new THREE.Euler(0.12, 0.14, 0.174, 'YXZ'));
   const rightHandRestQuat = _qLiftShowcase.multiply(_qRollShowcase).multiply(_qV2);
+
+  const displayY = new THREE.Vector3(-.625, .387, -.36).normalize();
+  const displayX = displayY.clone().cross(new THREE.Vector3(-.234, -.385, -.95)).normalize();
+  const displayZ = displayX.clone().cross(displayY);
+  const displayQuat = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(displayX, displayY, displayZ));
 
   let currentHandStyle = handStyle;
   let currentKnifeStyle = knifeStyle;
@@ -1056,13 +1068,13 @@ export function createKnifeViewmodel({
   let drawProgress = 1;
   let raised = 1;
   let holstered = 0;
-  let slashTime = SLASH_TIME_A;
-  let slashDuration = SLASH_TIME_A;
+  let slashTime = KNIFE_LIGHT_CADENCE;
   let slashCombo = 0; // 1 = LMB1 (Slash A), 0 = LMB2 (Slash B)
-  let heavyTime = HEAVY_TIME;
+  let heavyTime = KNIFE_HEAVY_CADENCE;
   let inspecting = false;
   let inspectTime = 0;
   let inspectBlend = 0;
+  const inspectSample = new Float32Array(9);
 
   let stride = 0, run = 0, air = 0, phase = 0, idle = 0, swayX = 0, swayY = 0;
   let cameraLunge = 0;
@@ -1074,12 +1086,10 @@ export function createKnifeViewmodel({
   const dorsalDir = new THREE.Vector3();
   const tipPos = new THREE.Vector3();
   const heelPos = new THREE.Vector3();
-  const desiredTip = new THREE.Vector3();
-  const tipDelta = new THREE.Vector3();
-  const poseBuf = {};
+  const poseBuf = {}, leftPoseBuf = {};
 
   const drawSample = new Float32Array(12);
-  const slashSample = new Float32Array(11);
+  const slashSample = new Float32Array(10);
   const heavySample = new Float32Array(14);
 
   function resize(aspect) {
@@ -1092,9 +1102,9 @@ export function createKnifeViewmodel({
     drawProgress = 0;
     raised = 1;
     holstered = 0;
-    slashTime = slashDuration;
+    slashTime = KNIFE_LIGHT_CADENCE;
     slashCombo = 0;
-    heavyTime = HEAVY_TIME;
+    heavyTime = KNIFE_HEAVY_CADENCE;
     inspecting = false;
     inspectTime = inspectBlend = 0;
     cameraLunge = cameraShake = hitFlash = 0;
@@ -1104,22 +1114,22 @@ export function createKnifeViewmodel({
   }
 
   function reset() {
-    stride = run = air = swayX = swayY = 0;
+    idle = clock.value = 0;
+    stride = run = air = phase = swayX = swayY = 0;
     draw();
   }
 
   function slash() {
     inspecting = false;
-    heavyTime = HEAVY_TIME;
+    heavyTime = KNIFE_HEAVY_CADENCE;
     slashCombo = 1 - slashCombo;
-    slashDuration = slashCombo ? SLASH_TIME_A : SLASH_TIME_B;
     slashTime = 0;
     trail.reset();
   }
 
   function heavySlash() {
     inspecting = false;
-    slashTime = slashDuration;
+    slashTime = KNIFE_LIGHT_CADENCE;
     heavyTime = 0;
     trail.reset();
   }
@@ -1127,11 +1137,6 @@ export function createKnifeViewmodel({
   function inspect(forceState) {
     if (typeof forceState === 'boolean') inspecting = forceState;
     else inspecting = !inspecting;
-    if (inspecting) {
-      inspectTime = 0;
-      slashTime = slashDuration;
-      heavyTime = HEAVY_TIME;
-    }
     return inspecting;
   }
 
@@ -1168,96 +1173,85 @@ export function createKnifeViewmodel({
     sampleTrack(DRAW_TRACK, drawNorm, drawSample);
     const [dx, dy, dz, dp, dyaw, droll, dHubZ, dHubX, dBlade, dBite, dOpen, dExt] = drawSample;
 
-    const lightActive = slashTime < slashDuration;
-    const heavyActive = heavyTime < HEAVY_TIME;
-    const heavyNorm = clamp(heavyTime / HEAVY_TIME, 0, 1);
+    const lightActive = slashTime < KNIFE_LIGHT_CADENCE;
+    const heavyActive = heavyTime < KNIFE_HEAVY_CADENCE;
+    const attacking = lightActive || heavyActive;
+    const lightNorm = clamp(slashTime / KNIFE_LIGHT_CADENCE, 0, 1);
+    const heavyNorm = clamp(heavyTime / KNIFE_HEAVY_CADENCE, 0, 1);
 
-    sampleCombatTrack(slashCombo ? SLASH_A : SLASH_B, clamp(slashTime / slashDuration, 0, 1), slashSample);
-    sampleCombatTrack(HEAVY_THRUST, heavyNorm, heavySample);
+    sampleTrack(slashCombo ? SLASH_A : SLASH_B, lightNorm, slashSample);
+    sampleTrack(HEAVY_THRUST, heavyNorm, heavySample);
 
-    const [sx, sy, sz, sp, syaw, sroll, sLeftLift, sBladeFlip, sBiteFlip, sTrail, sCamPunch] = lightActive
-      ? slashSample
-      : [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+    const [sx, sy, sz, sp, syaw, sroll, sLeftLift, sGrip, sTrail, sCamPunch] = slashSample;
     const [
       hx, hy, hz, hp, hyaw, hroll,
-      hThrustAim, hLeftSwing, hBladeFlip, hBiteFlip, hGripOpen, hTrail, hCamLunge, hFlash,
-    ] = heavyActive ? heavySample : [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+      hGrip, hLeftSwing, hBladeFlip, hBiteFlip, hGripOpen, hTrail, hCamLunge, hFlash,
+    ] = heavySample;
 
-    // Continuous CS:GO Inspect: Chaplin spin + fluid dual-handle fan flourish.
-    inspectBlend = damp(inspectBlend, inspecting && !lightActive && !heavyActive && drawNorm > 0.85 && !stow ? 1 : 0, 10, dt);
-    const cyc = (inspectTime % INSPECT_CYCLE) / INSPECT_CYCLE;
-    const cycAng = cyc * TAU;
-    const insX = -0.070 * inspectBlend + Math.sin(cycAng) * 0.022 * inspectBlend;
-    const insY =  0.072 * inspectBlend + Math.cos(cycAng * 2) * 0.014 * inspectBlend;
-    const insZ =  0.018 * inspectBlend;
-    const insPitch = (-0.28 + Math.sin(cycAng * 2) * 0.16) * inspectBlend;
-    const insYaw   = ( 0.36 + Math.cos(cycAng) * 0.24) * inspectBlend;
-    const insRoll  = (-0.34 + Math.sin(cycAng) * 0.34) * inspectBlend;
-    const insHubSpinZ = (-cycAng * 2) * inspectBlend;
-    const insHubTiltX = (Math.sin(cycAng * 2) * 0.14) * inspectBlend;
-    const insBlade = (Math.sin(cycAng * 2) * 0.32) * inspectBlend;
-    const insBite  = (Math.sin(cycAng * 2 - 0.55) * 1.52) * inspectBlend;
-
-    // Blade + Bite handle articulation (includes LMB2 micro-snap & RMB signature CF V-Flip recovery).
-    knife.bladeAxis.rotation.set(0, 0, dBlade + insBlade + sBladeFlip + hBladeFlip);
-    knife.biteAxis.rotation.set(0, 0, dBite + insBite + sBiteFlip + hBiteFlip);
-
-    // Zero-clipping hand-local seating:
-    let hubX =  0.002;
-    let hubY =  0.0270;
-    let hubZ = -0.0275;
-    let mountX = -0.060;
-    let mountY =  0.008;
-    let mountZ =  0.000;
-    let mountRotX =  0.02;
-    let mountRotY = -0.02;
-    let mountRotZ =  1.24;
-
-    if (dExt > 0.001) {
-      hubX = lerp(hubX, -0.074, dExt);
-      hubY = lerp(hubY,  0.044, dExt);
-      hubZ = lerp(hubZ, -0.074, dExt);
-      mountX = lerp(mountX, -0.012, dExt);
-      mountY = lerp(mountY,  0.000, dExt);
-      mountRotX = lerp(mountRotX, 0.0, dExt);
-      mountRotY = lerp(mountRotY, -0.10, dExt);
-      mountRotZ = lerp(mountRotZ, Math.PI / 2, dExt);
+    // Suspend the inspect clock while equipping or finishing a previous action.
+    // A cancellation blends from the current frame, never from a wrapped angle.
+    const reveal = inspecting && !attacking && drawNorm >= 1 && !stow;
+    if (reveal) {
+      // Restore the frozen sample first when F is pressed during a return.
+      if (inspectTime === 0) inspectBlend = 1;
+      const resume = Math.min(dt, (1 - inspectBlend) * .22);
+      inspectBlend = Math.min(1, inspectBlend + dt / .22);
+      inspectTime = Math.min(INSPECT_REVEAL_TIME, inspectTime + dt - resume);
+    } else if (inspectBlend > 0) {
+      inspectBlend = Math.max(0, inspectBlend - dt / (attacking ? .105 : .32));
+      if (!inspectBlend) inspectTime = 0;
     }
-    if (inspectBlend > 0.001) {
-      hubX = lerp(hubX, -0.024, inspectBlend);
-      hubY = lerp(hubY,  0.088, inspectBlend);
-      hubZ = lerp(hubZ, -0.076, inspectBlend);
-      mountX = lerp(mountX, -0.018, inspectBlend);
-      mountY = lerp(mountY,  0.000, inspectBlend);
-      mountRotX = lerp(mountRotX, 0.0, inspectBlend);
-      mountRotY = lerp(mountRotY, -0.10, inspectBlend);
-      mountRotZ = lerp(mountRotZ, Math.PI / 2, inspectBlend);
-    }
-    // During CF V-Flip recovery, gently lift hub 14mm outward for bite-handle clearance.
-    if (hGripOpen > 0.01) {
-      hubX = lerp(hubX, -0.010, hGripOpen);
-      hubY = lerp(hubY,  0.036, hGripOpen);
-      hubZ = lerp(hubZ, -0.042, hGripOpen);
-    }
+    const weight = smoothstep(inspectBlend, 0, 1);
+    sampleTrack(INSPECT_TRACK, inspectTime, inspectSample);
+    const [ix, iy, iz, turn, tilt, roll, blade, fan, open] = inspectSample;
+    // Cross-fade translations so two gestures cannot push the hand out of frame.
+    // Leave extra clearance for the long silhouette halfway through the turn.
+    const offsetX = lerp(sx + hx, ix, weight);
+    const offsetY = lerp(sy + hy, iy, weight);
+    const offsetZ = lerp(sz + hz, iz, weight) - .065 * 4 * weight * (1 - weight);
+    const palm = turn * weight;
+    rightHand.root.quaternion.copy(rightHandRestQuat).slerp(displayQuat, palm);
+    knife.bladeAxis.rotation.z = dBlade + hBladeFlip + blade * weight;
+    knife.biteAxis.rotation.z = dBite + hBiteFlip + fan * weight;
 
-    spinHub.position.set(hubX, hubY, hubZ);
-    spinHub.rotation.set(dHubX + insHubTiltX, 0, dHubZ + insHubSpinZ, 'YXZ');
-    knifeMount.position.set(mountX, mountY, mountZ);
-    knifeMount.rotation.set(mountRotX, mountRotY, mountRotZ, 'ZXY');
-
-    // Articulated finger posing.
-    const openAmt = Math.max(dOpen, hGripOpen * 0.65);
-    if (hThrustAim > 0.02) {
-      rightHand.setPose(lerpHandPose(HAND_POSES.knifeGrip, HAND_POSES.knifeThrust, hThrustAim, poseBuf));
-    } else if (inspectBlend > 0.02) {
-      const splayAmt = clamp(inspectBlend * (0.84 + 0.16 * Math.sin(cycAng * 2)), 0, 1);
-      rightHand.setPose(lerpHandPose(HAND_POSES.knifeGrip, HAND_POSES.knifeSplay, splayAmt, poseBuf));
-    } else if (openAmt > 0.01) {
-      rightHand.setPose(lerpHandPose(HAND_POSES.knifeGrip, HAND_POSES.knifePinch, openAmt, poseBuf));
-    } else {
-      rightHand.setPose(HAND_POSES.knifeGrip);
+    const openAmt = Math.max(dOpen, hGripOpen * .48);
+    let glove = HAND_POSES.knifeGrip;
+    if (openAmt > 0) glove = lerpHandPose(glove, HAND_POSES.knifePinch, openAmt, poseBuf);
+    const tension = Math.max(hGrip, sGrip);
+    if (tension > 0) glove = lerpHandPose(glove, HAND_POSES.knifeThrust, tension, poseBuf);
+    const spread = weight * smoothstep(inspectTime, .08, .25) * (1 - smoothstep(inspectTime, 1.14, 1.33));
+    if (weight > 0) {
+      glove = lerpHandPose(glove, DISPLAY_POSE, open * weight, poseBuf);
+      if (spread > 0) glove = lerpHandPose(glove, TRANSITION_POSE, spread * (.59 + .30 * open), poseBuf);
     }
-    leftHand.setPose(HAND_POSES.knifeLeftIdle);
+    rightHand.setPose(glove);
+    // The index keeps its own timing as the other fingers open and close.
+    const curl = smoothstep(inspectTime, .015, .085) * weight;
+    if (curl > 0) {
+      const index = rightHand.digits.Index;
+      index.mcp.rotation.set(lerp(index.mcp.rotation.x, -.80, curl),
+        (.76 - .22 * spread) * curl, lerp(index.mcp.rotation.z, .53, curl));
+      index.pip.rotation.x = lerp(index.pip.rotation.x, -1.81 - .18 * spread, curl);
+      index.dip.rotation.x = lerp(index.dip.rotation.x, -.72 + .12 * spread, curl);
+    }
+    const counter = sLeftLift + hLeftSwing;
+    const leftPose = counter > 0 ? HAND_POSES.knifeSplay : HAND_POSES.relaxed;
+    leftHand.setPose(counter === 0 ? HAND_POSES.knifeLeftIdle :
+      lerpHandPose(HAND_POSES.knifeLeftIdle, leftPose, Math.abs(counter) * .68, leftPoseBuf));
+
+    // Resolve the marker in hand space without updating the whole scene a second time.
+    const marker = rightHand.thumb.contact;
+    spinHub.position.copy(marker.position);
+    for (let parent = marker.parent; parent !== rightHand.root; parent = parent.parent) {
+      parent.updateMatrix();
+      spinHub.position.applyMatrix4(parent.matrix);
+    }
+    spinHub.rotation.set(dHubX, 0, dHubZ, 'YXZ');
+    // Keep full turns continuous while playing. On exit take the shortest
+    // rotation from the sampled frame, even if interrupted after a full turn.
+    const spin = weight === 1 ? roll : Math.atan2(Math.sin(roll), Math.cos(roll)) * weight;
+    knifeMount.rotation.set(.02 + .026 * palm, -.02 + .32 * palm * (1 - .65 * spread), 1.24 + .885 * palm + spin + .33 * dExt, 'ZXY');
+    knifeMount.position.lerpVectors(restContact, displayContact, palm).applyQuaternion(knifeMount.quaternion).negate();
 
     // Tactile impact micro-tremor during the 50ms heavy hit-stop window (t = 0.31..0.39).
     const hitStopWindow = heavyActive && heavyNorm > 0.31 && heavyNorm < 0.39
@@ -1269,7 +1263,13 @@ export function createKnifeViewmodel({
     // Camera-space combat framing & locomotion sway.
     const narrow = clamp(camera.aspect / 1.55, 0.48, 1.0);
     const enter = smoothstep(drawNorm, 0.05, 0.65);
-    const swayScale = enter * (1 - clamp(Math.abs(sroll) * 0.55 + Math.abs(hroll) * 0.45 + hThrustAim * 0.85, 0, 1));
+    // Blend locomotion out during the large gestures. Otherwise residual
+    // sprint and look offsets stack with the arc at the edge of the screen.
+    const strike = Math.min(lightNorm, heavyNorm);
+    const arc = smoothstep(strike, 0, .065) * (1 - smoothstep(strike, .66, .94));
+    const follow = (1 - .84 * weight * smoothstep(inspectTime, 0, .05)) * (1 - .94 * arc);
+    const swayScale = enter * follow;
+    const runOffset = run * .82 * follow;
     const lower = (1 - raised) * 0.55;
     const gait = Math.sin(phase) * stride;
     const step = Math.cos(phase * 2) * stride;
@@ -1278,37 +1278,26 @@ export function createKnifeViewmodel({
 
     // Translate both hands, extended sleeves, prop, and trail strictly below the viewport during equip/holster exchange.
     const belowFrame = 1 - smoothstep(drawNorm, 0, 0.12);
-    rig.position.set(0.09 * stow * narrow, -0.96 * stow - 0.58 * belowFrame, 0.04 * stow);
+    rig.position.set(0.09 * stow * narrow, -0.96 * stow - 0.58 * belowFrame, 0.04 * stow - .34 * (1 - narrow));
 
     // Wide-perspective 64-deg showcase framing.
-    const baseRX =  0.220;
-    const baseRY = -0.154;
-    const baseRZ = -0.358;
+    const baseRX =  0.164;
+    const baseRY = -0.142;
+    const baseRZ = -0.407;
 
     rightCluster.position.set(
-      (baseRX + dx + sx + hx + insX + 0.022 * run + (gait * 0.014 - swayX * 0.22) * swayScale) * narrow + tremorX,
-      baseRY + dy + sy + hy + insY - lower - run * 0.036 - air * 0.020 + swayScale * (step * 0.009 - swayY * 0.20) + breath + tremorY,
-      baseRZ + dz + sz + hz + insZ + run * 0.038,
+      (baseRX + dx + offsetX + 0.022 * runOffset + (gait * 0.014 - swayX * 0.22) * swayScale) * narrow + tremorX,
+      baseRY + dy + offsetY - lower - runOffset * 0.036 - air * follow * 0.020 + swayScale * (step * 0.009 - swayY * 0.20) + breath + tremorY,
+      baseRZ + dz + offsetZ + runOffset * 0.038,
     );
     rightCluster.rotation.set(
-      dp + sp + hp + insPitch - run * 0.16 - swayY * 0.58 * swayScale + stow * 0.25,
-      dyaw + syaw + hyaw + insYaw + swayX * 0.56 * swayScale + run * 0.12 - stow * 0.12,
-      droll + sroll + hroll + insRoll + breathRoll + (gait * 0.028 - swayX * 0.24) * swayScale + run * 0.14 - stow * 0.22,
+      dp + sp + hp + tilt * weight - runOffset * 0.16 - swayY * 0.58 * swayScale + stow * 0.25,
+      dyaw + syaw + hyaw + swayX * 0.56 * swayScale + runOffset * 0.12 - stow * 0.12,
+      droll + sroll + hroll + breathRoll + (gait * 0.028 - swayX * 0.24) * swayScale + runOffset * 0.14 - stow * 0.22,
       'YXZ',
     );
 
-    // RMB Heavy Lunge dead-center convergence (computed in rig-local space so holster drop is never counteracted).
     const activeKick = (1 - stow) * raised * (1 - belowFrame);
-    if (hThrustAim > 0.001 && activeKick > 0.01) {
-      rig.updateMatrixWorld(true);
-      knife.bladeTip.getWorldPosition(tipPos);
-      rig.worldToLocal(tipPos);
-      desiredTip.set(0.0, 0.0, -0.82);
-      tipDelta.subVectors(desiredTip, tipPos);
-      const normAim = clamp((hThrustAim - 0.04) / 0.96, 0, 1);
-      const lockWeight = normAim * Math.sqrt(normAim) * activeKick;
-      rightCluster.position.addScaledVector(tipDelta, lockWeight);
-    }
 
     // Athletic opposite-shoulder left-hand counterbalance.
     const lLift = sLeftLift;
@@ -1317,15 +1306,15 @@ export function createKnifeViewmodel({
     const pushFwd = Math.max(0, lLift) * 0.036 + Math.max(0, lSwing) * 0.028;
     const enterDrop = (1 - enter) * 0.16;
     leftCluster.position.set(
-      (-0.180 - Math.max(0, -lLift) * 0.088 - Math.max(0, -lSwing) * 0.052 + Math.max(0, lLift) * 0.022 - gait * 0.018 - swayX * 0.16) * narrow,
-      -0.148 - lower - enterDrop + Math.max(0, lLift) * 0.040 + Math.max(0, lSwing) * 0.028 - Math.max(0, -lLift) * 0.082 - Math.max(0, -lSwing) * 0.048
+      (-0.124 - Math.max(0, -lLift) * 0.088 - Math.max(0, -lSwing) * 0.052 + Math.max(0, lLift) * 0.022 - gait * 0.018 - swayX * 0.16) * narrow,
+      -0.176 - .28 * palm - lower - enterDrop + Math.max(0, lLift) * 0.040 + Math.max(0, lSwing) * 0.028 - Math.max(0, -lLift) * 0.082 - Math.max(0, -lSwing) * 0.048
         - step * 0.008 - run * 0.030 - air * 0.018 + breath * 0.8 - swayY * 0.14,
       -0.368 - pushFwd + pullBack + gait * 0.015 - run * 0.020,
     );
     leftCluster.rotation.set(
       -0.92 + lLift * 0.22 - lSwing * 0.14 + run * 0.16 - swayY * 0.42,
       0.38 - lLift * 0.12 - lSwing * 0.16 + swayX * 0.40,
-      -0.22 - lLift * 0.16 + lSwing * 0.20 - gait * 0.036,
+      -0.79 - lLift * 0.16 + lSwing * 0.20 - gait * 0.036,
       'YXZ',
     );
 
@@ -1336,12 +1325,15 @@ export function createKnifeViewmodel({
     leftCluster.updateMatrix();
 
     wristPos.copy(rightHand.wristMarker.position).applyMatrix4(rightHand.root.matrix).applyMatrix4(rightCluster.matrix);
-    shoulderHint.set(0.46 * narrow, -0.38, 0.12);
+    // Lower the elbow as the arm extends so the end of the sleeve remains
+    // below the screen even at the furthest part of the arc.
+    const reach = smoothstep(-offsetZ, .11, .36);
+    shoulderHint.set((.46 - .23 * palm) * narrow, -.38 - .27 * reach, .12 - .15 * reach);
     dorsalDir.set(0, 0, 1).applyQuaternion(rightHand.root.quaternion).applyQuaternion(rightCluster.quaternion);
     rightHand.updateSleeve(wristPos, shoulderHint, dorsalDir);
 
     wristPos.copy(leftHand.wristMarker.position).applyMatrix4(leftHand.root.matrix).applyMatrix4(leftCluster.matrix);
-    shoulderHint.set(-0.42 * narrow, -0.44, -0.02);
+    shoulderHint.set(-0.66 * narrow, -0.34, -0.02);
     dorsalDir.set(0, 0, 1).applyQuaternion(leftHand.root.quaternion).applyQuaternion(leftCluster.quaternion);
     leftHand.updateSleeve(wristPos, shoulderHint, dorsalDir);
 
@@ -1372,12 +1364,15 @@ export function createKnifeViewmodel({
 
       thrustFX.update(hitFlash, tipPos);
 
-      if (dt > 0) {
-        const drawTrail = drawNorm > 0.10 && drawNorm < 0.84 ? 0.65 * Math.sin(((drawNorm - 0.10) / 0.74) * Math.PI) : 0;
-        const inspectTrail = inspectBlend * (currentKnifeStyle === 'luminous' ? 0.68 : 0.42);
+      if (reveal && trail.mesh.visible) {
+        trail.reset();
+      } else if (dt > 0 && (drawNorm < 1 || attacking || trail.mesh.visible)) {
+        const drawTrail = drawNorm > 0.10 && drawNorm < 0.84 ? 0.32 * Math.sin(((drawNorm - 0.10) / 0.74) * Math.PI) : 0;
         const styleGain = currentKnifeStyle === 'luminous' ? 1.18 : currentKnifeStyle === 'shadow' ? 1.04 : 0.84;
-        const energy = clamp(Math.max(drawTrail, inspectTrail, sTrail, hTrail * 1.15) * styleGain, 0, 1) * stowFade;
-        trail.push(tipPos, heelPos, energy);
+        const energy = clamp(Math.max(drawTrail, sTrail, hTrail) * styleGain, 0, 1) * stowFade;
+        // Preserve the 120 Hz review's fade duration at other frame rates.
+        const samples = dt * 120 * (attacking ? STRIKE_SUBSTEPS : 1);
+        trail.push(tipPos, heelPos, energy, samples);
       }
     } else {
       thrustFX.reset();
@@ -1395,8 +1390,8 @@ export function createKnifeViewmodel({
     stow = 0,
   } = {}) {
     dt = clamp(Number.isFinite(dt) ? dt : 0, 0, 0.065);
-    const activeStrike = (slashTime < slashDuration || heavyTime < HEAVY_TIME) && dt > 0.006;
-    const subSteps = activeStrike ? 3 : 1;
+    const activeStrike = (slashTime < KNIFE_LIGHT_CADENCE || heavyTime < KNIFE_HEAVY_CADENCE) && dt > 0.006;
+    const subSteps = activeStrike ? STRIKE_SUBSTEPS : 1;
     const subDt = dt / subSteps;
     const move = clamp(moving, 0, 1);
 
@@ -1407,9 +1402,8 @@ export function createKnifeViewmodel({
       drawProgress = equip === undefined ? Math.min(1, drawProgress + subDt / DRAW_VISUAL_TIME) : clamp(equip, 0, 1);
       raised = clamp(raise, 0, 1);
       holstered = clamp(stow, 0, 1);
-      slashTime = Math.min(slashDuration, slashTime + subDt);
-      heavyTime = Math.min(HEAVY_TIME, heavyTime + subDt);
-      if (inspecting) inspectTime += subDt;
+      slashTime = Math.min(KNIFE_LIGHT_CADENCE, slashTime + subDt);
+      heavyTime = Math.min(KNIFE_HEAVY_CADENCE, heavyTime + subDt);
 
       stride = damp(stride, grounded ? move : 0, 11, subDt);
       run = damp(run, sprinting && grounded ? move : 0, 9, subDt);
@@ -1417,7 +1411,7 @@ export function createKnifeViewmodel({
       swayX = damp(swayX, clamp(lookX * 0.0018, -0.072, 0.072), 15, subDt);
       swayY = damp(swayY, clamp(lookY * 0.0017, -0.063, 0.063), 15, subDt);
       phase = (phase + subDt * (1.8 + stride * (5.6 + run * 3.1))) % TAU;
-      idle = (idle + subDt * 1.25) % TAU;
+      idle = (idle + subDt * 1.25) % (2 * TAU);
 
       pose(subDt);
     }

@@ -35,7 +35,7 @@ const ORBIT_PRESETS = {
 const ACTION_CONFIG = {
   knife: [
     { id: 'draw', label: '切刀甩出', key: '3' },
-    { id: 'inspect', label: '检视连续转刀', key: 'F', toggle: true },
+    { id: 'inspect', label: '检视蝴蝶刀', key: 'F', toggle: true },
     { id: 'slash', label: '轻挥连击', key: '左键/J' },
     { id: 'heavy', label: '爆发重刺', key: '右键/K' },
   ],
@@ -1346,7 +1346,7 @@ function initArmory() {
     const key = e.key.toLowerCase();
     if (state.category === 'knife') {
       if (key === '3') triggerAction('draw');
-      else if (key === 'f') triggerAction('inspect');
+      else if (key === 'f' && !e.repeat) triggerAction('inspect');
       else if (key === 'j') triggerAction('slash');
       else if (key === 'k') triggerAction('heavy');
     } else if (state.category === 'rifle' || state.category === 'sniper') {

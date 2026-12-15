@@ -154,4 +154,6 @@ npm run art:score -- --out verification/my-score.json
 
 手部交互可独立运行 `node --test scripts/test-hand-motion.mjs`。如需对照两次修改的动作，使用 `npm run art:compare-hands -- --base <旧版源码目录> --out <新文件.html>` 构建离线双视口回放。隔离环境实景取证见[手部动作与接触](../verification/art-and-feedback.md#第二轮手部动作与接触)。
 
+运行 `npm run art:knife` 可生成单文件的[蝴蝶刀动作审阅页](../verification/knife-animation.md)，支持慢放、逐帧、环视和外观切换。
+
 每次使用新的输出目录。`art:score` 退出码为 `2`，表示证据不足。

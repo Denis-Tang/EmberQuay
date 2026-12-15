@@ -1,76 +1,31 @@
 import * as THREE from 'three';
-import {createBotGeometry,LEATHER,RUBBER,WEBBING,METAL,POLYMER,LENS} from './bot-geometry.js';
+import {createBotGeometry} from './bot-geometry.js';
 import {ANCHOR,cutUniform,headBase,point,pivot} from './characters/tailoring.js';
-import {bootsAndPockets,fieldLoadout,freeGlove,headwear,kneePad,sleevePocket,BOOT_SOLE_Y,BOOT_SOLE_CENTER,BOOT_SOLE_HALF_LENGTH} from './characters/field-kit.js';
+import {bootsAndPockets,fieldLoadout,headwear,kneePad,sleevePocket,BOOT_SOLE_Y,BOOT_SOLE_CENTER,BOOT_SOLE_HALF_LENGTH} from './characters/field-kit.js';
+import {UNIFORMS,carbine,remoteKnife,wristCuff} from './characters/carbine-kit.js';
 import {createFootwork} from './characters/footwork.js';
 
-// Night watch, pilot service, railyard, towpath, customs and shore survey.
-// Identification comes from modern tactical tailoring, headwear and solid value grouping.
-const UNIFORMS=[
-  [0x627372,0x768786,0x4f5a5f,0x8a8574,0x768082,0xd3a76a,0xc48b67],
-  [0x787e65,0x8c9278,0x535a50,0x747c6a,0x5d6454,0xcbb378,0xa77554],
-  [0x8a7b71,0x9c8e83,0x525658,0x808378,0x6d6157,0xd29c6a,0x9d674a],
-  [0x6f7f73,0x839487,0x4f5960,0x888777,0x667267,0xc8aa6d,0xce9a79],
-  [0x7d848a,0x91989e,0x4d5459,0x7a7667,0x5d6266,0xc49473,0x815c47],
-  [0x908675,0xa39987,0x545c5c,0x7a8078,0x7c7a69,0xcfa068,0xa8765d],
-].map(([shirt,yoke,trouser,canvas,hat,mark,skin])=>({shirt,yoke,trouser,canvas,hat,mark,skin}));
-
 const DOWN=new THREE.Vector3(0,-1,0),RX=new THREE.Vector3(1,0,0),clamp=THREE.MathUtils.clamp;
+const _legY=new THREE.Vector3(),_legZ=new THREE.Vector3(),_legX=new THREE.Vector3(),_legBasis=new THREE.Matrix4();
 const rest=(key,s)=>{const [x,y,z]=pivot[key];return point(s*x,y,z);};
 const between=(a,b)=>new THREE.Quaternion().setFromUnitVectors(DOWN,new THREE.Vector3().subVectors(b,a).normalize());
 const anchor=ANCHOR;
 const soleOffset=new THREE.Vector3(0,BOOT_SOLE_Y,BOOT_SOLE_CENTER);
 const worldArray=g=>g.getWorldPosition(new THREE.Vector3()).toArray();
+const wrapAngle=a=>Math.atan2(Math.sin(a),Math.cos(a));
+
+// Orient a leg bone (-Y along boneDir) so its +Z front stays strictly coplanar with the knee bend pole.
+function orientLegBone(outQuat,boneDir,forwardHint){
+  _legY.copy(boneDir).negate();
+  _legZ.copy(forwardHint).addScaledVector(_legY,-forwardHint.dot(_legY));
+  if(_legZ.lengthSq()<1e-8) return outQuat.setFromUnitVectors(DOWN,boneDir);
+  _legZ.normalize();
+  _legX.crossVectors(_legY,_legZ).normalize();
+  _legBasis.makeBasis(_legX,_legY,_legZ);
+  return outQuat.setFromRotationMatrix(_legBasis);
+}
 
 function node(parent,name,bone=false){const g=bone?new THREE.Bone():new THREE.Group();g.name=name;parent.add(g);return g;}
-
-function carbine(builder,chest){
-  const b=builder(chest,'Original field carbine and articulated grip contacts',.62),q=b.part;
-  const dark=0x2c3137,body=0x454c54,metal=0x6c757e,tan=0x777060;
-  // Receiver & upper Picatinny rail
-  q('pad',dark,0,.002,.022,.054,.075,.248,0,0,0,POLYMER,.60);
-  q('pad',metal,0,.032,.024,.056,.027,.254,0,0,0,METAL,.68);
-  // Ventilated M-LOK handguard & rails
-  q('pad',body,0,.012,.226,.052,.056,.206,0,0,0,POLYMER,.62);
-  q('box',dark,0,.039,.218,.034,.010,.210,0,0,0,METAL,.68);
-  for(let k=0;k<5;k++)q('box',metal,0,.044,.140+k*.034,.052,.010,.009,0,0,0,METAL,.68);
-  // Fluted barrel & tactical compensator
-  q('round',dark,0,.021,.390,.022,.140,.022,Math.PI/2,0,0,METAL,.66);
-  q('round',metal,0,.021,.468,.031,.060,.031,Math.PI/2,0,0,METAL,.70);
-  // Collapsible tactical stock + rubber buttpad (buttpad strictly at z = -0.215 for snug shoulder-pocket seat)
-  q('round',metal,0,.006,-.131,.030,.108,.030,Math.PI/2,0,0,METAL,.60);
-  q('pad',tan,0,-.014,-.173,.042,.090,.088,-.05,0,0,POLYMER,.62);
-  q('pad',dark,0,-.017,-.215,.046,.098,.021,-.05,0,0,RUBBER,.60);
-  // Curved tactical magazine
-  q('pad',tan,0,-.092,.069,.038,.134,.062,-.20,0,0,POLYMER,.56);
-  q('box',dark,0,-.148,.081,.042,.013,.058,-.20,0,0,RUBBER,.54);
-  // Pistol grip & mid-handguard angled foregrip (natural mid-rail balance point z = +0.121)
-  q('pad',dark,0,-.069,-.050,.035,.094,.046,.28,0,0,RUBBER,.58);
-  q('pad',dark,0,-.025,.121,.035,.040,.072,-.38,0,0,RUBBER,.60);
-  // Holographic reflex sight + top PEQ laser module
-  q('pad',dark,0,.062,-.004,.042,.042,.081,0,0,0,POLYMER,.74);
-  q('box',0x6a8694,0,.065,-.004,.027,.023,.083,0,0,0,LENS,.78);
-  q('pad',tan,0,.052,.268,.042,.021,.062,0,0,0,POLYMER,.68);
-
-  // Sculpted matte leather tactical gloves seated directly onto pistol grip (-X) & mid-handguard (+X).
-  const glove=0x4b443b, knuckle=0x323539;
-  q('soft',glove,-.023,-.065,-.063,.054,.079,.063,.28,0,-.10,LEATHER,.58);
-  q('pad',knuckle,-.038,-.060,-.056,.019,.046,.044,.28,0,-.10,POLYMER,.60);
-  for(let k=0;k<4;k++){
-    const y=-.044-k*.0135;
-    b.piping(glove,[[-.035,y,-.069],[-.031,y+.001,-.038],[-.006,y,-.025],[.013,y,-.033]],.0082-k*.0003,LEATHER,.58);
-  }
-  b.piping(glove,[[-.033,-.046,-.082],[-.025,-.025,-.061],[-.004,-.027,-.044],[.011,-.033,-.058]],.0095,LEATHER,.58);
-
-  q('soft',glove,.027,-.035,.114,.054,.068,.084,-.38,0,.14,LEATHER,.60);
-  q('pad',knuckle,.040,-.040,.114,.017,.038,.050,-.38,0,.14,POLYMER,.62);
-  for(let k=0;k<4;k++){
-    const z=.088+k*.0165;
-    b.piping(glove,[[.036,-.048,z],[.012,-.054,z+.005],[-.017,-.042,z+.006],[-.027,-.019,z+.002]],.0086-k*.0004,LEATHER,.60);
-  }
-  b.piping(glove,[[.035,-.033,.092],[.036,-.010,.094],[.027,.004,.114],[.021,.006,.130]],.0095,LEATHER,.60);
-  return b.finish();
-}
 
 export function createBotModelKit(){
   const {builder,material,dispose:disposeParts}=createBotGeometry();const suits=[];
@@ -86,13 +41,7 @@ export function createBotModelKit(){
     fieldLoadout(builder,chest,waist,pal,i);
     const gun=carbine(builder,chest),flashSocket=node(gun,'visual muzzle');flashSocket.position.set(0,.021,.498);
     let knife=null,offhand=null;
-    if(remote){
-      const b=builder(chest,'Remote field knife and grip',.60),q=b.part;
-      q('pad',0x302c28,-.045,-.085,-.082,.046,.049,.13,0,0,0,POLYMER,.60);
-      q('pad',0xbbbcb0,-.045,-.085,.082,.012,.045,.21,0,0,0,METAL,.68);
-      q('soft',0x544c40,-.038,-.082,-.091,.062,.077,.075,.18,0,-.14,LEATHER,.58);
-      knife=b.finish();knife.visible=false;
-    }
+    if(remote) knife=remoteKnife(builder,chest);
     // Non-rendered gameplay hit/muzzle trace anchors aligned tightly with visual eyes/skull & muzzle.
     const traceChest=node(body,'legacy trace chest'),traceHead=node(traceChest,'legacy trace head'),traceGun=node(traceChest,'legacy trace prop');
     const skull=node(traceHead,'skull hit anchor'),muzzle=node(traceGun,'muzzle trace anchor');
@@ -117,15 +66,9 @@ export function createBotModelKit(){
       bootsAndPockets(builder,thigh,foot,s,pal,i);
       kneePad(builder,kneeFlex,s,pal,i);
       sleevePocket(builder,upper,s,pal,i);
-      // Woven ribbed wristband & tactical GPS watch on support wrist (+X).
-      const cuff=builder(lower,'Cuff turnback',.56),l2=elbow.distanceTo(wrist);
-      cuff.form(pal.shirt,[[-l2-.004,.045,.044],[-l2+.004,.053,.052],[-l2+.028,.057,.058],[-l2+.044,.057,.058]],{sides:18,sculpt:(x,y,z,a,f)=>[x,y+.003*Math.sin(a),z,1+.07*f]},WEBBING,.56);
-      if(s>0){
-        if(remote)offhand=freeGlove(builder,lower,l2);
-        cuff.part('pad',0x9aa4ac,.010,-l2+.018,.057,.025,.027,.011,0,.30,0,METAL,.66);
-        cuff.part('box',0x456b78,.011,-l2+.018,.0635,.017,.019,.003,0,.30,0,LENS,.70);
-      }
-      cuff.finish();
+      const l2=elbow.distanceTo(wrist);
+      const maybeOffhand=wristCuff(builder,lower,s,l2,pal,{remote});
+      if(maybeOffhand) offhand=maybeOffhand;
       limbs.push({s,upper,lower,thigh,shin,foot,elbowFlex,kneeFlex,sole,heel,toe,ankle:new THREE.Vector3(),
         ul:elbow.distanceTo(shoulder),ll:l2,tl:hip.distanceTo(knee),sl:knee.distanceTo(ankle)});
     }
@@ -177,19 +120,25 @@ export function createBotModelKit(){
         origin.setFromMatrixPosition(body.matrixWorld);body.getWorldQuaternion(bodyRotation);
         heading.set(0,0,1).applyQuaternion(bodyRotation);
         const worldYaw=Math.atan2(heading.x,heading.z);
-        footwork.advance(dt,origin,worldYaw);
+        footwork.advance(dt,origin,worldYaw,c);
         inverseBody.copy(body.matrixWorld).invert();
         load.copy(footwork.centerOfLoad()).applyMatrix4(inverseBody);
         const cos=Math.cos(worldYaw),sin=Math.sin(worldYaw),v=footwork.velocity,a=footwork.accel;
-        const runT=THREE.MathUtils.smoothstep(footwork.speed,.22,4.4);
-        const liveWaistYaw=Math.atan2(Math.sin(footwork.gaitYaw-worldYaw),Math.cos(footwork.gaitYaw-worldYaw));
-        const liveWaistRX=.022+.135*runT*(1-c)+.225*c;
+        const smoothSpeed=Math.hypot(v.x,v.z);
+        const runT=THREE.MathUtils.smoothstep(smoothSpeed,.22,4.2);
+        const strafeT=footwork.strafeWeight;
+        const vLocalFwd=v.x*sin+v.z*cos,vLocalLat=v.x*cos-v.z*sin;
+        const fwdRunT=THREE.MathUtils.smoothstep(vLocalFwd,.25,4.2);
+        const liveWaistYaw=wrapAngle(footwork.gaitYaw-worldYaw);
+        const liveWaistRX=.022+(.125*fwdRunT+.058*strafeT*runT)*(1-c)+.225*c;
         waist.rotation.set(liveWaistRX,liveWaistYaw,0,'YXZ');
-        waist.position.x=clamp(load.x*.39,-.11,.11);waist.position.z=clamp(load.z*.14+.045*runT*(1-c)-.048*c,-.10,.10);
-        waist.position.y=anchor-.034-aim*.020-runT*.042*(1-c)-c*.470;
+        waist.position.x=clamp(load.x*.39,-.11,.11);
+        waist.position.z=clamp(load.z*.14+(.042*fwdRunT-.014*strafeT*runT)*(1-c)-.048*c,-.10,.10);
+        // Grounded CS2 athletic combat stance: ~0.058-0.070m pelvis drop keeps both knees visibly flexed (>=18°).
+        waist.position.y=anchor-.034-aim*.020-(runT*.046+strafeT*runT*.034)*(1-c)-c*.470;
         for(let k=0;k<limbs.length;k++){
           const limb=limbs[k],contact=footwork.feet[k],foot=limb.foot;
-          foot.rotation.set(contact.roll,contact.yaw-worldYaw,0,'YXZ');
+          foot.rotation.set(contact.roll,contact.yaw-worldYaw,contact.bank||0,'YXZ');
           limb.ankle.copy(contact.sole).applyMatrix4(inverseBody).sub(offset.copy(soleOffset).applyQuaternion(foot.quaternion));
         }
         load.set(0,0,0);
@@ -219,19 +168,21 @@ export function createBotModelKit(){
           const limit=limb.ankle.y-limb.thigh.position.y+Math.sqrt(Math.max(0,reach*reach-dx*dx-dz*dz));
           waist.position.y=Math.min(waist.position.y,Math.max(lowest,limit));
         }
-        // Keep chest smoothly aligned over pelvis with unified forward run lean (zero lumbar fold).
+        // Keep chest smoothly aligned over pelvis with crisp CS2 athletic counter-lean and rock-steady aim.
         chest.position.set(waist.position.x*.86,waist.position.y+.005*Math.sin(idle)*(1-runT),waist.position.z*.88);
-        const fore=clamp((v.x*sin+v.z*cos)*.024+(a.x*sin+a.z*cos)*.004,-.10,.12);
-        const lateral=clamp((v.x*cos-v.z*sin)*.025+(a.x*cos-a.z*sin)*.003,-.105,.105);
+        const fore=clamp(vLocalFwd*.022+(a.x*sin+a.z*cos)*.004,-.09,.11);
+        const latAccel=a.x*cos-a.z*sin;
+        const lateral=clamp(vLocalLat*.014+latAccel*.0035,-.070,.070);
         const liveChestRX=liveWaistRX+.022+.035*runT+.145*c+fore*.45;
-        const liveChestRY=-.22-.04*aim+liveWaistYaw*.20;
-        const liveChestRZ=-lateral-.018*aim-(chest.position.x-waist.position.x)*.18;
+        const liveChestRY=-.20-.035*aim+liveWaistYaw*.32;
+        const liveChestRZ=-lateral-.018*aim-(chest.position.x-waist.position.x)*.16;
         chest.rotation.set(liveChestRX,liveChestRY,liveChestRZ,'YXZ');
-        head.rotation.x-=.82*(chest.rotation.x-traceChest.rotation.x);
+        head.rotation.x-=.85*(chest.rotation.x-traceChest.rotation.x);
         head.rotation.y-=chest.rotation.y-traceChest.rotation.y;
-        head.rotation.z-=.78*(chest.rotation.z-traceChest.rotation.z);
-        gun.rotation.x-=.88*(chest.rotation.x-traceChest.rotation.x);
-        gun.rotation.y-=.90*(chest.rotation.y-traceChest.rotation.y);
+        head.rotation.z-=.82*(chest.rotation.z-traceChest.rotation.z);
+        gun.rotation.x-=.92*(chest.rotation.x-traceChest.rotation.x);
+        gun.rotation.y-=.96*(chest.rotation.y-traceChest.rotation.y);
+        gun.rotation.z-=.65*(chest.rotation.z-traceChest.rotation.z);
         // Keep traceChest aligned in height/crouch so skull hit anchor tracks crouched heads accurately.
         traceChest.position.y=chest.position.y;
       }else{footwork.clear();pelvisOffset.set(0,0,0);}
@@ -262,14 +213,27 @@ export function createBotModelKit(){
         }
         axis.subVectors(anklePos,thigh.position);const distance=clamp(axis.length(),Math.abs(tl-sl)+.001,tl+sl-.0002);axis.normalize();
         anklePos.copy(thigh.position).addScaledVector(axis,distance);
-        // Keep knee bend pole strictly forward in character space (with natural 3D outward flare in deep crouch).
-        bend.set(s*(.13+.58*c),.20*c,1).applyQuaternion(inverseWaist);
+        // Compute azimuth-preserving knee bend pole from foot yaw blended with pelvis yaw so thigh, knee-pad, shin & boot stay coplanar even in deep crouch.
+        if(motion){
+          const footYaw=wrapAngle(foot.rotation.y);
+          const waistShare=THREE.MathUtils.lerp(.30,.08,c);
+          const kneeYaw=footYaw+wrapAngle(waist.rotation.y-footYaw)*waistShare;
+          const poleYaw=kneeYaw+s*(.025+.02*c);
+          const px=Math.sin(poleYaw),pz=Math.cos(poleYaw);
+          offset.copy(axis).applyQuaternion(waist.quaternion);
+          const py=offset.y<-.20 ? clamp(-(px*offset.x+pz*offset.z)/offset.y,-.65,.65) : .16*c;
+          bend.set(px,py,pz).applyQuaternion(inverseWaist);
+        }else{
+          bend.set(s*(.13+.58*c),.20*c,1).applyQuaternion(inverseWaist);
+        }
         bend.addScaledVector(axis,-bend.dot(axis)).normalize();
         const along=(tl*tl-sl*sl+distance*distance)/(2*distance);
         kneePos.copy(thigh.position).addScaledVector(axis,along).addScaledVector(bend,Math.sqrt(Math.max(0,tl*tl-along*along)));
         shin.position.copy(kneePos);
-        thigh.quaternion.setFromUnitVectors(DOWN,dir.subVectors(kneePos,thigh.position).normalize());
-        shin.quaternion.setFromUnitVectors(DOWN,dir.subVectors(anklePos,kneePos).normalize());
+        dir.subVectors(kneePos,thigh.position).normalize();
+        orientLegBone(thigh.quaternion,dir,bend);
+        dir.subVectors(anklePos,kneePos).normalize();
+        orientLegBone(shin.quaternion,dir,bend);
         kneeFlex.position.copy(shin.position);kneeFlex.quaternion.slerpQuaternions(thigh.quaternion,shin.quaternion,.5);
         const fold=s<0?0:2;
         suit.morphTargetInfluences[fold+1]=THREE.MathUtils.smoothstep(1-dir.dot(axis.copy(kneePos).sub(thigh.position).normalize()),.04,.56);

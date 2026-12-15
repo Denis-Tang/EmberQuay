@@ -1,4 +1,5 @@
 import { QUALITY_IDS } from './render-budget.js';
+import { DEFAULT_BOT_COUNT, DEFAULT_BOT_DIFFICULTY, isBotCount, isBotDifficulty } from './bot-gunner.js';
 
 export const BINDING_LABELS = Object.freeze({
   forward: '向前', back: '向后', left: '向左', right: '向右',
@@ -74,6 +75,8 @@ export function loadSettings() {
     autoRezoom: saved?.autoRezoom !== false,
     volume: numberSetting(saved?.volume, 0.65, 0, 1),
     sensitivity: numberSetting(saved?.sensitivity, 1, 0.3, 2.5),
+    botCount: isBotCount(saved?.botCount) ? saved.botCount : DEFAULT_BOT_COUNT,
+    botDifficulty: isBotDifficulty(saved?.botDifficulty) ? saved.botDifficulty : DEFAULT_BOT_DIFFICULTY,
     bindings: new Set(Object.values(bindings)).size === Object.keys(bindings).length ? bindings : { ...DEFAULT_BINDINGS },
   };
 }

@@ -4,6 +4,11 @@ import { shouldTriggerScopeFire } from './sniper-scope.js';
 import { DISTRICT_IDS, districtInfo } from './districts.js';
 import { STYLE_CATALOG, STYLE_PRESETS, loadStyles, saveStyles } from './viewmodel-styles.js';
 import { RECONNECT_BACKOFF_MS, RECONNECT_WINDOW_MS } from './room-state.js';
+import {
+  BOT_COUNT_MAX, BOT_COUNT_MIN, BOT_DIFFICULTY_IDS, BOT_DIFFICULTY_META,
+  DEFAULT_BOT_COUNT, DEFAULT_BOT_DIFFICULTY, botDifficultyLabel,
+  normalizeBotCount, normalizeBotDifficulty,
+} from './bot-gunner.js';
 
 export const PRIMARY_STORAGE_KEY = 'ember-quay.primary';
 export const ONBOARDING_STORAGE_KEY = 'ember-quay.onboarding.v1';
@@ -381,6 +386,7 @@ export function createUI(root, {
   onLanChangeMap,
   onLanReturnToLobby,
   onLanToSolo,
+  onBotConfig,
   onDesktopGuestConnect,
   onDesktopGuestLeave,
   onGuestJoin,
@@ -453,6 +459,23 @@ export function createUI(root, {
     <strong>选择地图</strong>
     <div class="eq-district-options">
       ${DISTRICT_IDS.map((id) => districtOption(id, 'data-lan-map', 'lan-map-')).join('')}
+    </div>
+  </div>`;
+  const botConfigBar = (prefix, compact = false) => `<div class="eq-bot-bar${compact ? ' eq-bot-bar-compact' : ' eq-glass'}" data-testid="${prefix}-bot-config">
+    <div class="eq-bot-group">
+      <span class="eq-bot-label">BOT 难度</span>
+      <div class="eq-bot-diff" role="group" aria-label="BOT 难度">
+        ${BOT_DIFFICULTY_IDS.map((id) => `<button type="button" class="eq-bot-pill" data-bot-scope="${prefix}" data-bot-diff="${id}" data-testid="${prefix}-bot-diff-${id}" title="${BOT_DIFFICULTY_META[id].desc}" aria-pressed="false">${BOT_DIFFICULTY_META[id].label}</button>`).join('')}
+      </div>
+    </div>
+    <div class="eq-bot-group eq-bot-count-group">
+      <span class="eq-bot-label">BOT 数量</span>
+      <div class="eq-bot-stepper">
+        <button type="button" class="eq-bot-step" data-bot-scope="${prefix}" data-bot-step="-1" data-testid="${prefix}-bot-dec" aria-label="减少 BOT 数量">−</button>
+        <input type="range" class="eq-bot-range" min="${BOT_COUNT_MIN}" max="${BOT_COUNT_MAX}" step="1" data-bot-scope="${prefix}" data-testid="${prefix}-bot-range" aria-label="BOT 数量">
+        <button type="button" class="eq-bot-step" data-bot-scope="${prefix}" data-bot-step="1" data-testid="${prefix}-bot-inc" aria-label="增加 BOT 数量">+</button>
+        <output class="eq-bot-val" data-testid="${prefix}-bot-count">6 名</output>
+      </div>
     </div>
   </div>`;
 
@@ -558,9 +581,10 @@ export function createUI(root, {
               </div>
               <p class="eq-description" data-eq="solo-desc"></p>
               <div class="eq-rules-strip eq-glass" data-testid="rules-strip">
-                <strong>自由死斗</strong><i>·</i><span>5 分钟或先达 30 击倒胜</span><i>·</i><span>6 名 AI</span><i>·</i><span>2 秒复活</span>
+                <strong>自由死斗</strong><i>·</i><span>5 分钟或先达 30 击倒胜</span><i>·</i><span data-eq="rules-ai">6 名 AI · 标准</span><i>·</i><span>2 秒复活</span>
               </div>
               ${legacyLan ? '' : districtPicker('选择战区')}
+              ${legacyLan ? '' : botConfigBar('solo', false)}
               <div class="eq-loadout-chip eq-glass" data-testid="loadout-chip">
                 <div class="eq-loadout-chip-art" data-eq="chip-art"></div>
                 <div class="eq-loadout-chip-info">
@@ -596,7 +620,7 @@ export function createUI(root, {
                 </div>
                 <div class="eq-lan-off-actions">
                   <button type="button" class="eq-button eq-primary" data-testid="lan-open-invite"><span>开启局域网邀请</span>${arrow}</button>
-                  <span class="eq-start-hint">最多 4 名真人同场 + 6 名 AI · 朋友可随时中途加入</span>
+                  <span class="eq-start-hint" data-eq="lan-off-hint">最多 4 名真人同场 + 6 名标准 AI · 朋友可随时中途加入</span>
                 </div>
                 <p class="eq-inline-error" data-eq="lan-off-error" role="alert" hidden></p>
               </div>
@@ -616,11 +640,12 @@ export function createUI(root, {
                 </div>
                 <div class="eq-roster-bar" data-testid="lan-roster"></div>
                 ${lanDistrictPicker}
+                ${botConfigBar('lan', true)}
                 <div class="eq-lan-start-row">
                   <button type="button" class="eq-button eq-primary" data-testid="lan-start"><span>${reticle} 开始对局</span>${arrow}</button>
                   <button type="button" class="eq-config-button eq-cfg-toggle" data-testid="lan-cfg-toggle">房间设置 ▾</button>
                 </div>
-                <p class="eq-dropin-note" data-eq="lan-dropin-note">无需等人齐，可先与 6 名 AI 开打，朋友随时中途加入</p>
+                <p class="eq-dropin-note" data-eq="lan-dropin-note">无需等人齐，可先与 6 名标准 AI 开打，朋友随时中途加入</p>
                 <p class="eq-inline-error" data-eq="lan-open-error" role="alert" hidden></p>
                 <div class="eq-cfg-panel" data-testid="lan-cfg-panel" hidden>
                   <div class="eq-cfg-grid">
@@ -1122,7 +1147,13 @@ export function createUI(root, {
       `左键 攻击 · 右键 ${rightClickLabel} · 滚轮 切换武器 · Esc ${isMultiplayerLive() ? '对局菜单' : '暂停'}${caps.hasDesktop ? ' · F11 全屏' : ''}（固定）`);
   }
 
-  function renderRosterHtml({ hostLabel, selfEntry, friends, passwordRequired, allowKick = false }) {
+  function formatBotSummary(count, difficulty) {
+    const n = normalizeBotCount(count);
+    const label = botDifficultyLabel(difficulty);
+    return n > 0 ? `${n} 名 AI · ${label}` : '无 AI · 自由跑图';
+  }
+
+  function renderRosterHtml({ hostLabel, selfEntry, friends, botCount = DEFAULT_BOT_COUNT, botDifficulty = DEFAULT_BOT_DIFFICULTY, passwordRequired, allowKick = false }) {
     const items = [
       `<span class="eq-roster-pill eq-roster-host"><i class="eq-dot-amber"></i>${esc(hostLabel)}</span>`,
     ];
@@ -1135,9 +1166,48 @@ export function createUI(root, {
       const kickBtn = allowKick ? `<button type="button" class="eq-roster-kick" data-kick-id="${esc(f.id)}" title="移出房间">移出</button>` : '';
       items.push(`<span class="eq-roster-pill"${statsText} style="border-color:${hex}"><i style="background:${hex}"></i><span>${esc(f.name)}${f.connected === false ? '（掉线）' : ''}</span>${kickBtn}</span>`);
     }
-    items.push(`<span class="eq-roster-pill eq-roster-ai">+ 6 名 AI</span>`);
+    const aiCount = normalizeBotCount(botCount);
+    const aiLabel = botDifficultyLabel(botDifficulty);
+    items.push(`<span class="eq-roster-pill eq-roster-ai">${aiCount > 0 ? `+ ${aiCount} 名 AI（${aiLabel}）` : '无 AI（纯真人）'}</span>`);
     if (passwordRequired) items.push(`<span class="eq-roster-pill eq-roster-pwd">已设房间密码</span>`);
     return `<span class="eq-roster-label">房间成员：</span>${items.join('')}`;
+  }
+
+  function syncBotBar(prefix, count, difficulty, disabled = false) {
+    const bar = test(`${prefix}-bot-config`);
+    if (!bar) return;
+    const n = normalizeBotCount(count);
+    const diff = normalizeBotDifficulty(difficulty);
+    for (const btn of bar.querySelectorAll('[data-bot-diff]')) {
+      btn.setAttribute('aria-pressed', String(btn.dataset.botDiff === diff));
+      btn.disabled = disabled;
+    }
+    const range = test(`${prefix}-bot-range`);
+    if (range) {
+      range.value = String(n);
+      range.disabled = disabled;
+      range.style.setProperty('--eq-range', `${(100 * (n - BOT_COUNT_MIN)) / (BOT_COUNT_MAX - BOT_COUNT_MIN)}%`);
+    }
+    const dec = test(`${prefix}-bot-dec`);
+    const inc = test(`${prefix}-bot-inc`);
+    if (dec) dec.disabled = disabled || n <= BOT_COUNT_MIN;
+    if (inc) inc.disabled = disabled || n >= BOT_COUNT_MAX;
+    setText(test(`${prefix}-bot-count`), n > 0 ? `${n} 名` : '无 AI');
+  }
+
+  function syncBotControls() {
+    const soloCount = normalizeBotCount(settings.botCount);
+    const soloDiff = normalizeBotDifficulty(settings.botDifficulty);
+    setText(named('rules-ai'), formatBotSummary(soloCount, soloDiff));
+    syncBotBar('solo', soloCount, soloDiff, false);
+
+    const lanCount = lobby.room?.botCount !== undefined ? normalizeBotCount(lobby.room.botCount) : soloCount;
+    const lanDiff = lobby.room?.botDifficulty !== undefined ? normalizeBotDifficulty(lobby.room.botDifficulty) : soloDiff;
+    const lanDiffLabel = botDifficultyLabel(lanDiff);
+    setText(named('lan-off-hint'), lanCount > 0
+      ? `最多 4 名真人同场 + ${lanCount} 名${lanDiffLabel} AI · 朋友可随时中途加入`
+      : '最多 4 名真人同场（无 AI）· 朋友可随时中途加入');
+    syncBotBar('lan', lanCount, lanDiff, Boolean(lobby.room && lobby.room.phase !== 'menu' && lobby.room.phase !== 'results'));
   }
 
   function formatNicLabel(nic) {
@@ -1173,6 +1243,8 @@ export function createUI(root, {
 
     if (lobby.lanTab === 'host') {
       const info = districtInfo(currentDistrict);
+      const roomBots = lobby.room?.botCount ?? settings.botCount;
+      const roomDiff = lobby.room?.botDifficulty ?? settings.botDifficulty;
       if (!isOpen) {
         named('lan-off-thumb').innerHTML = districtSvg(currentDistrict);
         setText(named('lan-off-map'), `当前已同步地图 · ${info.name}`);
@@ -1194,6 +1266,8 @@ export function createUI(root, {
           hostLabel: '房主（你）',
           selfEntry: null,
           friends,
+          botCount: roomBots,
+          botDifficulty: roomDiff,
           passwordRequired: Boolean(lobby.room?.passwordRequired),
           allowKick: true,
         });
@@ -1206,8 +1280,10 @@ export function createUI(root, {
         }
 
         const fc = onlineFriendsCount();
+        const aiN = normalizeBotCount(roomBots);
+        const aiLbl = botDifficultyLabel(roomDiff);
         setText(named('lan-dropin-note'), fc === 0
-          ? '无需等人齐，可先与 6 名 AI 开打，朋友随时中途加入'
+          ? (aiN > 0 ? `无需等人齐，可先与 ${aiN} 名${aiLbl} AI 开打，朋友随时中途加入` : '当前未配置 AI，可先进入地图热身，朋友随时中途加入')
           : `房间内已有 ${fc} 位朋友，开局后全体同步进场`);
 
         const openErr = named('lan-open-error');
@@ -1298,7 +1374,7 @@ export function createUI(root, {
     const key = JSON.stringify([
       lobby.desktopGuestState, lobby.joinPasswordRequired, lobby.joinError,
       lobby.dgDye, primary, skinName,
-      lobby.room ? [lobby.room.map, lobby.room.phase, lobby.room.paused, lobby.room.players] : null,
+      lobby.room ? [lobby.room.map, lobby.room.phase, lobby.room.paused, lobby.room.botCount, lobby.room.botDifficulty, lobby.room.players] : null,
     ]);
     if (key === lastLanJoinKey && joinBody.firstElementChild) return;
     lastLanJoinKey = key;
@@ -1326,6 +1402,8 @@ export function createUI(root, {
           hostLabel: `房主 · ${hostPlayer?.name || '房主'}`,
           selfEntry: { name: selfName, hex: dyeHex(selfDye) },
           friends: otherFriends,
+          botCount: lobby.room.botCount,
+          botDifficulty: lobby.room.botDifficulty,
           passwordRequired: false,
         })}</div>
         <div class="eq-wait-profile">
@@ -1406,8 +1484,8 @@ export function createUI(root, {
     const skinName = activeStylePresetName(styles);
     const guestKey = JSON.stringify([
       st.connection, Boolean(st.joining), st.problem, waitSec, Boolean(st.video),
-      summary ? [summary.map, summary.phase, summary.accepting, summary.joinable, summary.humans, summary.maxPlayers, summary.passwordRequired, summary.hostName] : null,
-      room ? [room.map, room.phase, room.paused, room.players] : null,
+      summary ? [summary.map, summary.phase, summary.accepting, summary.joinable, summary.humans, summary.maxPlayers, summary.botCount, summary.botDifficulty, summary.passwordRequired, summary.hostName] : null,
+      room ? [room.map, room.phase, room.paused, room.botCount, room.botDifficulty, room.players] : null,
       lobby.guestDye, primary, skinName, moveKeysLabel(), swapKeysLabel(),
     ]);
     if (guestKey === lastGuestKey && guestStage.firstElementChild) return;
@@ -1461,6 +1539,8 @@ export function createUI(root, {
           hostLabel: hostPlayer?.name || '房主',
           selfEntry: { name: selfName, hex: dyeHex(selfDye) },
           friends: otherFriends,
+          botCount: room.botCount,
+          botDifficulty: room.botDifficulty,
           passwordRequired: false,
         })}</div>
         ${room.phase === 'menu' ? `<div class="eq-wait-profile">
@@ -1514,7 +1594,9 @@ export function createUI(root, {
 
     const humans = summary?.humans ?? 1;
     const maxPlayers = summary?.maxPlayers ?? 4;
-    const botCount = summary?.botCount ?? 6;
+    const botCount = normalizeBotCount(summary?.botCount ?? DEFAULT_BOT_COUNT);
+    const botDiffLabel = botDifficultyLabel(summary?.botDifficulty ?? DEFAULT_BOT_DIFFICULTY);
+    const aiText = botCount > 0 ? `${botCount} ${botDiffLabel} AI` : '无 AI';
     const statusText = full ? `房间已满 (${humans}/${maxPlayers})` : inMatch ? '进行中 · 可中途加入' : '等待开局';
     const statusCls = full ? 'eq-pill-danger' : inMatch ? 'eq-pill-warn' : 'eq-pill-live';
     const errText = waitSec > 0 ? `${st.problem || '尝试过于频繁。'} 请等待 ${waitSec} 秒后重试。` : (st.problem || '');
@@ -1533,7 +1615,7 @@ export function createUI(root, {
             <strong>${esc(info.name)}</strong>
             <span class="${statusCls}">${statusText}</span>
           </div>
-          <div class="eq-muted-note">${esc(summary?.hostName || '房主')}的房间 · 真人 ${humans}/${maxPlayers} · ${botCount} AI</div>
+          <div class="eq-muted-note">${esc(summary?.hostName || '房主')}的房间 · 真人 ${humans}/${maxPlayers} · ${aiText}</div>
         </div>
       </div>
       <div class="eq-cfg-field">
@@ -1716,6 +1798,7 @@ export function createUI(root, {
 
   function renderLobbyAll() {
     renderTopBar();
+    syncBotControls();
     renderLanPanel();
     renderGuestStage();
     renderReconnectOverlay();
@@ -1916,6 +1999,45 @@ export function createUI(root, {
     const kick = e.target.closest('[data-kick-id]');
     if (kick) onLanKick?.(kick.dataset.kickId);
   });
+
+  function applyBotConfig({ botCount: nextCount, botDifficulty: nextDiff, scope }) {
+    const currentCount = scope === 'lan' && lobby.room?.botCount !== undefined
+      ? normalizeBotCount(lobby.room.botCount) : normalizeBotCount(settings.botCount);
+    const currentDiff = scope === 'lan' && lobby.room?.botDifficulty !== undefined
+      ? normalizeBotDifficulty(lobby.room.botDifficulty) : normalizeBotDifficulty(settings.botDifficulty);
+    const botCount = nextCount !== undefined ? normalizeBotCount(nextCount) : currentCount;
+    const botDifficulty = nextDiff !== undefined ? normalizeBotDifficulty(nextDiff) : currentDiff;
+    const changed = botCount !== settings.botCount || botDifficulty !== settings.botDifficulty ||
+      (scope === 'lan' && lobby.room && (botCount !== lobby.room.botCount || botDifficulty !== lobby.room.botDifficulty));
+    if (!changed) return;
+    settings.botCount = botCount;
+    settings.botDifficulty = botDifficulty;
+    saveSettings(settings);
+    syncBotControls();
+    if (scope === 'lan') renderLanPanel();
+    onBotConfig?.({ botCount, botDifficulty, scope });
+  }
+  for (const scope of ['solo', 'lan']) {
+    const bar = test(`${scope}-bot-config`);
+    if (!bar) continue;
+    bar.addEventListener('click', (e) => {
+      const diffBtn = e.target.closest('[data-bot-diff]');
+      if (diffBtn && !diffBtn.disabled) {
+        applyBotConfig({ botDifficulty: diffBtn.dataset.botDiff, scope });
+        return;
+      }
+      const stepBtn = e.target.closest('[data-bot-step]');
+      if (stepBtn && !stepBtn.disabled) {
+        const base = scope === 'lan' && lobby.room?.botCount !== undefined
+          ? normalizeBotCount(lobby.room.botCount) : normalizeBotCount(settings.botCount);
+        applyBotConfig({ botCount: base + Number(stepBtn.dataset.botStep), scope });
+      }
+    });
+    const range = test(`${scope}-bot-range`);
+    range?.addEventListener('input', () => {
+      applyBotConfig({ botCount: Number(range.value), scope });
+    });
+  }
 
   // Desktop Join / Waiting delegation
   named('lan-join-body').addEventListener('submit', (e) => {

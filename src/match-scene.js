@@ -144,7 +144,7 @@ export function disposeMapScene(scene) {
   for (const resource of resources) resource.dispose();
 }
 
-export async function createMatchScene(district, {renderReference, effectsRoot, botPool, onShot, onKill, onStep}) {
+export async function createMatchScene(district, {renderReference, effectsRoot, botPool, botCount, botDifficulty, onShot, onKill, onStep}) {
   const cyber=district==='cyber'||district==='arcade', harbor=district==='harbor', air=highlands[district];
   const scene=new T.Scene();
   scene.background=new T.Color(0xb8c5c5);
@@ -188,13 +188,21 @@ export async function createMatchScene(district, {renderReference, effectsRoot, 
   let rows=[];
   function attachBots(pool=botPool, callbacks={}){
     if(!pool)return null;
+    const count=callbacks.count??botCount;
+    const difficulty=callbacks.difficulty??botDifficulty;
     if(bots){
-      if(pool.group.parent!==scene)scene.add(pool.group);
-      bots.reset(player);
-      return bots;
+      const countChanged=count!==undefined&&bots.count!==count;
+      const diffChanged=difficulty!==undefined&&bots.difficulty!==difficulty;
+      if(!countChanged&&!diffChanged){
+        if(pool.group.parent!==scene)scene.add(pool.group);
+        bots.reset(player);
+        return bots;
+      }
+      bots.dispose();
+      bots=null;
     }
     bots=createBots({
-      scene,map,pool,
+      scene,map,pool,count,difficulty,
       onShot:callbacks.onShot??onShot,
       onKill:callbacks.onKill??onKill,
       onStep:callbacks.onStep??onStep,

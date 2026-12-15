@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
-import {Matrix4,Scene,Vector3} from 'three';
+import {Matrix4,Quaternion,Scene,Vector3} from 'three';
 import {createBots} from '../src/bots.js';
 import {createBotModelKit} from '../src/bot-model.js';
 import {collisionWorld} from '../src/world-kit.js';
@@ -165,4 +165,108 @@ test('elbow and knee inserts preserve skinned cloth cross sections in all six un
     }
   }
   t.diagnostic(`minimum projected spread vs. linear-blend ablation: elbow ${gain[0].toFixed(3)}×, knee ${gain[1].toFixed(3)}×`);
+});
+
+test('120 Hz CS2 locomotion: lateral strafe, ADAD counter-strafe, backpedal and crouch strafe stay coplanar without crossing',t=>{
+  const RAD2DEG=180/Math.PI;
+  const angleDiff=(from,to)=>Math.atan2(Math.sin(to-from),Math.cos(to-from));
+  const kit=createBotModelKit();t.after(()=>kit.dispose());
+  const hz=120,dt=1/hz;
+
+  function measureScenario(name,seconds,drive){
+    const model=kit.create(0);
+    const pelvis=model.root.getObjectByName('pelvis');
+    const chest=model.root.getObjectByName('rib cage');
+    const legs=sides.map(side=>({
+      side,
+      thigh:model.root.getObjectByName(`${side} femur`),
+      shin:model.root.getObjectByName(`${side} knee`),
+      kneeFlex:model.root.getObjectByName(`${side} knee trouser bend`),
+      foot:model.root.getObjectByName(`${side} boot`),
+      vertices:bootSamples(model.root,side),
+      plant:null,
+    }));
+    const q=new Quaternion(),fwd=new Vector3(),vHip=new Vector3(),vKnee=new Vector3(),vAnkle=new Vector3(),vAxis=new Vector3(),vBend=new Vector3(),vRootFwd=new Vector3(),uDir=new Vector3(),lDir=new Vector3();
+    const {aim:initAim=1,crouch:initCrouch=0}=drive(0);
+    model.root.position.set(0,0,0);model.root.rotation.set(0,0,0);
+    model.pose({aim:initAim,crouch:initCrouch,motion:false,dt:0,idle:0});
+    model.pose({aim:initAim,crouch:initCrouch,motion:true,dt:0,idle:0});
+
+    let maxPelvisYawDeg=0,maxTorsoTwistDeg=0,maxKneeFootAngleDeg=0,maxKneePadFootAngleDeg=0;
+    let minSignedLateralSep=Infinity,maxSignedLateralSep=-Infinity,minKneeBendDeg=Infinity,maxSlip=0,maxGap=0,minSoleY=Infinity;
+    const ticks=Math.round(seconds*hz);
+    let idle=0;
+    for(let tick=1;tick<=ticks;tick++){
+      idle+=dt;
+      const {vx=0,vz=0,aim=1,crouch=0}=drive(tick*dt);
+      model.root.position.x+=vx*dt;model.root.position.z+=vz*dt;
+      model.pose({aim,crouch,motion:true,dt,idle});
+      model.root.updateMatrixWorld(true);
+      const ap=model.artPose();
+      assert.ok(ap.left.support||ap.right.support,`${name}: at least one boot supports at tick ${tick}`);
+
+      model.root.getWorldDirection(vRootFwd);
+      const facingYaw=Math.atan2(vRootFwd.x,vRootFwd.z);
+      pelvis.getWorldQuaternion(q);fwd.set(0,0,1).applyQuaternion(q);
+      const pelvisYaw=Math.atan2(fwd.x,fwd.z);
+      chest.getWorldQuaternion(q);fwd.set(0,0,1).applyQuaternion(q);
+      const chestYaw=Math.atan2(fwd.x,fwd.z);
+      maxPelvisYawDeg=Math.max(maxPelvisYawDeg,Math.abs(angleDiff(facingYaw,pelvisYaw)*RAD2DEG));
+      maxTorsoTwistDeg=Math.max(maxTorsoTwistDeg,Math.abs(angleDiff(pelvisYaw,chestYaw)*RAD2DEG));
+
+      const rightX=Math.cos(facingYaw),rightZ=-Math.sin(facingYaw);
+      const signedSep=(ap.right.sole[0]-ap.left.sole[0])*rightX+(ap.right.sole[2]-ap.left.sole[2])*rightZ;
+      minSignedLateralSep=Math.min(minSignedLateralSep,signedSep);
+      maxSignedLateralSep=Math.max(maxSignedLateralSep,signedSep);
+
+      for(const leg of legs){
+        const f=ap[leg.side],[heel,toe]=leg.vertices();
+        minSoleY=Math.min(minSoleY,heel[1],toe[1]);
+        if(f.support){
+          if(!leg.plant)leg.plant={heel,toe};
+          maxSlip=Math.max(maxSlip,plane(heel,leg.plant.heel),plane(toe,leg.plant.toe));
+          maxGap=Math.max(maxGap,Math.abs(heel[1]),Math.abs(toe[1]));
+        }else leg.plant=null;
+
+        const footYaw=Math.atan2(toe[0]-heel[0],toe[2]-heel[2]);
+        leg.thigh.getWorldPosition(vHip);leg.shin.getWorldPosition(vKnee);leg.foot.getWorldPosition(vAnkle);
+        uDir.subVectors(vKnee,vHip).normalize();lDir.subVectors(vAnkle,vKnee).normalize();
+        const kneeBend=Math.acos(Math.max(-1,Math.min(1,uDir.dot(lDir))))*RAD2DEG;
+        minKneeBendDeg=Math.min(minKneeBendDeg,kneeBend);
+        vAxis.subVectors(vAnkle,vHip);
+        const projT=vBend.subVectors(vKnee,vHip).dot(vAxis)/Math.max(1e-6,vAxis.lengthSq());
+        vBend.subVectors(vKnee,vHip).addScaledVector(vAxis,-projT);
+        const kneeYaw=Math.hypot(vBend.x,vBend.z)>1e-4 ? Math.atan2(vBend.x,vBend.z) : footYaw;
+        maxKneeFootAngleDeg=Math.max(maxKneeFootAngleDeg,Math.abs(angleDiff(footYaw,kneeYaw)*RAD2DEG));
+
+        leg.kneeFlex.getWorldQuaternion(q);fwd.set(0,0,1).applyQuaternion(q);
+        const padYaw=Math.atan2(fwd.x,fwd.z);
+        maxKneePadFootAngleDeg=Math.max(maxKneePadFootAngleDeg,Math.abs(angleDiff(footYaw,padYaw)*RAD2DEG));
+      }
+    }
+    return {name,maxPelvisYawDeg,maxTorsoTwistDeg,maxKneeFootAngleDeg,maxKneePadFootAngleDeg,minSignedLateralSep,maxSignedLateralSep,minKneeBendDeg,maxSlip,maxGap,minSoleY};
+  }
+
+  const cases=[
+    measureScenario('strafe-right',1.20,()=>({vx:3.35,aim:1})),
+    measureScenario('strafe-adad',1.45,time=>({vx:time<=.55?3.35:(time<=1.10?-3.35:3.35),aim:1})),
+    measureScenario('backpedal',1.00,()=>({vz:-3.0,aim:1})),
+    measureScenario('crouch-strafe',1.00,()=>({vx:2.1,aim:1,crouch:1})),
+  ];
+
+  for(const r of cases){
+    t.diagnostic(`${r.name}: pelvis ${r.maxPelvisYawDeg.toFixed(1)}°, twist ${r.maxTorsoTwistDeg.toFixed(1)}°, kneeFoot ${r.maxKneeFootAngleDeg.toFixed(1)}°, padFoot ${r.maxKneePadFootAngleDeg.toFixed(1)}°, sep [${r.minSignedLateralSep.toFixed(3)}, ${r.maxSignedLateralSep.toFixed(3)}]m, minKneeBend ${r.minKneeBendDeg.toFixed(1)}°, slip ${r.maxSlip.toFixed(4)}m, gap ${r.maxGap.toFixed(4)}m`);
+    assert.ok(r.maxPelvisYawDeg<=28,`${r.name}: pelvis yaw ${r.maxPelvisYawDeg.toFixed(2)}° exceeds 28°`);
+    assert.ok(r.maxTorsoTwistDeg<=36,`${r.name}: torso twist ${r.maxTorsoTwistDeg.toFixed(2)}° exceeds 36°`);
+    assert.ok(r.maxKneeFootAngleDeg<=14,`${r.name}: knee-foot angle ${r.maxKneeFootAngleDeg.toFixed(2)}° exceeds 14°`);
+    assert.ok(r.maxKneePadFootAngleDeg<=14,`${r.name}: knee-pad vs foot angle ${r.maxKneePadFootAngleDeg.toFixed(2)}° exceeds 14°`);
+    assert.ok(r.minSignedLateralSep>.12,`${r.name}: insufficient lateral separation (${r.minSignedLateralSep.toFixed(4)}m)`);
+    if(r.name.startsWith('strafe')){
+      assert.ok(r.maxSignedLateralSep<=.54,`${r.name}: wide A-frame split (${r.maxSignedLateralSep.toFixed(3)}m > 0.54m)`);
+      assert.ok(r.minKneeBendDeg>=18,`${r.name}: straight-leg lockout (minKneeBend=${r.minKneeBendDeg.toFixed(1)}° < 18°)`);
+    }
+    assert.ok(r.maxSlip<.05,`${r.name}: support foot slipped (${r.maxSlip.toFixed(4)}m)`);
+    assert.ok(r.maxGap<.02,`${r.name}: support foot ground gap (${r.maxGap.toFixed(4)}m)`);
+    assert.ok(r.minSoleY>-.001,`${r.name}: sole penetrated ground (${r.minSoleY.toFixed(4)}m)`);
+  }
 });

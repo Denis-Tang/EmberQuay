@@ -52,6 +52,26 @@ python scripts/compare-shots.py <基线截图目录> <候选截图目录> --diff
 - 空闲机器上交替运行原版、候选版，各至少两轮全部共有地图。每次用新目录，例如 `npm run bench:gpu -- --maps all --runs 1 --out .cache/entry-1`。在候选版运行 `bench:compare` 可从旧版原始样本回算比值。测降频保留垂直同步，比较稳定满载时每帧成本才使用 `--uncapped`，后者至少两轮看中位数。
 - 测速和截图证明的是这台机器上的 GPU 工作量和画面，不代表其他显卡，也不代表锁鼠后的真实操作手感；后两者仍按下文和隔离浏览器门禁执行。
 
+### 跑动中快速转身
+
+在同一设备上依次运行以下对照。替换成玩家反馈的地图、画质和分辨率。每次运行自动创建新的输出目录。Linux 上可将环境变量 `BROWSER_PATH` 设为 Chromium 的绝对路径。
+
+```bash
+node --test scripts/test-frame-hitch.mjs
+npm run bench:gpu -- --maps arcade --quality high --turn-ms 80 --turn-motion still
+npm run bench:gpu -- --maps arcade --quality high --turn-ms 80 --turn-motion walk
+npm run bench:gpu -- --maps arcade --quality high --turn-ms 80 --turn-motion sprint
+npm run bench:gpu -- --maps arcade --quality high --turn-ms 160 --turn-motion sprint
+```
+
+`--turn-ms` 表示转过 180° 的目标毫秒数，启用独立诊断，输出 `turn.json`。每轮从单机默认出生点出发，角色无敌，Bot 正常活动。前 700 ms 静止，之后按指定方式持续前进（默认疾跑），或保持原地。首轮转身前留 1.1 秒助跑。水平视角按半个余弦周期加速再减速，通过游戏的鼠标位移累积逻辑完成 8 次转身，每次转完保持朝向 1 秒。每两次同向转身后换边。脚本不会发送鼠标事件，不能检测 Windows 输入队列或鼠标驱动延迟。常规进场和首枪门禁仍需单独运行。
+
+查看 `results[地图][轮次].turns` 和同级的 `raw`，先核对实际画质、分辨率、相机位置和朝向。判断时分开看三件事。
+
+- **路线是否有效**。每次转身前速度需达到对应正常速度的 90%。直行对照段需有实际位移，速度至少为正常速度的 80%。若 `motionOk` 为假，检查碰撞、助跑和疾跑状态。过慢的转身在狭窄地图上可能撞墙。软件渲染结果不用于 GPU 验收。
+- **是否有长帧**。`hold` 是朝向稳定的对照段，`turn` 是转身段，`after` 是转完后的 200 ms。按发起绘制的帧归属下一次 rAF 的间隔，查看 P95、P99、最大值和 `slowest` 的逻辑、渲染提交、GPU 分段、阴影更新、绘制调用和三角形数。GPU 查询缺失时对应耗时为 null。相对卡顿计数 `hitches` 使用对照段中位数的 2.5 倍，按各段样本量比较。对照段少于 60 个间隔、路线无效或出现新着色器程序时退出非零。长帧计数用于排查，不自动判定病因。
+- **是否有反向位移**。`turns.perTurn` 按次列出转动期间的最低水平速度、沿视线方向的最低速度以及累计倒退距离 `backwardCm`。距离取每一帧实际水平位移在该帧朝向上的反向分量。转完后另计倒退距离 `afterBackwardCm` 和带符号的横移量 `afterSideCm`。这些量不等于丢帧，也不代表镜头角度反转。
+
 ## 2K 性能放行标准
 
 - 同一台机器、同一供电/显卡、显示刷新率 **≥144Hz**、同一浏览器及版本；确保 WebGL 使用真实 GPU。参考版和候选版用相同 `2560×1440` 绘制缓冲、极清档、视角、路线、敌人数量及特效；两张图分别取样。不要用 SwiftShader、固定步进渲染时间或只在菜单里测得的 FPS 替代实际对局。

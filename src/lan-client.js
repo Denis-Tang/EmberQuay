@@ -5,6 +5,10 @@ import { LAN_INPUT_PROTOCOL } from './lan-movement.js';
 import { createSnapshotBuffer, lanInterpolationOptions } from './lan-interp.js';
 import { desktopServer } from './lan-endpoint.js';
 import { DISTRICT_IDS, districtInfo, isDistrict } from './districts.js';
+import {
+  BOT_COUNT_MAX, BOT_COUNT_MIN, BOT_DIFFICULTY_IDS, BOT_DIFFICULTY_META,
+  DEFAULT_BOT_COUNT, DEFAULT_BOT_DIFFICULTY, botDifficultyLabel, isBotCount, isBotDifficulty,
+} from './bot-gunner.js';
 import './lan.css';
 
 export { connectLanSession, openDesktopRoomSession };
@@ -124,7 +128,7 @@ export function openLanLobby(root, { district = 'cyber', owner = null, onSolo, p
               <input id="eq-lan-name" data-testid="lan-name" placeholder="输入你的昵称" autocomplete="nickname" required>
               <button type="submit" data-testid="lan-join">创建 / 加入</button>
             </div>
-            <p>昵称最长 24 个字符。空房由首位加入的玩家创建；进行中可以加入有真人空位的对局，保留全部 BOT。</p>
+            <p>昵称最长 24 个字符。空房由首位加入的玩家创建；进行中可以加入有真人空位的对局，保留当前 BOT 配置。</p>
             <button class="eq-lan-retry" type="button" data-testid="lan-resume" hidden></button>
           </form>
           <div class="eq-lan-membership" hidden>
@@ -150,6 +154,21 @@ export function openLanLobby(root, { district = 'cyber', owner = null, onSolo, p
           <div class="eq-lan-maps" role="group" aria-label="地图">
             ${DISTRICT_IDS.map(id => `<button type="button" data-testid="lan-map-${id}" aria-pressed="false">${districtInfo(id).name}</button>`).join('')}
           </div>
+          <div class="eq-lan-bots" data-testid="lan-bot-config">
+            <label>BOT 难度
+              <select data-testid="lan-bot-difficulty">
+                ${BOT_DIFFICULTY_IDS.map(id => `<option value="${id}">${BOT_DIFFICULTY_META[id].label}</option>`).join('')}
+              </select>
+            </label>
+            <label>BOT 数量
+              <select data-testid="lan-bot-count">
+                ${Array.from({ length: BOT_COUNT_MAX - BOT_COUNT_MIN + 1 }, (_, i) => {
+                  const n = BOT_COUNT_MIN + i;
+                  return `<option value="${n}">${n === 0 ? '无 AI (0)' : `${n} 名`}</option>`;
+                }).join('')}
+              </select>
+            </label>
+          </div>
           <button class="eq-lan-start" type="button" data-testid="lan-start">开始对局</button>
         </section>
       </div>
@@ -158,6 +177,8 @@ export function openLanLobby(root, { district = 'cyber', owner = null, onSolo, p
   const name = test('name'), join = test('join'), status = test('status'), retry = test('retry');
   const invite = test('invite'), back = test('back'), list = test('player-list'), start = test('start');
   const resumeButton = test('resume'), leave = test('leave');
+  const botDifficultySelect = test('bot-difficulty'), botCountSelect = test('bot-count');
+  const botConfigBox = test('bot-config');
   const roomCards = ROOM_IDS.map(id => {
     const button = test(`room-${id}`);
     const fields = Object.fromEntries([...button.querySelectorAll('[data-room]')].map(node => [node.dataset.room, node]));
@@ -193,6 +214,7 @@ export function openLanLobby(root, { district = 'cyber', owner = null, onSolo, p
   const emptyCache = () => ({ latest: null, events: [], seq: 0, snapshots: createSnapshotBuffer() });
   let cache = emptyCache();
   let rooms = null, selected = resume?.roomId ?? ROOM_IDS[0], preselectedMap = district;
+  let preselectedBotCount = null, preselectedBotDifficulty = null;
   let pending = null, handedOff = false, left = false;
   let layoutCheck = null, layoutProblem = '', rosterKey = '';
   // The DOM limit counts UTF-16 units; the server limit counts Unicode code points.
@@ -272,6 +294,20 @@ export function openLanLobby(root, { district = 'cyber', owner = null, onSolo, p
       }
       if (room.phase === 'results') return send({ type: 'lobby' });
       return false;
+    },
+    setBotConfig({ botCount, botDifficulty } = {}) {
+      if (id == null) return false;
+      const payload = { type: 'botConfig' };
+      if (botCount !== undefined) {
+        if (!isBotCount(botCount)) return false;
+        payload.botCount = botCount;
+      }
+      if (botDifficulty !== undefined) {
+        if (!isBotDifficulty(botDifficulty)) return false;
+        payload.botDifficulty = botDifficulty;
+      }
+      if (payload.botCount === undefined && payload.botDifficulty === undefined) return false;
+      return send(payload);
     },
     setPrimary(next) {
       if (!validPrimary(next)) return false;
@@ -371,10 +407,11 @@ export function openLanLobby(root, { district = 'cyber', owner = null, onSolo, p
     const players = room?.players ?? [];
     const online = players.filter(player => player.kind !== 'bot' && player.connected !== false).length;
     const bots = room?.botCount ?? summary?.botCount ?? 0;
-    setText(count, room ? `真人 ${online}/${summary?.maxPlayers ?? 4} · BOT ${bots}` : '');
+    const diff = room?.botDifficulty ?? summary?.botDifficulty ?? DEFAULT_BOT_DIFFICULTY;
+    setText(count, room ? `真人 ${online}/${summary?.maxPlayers ?? 4} · BOT ${bots}${bots ? `（${botDifficultyLabel(diff)}）` : ''}` : '');
     empty.hidden = Boolean(room);
     const result = room?.phase === 'results' && latest?.over ? latest.players : null;
-    const key = JSON.stringify([players, room?.hostId, room?.phase, bots, result]);
+    const key = JSON.stringify([players, room?.hostId, room?.phase, bots, diff, result]);
     if (rosterKey === key) return;
     rosterKey = key;
     const row = (label, role, detail, connected = true) => {
@@ -407,7 +444,7 @@ export function openLanLobby(root, { district = 'cyber', owner = null, onSolo, p
       }
       return item;
     });
-    if (room && bots && !players.some(player => player.kind === 'bot')) rows.push(row(`${bots} 名 AI 对手`, 'BOT', '固定编制'));
+    if (room && bots && !players.some(player => player.kind === 'bot')) rows.push(row(`${bots} 名 AI 对手`, 'BOT', `${botDifficultyLabel(diff)}难度`));
     list.replaceChildren(...rows);
     resultSection.hidden = !result;
     resultList.replaceChildren(...[...(result ?? [])].sort((a, b) => b.kills - a.kills || a.deaths - b.deaths).map((player, index) =>
@@ -420,6 +457,7 @@ export function openLanLobby(root, { district = 'cyber', owner = null, onSolo, p
     panel.dataset.rooms = rooms ? 'ready' : 'pending';
     if (left) return;
     if (single) {
+      botConfigBox.hidden = true;
       menu ??= createRoomMenu(panel, session, { owner, onSolo, send });
       if (!owner) friend ??= friendForm(form, name, origin.origin);
       const summary = selectedRoom();
@@ -467,7 +505,9 @@ export function openLanLobby(root, { district = 'cyber', owner = null, onSolo, p
       const map = entry?.phase === 'empty' && selected === key ? preselectedMap : entry?.map;
       setText(fields.map, `地图：${isDistrict(map) ? districtInfo(map).name : '—'}`);
       setText(fields.humans, `真人：${entry ? `${entry.humans}/${entry.maxPlayers}` : '—'}`);
-      setText(fields.bots, `BOT：${entry?.botCount ?? '—'}`);
+      const cardBots = entry?.phase === 'empty' && selected === key && preselectedBotCount !== null ? preselectedBotCount : entry?.botCount;
+      const cardDiff = entry?.phase === 'empty' && selected === key && preselectedBotDifficulty !== null ? preselectedBotDifficulty : entry?.botDifficulty;
+      setText(fields.bots, cardBots == null ? 'BOT：—' : (cardBots > 0 ? `BOT：${cardBots}（${botDifficultyLabel(cardDiff)}）` : 'BOT：0'));
       setText(fields.time, `剩余时间：${Number.isFinite(entry?.time) ? clock(entry.time) : '—'}`);
       setText(fields.availability, entry && !entry.joinable ? '暂不可加入' : '');
     }
@@ -481,10 +521,18 @@ export function openLanLobby(root, { district = 'cyber', owner = null, onSolo, p
     membership.hidden = id == null;
     setText(joined, id == null ? '' : `已加入房间 ${roomId}${resume?.name ? ` · ${resume.name}` : ''}${isHost() ? ' · 房主' : ''}`);
     renderRoster(summary);
+    const canConfigure = open && !busy && (id == null ? summary?.phase === 'empty' && summary.joinable : isHost() && (phase === 'lobby' || phase === 'results'));
     for (const [map, button] of mapButtons) {
       button.setAttribute('aria-pressed', String((room?.map ?? (summary?.phase === 'empty' ? preselectedMap : summary?.map)) === map));
       button.disabled = !open || busy || !(id == null ? summary?.phase === 'empty' && summary.joinable : isHost() && phase === 'lobby');
     }
+    const shownBots = room?.botCount ?? (summary?.phase === 'empty' && preselectedBotCount !== null ? preselectedBotCount : summary?.botCount ?? DEFAULT_BOT_COUNT);
+    const shownDiff = room?.botDifficulty ?? (summary?.phase === 'empty' && preselectedBotDifficulty !== null ? preselectedBotDifficulty : summary?.botDifficulty ?? DEFAULT_BOT_DIFFICULTY);
+    botConfigBox.hidden = false;
+    botCountSelect.value = String(shownBots);
+    botDifficultySelect.value = shownDiff;
+    botCountSelect.disabled = !canConfigure;
+    botDifficultySelect.disabled = !canConfigure;
     setText(start, phase === 'results' ? '返回等待区' : '开始对局');
     start.disabled = !open || !(canStart() || (isHost() && phase === 'results'));
   }
@@ -818,7 +866,14 @@ export function openLanLobby(root, { district = 'cyber', owner = null, onSolo, p
       render();
       return;
     }
-    requestJoin({ roomId: summary.id, name: nickname, ...friend?.request(), ...(summary.phase === 'empty' ? { map: preselectedMap } : {}) });
+    requestJoin({
+      roomId: summary.id, name: nickname, ...friend?.request(),
+      ...(summary.phase === 'empty' ? {
+        map: preselectedMap,
+        ...(preselectedBotCount !== null && { botCount: preselectedBotCount }),
+        ...(preselectedBotDifficulty !== null && { botDifficulty: preselectedBotDifficulty }),
+      } : {}),
+    });
   });
   for (const [map, button] of mapButtons) {
     button.addEventListener('click', () => {
@@ -829,6 +884,26 @@ export function openLanLobby(root, { district = 'cyber', owner = null, onSolo, p
       } else if (isHost() && room.phase === 'lobby' && room.map !== map) send({ type: 'map', map });
     });
   }
+  botDifficultySelect.addEventListener('change', () => {
+    const next = botDifficultySelect.value;
+    if (!isBotDifficulty(next)) return;
+    if (id == null && selectedRoom()?.phase === 'empty') {
+      preselectedBotDifficulty = next;
+      render();
+    } else if (isHost() && (room.phase === 'lobby' || room.phase === 'results') && room.botDifficulty !== next) {
+      session.setBotConfig({ botDifficulty: next });
+    }
+  });
+  botCountSelect.addEventListener('change', () => {
+    const next = Number(botCountSelect.value);
+    if (!isBotCount(next)) return;
+    if (id == null && selectedRoom()?.phase === 'empty') {
+      preselectedBotCount = next;
+      render();
+    } else if (isHost() && (room.phase === 'lobby' || room.phase === 'results') && room.botCount !== next) {
+      session.setBotConfig({ botCount: next });
+    }
+  });
   start.addEventListener('click', () => {
     if (single) return menu.start();
     if (isHost() && room.phase === 'results') session.requestLobby();

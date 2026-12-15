@@ -1,4 +1,5 @@
 // Player hull: a vertical cylinder around the feet, against the map's authored boxes.
+export const JUMP_SPEED = 5.51;
 export const BODY_RADIUS = .31;
 export const bodyHeight = (crouch = 0) => 1.76 - crouch * .60;
 export const eyeHeight = (crouch = 0) => 1.626 - crouch * .60;
@@ -153,6 +154,30 @@ function separate(world, state, hit) {
   return true;
 }
 
+// Leave 0.15 of the crouch at the shoulders so 1.48 decks still need a step.
+// Derive lift from pose alone so prediction replay needs no extra state.
+const FOOT_LIFT = .45;
+function adjustCrouch(world, state, step, wantCrouch, hit) {
+  const old = state.crouch;
+  const lower = wantCrouch || (state.grounded && old > 0 &&
+    !playerFits(world, state.x, state.y, state.z));
+  let next = lower ? Math.min(1, old + step*10) : Math.max(0, old - step*10);
+  if (old === next) return;
+  if (!state.grounded) {
+    const height = bodyHeight(old);
+    const shift = FOOT_LIFT * (next - old);
+    // Extending the legs can meet a ledge before the torso lands.
+    if (shift < 0) {
+      sweep(world, state, height, 0, shift, 0, hit);
+      if (hit.t <= 1) next = old + (next - old)*hit.t;
+    }
+    const y = state.y + FOOT_LIFT * (next - old);
+    if (next < old && !playerFits(world, state.x, y, state.z, next)) return;
+    state.y = y;
+  }
+  state.crouch = next;
+}
+
 // Short ballistic steps follow the jump arc at low FPS; each step sweeps all
 // three axes together, then slides the remaining movement along contacts.
 export function stepPlayer(world, state, dt, wantCrouch) {
@@ -161,8 +186,7 @@ export function stepPlayer(world, state, dt, wantCrouch) {
   if (!playerFits(world, state.x, state.y, state.z, state.crouch) && !separate(world, state, hit)) return 0;
   let landing = 0;
   for (let i = 0; i < steps; i++) {
-    const lower = wantCrouch || (state.crouch > 0 && !playerFits(world, state.x, state.y, state.z));
-    state.crouch = lower ? Math.min(1, state.crouch + step*10) : Math.max(0, state.crouch - step*10);
+    adjustCrouch(world, state, step, wantCrouch, hit);
     const height = bodyHeight(state.crouch);
     let dx = state.vx*step, dy = (state.vy - GRAVITY*step*.5)*step, dz = state.vz*step;
     state.vy -= GRAVITY*step;

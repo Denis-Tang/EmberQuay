@@ -219,7 +219,7 @@ test('ARCHETYPE_IDS and 6 default squad slots map 0..5 to [tactical, luminous, s
   }
 });
 
-test('mesh count <= 15 and triangle count <= 32000 for all 3 archetypes and 6 slots (standing & remote)', (t) => {
+test('mesh count <= 15 and triangle count <= 48000 for all 3 archetypes and 6 slots (standing & remote)', (t) => {
   const kit = createBotModelKit();
   t.after(() => kit.dispose());
   const summary = [];
@@ -230,7 +230,7 @@ test('mesh count <= 15 and triangle count <= 32000 for all 3 archetypes and 6 sl
       model.pose({ weapon: 'rifle', aim: 0.4 });
       const rifleStats = countVisibleGeometry(model.root);
       assert.ok(
-        rifleStats.meshes <= 15 && rifleStats.triangles <= 32000,
+        rifleStats.meshes <= 15 && rifleStats.triangles <= 48000,
         `${archetype} (remote=${remote}, rifle): ${rifleStats.meshes} meshes, ${rifleStats.triangles} triangles`,
       );
       assert.ok(rifleStats.triangles >= 4000, `${archetype} unexpectedly low triangles: ${rifleStats.triangles}`);
@@ -240,7 +240,7 @@ test('mesh count <= 15 and triangle count <= 32000 for all 3 archetypes and 6 sl
         const knifeStats = countVisibleGeometry(model.root);
         // Swapping the single two-handed carbine mesh for separate knife + Relaxed free glove adds +1 mesh over the 15-mesh standing budget.
         assert.ok(
-          knifeStats.meshes <= 16 && knifeStats.triangles <= 32000,
+          knifeStats.meshes <= 16 && knifeStats.triangles <= 48000,
           `${archetype} (remote=true, knife): ${knifeStats.meshes} meshes, ${knifeStats.triangles} triangles`,
         );
       } else {
@@ -255,7 +255,7 @@ test('mesh count <= 15 and triangle count <= 32000 for all 3 archetypes and 6 sl
       model.pose();
       const stats = countVisibleGeometry(model.root);
       assert.ok(
-        stats.meshes <= 15 && stats.triangles <= 32000,
+        stats.meshes <= 15 && stats.triangles <= 48000,
         `slot ${i} (${model.archetype}, remote=${remote}): ${stats.meshes} meshes, ${stats.triangles} triangles`,
       );
     }

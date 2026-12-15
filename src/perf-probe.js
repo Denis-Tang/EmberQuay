@@ -31,6 +31,38 @@ export function createBenchTrigger(shotDelay) {
   };
 }
 
+// Turning the same way twice brings a running player back along the lane.
+// Alternate the side of each round trip. Integrate elapsed time, not
+// frame count. Even a stall longer than the turn must land on its endpoint
+// and show it for a full second before the next turn starts.
+export const TURN_DIRECTIONS = [1, 1, -1, -1, 1, 1, -1, -1];
+export function createBenchTurn(durationMs) {
+  let next, runAt, index = 0, progress = 0, landed;
+  return now => {
+    next ??= now + 1800;
+    runAt ??= now + 700;
+    if (now > next && index < TURN_DIRECTIONS.length) {
+      // A flick accelerates and slows down again. Sample the cumulative
+      // angle so even an uneven sequence of frames sums to exactly 180°.
+      const u = Math.min(1, (now - next) / durationMs);
+      const step = (1 - Math.cos(Math.PI * u)) / 2;
+      const delta = (step - progress) * Math.PI * TURN_DIRECTIONS[index];
+      const turn = { index: index + 1, segment: 'turn', delta, forward: true };
+      progress = step;
+      if (step === 1) {
+        landed = now;
+        next = now + 1000;
+        progress = 0;
+        index++;
+      }
+      return turn;
+    }
+    const segment = index === 0 ? (now < next - 800 ? 'entry' : 'hold')
+      : now - landed < 200 ? 'after' : 'hold';
+    return { index, segment, delta: 0, forward: now >= runAt, done: index === TURN_DIRECTIONS.length && now >= next };
+  };
+}
+
 // GPU time per render section via EXT_disjoint_timer_query_webgl2 (bench mode only).
 // TIME_ELAPSED queries cannot nest, so sections must be sequential within a frame, and
 // probes share one lock: while one probe's query is open, the others skip their sections.
@@ -43,6 +75,7 @@ export function createGpuProbe(gl) {
   return {
     supported: Boolean(ext),
     get frameId() { return frame; },
+    get frameTag() { return tag; },
     /** Start a new frame; `meta` is copied onto every sample from this frame. */
     frame(meta) { frame++; tag = meta; },
     begin(name) {

@@ -14,11 +14,24 @@ import { createFootwork } from './characters/footwork.js';
 export { ARCHETYPE_IDS, archetypeForIndex };
 
 const DOWN = new THREE.Vector3(0, -1, 0), RX = new THREE.Vector3(1, 0, 0), clamp = THREE.MathUtils.clamp;
+const _legY = new THREE.Vector3(), _legZ = new THREE.Vector3(), _legX = new THREE.Vector3(), _legBasis = new THREE.Matrix4();
 const rest = (key, s) => { const [x, y, z] = pivot[key]; return point(s * x, y, z); };
 const between = (a, b) => new THREE.Quaternion().setFromUnitVectors(DOWN, new THREE.Vector3().subVectors(b, a).normalize());
 const anchor = ANCHOR;
 const soleOffset = new THREE.Vector3(0, BOOT_SOLE_Y, BOOT_SOLE_CENTER);
 const worldArray = g => g.getWorldPosition(new THREE.Vector3()).toArray();
+const wrapAngle = a => Math.atan2(Math.sin(a), Math.cos(a));
+
+// Orient a leg bone (-Y along boneDir) so its +Z front stays strictly coplanar with the knee bend pole.
+function orientLegBone(outQuat, boneDir, forwardHint) {
+  _legY.copy(boneDir).negate();
+  _legZ.copy(forwardHint).addScaledVector(_legY, -forwardHint.dot(_legY));
+  if (_legZ.lengthSq() < 1e-8) return outQuat.setFromUnitVectors(DOWN, boneDir);
+  _legZ.normalize();
+  _legX.crossVectors(_legY, _legZ).normalize();
+  _legBasis.makeBasis(_legX, _legY, _legZ);
+  return outQuat.setFromRotationMatrix(_legBasis);
+}
 
 function node(parent, name, bone = false) { const g = bone ? new THREE.Bone() : new THREE.Group(); g.name = name; parent.add(g); return g; }
 
@@ -308,19 +321,25 @@ export function createBotModelKit() {
         origin.setFromMatrixPosition(body.matrixWorld); body.getWorldQuaternion(bodyRotation);
         heading.set(0, 0, 1).applyQuaternion(bodyRotation);
         const worldYaw = Math.atan2(heading.x, heading.z);
-        footwork.advance(dt, origin, worldYaw);
+        footwork.advance(dt, origin, worldYaw, c);
         inverseBody.copy(body.matrixWorld).invert();
         load.copy(footwork.centerOfLoad()).applyMatrix4(inverseBody);
         const cos = Math.cos(worldYaw), sin = Math.sin(worldYaw), v = footwork.velocity, a = footwork.accel;
-        const runT = THREE.MathUtils.smoothstep(footwork.speed, .22, 4.4);
-        const liveWaistYaw = Math.atan2(Math.sin(footwork.gaitYaw - worldYaw), Math.cos(footwork.gaitYaw - worldYaw));
-        const liveWaistRX = .022 + .135 * runT * (1 - c) + .225 * c;
+        const smoothSpeed = Math.hypot(v.x, v.z);
+        const runT = THREE.MathUtils.smoothstep(smoothSpeed, .22, 4.2);
+        const strafeT = footwork.strafeWeight;
+        const vLocalFwd = v.x * sin + v.z * cos, vLocalLat = v.x * cos - v.z * sin;
+        const fwdRunT = THREE.MathUtils.smoothstep(vLocalFwd, .25, 4.2);
+        const liveWaistYaw = wrapAngle(footwork.gaitYaw - worldYaw);
+        const liveWaistRX = .022 + (.125 * fwdRunT + .058 * strafeT * runT) * (1 - c) + .225 * c;
         waist.rotation.set(liveWaistRX, liveWaistYaw, 0, 'YXZ');
-        waist.position.x = clamp(load.x * .39, -.11, .11); waist.position.z = clamp(load.z * .14 + .045 * runT * (1 - c) - .048 * c, -.10, .10);
-        waist.position.y = anchor - .034 - aim * .020 - runT * .042 * (1 - c) - c * .470;
+        waist.position.x = clamp(load.x * .39, -.11, .11);
+        waist.position.z = clamp(load.z * .14 + (.042 * fwdRunT - .014 * strafeT * runT) * (1 - c) - .048 * c, -.10, .10);
+        // Grounded CS2 athletic combat stance: ~0.058-0.070m pelvis drop keeps both knees visibly flexed (>=18°).
+        waist.position.y = anchor - .034 - aim * .020 - (runT * .046 + strafeT * runT * .034) * (1 - c) - c * .470;
         for (let k = 0; k < limbs.length; k++) {
           const limb = limbs[k], contact = footwork.feet[k], foot = limb.foot;
-          foot.rotation.set(contact.roll, contact.yaw - worldYaw, 0, 'YXZ');
+          foot.rotation.set(contact.roll, contact.yaw - worldYaw, contact.bank || 0, 'YXZ');
           limb.ankle.copy(contact.sole).applyMatrix4(inverseBody).sub(offset.copy(soleOffset).applyQuaternion(foot.quaternion));
         }
         load.set(0, 0, 0);
@@ -350,19 +369,21 @@ export function createBotModelKit() {
           const limit = limb.ankle.y - limb.thigh.position.y + Math.sqrt(Math.max(0, reach * reach - dx * dx - dz * dz));
           waist.position.y = Math.min(waist.position.y, Math.max(lowest, limit));
         }
-        // Keep chest smoothly aligned over pelvis with unified forward run lean (zero lumbar fold).
+        // Keep chest smoothly aligned over pelvis with crisp CS2 athletic counter-lean and rock-steady aim.
         chest.position.set(waist.position.x * .86, waist.position.y + .005 * Math.sin(idle) * (1 - runT), waist.position.z * .88);
-        const fore = clamp((v.x * sin + v.z * cos) * .024 + (a.x * sin + a.z * cos) * .004, -.10, .12);
-        const lateral = clamp((v.x * cos - v.z * sin) * .025 + (a.x * cos - a.z * sin) * .003, -.105, .105);
+        const fore = clamp(vLocalFwd * .022 + (a.x * sin + a.z * cos) * .004, -.09, .11);
+        const latAccel = a.x * cos - a.z * sin;
+        const lateral = clamp(vLocalLat * .014 + latAccel * .0035, -.070, .070);
         const liveChestRX = liveWaistRX + .022 + .035 * runT + .145 * c + fore * .45;
-        const liveChestRY = -.22 - .04 * aim + liveWaistYaw * .20;
-        const liveChestRZ = -lateral - .018 * aim - (chest.position.x - waist.position.x) * .18;
+        const liveChestRY = -.20 - .035 * aim + liveWaistYaw * .32;
+        const liveChestRZ = -lateral - .018 * aim - (chest.position.x - waist.position.x) * .16;
         chest.rotation.set(liveChestRX, liveChestRY, liveChestRZ, 'YXZ');
-        head.rotation.x -= .82 * (chest.rotation.x - traceChest.rotation.x);
+        head.rotation.x -= .85 * (chest.rotation.x - traceChest.rotation.x);
         head.rotation.y -= chest.rotation.y - traceChest.rotation.y;
-        head.rotation.z -= .78 * (chest.rotation.z - traceChest.rotation.z);
-        gun.rotation.x -= .88 * (chest.rotation.x - traceChest.rotation.x);
-        gun.rotation.y -= .90 * (chest.rotation.y - traceChest.rotation.y);
+        head.rotation.z -= .82 * (chest.rotation.z - traceChest.rotation.z);
+        gun.rotation.x -= .92 * (chest.rotation.x - traceChest.rotation.x);
+        gun.rotation.y -= .96 * (chest.rotation.y - traceChest.rotation.y);
+        gun.rotation.z -= .65 * (chest.rotation.z - traceChest.rotation.z);
         // Keep traceChest aligned in height/crouch so skull hit anchor tracks crouched heads accurately.
         traceChest.position.y = chest.position.y;
       } else { footwork.clear(); pelvisOffset.set(0, 0, 0); }
@@ -393,14 +414,27 @@ export function createBotModelKit() {
         }
         axis.subVectors(anklePos, thigh.position); const distance = clamp(axis.length(), Math.abs(tl - sl) + .001, tl + sl - .0002); axis.normalize();
         anklePos.copy(thigh.position).addScaledVector(axis, distance);
-        // Keep knee bend pole strictly forward in character space (with natural 3D outward flare in deep crouch).
-        bend.set(s * (.13 + .58 * c), .20 * c, 1).applyQuaternion(inverseWaist);
+        // Compute azimuth-preserving knee bend pole from foot yaw blended with pelvis yaw so thigh, knee-pad, shin & boot stay coplanar even in deep crouch.
+        if (motion) {
+          const footYaw = wrapAngle(foot.rotation.y);
+          const waistShare = THREE.MathUtils.lerp(.30, .08, c);
+          const kneeYaw = footYaw + wrapAngle(waist.rotation.y - footYaw) * waistShare;
+          const poleYaw = kneeYaw + s * (.025 + .02 * c);
+          const px = Math.sin(poleYaw), pz = Math.cos(poleYaw);
+          offset.copy(axis).applyQuaternion(waist.quaternion);
+          const py = offset.y < -.20 ? clamp(-(px * offset.x + pz * offset.z) / offset.y, -.65, .65) : .16 * c;
+          bend.set(px, py, pz).applyQuaternion(inverseWaist);
+        } else {
+          bend.set(s * (.13 + .58 * c), .20 * c, 1).applyQuaternion(inverseWaist);
+        }
         bend.addScaledVector(axis, -bend.dot(axis)).normalize();
         const along = (tl * tl - sl * sl + distance * distance) / (2 * distance);
         kneePos.copy(thigh.position).addScaledVector(axis, along).addScaledVector(bend, Math.sqrt(Math.max(0, tl * tl - along * along)));
         shin.position.copy(kneePos);
-        thigh.quaternion.setFromUnitVectors(DOWN, dir.subVectors(kneePos, thigh.position).normalize());
-        shin.quaternion.setFromUnitVectors(DOWN, dir.subVectors(anklePos, kneePos).normalize());
+        dir.subVectors(kneePos, thigh.position).normalize();
+        orientLegBone(thigh.quaternion, dir, bend);
+        dir.subVectors(anklePos, kneePos).normalize();
+        orientLegBone(shin.quaternion, dir, bend);
         kneeFlex.position.copy(shin.position); kneeFlex.quaternion.slerpQuaternions(thigh.quaternion, shin.quaternion, .5);
         const fold = s < 0 ? 0 : 2;
         suit.morphTargetInfluences[fold + 1] = THREE.MathUtils.smoothstep(1 - dir.dot(axis.copy(kneePos).sub(thigh.position).normalize()), .04, .56);

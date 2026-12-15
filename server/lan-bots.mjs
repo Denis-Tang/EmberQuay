@@ -1,8 +1,9 @@
 import {eyeHeight, playerFits} from '../src/player-collision.js';
-import {VIEW_RANGE, advanceBotAim, advanceBotBurst, botFirstShot, botInitialThink, botReaction,
-  botReadyToFire, botShotAligned, botShotError, botStyle, botThink} from '../src/bot-gunner.js';
+import {DEFAULT_BOT_DIFFICULTY, VIEW_RANGE, advanceBotAim, advanceBotBurst, botFirstShot, botInitialThink,
+  botReaction, botReadyToFire, botShotAligned, botShotError, botStyle, botThink,
+  normalizeBotDifficulty} from '../src/bot-gunner.js';
 
-export const BOT_NAMES = ['岬鸦', '铁锚', '渡鸫', '砂雀', '白砾', '烟舟'];
+export const BOT_NAMES = ['岬鸦', '铁锚', '渡鸫', '砂雀', '白砾', '烟舟', '盐雁', '山鹞', '潮隼', '礁鸥'];
 
 const TAU = 2*Math.PI;
 const offset = (a, b) => Math.atan2(Math.sin(b-a), Math.cos(b-a));
@@ -19,13 +20,14 @@ export function canSee(world, x, y, z, tx, ty, tz) {
   return distance >= len-.008;
 }
 
-export function createLanBots(world, spawns, random) {
+export function createLanBots(world, spawns, random, difficulty = DEFAULT_BOT_DIFFICULTY) {
+  const activeDifficulty = normalizeBotDifficulty(difficulty);
   function reset(p, now) {
-    p.brain = {style: p.brain?.style ?? botStyle(random),
-      nextThink: now+botInitialThink(random), lastThink: now, lastX: p.x, lastZ: p.z,
+    p.brain = {style: p.brain?.style ?? botStyle(random, activeDifficulty),
+      nextThink: now+botInitialThink(random, activeDifficulty), lastThink: now, lastX: p.x, lastZ: p.z,
       focus: null, goal: null, memory: null, stuckFor: 0,
       side: random() < .5 ? -1 : 1, nextStrafe: now+1+random(),
-      mx: 0, mz: 0, shotIn: botFirstShot(random), burst: 0, aim: 0, aimHead: false,
+      mx: 0, mz: 0, shotIn: botFirstShot(random, activeDifficulty), burst: 0, aim: 0, aimHead: false,
       intent: {weapon: 'rifle', yaw: p.yaw, pitch: 0, forward: 0, right: 0, aim: false}};
   }
 
@@ -78,7 +80,7 @@ export function createLanBots(world, spawns, random) {
       aimHead = blockedBody;
     }
     if (target && target !== b.focus) {
-      b.shotIn = Math.max(b.shotIn, botReaction(random));
+      b.shotIn = Math.max(b.shotIn, botReaction(random, activeDifficulty));
       b.burst = 0;
     }
     b.focus = target;
@@ -103,7 +105,7 @@ export function createLanBots(world, spawns, random) {
       const goal = b.memory ?? b.goal;
       steer(p, b, goal.x-p.x, goal.z-p.z);
     }
-    b.nextThink = now+botThink(random);
+    b.nextThink = now+botThink(random, activeDifficulty);
   }
 
   function control(p, roster, now, dt) {
@@ -142,11 +144,11 @@ export function createLanBots(world, spawns, random) {
     }
     const o = {x: p.x, y: p.y+1.42, z: p.z};
     const lift = b.aimHead ? 0 : head(target)-chest(target);
-    const {lateral, vertical} = botShotError(horizontal, b.style.accuracy, horizontal || 1, lift, random);
+    const {lateral, vertical} = botShotError(horizontal, b.style.accuracy, horizontal || 1, lift, random, activeDifficulty);
     const x = dx+dz*lateral, y = ty+vertical-o.y, z = dz-dx*lateral;
     const length = Math.hypot(x, y, z) || 1;
     traceShot(p, {o, d: {x: x/length, y: y/length, z: z/length}});
-    advanceBotBurst(b, random);
+    advanceBotBurst(b, random, activeDifficulty);
   }
 
   return {reset, control, shoot};

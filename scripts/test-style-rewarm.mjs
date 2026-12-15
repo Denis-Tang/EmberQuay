@@ -56,7 +56,7 @@ function game(session) {
     menu, draws, root: { querySelector: () => menu }, ramp: null, stepped: false, lanSelf: null,
     performance: { now: () => 0 }, sun: { shadow: {} }, seq: 0, then: 0, lastDraw: 0,
     render: () => draws.push(context.mode), requestAnimationFrame: noop, measureFrames: false,
-    resetRound() { context.resets++; }, resets: 0, poseCamera: noop,
+    resetRound() { context.resets++; }, resets: 0, poseCamera: noop, syncHud: noop,
     document, window: { addEventListener(type, fn) { this[type] = fn; } }, renderer, session, ready: true, pending: null,
     lanProbe: null, inputsOff: noop, surface: renderer.domElement, stream: null, guestCameras: null,
     ui: { styles, screen: noop, backpack: noop }, primary: 'rifle', audio: { unlock: noop },

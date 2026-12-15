@@ -169,11 +169,11 @@ test('occupied invitation port reports an error and leaves the local session usa
   await owner(session);
 });
 
-async function fixture(seconds = 5) {
+async function fixture(seconds = 5, botCount = 1) {
   let at = 0, match;
   const worlds = new Map();
   for (const id of ['cyber', 'harbor']) worlds.set(id, await loadLanWorld(id));
-  const room = createLanRoom({ id: '1', desktop: true, worlds, seconds, botCount: 1, reconnectMs: 8000,
+  const room = createLanRoom({ id: '1', desktop: true, worlds, seconds, botCount, reconnectMs: 8000,
     now: () => at, makeMatch: (world, options) => match = createMatch(world, options),
     send: (socket, msg) => socket.push(msg), unicast: (socket, data) => socket.push(JSON.parse(data)), changed() {} });
   function enter(name, owner = false, token) {
@@ -260,6 +260,68 @@ test('host readiness starts the clock, late join, early switch, stale packets an
   host.send({ type: 'lobby' });
   assert.equal(host.last('room').phase, 'menu');
   assert.equal(host.last('room').matchId, null);
+});
+
+test('LAN keeps magazines across weapon switches and reconnect, but refills on rematch and map change', async () => {
+  const f = await fixture(5, 0);
+  const host = f.enter('Host', true);
+  let guest = f.enter('Guest'), seq = 0, matchId;
+  const player = () => guest.last('state').players.find(p => p.id === guest.player.id);
+  const magazines = () => player().arms.mags.slice(0, 2).map(([ammo, reserve]) => [ammo, reserve]);
+  const full = [[30, 120], [5, 20]];
+  function start(message) {
+    const oldId = matchId;
+    host.send(message);
+    const room = host.last('room');
+    assert.equal(room.phase, 'loading');
+    matchId = room.matchId;
+    assert.notEqual(matchId, oldId);
+    guest.send(layout(room));
+    host.send(layout(room));
+    seq = 0;
+    assert.equal(guest.last('state').matchId, matchId);
+    assert.equal(guest.last('state').tick, 0);
+    assert.deepEqual(magazines(), full);
+  }
+  function act(fields) {
+    guest.send({ ...input(matchId, ++seq), ...fields });
+    f.advance(17);
+  }
+  function wait(ticks) {
+    for (let i = 0; i < ticks; i++) f.advance(17);
+  }
+
+  start({ type: 'start', map: 'cyber' });
+  act({ fire: true });
+  act({ reload: true });
+  wait(73);
+  act({ fire: true });
+  act({ weapon: 'sniper' });
+  wait(35);
+  act({ weapon: 'sniper', fire: true });
+  act({ weapon: 'rifle' });
+  const spent = [[29, 119], [4, 20]];
+  assert.equal(player().weapon, 'rifle');
+  assert.deepEqual(magazines(), spent);
+
+  f.room.disconnect(guest.player, false);
+  guest = f.enter('Guest', false, guest.player.token);
+  guest.send(layout(host.last('room')));
+  assert.equal(guest.last('state').matchId, matchId);
+  assert.ok(player().staged);
+  assert.deepEqual(magazines(), spent);
+  seq = 0;
+  act({});
+  assert.equal(player().staged, undefined);
+  assert.deepEqual(magazines(), spent);
+
+  wait(300);
+  assert.equal(host.last('room').phase, 'results');
+  assert.deepEqual(magazines(), spent);
+  start({ type: 'start', map: 'cyber' });
+  act({ fire: true });
+  assert.equal(magazines()[0][0], 29);
+  start({ type: 'changeMap', map: 'harbor', matchId });
 });
 
 test('solo pause freezes simulation, waiting guest joins on resume without catch-up, multiplayer keeps ticking', async () => {

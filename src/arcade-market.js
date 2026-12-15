@@ -83,7 +83,10 @@ function displays(k){
         texture=new T.TextureLoader().load('/arcade/'+id+'.jpg',resolve,undefined,reject);
       }));
     }else texture=k.paintTexture(1344,756);
-    if(texture)texture.colorSpace=T.SRGBColorSpace;
+    if(texture){
+      texture.colorSpace=T.SRGBColorSpace;
+      texture.anisotropy=16;
+    }
     face(id,new T.PlaneGeometry(w,h),texture,f.px(0,.272),y,f.pz(0,.272),f.angle);
   }
   function record(){

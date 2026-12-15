@@ -14,7 +14,7 @@
   "scripts": {
     "dev": "vite --host 127.0.0.1 --port 4173 --strictPort",
     "dev:armory": "vite --host 127.0.0.1 --port 4175 --strictPort",
-    "build": "npm run test:jump && node scripts/gate-ffa.mjs && vite build",
+    "build": "npm run gate:map-art && npm run test:jump && node scripts/gate-ffa.mjs && vite build && node scripts/gate-map-art.mjs --dist",
     "preview": "vite preview --host 127.0.0.1 --port 4173 --strictPort",
     "lan": "node server/index.mjs",
     "test:lan": "node --test scripts/test-lan-world.mjs scripts/test-lan-match.mjs scripts/test-lan-room.mjs scripts/test-lan-fairness.mjs",
@@ -29,6 +29,7 @@
     "test:regression": "node scripts/test-regression.mjs",
     "model:ffa": "node scripts/model-ffa.mjs",
     "gate:ffa": "node scripts/gate-ffa.mjs",
+    "gate:map-art": "node --test scripts/test-map-art.mjs && node scripts/gate-map-art.mjs",
     "bench:gpu": "node scripts/bench-gpu.mjs",
     "verify:map-switch": "node scripts/verify-map-switch.mjs",
     "verify:host-parity": "node scripts/verify-host-parity.mjs",
@@ -42,7 +43,7 @@
     "verify:crosshair": "node scripts/verify-gameplay-feel.mjs --crosshair-only",
     "verify:2k": "node scripts/verify-2k.mjs",
     "check:2k-load": "node scripts/check-2k-load.mjs",
-    "test:art": "node --test scripts/test-art-catalog.mjs scripts/test-art-space.mjs scripts/test-art-character.mjs scripts/test-character-archetypes.mjs scripts/test-equip-motion.mjs scripts/test-art-score.mjs scripts/test-character-detail.mjs scripts/test-hand-art.mjs scripts/test-hand-motion.mjs scripts/test-map-surfaces.mjs",
+    "test:art": "npm run gate:map-art && node --test scripts/test-art-catalog.mjs scripts/test-art-space.mjs scripts/test-art-character.mjs scripts/test-character-archetypes.mjs scripts/test-equip-motion.mjs scripts/test-art-score.mjs scripts/test-character-detail.mjs scripts/test-hand-art.mjs scripts/test-hand-motion.mjs scripts/test-map-surfaces.mjs",
     "test:characters": "node --test scripts/test-character-archetypes.mjs scripts/test-character-detail.mjs scripts/test-art-character.mjs scripts/test-lan-actors.mjs",
     "art:characters": "node scripts/capture-archetypes-showcase.mjs",
     "art:hands": "node scripts/capture-art-hands.mjs",
@@ -64,6 +65,7 @@
     "ws": "8.23.2"
   },
   "devDependencies": {
+    "@napi-rs/canvas": "0.1.95",
     "electron": "45.5.0",
     "electron-builder": "26.18.0",
     "playwright-core": "1.65.2",

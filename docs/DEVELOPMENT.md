@@ -80,6 +80,8 @@ python scripts/compare-shots.py .cache/shots-before .cache/shots-after --diff-ou
 
 ### 地图美术与漫游演示
 
+换贴图、调墙贴或画新图集时，先运行 `npm run gate:map-art`。开发时可用 `npm run gate:map-art -- --maps arcade,cyber` 缩小建图范围。门禁在 Node 中解码本地图片，用 Canvas 跑实际绘制逻辑，检查材质、图块和画质切换。无需浏览器或 GPU。新图随注册表自动纳入，换画面或调整装饰数量无需更新素材清单。具体规则见[地图材质门禁](../verification/regression-gates.md#地图材质门禁)。
+
 主路和路口的掩体保留原占地和高度。远处靠轮廓、色带和大图案分区，近处看柜内陈列、窗框和浮雕。每处立面沿用原有墙角，玻璃陈列有不透明背板，避免把实墙看成通道。
 
 | 地图 | 建议先看 | 路线上的区别 |

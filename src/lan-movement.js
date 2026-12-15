@@ -1,7 +1,7 @@
 // Movement rules shared by the LAN server (server/match.mjs) and client-side prediction.
 // Both sides must run exactly this code with the same SUBSTEP so a replay of the same
 // inputs from the same authoritative state lands on the same position.
-import {stepPlayer} from './player-collision.js';
+import {stepPlayer, JUMP_SPEED} from './player-collision.js';
 import {scopeLocked, sniperEdges, stepSniperScope} from './sniper-scope.js';
 
 // Version 3 timestamps held rounds relative to the end of their simulation step.
@@ -66,7 +66,7 @@ export function moveActor(world, p, dt, c, edges) {
   const blend = 1 - Math.exp(-response*dt);
   p.vx += ((across*cos - ahead*s)*speed - p.vx)*blend;
   p.vz += ((-across*s - ahead*cos)*speed - p.vz)*blend;
-  if ((edges & JUMP) && p.grounded) { p.vy = 5.51; p.grounded = false; }
+  if ((edges & JUMP) && p.grounded) { p.vy = JUMP_SPEED; p.grounded = false; }
   stepPlayer(world, p, dt, crouch);
 }
 

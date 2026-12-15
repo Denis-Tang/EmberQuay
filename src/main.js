@@ -4,7 +4,7 @@ import {districtInfo,isDistrict} from './districts.js';
 import {createBotPool} from './bots.js';
 import {QUALITY_PRESETS,createSceneWarmup,drawingScale,estimateRefreshMs,pickAutoQuality,renderDue} from './render-budget.js';
 import {createBenchTrigger,createBenchTurn,createGpuProbe,createProgramCounter,startBenchMatch} from './perf-probe.js';
-import {eyeHeight,playerFits,stepPlayer} from './player-collision.js';
+import {eyeHeight,playerFits,stepPlayer, JUMP_SPEED} from './player-collision.js';
 import {createEquipMotion,createViewmodel} from './viewmodel.js';
 import * as knifeModel from './knife-viewmodel.js';
 import {createAudio} from './audio.js';
@@ -1694,7 +1694,7 @@ async function boot({
     }
     moveX=damp(moveX,(across*c-ahead*s)*speed,n?response:22,dt);
     moveZ=damp(moveZ,(-across*s-ahead*c)*speed,n?response:22,dt);
-    if(jumpTap&&grounded){dy=5.51;grounded=false;audio.step(low?.50:.7);}
+    if(jumpTap&&grounded){dy=JUMP_SPEED;grounded=false;audio.step(low?.50:.7);}
     jumpTap=false;
     const oldX=player.x, oldZ=player.z;
     const motion={x:oldX,y:player.y,z:oldZ,vx:moveX,vy:dy,vz:moveZ,grounded,crouch:player.crouch};

@@ -12,6 +12,7 @@ import {
 } from './viewmodel-styles.js';
 import { SCOPE_META, createScopeOverlay } from './scope-designs.js';
 import { disposeObject3D } from './weapon-fx.js';
+import { createBotModelKit } from './bot-model.js';
 
 const { clamp, damp } = THREE.MathUtils;
 
@@ -20,13 +21,15 @@ const CATEGORY_LABELS = {
   rifle: '未来步枪',
   sniper: '未来狙击枪',
   hands: '双手特写',
+  character: '人物形象',
 };
 
 const ORBIT_PRESETS = {
-  knife:  { yaw: -0.46, pitch: 0.22, dist: 0.64, minDist: 0.28, maxDist: 1.40, pedestalY: -0.34 },
-  rifle:  { yaw: -0.96, pitch: 0.16, dist: 1.48, minDist: 0.58, maxDist: 2.90, pedestalY: -0.44 },
-  sniper: { yaw: -1.04, pitch: 0.14, dist: 2.08, minDist: 0.78, maxDist: 3.60, pedestalY: -0.50 },
-  hands:  { yaw:  0.00, pitch: 0.24, dist: 0.62, minDist: 0.30, maxDist: 1.35, pedestalY: -0.32 },
+  knife:     { yaw: -0.46, pitch: 0.22, dist: 0.64, minDist: 0.28, maxDist: 1.40, pedestalY: -0.34 },
+  rifle:     { yaw: -0.96, pitch: 0.16, dist: 1.48, minDist: 0.58, maxDist: 2.90, pedestalY: -0.44 },
+  sniper:    { yaw: -1.04, pitch: 0.14, dist: 2.08, minDist: 0.78, maxDist: 3.60, pedestalY: -0.50 },
+  hands:     { yaw:  0.00, pitch: 0.24, dist: 0.62, minDist: 0.30, maxDist: 1.35, pedestalY: -0.32 },
+  character: { yaw:  0.42, pitch: 0.12, dist: 3.25, minDist: 1.15, maxDist: 4.80, pedestalY: -0.92 },
 };
 
 const ACTION_CONFIG = {
@@ -55,6 +58,13 @@ const ACTION_CONFIG = {
     { id: 'pose:knifePinch', label: '甩刀张指', key: '3', pose: 'knifePinch' },
     { id: 'pose:knifeSplay', label: '转刀舒展', key: '4', pose: 'knifeSplay' },
     { id: 'pose:gunRight', label: '持枪握姿', key: '5', pose: 'gunRight' },
+  ],
+  character: [
+    { id: 'pose:ready', label: '持枪戒备', key: '1', pose: 'ready' },
+    { id: 'pose:aim', label: '举枪瞄准', key: '2', pose: 'aim' },
+    { id: 'pose:run', label: '战术冲刺', key: '3', pose: 'run' },
+    { id: 'pose:crouch', label: '战术下蹲', key: '4', pose: 'crouch' },
+    { id: 'pose:knife', label: '近战拔刀', key: '5', pose: 'knife' },
   ],
 };
 
@@ -497,6 +507,211 @@ function createHandsShowcase(initialStyle) {
 }
 
 // ---------------------------------------------------------------------------
+// Dedicated Full-Body Character Showcase Rig (tactical / luminous / shadow)
+// ---------------------------------------------------------------------------
+function createCharacterShowcase(initialStyle) {
+  const scene = new THREE.Scene();
+  const camera = new THREE.PerspectiveCamera(40, 16 / 9, 0.04, 40);
+  camera.position.set(1.05, 0.24, 2.52);
+  camera.lookAt(0, -0.02, 0);
+
+  const characterGroup = new THREE.Group();
+  characterGroup.name = 'CharacterShowcaseRig';
+  characterGroup.position.set(0, ORBIT_PRESETS.character.pedestalY, 0);
+  scene.add(characterGroup);
+
+  // Soft studio contact shadow right beneath boots on the turntable pedestal.
+  const shadowGeo = new THREE.PlaneGeometry(1.18, 1.18);
+  const shadowMat = new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    uniforms: { uOpacity: { value: 0.46 } },
+    vertexShader: `
+      varying vec2 vUv;
+      void main() {
+        vUv = uv * 2.0 - 1.0;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: `
+      varying vec2 vUv;
+      uniform float uOpacity;
+      void main() {
+        float r2 = dot(vUv, vUv);
+        float a = exp(-r2 * 4.4) * smoothstep(1.0, 0.28, sqrt(r2)) * uOpacity;
+        gl_FragColor = vec4(0.015, 0.022, 0.036, a);
+      }
+    `,
+  });
+  const contactShadow = new THREE.Mesh(shadowGeo, shadowMat);
+  contactShadow.rotation.x = -Math.PI / 2;
+  contactShadow.position.y = 0.002;
+  characterGroup.add(contactShadow);
+
+  // Studio 5-light setup synchronized with Night Tide / Ember Quay lighting.
+  const hemi = new THREE.HemisphereLight(0xd4ebff, 0x3a4558, 1.38);
+  const keyLight = new THREE.DirectionalLight(0xfff0dc, 2.25);
+  keyLight.position.set(-2.4, 4.2, 3.2);
+  const rimCool = new THREE.DirectionalLight(0x52dcff, 1.55);
+  rimCool.position.set(2.8, 2.2, -2.4);
+  const rimWarm = new THREE.DirectionalLight(0xff729a, 0.92);
+  rimWarm.position.set(-2.6, 1.4, -2.2);
+  const frontFill = new THREE.DirectionalLight(0xc2dcff, 0.56);
+  frontFill.position.set(1.2, 1.6, 3.1);
+  scene.add(hemi, keyLight, rimCool, rimWarm, frontFill);
+
+  const kit = createBotModelKit();
+  const ARCHETYPE_SLOTS = [
+    { id: 'tactical', index: 0 },
+    { id: 'luminous', index: 1 },
+    { id: 'shadow', index: 2 },
+  ];
+  const rigs = new Map();
+  let currentStyle = ARCHETYPE_SLOTS.some((s) => s.id === initialStyle) ? initialStyle : 'tactical';
+
+  for (const slot of ARCHETYPE_SLOTS) {
+    const model = kit.create(slot.index, { remote: true, archetype: slot.id });
+    model.root.visible = slot.id === currentStyle;
+    characterGroup.add(model.root);
+    rigs.set(slot.id, model);
+  }
+
+  const POSE_TARGETS = {
+    ready:  { gait: 0.0,  aim: 0.0,  crouch: 0.0, pitch: 0.02, weapon: 'rifle' },
+    aim:    { gait: 0.0,  aim: 1.0,  crouch: 0.0, pitch: 0.04, weapon: 'rifle' },
+    run:    { gait: 1.0,  aim: 0.0,  crouch: 0.0, pitch: 0.00, weapon: 'rifle' },
+    crouch: { gait: 0.0,  aim: 0.35, crouch: 1.0, pitch: 0.02, weapon: 'rifle' },
+    knife:  { gait: 0.08, aim: 0.0,  crouch: 0.0, pitch: 0.02, weapon: 'knife' },
+  };
+
+  let activePoseKey = 'ready';
+  let clock = 0;
+  let stride = 0;
+  let curGait = 0;
+  let curAim = 0;
+  let curCrouch = 0;
+  let curPitch = 0.02;
+  let curSlash = 0;
+
+  function applyPoseTo(model) {
+    if (!model) return;
+    const target = POSE_TARGETS[activePoseKey] ?? POSE_TARGETS.ready;
+    model.pose({
+      stride,
+      gait: curGait,
+      aim: curAim,
+      pitch: curPitch,
+      crouch: curCrouch,
+      idle: clock * 1.45,
+      weapon: target.weapon,
+      slash: curSlash,
+      motion: false,
+    });
+  }
+
+  function setStyle(style) {
+    const next = rigs.has(style) ? style : 'tactical';
+    currentStyle = next;
+    for (const [id, model] of rigs) {
+      model.root.visible = id === next;
+    }
+    applyPoseTo(rigs.get(next));
+  }
+
+  function setPose(poseKey, { snap = false } = {}) {
+    if (!POSE_TARGETS[poseKey]) return;
+    activePoseKey = poseKey;
+    if (snap) {
+      const target = POSE_TARGETS[poseKey];
+      curGait = target.gait;
+      curAim = target.aim;
+      curCrouch = target.crouch;
+      curPitch = target.pitch;
+      curSlash = poseKey === 'knife' ? 0.55 : 0;
+      if (poseKey === 'run') stride = 0.85;
+      applyPoseTo(rigs.get(currentStyle));
+    }
+  }
+
+  function setLighting(mode) {
+    const cyber = mode !== 'harbor';
+    hemi.color.setHex(cyber ? 0xd4ebff : 0xf6f0e6);
+    hemi.groundColor.setHex(cyber ? 0x3a4558 : 0x8c7b68);
+    hemi.intensity = cyber ? 1.38 : 1.66;
+    keyLight.color.setHex(cyber ? 0xfff0dc : 0xffe8c6);
+    keyLight.intensity = cyber ? 2.25 : 2.65;
+    rimCool.color.setHex(cyber ? 0x52dcff : 0xb8d8f4);
+    rimCool.intensity = cyber ? 1.55 : 1.15;
+    rimWarm.color.setHex(cyber ? 0xff729a : 0xffcf96);
+    rimWarm.intensity = cyber ? 0.92 : 0.72;
+    frontFill.color.setHex(cyber ? 0xc2dcff : 0xfff4e6);
+    frontFill.intensity = cyber ? 0.56 : 0.62;
+    shadowMat.uniforms.uOpacity.value = cyber ? 0.48 : 0.36;
+  }
+
+  function resize(aspect) {
+    if (!Number.isFinite(aspect) || aspect <= 0) return;
+    camera.aspect = aspect;
+    camera.updateProjectionMatrix();
+  }
+
+  function update(dt, { parallaxX = 0, parallaxY = 0, isOrbit = true } = {}) {
+    clock = (clock + dt) % 120;
+    const target = POSE_TARGETS[activePoseKey] ?? POSE_TARGETS.ready;
+    curGait = damp(curGait, target.gait, 8.5, dt);
+    curAim = damp(curAim, target.aim, 9.0, dt);
+    curCrouch = damp(curCrouch, target.crouch, 9.0, dt);
+    curPitch = damp(curPitch, target.pitch, 9.0, dt);
+
+    const targetSlash = activePoseKey === 'knife'
+      ? 0.28 + 0.62 * Math.pow(0.5 + 0.5 * Math.sin(clock * 2.65 - 0.45), 1.55)
+      : 0;
+    curSlash = damp(curSlash, targetSlash, 10.0, dt);
+
+    if (activePoseKey === 'run') {
+      stride = (stride + dt * 7.8) % (Math.PI * 2);
+    } else if (curGait < 0.01) {
+      stride = 0;
+    }
+
+    applyPoseTo(rigs.get(currentStyle));
+
+    if (!isOrbit) {
+      const targetX = 1.05 + parallaxX * 0.22;
+      const targetY = 0.24 - parallaxY * 0.14 - curCrouch * 0.18;
+      camera.position.x = damp(camera.position.x, targetX, 6.5, dt);
+      camera.position.y = damp(camera.position.y, targetY, 6.5, dt);
+      camera.position.z = damp(camera.position.z, 2.52, 6.5, dt);
+      camera.lookAt(0, -0.02 - curCrouch * 0.22, 0);
+    }
+  }
+
+  function dispose() {
+    kit.dispose();
+    shadowGeo.dispose();
+    shadowMat.dispose();
+  }
+
+  for (const model of rigs.values()) {
+    applyPoseTo(model);
+  }
+
+  return {
+    scene,
+    camera,
+    rig: characterGroup,
+    setStyle,
+    setPose,
+    getPose: () => activePoseKey,
+    getCrouch: () => curCrouch,
+    setLighting,
+    resize,
+    update,
+    dispose,
+  };
+}
+
+// ---------------------------------------------------------------------------
 // Main Armory Application Controller
 // ---------------------------------------------------------------------------
 function initArmory() {
@@ -522,9 +737,10 @@ function initArmory() {
   const paramLight = params.get('lighting');
   const paramScope = params.get('scope') === '1';
 
+  const initialCategory = ['knife', 'rifle', 'sniper', 'hands', 'character'].includes(paramCat) ? paramCat : 'knife';
   const state = {
-    category: ['knife', 'rifle', 'sniper', 'hands'].includes(paramCat) ? paramCat : 'knife',
-    viewMode: paramView === 'orbit' ? 'orbit' : 'fps',
+    category: initialCategory,
+    viewMode: paramView === 'orbit' || initialCategory === 'character' ? 'orbit' : 'fps',
     lighting: paramLight === 'harbor' ? 'harbor' : 'cyber',
     styles: loadStyles(),
     aiming: false,
@@ -540,16 +756,18 @@ function initArmory() {
     gunInspectRemaining: 0,
     autoSpin: false,
     handPose: 'relaxed',
+    characterPose: 'ready',
     firingHeld: false,
     fireCooldown: 0,
   };
 
-  // Instantiate all showcase rigs using exact main-game viewmodel factories.
+  // Instantiate all showcase rigs using exact main-game viewmodel & character factories.
   const studio = createStudioBackdrop();
   const knifeVM = createKnifeViewmodel({ handStyle: state.styles.hand, knifeStyle: state.styles.knife });
   const rifleVM = createViewmodel('rifle', { handStyle: state.styles.hand, weaponStyle: state.styles.rifle });
   const sniperVM = createViewmodel('sniper', { handStyle: state.styles.hand, weaponStyle: state.styles.sniper });
   const handsShow = createHandsShowcase(state.styles.hand);
+  const characterShow = createCharacterShowcase(state.styles.hand);
 
   const orbitCamera = new THREE.PerspectiveCamera(40, 16 / 9, 0.02, 40);
   const orbit = {
@@ -559,6 +777,7 @@ function initArmory() {
     targetYaw: ORBIT_PRESETS[state.category].yaw,
     targetPitch: ORBIT_PRESETS[state.category].pitch,
     targetDist: ORBIT_PRESETS[state.category].dist,
+    overrideTargetY: null,
     dragging: false,
     lastX: 0,
     lastY: 0,
@@ -579,6 +798,8 @@ function initArmory() {
   const viewButtons = [...document.querySelectorAll('[data-view-mode]')];
   const lightingButtons = [...document.querySelectorAll('[data-lighting-mode]')];
   const presetContainer = document.getElementById('preset-buttons');
+  const handStyleKicker = document.getElementById('hand-style-kicker');
+  const handStyleHeading = document.getElementById('hand-style-heading');
   const handStyleList = document.getElementById('hand-style-list');
   const weaponStyleSection = document.getElementById('weapon-style-section');
   const weaponStyleHeading = document.getElementById('weapon-style-heading');
@@ -620,6 +841,7 @@ function initArmory() {
     rifleVM.setLighting(state.lighting);
     sniperVM.setLighting(state.lighting);
     handsShow.setLighting(state.lighting);
+    characterShow.setLighting(state.lighting);
     for (const btn of lightingButtons) {
       btn.classList.toggle('is-active', btn.dataset.lightingMode === state.lighting);
     }
@@ -630,6 +852,7 @@ function initArmory() {
     rifleVM.setStyles({ hand: state.styles.hand, weapon: state.styles.rifle });
     sniperVM.setStyles({ hand: state.styles.hand, weapon: state.styles.sniper });
     handsShow.setStyle(state.styles.hand);
+    characterShow.setStyle(state.styles.hand);
     scopeOverlay?.setStyle(state.styles.sniper);
   }
 
@@ -664,6 +887,7 @@ function initArmory() {
     orbit.targetYaw = preset.yaw;
     orbit.targetPitch = preset.pitch;
     orbit.targetDist = preset.dist;
+    orbit.overrideTargetY = null;
     if (snap) {
       orbit.yaw = preset.yaw;
       orbit.pitch = preset.pitch;
@@ -690,17 +914,6 @@ function initArmory() {
       btn.classList.toggle('is-active', btn.dataset.viewMode === next);
     }
     handleResize();
-
-  // In popup windows opened from the game, "返回游戏" closes this showcase window and focuses the game
-  // instead of spawning a nested second copy of index.html inside the armory window.
-  const backLinkEl = document.querySelector('.armory-back-link');
-  backLinkEl?.addEventListener('click', (e) => {
-    if (window.opener && !window.opener.closed) {
-      e.preventDefault();
-      try { window.opener.focus?.(); } catch { /* ignore */ }
-      window.close();
-    }
-  });
     syncActionButtonStates();
   }
 
@@ -736,10 +949,17 @@ function initArmory() {
       sniperVM.reset();
     }
 
-    if (state.viewMode === 'orbit') {
+    if (cat === 'character' && state.viewMode !== 'orbit') {
+      setViewMode('orbit');
+    } else if (state.viewMode === 'orbit') {
+      applyOrbitViewOffset(orbitCamera);
+      applyOrbitViewOffset(studio.orbitCamera);
+      orbitCamera.updateProjectionMatrix();
+      studio.orbitCamera.updateProjectionMatrix();
       resetOrbitToCategory(true);
     }
 
+    renderHandStylePicker();
     renderWeaponStylePicker();
     renderInfoCard();
     renderActionBar();
@@ -803,7 +1023,14 @@ function initArmory() {
   }
 
   function renderHandStylePicker() {
-    buildStyleList(handStyleList, 'hand', state.styles.hand, (id) => {
+    const isChar = state.category === 'character';
+    if (handStyleKicker) handStyleKicker.textContent = isChar ? '03 // AGENT' : '03 // HANDS';
+    if (handStyleHeading) {
+      handStyleHeading.innerHTML = isChar
+        ? '人物形象 <small>(同步手部)</small>'
+        : '手部与人物 <small>(1/2/3)</small>';
+    }
+    buildStyleList(handStyleList, isChar ? 'character' : 'hand', state.styles.hand, (id) => {
       state.styles.hand = id;
       applyStylesToModels();
       renderHandStylePicker();
@@ -813,7 +1040,7 @@ function initArmory() {
   }
 
   function renderWeaponStylePicker() {
-    if (state.category === 'hands') {
+    if (state.category === 'hands' || state.category === 'character') {
       weaponStyleSection.hidden = true;
       return;
     }
@@ -830,12 +1057,22 @@ function initArmory() {
 
   function renderInfoCard() {
     const handMeta = getStyleMeta('hand', state.styles.hand);
+    if (state.category === 'character') {
+      const charMeta = getStyleMeta('character', state.styles.hand);
+      infoPrimaryTag.textContent = charMeta.tag;
+      infoHandTag.textContent = `同步手部 #${charMeta.index}`;
+      infoTitle.textContent = charMeta.name;
+      infoDesc.textContent = charMeta.desc;
+      infoHandNote.textContent = `与手部款式实时同步：当前搭配「${handMeta.name}」，切换 1/2/3 将同步更新全身人物形象与第一人称双手。`;
+      return;
+    }
     if (state.category === 'hands') {
+      const charMeta = getStyleMeta('character', state.styles.hand);
       infoPrimaryTag.textContent = handMeta.tag;
       infoHandTag.textContent = `方案 #${handMeta.index}`;
       infoTitle.textContent = handMeta.name;
       infoDesc.textContent = handMeta.desc;
-      infoHandNote.textContent = '当前处于双手特写模式：支持 5 种独立手势平滑过渡与 360° 审视。';
+      infoHandNote.textContent = `双手特写模式：支持 5 种独立手势平滑过渡与 360° 审视，并同步绑定全身形象「${charMeta.name}」。`;
       return;
     }
     const weaponMeta = getStyleMeta(state.category, state.styles[state.category]);
@@ -918,6 +1155,10 @@ function initArmory() {
       const poseKey = actionId.slice(5);
       state.handPose = poseKey;
       handsShow.setPose(poseKey);
+    } else if (state.category === 'character' && actionId.startsWith('pose:')) {
+      const poseKey = actionId.slice(5);
+      state.characterPose = poseKey;
+      characterShow.setPose(poseKey);
     }
     syncActionButtonStates();
   }
@@ -952,6 +1193,7 @@ function initArmory() {
       else if ((state.category === 'rifle' || state.category === 'sniper') && id === 'reload') active = state.reloading;
       else if ((state.category === 'rifle' || state.category === 'sniper') && id === 'inspect') active = state.gunInspectRemaining > 0;
       else if (state.category === 'hands' && id === `pose:${state.handPose}`) active = true;
+      else if (state.category === 'character' && id === `pose:${state.characterPose}`) active = true;
       btn.classList.toggle('is-active', active);
     }
     autoSpinBtn.classList.toggle('is-active', state.autoSpin);
@@ -985,7 +1227,7 @@ function initArmory() {
     applyBtn.classList.add('is-saved');
     const labelEl = applyBtn.querySelector('.apply-label');
     if (labelEl) labelEl.textContent = '已应用到主游戏';
-    showToast('已保存当前武器与手部搭配 · 返回游戏即可生效');
+    showToast('已保存当前武器、手部与人物搭配 · 返回游戏即可生效');
     window.setTimeout(() => {
       applyBtn.classList.remove('is-saved');
       if (labelEl) labelEl.textContent = '应用当前搭配到主游戏';
@@ -1019,6 +1261,10 @@ function initArmory() {
       } else if (state.category === 'hands') {
         const poses = ACTION_CONFIG.hands.map((a) => a.pose);
         const nextPose = poses[(poses.indexOf(state.handPose) + 1) % poses.length];
+        triggerAction(`pose:${nextPose}`);
+      } else if (state.category === 'character') {
+        const poses = ACTION_CONFIG.character.map((a) => a.pose);
+        const nextPose = poses[(poses.indexOf(state.characterPose) + 1) % poses.length];
         triggerAction(`pose:${nextPose}`);
       }
     } else if (e.button === 2) {
@@ -1083,6 +1329,7 @@ function initArmory() {
       const preset = ORBIT_PRESETS[state.category];
       const factor = Math.exp(e.deltaY * 0.0011);
       orbit.targetDist = clamp(orbit.targetDist * factor, preset.minDist, preset.maxDist);
+      orbit.overrideTargetY = null;
     },
     { passive: false },
   );
@@ -1138,6 +1385,12 @@ function initArmory() {
       if (idx >= 0 && idx < poses.length) {
         triggerAction(poses[idx].id);
       }
+    } else if (state.category === 'character') {
+      const idx = Number(key) - 1;
+      const poses = ACTION_CONFIG.character;
+      if (idx >= 0 && idx < poses.length) {
+        triggerAction(poses[idx].id);
+      }
     }
   });
 
@@ -1152,7 +1405,8 @@ function initArmory() {
   function applyOrbitViewOffset(cam) {
     if (state.viewMode === 'orbit' && viewportW > 900) {
       const dockWidth = clamp(viewportW * 0.21, 276, 316) + 16;
-      cam.setViewOffset(viewportW, viewportH, -dockWidth * 0.44, 0, viewportW, viewportH);
+      const yOffset = state.category === 'character' ? 18 : 0;
+      cam.setViewOffset(viewportW, viewportH, -dockWidth * 0.44, yOffset, viewportW, viewportH);
     } else {
       cam.clearViewOffset();
     }
@@ -1168,6 +1422,7 @@ function initArmory() {
     rifleVM.resize(aspect);
     sniperVM.resize(aspect);
     handsShow.resize(aspect);
+    characterShow.resize(aspect);
     orbitCamera.aspect = aspect;
     applyOrbitViewOffset(orbitCamera);
     applyOrbitViewOffset(studio.orbitCamera);
@@ -1176,6 +1431,7 @@ function initArmory() {
   }
 
   window.addEventListener('resize', handleResize);
+  window.addEventListener('pagehide', () => characterShow.dispose());
 
   // Compute rock-solid world orbit target for each category so 360° orbit centers cleanly.
   const orbitTarget = new THREE.Vector3();
@@ -1204,6 +1460,15 @@ function initArmory() {
       const baseY = state.aiming ? -0.18 : -0.34;
       return out.set(baseX, baseY, -1.24);
     }
+    if (state.category === 'character') {
+      if (orbit.overrideTargetY !== null) {
+        return out.set(0, orbit.overrideTargetY, 0);
+      }
+      const zoomT = clamp((2.25 - orbit.dist) / (2.25 - 1.25), 0, 1);
+      const crouchOffset = characterShow.getCrouch() * 0.24;
+      const targetY = THREE.MathUtils.lerp(-0.02, 0.44, zoomT) - crouchOffset;
+      return out.set(0, targetY, 0);
+    }
     return out.set(0, 0.015, -0.01);
   }
   const desiredOrbitTarget = new THREE.Vector3();
@@ -1231,7 +1496,7 @@ function initArmory() {
   });
 
   // Expose non-invasive control surface for programmatic inspection & verification.
-  window.__ARMORY__ = {
+  const armoryApi = {
     setCategory,
     setViewMode,
     setScopePreview: (on) => setScopePreview(Boolean(on), { silent: true }),
@@ -1240,12 +1505,27 @@ function initArmory() {
       applyLightingAll();
     },
     setStyles: (next) => {
-      state.styles = normalizeStyles({ ...state.styles, ...next });
+      const merged = { ...state.styles, ...next };
+      if (next && !next.hand && next.character) merged.hand = next.character;
+      state.styles = normalizeStyles(merged);
       applyStylesToModels();
       renderHandStylePicker();
       renderWeaponStylePicker();
       renderInfoCard();
       syncPresetHighlight();
+    },
+    setOrbit: ({ yaw, pitch, dist, targetY, snap = true } = {}) => {
+      const preset = ORBIT_PRESETS[state.category];
+      if (Number.isFinite(yaw)) orbit.targetYaw = yaw;
+      if (Number.isFinite(pitch)) orbit.targetPitch = clamp(pitch, -1.02, 1.16);
+      if (Number.isFinite(dist)) orbit.targetDist = clamp(dist, preset.minDist, preset.maxDist);
+      orbit.overrideTargetY = Number.isFinite(targetY) ? targetY : null;
+      if (snap) {
+        orbit.yaw = orbit.targetYaw;
+        orbit.pitch = orbit.targetPitch;
+        orbit.dist = orbit.targetDist;
+        computeOrbitTarget(orbitTarget);
+      }
     },
     triggerAction,
     getState: () => ({
@@ -1258,8 +1538,16 @@ function initArmory() {
       reloading: state.reloading,
       autoSpin: state.autoSpin,
       handPose: state.handPose,
+      characterPose: state.characterPose,
+      orbit: {
+        yaw: orbit.yaw,
+        pitch: orbit.pitch,
+        dist: orbit.dist,
+      },
     }),
   };
+  window.__ARMORY__ = armoryApi;
+  window.__emberArmory = armoryApi;
 
   // Main Animation Loop
   let lastTime = performance.now();
@@ -1375,13 +1663,17 @@ function initArmory() {
       });
       activeScene = sniperVM.scene;
       activeFpsCam = sniperVM.camera;
+    } else if (state.category === 'character') {
+      characterShow.update(dt, { parallaxX: cursor.normX, parallaxY: cursor.normY, isOrbit });
+      activeScene = characterShow.scene;
+      activeFpsCam = characterShow.camera;
     } else {
       handsShow.update(dt, { parallaxX: cursor.normX, parallaxY: cursor.normY, isOrbit });
       activeScene = handsShow.scene;
       activeFpsCam = handsShow.camera;
     }
 
-    // Update Orbit Cameras (synchronized between studio backdrop and active weapon rig!).
+    // Update Orbit Cameras (synchronized between studio backdrop and active showcase rig!).
     if (isOrbit) {
       if (state.autoSpin && !orbit.dragging) {
         orbit.targetYaw += dt * 0.48;
@@ -1404,8 +1696,13 @@ function initArmory() {
       orbitCamera.position.copy(orbitTarget).add(orbitOffset);
       orbitCamera.lookAt(orbitTarget);
 
-      studio.orbitCamera.position.copy(orbitOffset);
-      studio.orbitCamera.lookAt(0, 0, 0);
+      if (state.category === 'character') {
+        studio.orbitCamera.position.set(orbitOffset.x, orbitTarget.y + orbitOffset.y, orbitOffset.z);
+        studio.orbitCamera.lookAt(0, orbitTarget.y, 0);
+      } else {
+        studio.orbitCamera.position.copy(orbitOffset);
+        studio.orbitCamera.lookAt(0, 0, 0);
+      }
     }
 
     const baseFov = state.category === 'sniper' ? 65 : state.category === 'knife' ? (knifeVM.camera?.fov ?? 64) : 52;
@@ -1420,7 +1717,7 @@ function initArmory() {
       recoilPitch: state.scopeRecoilPitch,
     });
 
-    // Two-pass studio render: backdrop first, clear depth, then crisp 3D weapon / hands rig.
+    // Two-pass studio render: backdrop first, clear depth, then crisp 3D weapon / hands / character rig.
     // Hide the hip-fire sniper rig when zoomed into full optical scope preview!
     renderer.clear();
     renderer.render(studio.scene, isOrbit ? studio.orbitCamera : studio.fpsCamera);

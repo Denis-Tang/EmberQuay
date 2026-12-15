@@ -149,11 +149,14 @@ const tmp=new THREE.Vector3(),rgb=new THREE.Color(),baseTorso=new THREE.Color();
 function ridge(v){return bell(v)-.65*bell((v+.93)*1.25);}
 
 export function cutUniform(material,bones,palette,variant){
+  const arch=palette.archetype??'tactical';
+  const isLuminous=arch==='luminous', isShadow=arch==='shadow';
   const [pants,jacket,yoke,mark]=[palette.trouser,palette.shirt,palette.yoke??palette.shirt,palette.mark].map(c=>new THREE.Color(c));
   // Darker breathable Crye G3 combat-shirt torso base under the carrier for crisp two-tone tailoring
   baseTorso.copy(jacket).lerp(yoke,.55).multiplyScalar(.82);
   const xyz=[],color=[],finish=[],panel=[],zone=[],skinIndex=[],skinWeight=[];
   const wrinkles=Array.from({length:4},()=>new Float32Array(cloth.length));
+  const creaseScale=isLuminous?.56:isShadow?.76:1.0;
   for(let i=0;i<cloth.length;i+=3){const x=cloth[i],y=cloth[i+1],z=cloth[i+2],a=Math.abs(x),n=i/3,s=x<0?-1:1,j=s<0?2:8;
     const nx=block.attributes.normal.getX(n),ny=block.attributes.normal.getY(n),nz=block.attributes.normal.getZ(n);
     const chest=ease(y,.59,2.55), liftArm=ease(y,1.48,2.45);
@@ -170,33 +173,33 @@ export function cutUniform(material,bones,palette,variant){
     order.forEach(k=>{skinIndex.push(ids[k]);skinWeight.push(w[k]/sum);});
 
     const wrap=Math.atan2(x,z-.27), front=ease(nz,-.4,.62), rear=ease(-nz,-.25,.78);
-    // Sleek tailored tactical sleeve folds & streamlined forearm taper (trimmed deltoid puffiness)
-    const armCreases=.050*ridge((along-1.32-.28*Math.sin(turn+.5))/.12)+.098*ridge((along-1.92+.22*Math.sin(turn-1.23))/.14)
+    // Sleek tailored tactical sleeve folds & streamlined forearm taper, scaled per archetype
+    const armCreases=(.050*ridge((along-1.32-.28*Math.sin(turn+.5))/.12)+.098*ridge((along-1.92+.22*Math.sin(turn-1.23))/.14)
       +.090*ridge((along-2.35-.22*Math.sin(turn+.36))/.125)+.058*ridge((along-3.43+.24*Math.sin(turn+.77))/.11)
-      +.060*ridge((along-3.92-.14*Math.sin(turn+.42))/.13);
-    const sleeveEase=.075+.072*bell((along-1.15)/1.00)+.052*bell((along-3.45)/.82)-.15*ease(along,4.12,4.60);
+      +.060*ridge((along-3.92-.14*Math.sin(turn+.42))/.13))*creaseScale;
+    const sleeveEase=(.075+.072*bell((along-1.15)/1.00)+.052*bell((along-3.45)/.82)-.15*ease(along,4.12,4.60))*(isLuminous?.80:isShadow?.88:1);
 
     // Crisp structured jacket hem lip sitting cleanly right above the battle belt + sculpted yoke seam ridge
     const yokeLine=y-4.57+.16*a;
     const yokeSeamRidge=(.036*bell(yokeLine/.065)-.026*bell((yokeLine+.065)/.060))*ease(a,.45,1.45);
-    const jacketHem=.132*bell((y-1.35)/.15)-.090*bell((y-1.06)/.14);
-    const torsoCrease=.058*ridge((y-2.08-.26*Math.sin(wrap*2+.5))/.15)+.080*ridge((y-1.58+.18*Math.sin(wrap*2.4))/.13)
-      +.092*ridge((y-3.92-.82*(a-1.12)-.30*(z-.3))/.18)*ease(a,.62,1.33)+jacketHem+yokeSeamRidge;
+    const jacketHem=(.132*bell((y-1.35)/.15)-.090*bell((y-1.06)/.14))*(isLuminous?.55:isShadow?.80:1);
+    const torsoCrease=(.058*ridge((y-2.08-.26*Math.sin(wrap*2+.5))/.15)+.080*ridge((y-1.58+.18*Math.sin(wrap*2.4))/.13)
+      +.092*ridge((y-3.92-.82*(a-1.12)-.30*(z-.3))/.18)*ease(a,.62,1.33))*creaseScale+jacketHem+yokeSeamRidge;
 
     const legAng=Math.atan2(nx*s,nz);
     // Tailored trouser front press crease, knee bellow folds & snug ankle blousing above combat boot collar
-    const frontPress=.038*bell((legAng)/.35)*ease(-y,.5,5.8)*(1-ease(-y,5.6,6.4));
-    const kneeCreases=.090*ridge((y+3.18+.30*Math.sin(legAng+.35))/.19)+(.058+.075*rear)*ridge((y+3.80-.22*Math.sin(legAng+1))/.14)
+    const frontPress=.038*bell((legAng)/.35)*ease(-y,.5,5.8)*(1-ease(-y,5.6,6.4))*creaseScale;
+    const kneeCreases=(.090*ridge((y+3.18+.30*Math.sin(legAng+.35))/.19)+(.058+.075*rear)*ridge((y+3.80-.22*Math.sin(legAng+1))/.14)
       +.092*ridge((y+4.22+.20*Math.sin(legAng+.35))/.16)+.082*ridge((y+5.96-.22*Math.sin(legAng))/.14)
-      +.075*ridge((y+.54-.50*Math.sin(legAng+.31))/.16)*front+frontPress;
+      +.075*ridge((y+.54-.50*Math.sin(legAng+.31))/.16)*front)*creaseScale+frontPress;
 
     // Fitted athletic Crye-style combat drape: clean hip/seat tailoring, bloused cuff fold right at boot top (y~-6.18),
     // and snug taper inside the taller sleek combat boot collar below y=-6.58.
     const seatTrim=1-.62*rear*bell((y+.35)/1.4);
-    const bootBlouse=bell((y+6.18)/.32);
+    const bootBlouse=bell((y+6.18)/.32)*(isLuminous?.50:isShadow?.75:1);
     const bootTuck=ease(-y,6.58,7.32);
-    const slack=(.076+.048*bell((y+1.8)/2)+.102*bootBlouse*(1-bootTuck))*seatTrim;
-    const shift=THREE.MathUtils.lerp(THREE.MathUtils.lerp(.10+.065*bell((y-2.4)/1.0)+torsoCrease,slack+kneeCreases*(1-.75*bootTuck),ease(1.32-y,0,1.10)),sleeveEase+armCreases+yokeSeamRidge*.8,sleeve);
+    const slack=(.076+.048*bell((y+1.8)/2)+.102*bootBlouse*(1-bootTuck))*seatTrim*(isLuminous?.80:isShadow?.88:1);
+    const shift=THREE.MathUtils.lerp(THREE.MathUtils.lerp((isLuminous?.08:.10)+.065*bell((y-2.4)/1.0)+torsoCrease,slack+kneeCreases*(1-.75*bootTuck),ease(1.32-y,0,1.10)),sleeveEase+armCreases+yokeSeamRidge*.8,sleeve);
     let px=x+nx*shift, py=y+ny*shift*.42, pz=z+nz*shift;
     // Sleek squared athletic Valorant shoulder cap & deltoid line
     const shoulderCap=bell((y-4.96)/.70)*ease(a,.72,1.88)*(1-sleeve*.70);
@@ -226,7 +229,7 @@ export function cutUniform(material,bones,palette,variant){
     // Sharp Valorant multi-panel tailored jacket color breaks (crisp ~1cm panel seam, NOT soft airbrushed gradient!)
     const coat=ease(y,1.11,1.21), shoulderYoke=ease(y,4.51-.16*a,4.63-.16*a);
     const torsoCore=coat*(1-ease(sleeve,.15,.65))*(1-shoulderYoke*.95);
-    rgb.copy(pants).lerp(jacket,coat).lerp(baseTorso,torsoCore*.85).lerp(yoke,shoulderYoke*.96);
+    rgb.copy(pants).lerp(jacket,coat).lerp(baseTorso,torsoCore*(isLuminous?.45:.85)).lerp(yoke,shoulderYoke*(isLuminous?.96:.94));
 
     // Crisp baked garment crevice AO & tailored panel seams (survives LAN uniform luminance tinting!)
     const raglanSeam=bell(yokeLine/.080)*ease(a,.48,1.72);
@@ -238,13 +241,28 @@ export function cutUniform(material,bones,palette,variant){
     const outseam=bell((Math.abs(legAng)-Math.PI*.5)/.14)*leg;
     rgb.multiplyScalar(1-.28*raglanSeam-.26*hemShadow-.18*underVest-.16*inseamAO-.14*kneeBellow-.24*shinBand-.08*outseam);
 
+    if(isLuminous){
+      // Crisp bright ceramic-white athletic seam paneling on outer thighs & sleeves.
+      const thighStripe=leg*ease(nx*s,.72,.96)*bell((y+1.85)/1.75);
+      const sleeveStripe=sleeve*ease(nx*s,.74,.96)*bell((along-2.4)/1.1);
+      rgb.lerp(yoke,Math.min(.55,thighStripe*.38+sleeveStripe*.44));
+    }else if(isShadow){
+      // Subtle crimson-copper techwear seam highlight along shoulder yoke & outer thigh.
+      const yokePiping=bell((y-4.48+.16*a)/.065)*ease(a,.50,1.65);
+      const sidePiping=leg*ease(nx*s,.84,.98)*bell((y+1.45)/1.45);
+      rgb.lerp(mark,Math.min(.52,yokePiping*.46+sidePiping*.32));
+    }
+
     // Subtle fabric tonal richness (clean, Valorant-crisp — no noisy muddy blotches)
     const salt=Math.sin(2.6*x+1.7*y+Math.sin(z*3.8+y*.96))*.5+Math.cos(2.3*z-1.37*y+Math.cos(x*2.9))*.5;
     const pigment=ease(salt+.18*Math.sin(5.13*y+4.03*x-z),-.02,.36);
-    rgb.multiplyScalar(1-(variant===1||variant===3?.05:.03)*pigment);
+    const mottle=isLuminous?.03:isShadow?.04:(variant===1||variant===3?.05:.03);
+    rgb.multiplyScalar(1-mottle*pigment);
     const shade=clamp(1.01+.46*(sleeve*armCreases+(1-sleeve)*(y>1.21?torsoCrease:kneeCreases))+.085*ny,.72,1.28)*(1+.03*salt);
     color.push(rgb.r*shade,rgb.g*shade,rgb.b*shade);
-    finish.push(.92,0,1,0);
+    if(isLuminous) finish.push(.72,.08,.36,0);
+    else if(isShadow) finish.push(.78,.06,.58,0);
+    else finish.push(.92,0,1,0);
 
     const outer=nx*s;
     const patch=sleeve>.65 ? .065*(1-Math.hypot((along-2.24)/.86,(outer-.90)/.62)) : y<.8 ? .058*(1-Math.hypot((y+3.68)/1.02,(nz-.91)/.62)) : -.3;

@@ -21,6 +21,11 @@ export const STYLE_CATALOG = Object.freeze({
     { id: 'luminous', index: 2, name: 'NT-90 星穹能量狙击枪', tag: '英雄级悬浮', desc: '珍珠白分体陶瓷机身嵌冰蓝折缝光槽与进气百叶，开放磁轨内三道金属环稳定转动，配双翼支撑全息棱镜。' },
     { id: 'shadow', index: 3, name: 'NT-90 暗影反器材狙击枪', tag: '暗影重狙', desc: '斜纹碳纤隐身消音磁轨配阳极绯铜侧筋、炽红散热排气槽与外露脉冲电容，配 CNC 棱镜夜视瞄具与肩装遥测屏。' },
   ],
+  character: [
+    { id: 'tactical', index: 1, name: '铁壁军工 · 战术特勤', tag: 'CS 军工', desc: 'FAST 高切防弹头盔配战术护目镜与通信耳机，模块化 JPC 战术插板背心与哑光真皮钛金护指手套，硬核写实作战配置。' },
+    { id: 'luminous', index: 2, name: '星穹流光 · 外骨骼先锋', tag: '英雄级流光', desc: '珍珠白陶瓷流线外骨骼战甲配冰蓝光脉与全景战术目镜，背部双联高能推进模块与左腕全息屏，未来重装先锋造型。' },
+    { id: 'shadow', index: 3, name: '夜汐暗影 · 机能刺客', tag: '暗影战术', desc: '哑光碳纤战术兜帽配绯铜呼吸面甲与暗红光学目镜，斜挂机能胸甲与露指碳纤手套，轻盈凌厉的夜汐暗影特工。' },
+  ],
 });
 
 export const STYLE_PRESETS = Object.freeze([

@@ -1637,7 +1637,8 @@ async function boot({
   function celebrateKill(head,kind,victim) {
     killStreak++;
     audio.kill(killStreak);
-    ui.showKillBadge({head,weapon:kind,streak:killStreak,victim});
+    const weaponKey=kind==='knife'||kind==='sniper'?kind:'rifle';
+    ui.showKillBadge({head,weapon:weaponKey,skin:ui.styles?.[weaponKey],streak:killStreak,victim});
   }
   function onKill({victim,killer,head}) {
     victim.deaths++;

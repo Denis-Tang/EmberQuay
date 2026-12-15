@@ -1,0 +1,990 @@
+/* ============================================================================
+ * EmberQuay High-Impact Kill Feedback Badge System (Strictly Symmetrical)
+ * Shared by Game HUD (src/style.css) and Standalone Interactive Demo
+ * Supports --kb-speed (default 1) for real-time and slow-motion playback.
+ * Every keyframe & particle trajectory is 100% bilaterally symmetrical.
+ * ZERO linear curves anywhere.
+ * ============================================================================ */
+
+.eq-kb-stage {
+  position: absolute;
+  top: 74%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  z-index: 4;
+  pointer-events: none;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  transition: top 160ms ease, transform 160ms ease;
+}
+
+.eq-hud.is-scoped .eq-kb-stage {
+  top: 85.5%;
+  transform: translate(-50%, -50%) scale(0.86);
+}
+
+.eq-kill-badge {
+  --kb-speed: 1;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  width: clamp(232px, 21.5vw, 290px);
+  min-height: clamp(128px, 12vw, 158px);
+  pointer-events: none;
+  transform-origin: center 52%;
+  will-change: transform, opacity, filter;
+}
+
+.eq-kill-badge[hidden] {
+  display: none !important;
+}
+
+/* Atmospheric back-halo */
+.eq-kb-halo {
+  position: absolute;
+  top: 48%;
+  left: 50%;
+  width: 82%;
+  height: 78%;
+  transform: translate(-50%, -56%);
+  border-radius: 50%;
+  background: radial-gradient(ellipse at center, var(--kb-glow, #56eeff80) 0%, transparent 72%);
+  filter: blur(13px);
+  opacity: 0.78;
+  pointer-events: none;
+  will-change: transform, opacity;
+}
+
+/* White-hot impact flash burst */
+.eq-kb-flash {
+  position: absolute;
+  top: 46%;
+  left: 50%;
+  width: 146px;
+  height: 112px;
+  margin-top: -56px;
+  margin-left: -73px;
+  border-radius: 50%;
+  background: radial-gradient(
+    ellipse at center,
+    #ffffff 0%,
+    var(--kb-flash-color, #d4fbff) 32%,
+    var(--kb-accent, #56eeff) 58%,
+    transparent 74%
+  );
+  opacity: 0;
+  pointer-events: none;
+  mix-blend-mode: screen;
+  z-index: 4;
+  will-change: transform, opacity;
+}
+
+/* Skin-shaped double shockwaves (all centered symmetrically at left: 50%) */
+.eq-kb-shockwave {
+  position: absolute;
+  top: 47%;
+  left: 50%;
+  width: 112px;
+  height: 112px;
+  margin-top: -56px;
+  margin-left: -56px;
+  border-radius: 50%;
+  border: 2.2px solid var(--kb-accent, #56eeff);
+  box-shadow: 0 0 12px var(--kb-glow, #56eeff66), inset 0 0 8px var(--kb-glow, #56eeff44);
+  opacity: 0;
+  pointer-events: none;
+  will-change: transform, opacity;
+}
+
+.eq-kb-shock-outer {
+  border-width: 1.5px;
+  border-color: var(--kb-hot, #ffffff);
+  box-shadow: 0 0 10px var(--kb-shadow, #56eeff44);
+}
+
+/* Tactical: wide chamfered industrial shock frame */
+.eq-kill-badge[data-shock-shape="chamfer"] .eq-kb-shockwave {
+  width: 126px;
+  height: 98px;
+  margin-top: -49px;
+  margin-left: -63px;
+  border-radius: 14px;
+}
+
+/* Shadow: razor 45deg diamond stealth prism shockwave */
+.eq-kill-badge[data-shock-shape="prism"] .eq-kb-shockwave {
+  width: 98px;
+  height: 98px;
+  margin-top: -49px;
+  margin-left: -49px;
+  border-radius: 2px;
+  rotate: 45deg;
+}
+
+/* Symmetrical paired sparks & shards anchored precisely at (0, 0) */
+.eq-kb-particles {
+  position: absolute;
+  top: 46%;
+  left: 50%;
+  width: 0;
+  height: 0;
+  pointer-events: none;
+  z-index: 3;
+}
+
+.eq-kb-spark {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: var(--sp-w, 10px);
+  height: var(--sp-h, 2.5px);
+  margin-left: calc(var(--sp-w, 10px) * -0.5);
+  margin-top: calc(var(--sp-h, 2.5px) * -0.5);
+  border-radius: 99px;
+  background: var(--sp-color, #9af7ff);
+  box-shadow: 0 0 7px var(--sp-color, #56eeff);
+  transform-origin: center;
+  opacity: 0;
+  will-change: transform, opacity;
+}
+
+.eq-kb-shard {
+  border-radius: 1px;
+  clip-path: polygon(0 50%, 28% 0, 100% 50%, 28% 100%);
+}
+
+/* Main layered SVG glyph (high specificity so .eq-ui svg { width: 1em } never wins) */
+.eq-ui .eq-kb-glyph,
+.eq-kill-badge .eq-kb-glyph {
+  position: relative;
+  z-index: 2;
+  display: block;
+  width: clamp(220px, 20.4vw, 276px);
+  height: auto;
+  aspect-ratio: 300 / 148;
+  overflow: visible;
+  filter: drop-shadow(0 6px 15px #04080eb8) drop-shadow(0 0 13px var(--kb-shadow, #56eeff55));
+  will-change: transform, opacity;
+}
+
+/* Caption bar */
+.eq-kb-caption {
+  position: relative;
+  z-index: 3;
+  margin-top: -10px;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 3px 14px 4px;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    #070e16d8 14%,
+    #070e16f0 50%,
+    #070e16d8 86%,
+    transparent 100%
+  );
+  border-top: 1px solid var(--kb-line, #56eeff77);
+  border-bottom: 1px solid var(--kb-line-soft, #56eeff30);
+  will-change: transform, opacity;
+}
+
+.eq-kb-title {
+  color: var(--kb-text, #f0fdff);
+  font: 800 13px/1.1 var(--eq-body, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif);
+  letter-spacing: 0.14em;
+  text-shadow: 0 1px 6px #000000cc, 0 0 10px var(--kb-shadow, #56eeff55);
+  white-space: nowrap;
+}
+
+.eq-kb-sub {
+  color: var(--kb-accent, #56eeff);
+  font: 700 10px/1.1 var(--eq-mono, ui-monospace, 'Cascadia Mono', monospace);
+  letter-spacing: 0.15em;
+  white-space: nowrap;
+}
+
+.eq-kb-type-pill {
+  padding: 1px 6px;
+  border: 1px solid var(--kb-type-border, #ffffff33);
+  background: var(--kb-type-bg, #ffffff14);
+  color: var(--kb-type-ink, #ffffff);
+  font: 700 10px/1.18 var(--eq-body, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif);
+  letter-spacing: 0.08em;
+  white-space: nowrap;
+}
+
+.eq-kb-type-pill[hidden] {
+  display: none !important;
+}
+
+/* ============================================================================
+ * NON-UNIFORM HIGH-IMPACT SYMMETRICAL KEYFRAMES
+ * Phase 1: Snap-Slam + Overshoot Compression (0-34%)
+ * Phase 2: Micro Hit-Stop Tension Hold (34-58%)
+ * Phase 3: Explosive Rebound Pop (58-80%) -> Lock Settle (100%)
+ * ZERO linear curves anywhere. ZERO asymmetric tilt or drift.
+ * ============================================================================ */
+
+@keyframes eq-kb-enter {
+  0% {
+    opacity: 0;
+    transform: translateY(18px) scale(var(--kb-slam, 1.56));
+    filter: brightness(2.15) contrast(1.14);
+    animation-timing-function: cubic-bezier(0.14, 0.96, 0.22, 1);
+  }
+  34% {
+    opacity: 1;
+    transform: translateY(-2px) scale(0.90);
+    filter: brightness(1.55) contrast(1.08);
+    animation-timing-function: cubic-bezier(0.32, 0, 0.68, 1);
+  }
+  58% {
+    /* Micro hit-stop freeze for kinetic punch */
+    opacity: 1;
+    transform: translateY(-1px) scale(0.925);
+    filter: brightness(1.22) contrast(1.04);
+    animation-timing-function: cubic-bezier(0.06, 0.96, 0.2, 1);
+  }
+  80% {
+    opacity: 1;
+    transform: translateY(-3px) scale(1.048);
+    filter: brightness(1.06) contrast(1);
+    animation-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+    filter: brightness(1) contrast(1);
+  }
+}
+
+@keyframes eq-kb-exit {
+  0% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+  28% {
+    opacity: 0.92;
+    transform: translateY(2px) scale(1.03, 0.96);
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(-15px) scale(0.84, 0.92);
+  }
+}
+
+@keyframes eq-kb-enter-reduced {
+  0% { opacity: 0.35; }
+  100% { opacity: 1; }
+}
+
+@keyframes eq-kb-exit-reduced {
+  from { opacity: 1; }
+  to { opacity: 0; }
+}
+
+/* White-hot impact flash & halo kick */
+@keyframes eq-kb-flash-burst {
+  0% {
+    opacity: 0;
+    transform: scale(0.28);
+    animation-timing-function: cubic-bezier(0.06, 0.96, 0.18, 1);
+  }
+  16% {
+    opacity: 1;
+    transform: scale(1.32);
+    animation-timing-function: cubic-bezier(0.14, 0.88, 0.24, 1);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1.75);
+  }
+}
+
+@keyframes eq-kb-halo-kick {
+  0% {
+    opacity: 0.15;
+    transform: translate(-50%, -56%) scale(0.45);
+  }
+  30% {
+    opacity: 1;
+    transform: translate(-50%, -56%) scale(1.24);
+  }
+  100% {
+    opacity: 0.78;
+    transform: translate(-50%, -56%) scale(1);
+  }
+}
+
+/* Fast-out heavy-drag double shockwaves */
+@keyframes eq-kb-shock-in {
+  0% {
+    opacity: 0.98;
+    transform: scale(0.28);
+    border-width: 3.6px;
+  }
+  28% {
+    opacity: 0.88;
+    transform: scale(calc(var(--kb-ring-scale, 1.6) * 0.76));
+    border-width: 2px;
+  }
+  100% {
+    opacity: 0;
+    transform: scale(var(--kb-ring-scale, 1.6));
+    border-width: 0.8px;
+  }
+}
+
+@keyframes eq-kb-shock-outer-in {
+  0% {
+    opacity: 0.92;
+    transform: scale(0.38);
+  }
+  34% {
+    opacity: 0.72;
+    transform: scale(calc(var(--kb-ring-scale, 1.6) * 0.96));
+  }
+  100% {
+    opacity: 0;
+    transform: scale(calc(var(--kb-ring-scale, 1.6) * 1.32));
+  }
+}
+
+/* Crest & Wing secondary snap-out expansion */
+@keyframes eq-kb-wings-in {
+  0% {
+    opacity: 0.1;
+    transform: scaleX(0.34) scaleY(0.84);
+    animation-timing-function: cubic-bezier(0.32, 0, 0.68, 1);
+  }
+  24% {
+    opacity: 0.7;
+    transform: scaleX(0.46) scaleY(0.9);
+    animation-timing-function: cubic-bezier(0.05, 0.96, 0.16, 1);
+  }
+  62% {
+    opacity: 1;
+    transform: scaleX(1.18) scaleY(1.05);
+    animation-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  100% {
+    opacity: 1;
+    transform: scaleX(1) scaleY(1);
+  }
+}
+
+@keyframes eq-kb-crest-in {
+  0% {
+    opacity: 0.2;
+    transform: scale(1.38);
+  }
+  42% {
+    opacity: 1;
+    transform: scale(0.91);
+  }
+  74% {
+    opacity: 1;
+    transform: scale(1.04);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@keyframes eq-kb-caption-in {
+  0% {
+    opacity: 0;
+    transform: translateY(12px) scaleX(0.84);
+  }
+  58% {
+    opacity: 1;
+    transform: translateY(-2px) scaleX(1.03);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scaleX(1);
+  }
+}
+
+/* ----------------------------------------------------------------------------
+ * WEAPON SIGNATURE 1: BUTTERFLY KNIFE (Mirrored Handle Snap + Blade + × Slash)
+ * Local-space animations run identically on left half and inside mirrored right wrapper.
+ * ---------------------------------------------------------------------------- */
+
+@keyframes eq-kb-knife-handle-snap {
+  0% {
+    opacity: 0.25;
+    transform: rotate(-42deg) scale(0.86);
+    animation-timing-function: cubic-bezier(0.05, 0.96, 0.16, 1);
+  }
+  46% {
+    opacity: 1;
+    transform: rotate(9deg) scale(1.04);
+    animation-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  76% {
+    transform: rotate(-2.5deg) scale(1);
+  }
+  100% {
+    opacity: 1;
+    transform: rotate(0deg) scale(1);
+  }
+}
+
+@keyframes eq-kb-knife-blade {
+  0% {
+    opacity: 0.2;
+    transform: translateY(18px) scaleY(0.72);
+    filter: brightness(2.2);
+  }
+  42% {
+    opacity: 1;
+    transform: translateY(-5px) scaleY(1.09);
+    filter: brightness(1.45);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scaleY(1);
+    filter: brightness(1);
+  }
+}
+
+@keyframes eq-kb-knife-slash {
+  0% {
+    opacity: 0;
+    transform: translate(-42px, -24px) scale(0.18, 0.4);
+    animation-timing-function: cubic-bezier(0.04, 0.96, 0.14, 1);
+  }
+  26% {
+    opacity: 1;
+    transform: translate(4px, 2px) scale(1.18, 1.12);
+    animation-timing-function: cubic-bezier(0.2, 0.84, 0.32, 1);
+  }
+  64% {
+    opacity: 0.68;
+    transform: translate(10px, 5px) scale(1.10, 0.62);
+  }
+  100% {
+    opacity: 0.26;
+    transform: translate(14px, 7px) scale(1.04, 0.36);
+  }
+}
+
+@keyframes eq-kb-knife-slash-sub {
+  0% {
+    opacity: 0;
+    transform: translate(-34px, -20px) scale(0.16, 0.4);
+  }
+  30% {
+    opacity: 0.92;
+    transform: translate(4px, 2px) scale(1.14, 1.04);
+  }
+  100% {
+    opacity: 0.16;
+    transform: translate(12px, 6px) scale(1.02, 0.32);
+  }
+}
+
+/* ----------------------------------------------------------------------------
+ * WEAPON SIGNATURE 2: X-CROSSED ASSAULT RIFLES (Mirrored Double-Tap + Dual Muzzle)
+ * Each crossed rifle recoils symmetrically back along its own ±30° barrel axis!
+ * ---------------------------------------------------------------------------- */
+
+@keyframes eq-kb-rifle-half-kick {
+  0% {
+    opacity: 0.2;
+    transform: translate(8px, -5px) scale(1.14);
+    animation-timing-function: cubic-bezier(0.08, 0.96, 0.18, 1);
+  }
+  28% {
+    /* Primary heavy double-tap recoil kickback along barrel axis */
+    opacity: 1;
+    transform: translate(-11px, 6px) scale(0.95);
+    animation-timing-function: cubic-bezier(0.16, 0.9, 0.28, 1);
+  }
+  50% {
+    /* Crisp chamber recovery */
+    transform: translate(2px, -1px) scale(1.03);
+    animation-timing-function: cubic-bezier(0.08, 0.95, 0.2, 1);
+  }
+  68% {
+    /* Secondary burst tap */
+    transform: translate(-5px, 3px) scale(0.985);
+    animation-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  100% {
+    opacity: 1;
+    transform: translate(0, 0) scale(1);
+  }
+}
+
+@keyframes eq-kb-rifle-core-punch {
+  0% {
+    opacity: 0.25;
+    transform: scale(1.36) translateY(4px);
+  }
+  36% {
+    opacity: 1;
+    transform: scale(0.88) translateY(-1px);
+  }
+  72% {
+    opacity: 1;
+    transform: scale(1.06) translateY(0);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
+}
+
+@keyframes eq-kb-rifle-muzzle {
+  0% {
+    opacity: 0;
+    transform: translateX(-8px) scale(0.2, 0.45);
+  }
+  24% {
+    opacity: 1;
+    transform: translateX(7px) scale(1.26, 1.15);
+  }
+  60% {
+    opacity: 0.78;
+    transform: translateX(16px) scale(1.06, 0.85);
+  }
+  100% {
+    opacity: 0;
+    transform: translateX(24px) scale(0.76, 0.55);
+  }
+}
+
+/* ----------------------------------------------------------------------------
+ * WEAPON SIGNATURE 3: SNIPER RIFLE (Symmetrical Optic Implode + Dual Rail + Beam)
+ * ---------------------------------------------------------------------------- */
+
+@keyframes eq-kb-sniper-reticle {
+  0% {
+    opacity: 0.15;
+    transform: scale(1.74);
+    animation-timing-function: cubic-bezier(0.08, 0.96, 0.18, 1);
+  }
+  34% {
+    /* Violent 4-way symmetrical inward lock implosion */
+    opacity: 1;
+    transform: scale(0.82);
+    animation-timing-function: cubic-bezier(0.32, 0, 0.68, 1);
+  }
+  56% {
+    /* Hit-stop lock tension */
+    opacity: 1;
+    transform: scale(0.86);
+    animation-timing-function: cubic-bezier(0.14, 0.94, 0.24, 1);
+  }
+  100% {
+    opacity: 0.94;
+    transform: scale(1);
+  }
+}
+
+@keyframes eq-kb-sniper-scope-punch {
+  0% {
+    opacity: 0.25;
+    transform: scale(1.32);
+    filter: brightness(2.1);
+  }
+  32% {
+    opacity: 1;
+    transform: scale(0.88);
+    filter: brightness(1.45);
+  }
+  56% {
+    transform: scale(0.91);
+    filter: brightness(1.22);
+  }
+  82% {
+    transform: scale(1.05);
+    filter: brightness(1.06);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
+    filter: brightness(1);
+  }
+}
+
+@keyframes eq-kb-sniper-rail-kick {
+  0% {
+    opacity: 0.2;
+    transform: translateX(-14px) scaleX(0.86);
+    animation-timing-function: cubic-bezier(0.12, 0.95, 0.22, 1);
+  }
+  30% {
+    /* Symmetrical inward recoil compression toward center optic */
+    opacity: 1;
+    transform: translateX(10px) scaleX(0.94);
+    animation-timing-function: cubic-bezier(0.35, 0, 0.65, 1);
+  }
+  50% {
+    /* Recoil hit-stop */
+    transform: translateX(8px) scaleX(0.96);
+    animation-timing-function: cubic-bezier(0.12, 0.92, 0.24, 1);
+  }
+  80% {
+    transform: translateX(-3px) scaleX(1.03);
+  }
+  100% {
+    opacity: 1;
+    transform: translateX(0) scaleX(1);
+  }
+}
+
+@keyframes eq-kb-sniper-beam {
+  0% {
+    opacity: 1;
+    transform: scaleX(0.04) scaleY(3.6);
+    animation-timing-function: cubic-bezier(0.04, 0.96, 0.14, 1);
+  }
+  26% {
+    opacity: 1;
+    transform: scaleX(1.16) scaleY(1.32);
+    animation-timing-function: cubic-bezier(0.18, 0.88, 0.3, 1);
+  }
+  65% {
+    opacity: 0.78;
+    transform: scaleX(1.04) scaleY(0.62);
+  }
+  100% {
+    opacity: 0.24;
+    transform: scaleX(1) scaleY(0.32);
+  }
+}
+
+@keyframes eq-kb-sniper-rings {
+  0% {
+    transform: translateX(10px) scaleY(0.72);
+    filter: brightness(2.4);
+  }
+  38% {
+    /* Outward electromagnetic pulse surge (mirrored left & right) */
+    transform: translateX(-7px) scaleY(1.22);
+    filter: brightness(1.65);
+  }
+  100% {
+    transform: translateX(0) scaleY(1);
+    filter: brightness(1);
+  }
+}
+
+/* ----------------------------------------------------------------------------
+ * HEADSHOT CRITICAL SHATTER (100% Symmetrical Scale + Counter-Locking Arcs)
+ * ---------------------------------------------------------------------------- */
+
+@keyframes eq-kb-headshot-shatter {
+  0% {
+    opacity: 0;
+    transform: scale(0.26);
+    animation-timing-function: cubic-bezier(0.05, 0.96, 0.16, 1);
+  }
+  34% {
+    opacity: 1;
+    transform: scale(1.22);
+    animation-timing-function: cubic-bezier(0.2, 0.9, 0.3, 1);
+  }
+  68% {
+    opacity: 0.92;
+    transform: scale(0.96);
+  }
+  100% {
+    opacity: 0.88;
+    transform: scale(1);
+  }
+}
+
+@keyframes eq-kb-headshot-ring-lock {
+  0% {
+    transform: rotate(-22deg);
+    animation-timing-function: cubic-bezier(0.05, 0.96, 0.16, 1);
+  }
+  42% {
+    transform: rotate(5deg);
+    animation-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  100% {
+    transform: rotate(0deg);
+  }
+}
+
+/* ----------------------------------------------------------------------------
+ * ENERGETIC LIVE HOLD MOTION (Symmetrical Micro-Motion & Dual-Wing Sheen)
+ * ---------------------------------------------------------------------------- */
+
+@keyframes eq-kb-wing-breathe {
+  0%, 100% { transform: scaleX(1); }
+  50% { transform: scaleX(1.038); }
+}
+
+@keyframes eq-kb-skin-pulse {
+  0%, 100% { filter: brightness(1); }
+  45% { filter: brightness(1.28); }
+}
+
+@keyframes eq-kb-headshot-pulse {
+  0%, 100% { transform: scale(1); opacity: 0.88; }
+  45% { transform: scale(1.045); opacity: 1; }
+}
+
+@keyframes eq-kb-orbit-step-cw {
+  0% { transform: rotate(0deg); animation-timing-function: cubic-bezier(0.38, 0.04, 0.24, 1); }
+  25% { transform: rotate(90deg); animation-timing-function: cubic-bezier(0.38, 0.04, 0.24, 1); }
+  50% { transform: rotate(180deg); animation-timing-function: cubic-bezier(0.38, 0.04, 0.24, 1); }
+  75% { transform: rotate(270deg); animation-timing-function: cubic-bezier(0.38, 0.04, 0.24, 1); }
+  100% { transform: rotate(360deg); }
+}
+
+@keyframes eq-kb-orbit-step-ccw {
+  0% { transform: rotate(0deg); animation-timing-function: cubic-bezier(0.38, 0.04, 0.24, 1); }
+  25% { transform: rotate(-90deg); animation-timing-function: cubic-bezier(0.38, 0.04, 0.24, 1); }
+  50% { transform: rotate(-180deg); animation-timing-function: cubic-bezier(0.38, 0.04, 0.24, 1); }
+  75% { transform: rotate(-270deg); animation-timing-function: cubic-bezier(0.38, 0.04, 0.24, 1); }
+  100% { transform: rotate(-360deg); }
+}
+
+/* Symmetrical center-out dual-wing prism sheen sweep (mirrored left & right from x = 150) */
+@keyframes eq-kb-sheen-wing {
+  0% { transform: translateX(0px) skewX(-20deg) scaleX(0.35); opacity: 0; }
+  18% { opacity: 0.92; transform: translateX(26px) skewX(-20deg) scaleX(1); }
+  78% { opacity: 0.72; }
+  100% { transform: translateX(150px) skewX(-20deg) scaleX(0.85); opacity: 0; }
+}
+
+/* ============================================================================
+ * ACTIVE & HOLD BINDINGS (All durations/delays scaled by --kb-speed)
+ * ============================================================================ */
+
+/* Root badge enter -> hold -> exit (preserves verify-visual.mjs delay === 1100 at speed 1) */
+.eq-kill-badge.is-active {
+  animation: eq-kb-enter calc(135ms / var(--kb-speed, 1)) cubic-bezier(0.08, 0.92, 0.18, 1) both;
+}
+
+.eq-kill-badge.is-holding {
+  animation: eq-kb-exit calc(210ms / var(--kb-speed, 1)) cubic-bezier(0.58, 0.04, 0.92, 0.24) calc(1100ms / var(--kb-speed, 1)) forwards;
+}
+
+/* Persistent mode (for 3x3 showcase matrix cards — stays alive in hold without exiting) */
+.eq-kill-badge.is-persistent.is-holding {
+  animation: none;
+}
+
+/* Flash, halo, shockwaves & caption */
+.eq-kill-badge.is-active .eq-kb-flash {
+  animation: eq-kb-flash-burst calc(210ms / var(--kb-speed, 1)) cubic-bezier(0.08, 0.92, 0.2, 1) forwards;
+}
+
+.eq-kill-badge.is-active .eq-kb-halo {
+  animation: eq-kb-halo-kick calc(260ms / var(--kb-speed, 1)) cubic-bezier(0.08, 0.94, 0.2, 1) forwards;
+}
+
+.eq-kill-badge.is-active .eq-kb-shock-inner {
+  animation: eq-kb-shock-in calc(360ms / var(--kb-speed, 1)) cubic-bezier(0.05, 0.92, 0.18, 1) forwards;
+}
+
+.eq-kill-badge.is-active.is-double-ring .eq-kb-shock-outer {
+  animation: eq-kb-shock-outer-in calc(450ms / var(--kb-speed, 1)) cubic-bezier(0.05, 0.9, 0.18, 1) calc(38ms / var(--kb-speed, 1)) forwards;
+}
+
+.eq-kill-badge.is-active .eq-kb-caption {
+  animation: eq-kb-caption-in calc(190ms / var(--kb-speed, 1)) cubic-bezier(0.08, 0.94, 0.2, 1) calc(34ms / var(--kb-speed, 1)) both;
+}
+
+/* SVG layer origins (all pinned explicitly in view-box coordinates around center 150, 66) */
+.eq-kill-badge .eq-kb-wings,
+.eq-kill-badge .eq-kb-crest,
+.eq-kill-badge .eq-kb-core,
+.eq-kill-badge .eq-kb-headshot-fx,
+.eq-kill-badge .eq-kb-headshot-ring-half,
+.eq-kill-badge .eq-kb-crown,
+.eq-kill-badge .eq-kb-orbit-cw,
+.eq-kill-badge .eq-kb-orbit-ccw,
+.eq-kill-badge .eq-kb-sniper-reticle,
+.eq-kill-badge .eq-kb-sniper-scope,
+.eq-kill-badge .eq-kb-sniper-rail-anim,
+.eq-kill-badge .eq-kb-knife-handle-anim,
+.eq-kill-badge .eq-kb-knife-blade,
+.eq-kill-badge .eq-kb-knife-pivot,
+.eq-kill-badge .eq-kb-fx-knife-slash,
+.eq-kill-badge .eq-kb-fx-knife-slash-sub,
+.eq-kill-badge .eq-kb-rifle-half-anim,
+.eq-kill-badge .eq-kb-rifle-core,
+.eq-kill-badge .eq-kb-fx-sniper-beam,
+.eq-kill-badge .eq-kb-sheen-bar {
+  transform-box: view-box;
+  transform-origin: 150px 66px;
+}
+
+.eq-kill-badge .eq-kb-fx-rifle-muzzle {
+  transform-box: view-box;
+  transform-origin: 236px 63px;
+}
+
+.eq-kill-badge .eq-kb-sniper-rings {
+  transform-box: view-box;
+  transform-origin: 76px 66px;
+}
+
+/* Entry bursts per layer (chained cleanly into delayed hold loops so .is-holding at 135ms never cuts off peak overshoot) */
+.eq-kill-badge.is-active .eq-kb-wings {
+  animation:
+    eq-kb-wings-in calc(230ms / var(--kb-speed, 1)) cubic-bezier(0.06, 0.96, 0.18, 1) both,
+    eq-kb-wing-breathe calc(920ms / var(--kb-speed, 1)) cubic-bezier(0.45, 0.05, 0.55, 0.95) calc(230ms / var(--kb-speed, 1)) infinite;
+}
+
+.eq-kill-badge.is-active .eq-kb-crest {
+  animation: eq-kb-crest-in calc(180ms / var(--kb-speed, 1)) cubic-bezier(0.08, 0.94, 0.2, 1) both;
+}
+
+/* Knife choreography (strictly mirrored handles + vertical blade + symmetrical × slash) */
+.eq-kill-badge.is-active .eq-kb-knife-handle-anim {
+  animation: eq-kb-knife-handle-snap calc(250ms / var(--kb-speed, 1)) cubic-bezier(0.05, 0.96, 0.16, 1) calc(18ms / var(--kb-speed, 1)) both;
+}
+
+.eq-kill-badge.is-active .eq-kb-knife-blade {
+  animation: eq-kb-knife-blade calc(215ms / var(--kb-speed, 1)) cubic-bezier(0.08, 0.96, 0.18, 1) both;
+}
+
+.eq-kill-badge.is-active .eq-kb-fx-knife-slash {
+  animation: eq-kb-knife-slash calc(310ms / var(--kb-speed, 1)) cubic-bezier(0.04, 0.96, 0.14, 1) calc(16ms / var(--kb-speed, 1)) forwards;
+}
+
+.eq-kill-badge.is-active .eq-kb-fx-knife-slash-sub {
+  animation: eq-kb-knife-slash-sub calc(290ms / var(--kb-speed, 1)) cubic-bezier(0.05, 0.95, 0.16, 1) calc(50ms / var(--kb-speed, 1)) both;
+}
+
+/* Rifle choreography (strictly mirrored X-crossed recoil + center core punch + dual muzzle burst) */
+.eq-kill-badge.is-active .eq-kb-rifle-half-anim {
+  animation: eq-kb-rifle-half-kick calc(275ms / var(--kb-speed, 1)) cubic-bezier(0.08, 0.94, 0.2, 1) both;
+}
+
+.eq-kill-badge.is-active .eq-kb-rifle-core {
+  animation: eq-kb-rifle-core-punch calc(230ms / var(--kb-speed, 1)) cubic-bezier(0.08, 0.95, 0.18, 1) both;
+}
+
+.eq-kill-badge.is-active .eq-kb-fx-rifle-muzzle {
+  animation: eq-kb-rifle-muzzle calc(310ms / var(--kb-speed, 1)) cubic-bezier(0.05, 0.95, 0.18, 1) calc(22ms / var(--kb-speed, 1)) forwards;
+}
+
+/* Sniper choreography (symmetrical reticle implode + center optic punch + dual rail kick + bi-directional beam) */
+.eq-kill-badge.is-active .eq-kb-sniper-reticle {
+  animation: eq-kb-sniper-reticle calc(265ms / var(--kb-speed, 1)) cubic-bezier(0.08, 0.94, 0.18, 1) both;
+}
+
+.eq-kill-badge.is-active .eq-kb-sniper-scope {
+  animation: eq-kb-sniper-scope-punch calc(280ms / var(--kb-speed, 1)) cubic-bezier(0.08, 0.94, 0.18, 1) both;
+}
+
+.eq-kill-badge.is-active .eq-kb-sniper-rail-anim {
+  animation: eq-kb-sniper-rail-kick calc(315ms / var(--kb-speed, 1)) cubic-bezier(0.1, 0.94, 0.22, 1) both;
+}
+
+.eq-kill-badge.is-active .eq-kb-fx-sniper-beam {
+  animation: eq-kb-sniper-beam calc(360ms / var(--kb-speed, 1)) cubic-bezier(0.04, 0.96, 0.14, 1) calc(14ms / var(--kb-speed, 1)) forwards;
+}
+
+.eq-kill-badge.is-active .eq-kb-sniper-rings {
+  animation:
+    eq-kb-sniper-rings calc(320ms / var(--kb-speed, 1)) cubic-bezier(0.06, 0.94, 0.2, 1) calc(20ms / var(--kb-speed, 1)) both,
+    eq-kb-skin-pulse calc(860ms / var(--kb-speed, 1)) cubic-bezier(0.42, 0, 0.58, 1) calc(340ms / var(--kb-speed, 1)) infinite;
+}
+
+/* Headshot shatter choreography chained seamlessly into hold pulse */
+.eq-kill-badge.is-active .eq-kb-headshot-fx {
+  animation:
+    eq-kb-headshot-shatter calc(355ms / var(--kb-speed, 1)) cubic-bezier(0.05, 0.96, 0.16, 1) calc(12ms / var(--kb-speed, 1)) both,
+    eq-kb-headshot-pulse calc(780ms / var(--kb-speed, 1)) cubic-bezier(0.42, 0, 0.58, 1) calc(367ms / var(--kb-speed, 1)) infinite;
+}
+
+.eq-kill-badge.is-active .eq-kb-headshot-ring-half {
+  animation: eq-kb-headshot-ring-lock calc(320ms / var(--kb-speed, 1)) cubic-bezier(0.05, 0.96, 0.16, 1) calc(12ms / var(--kb-speed, 1)) both;
+}
+
+/* Energetic Live Hold Micro-Motion (non-conflicting hold-only layers) */
+.eq-kill-badge.is-holding .eq-kb-skin-accent:not(.eq-kb-sniper-rings),
+.eq-kill-badge.is-holding .eq-kb-core {
+  animation: eq-kb-skin-pulse calc(860ms / var(--kb-speed, 1)) cubic-bezier(0.42, 0, 0.58, 1) infinite;
+}
+
+.eq-kill-badge.is-holding .eq-kb-orbit-cw {
+  animation: eq-kb-orbit-step-cw calc(9600ms / var(--kb-speed, 1)) cubic-bezier(0.38, 0.04, 0.24, 1) infinite;
+}
+
+.eq-kill-badge.is-holding .eq-kb-orbit-ccw {
+  animation: eq-kb-orbit-step-ccw calc(12000ms / var(--kb-speed, 1)) cubic-bezier(0.38, 0.04, 0.24, 1) infinite;
+}
+
+.eq-kb-sheen-bar {
+  opacity: 0;
+}
+
+.eq-kill-badge.is-holding .eq-kb-sheen-bar {
+  animation: eq-kb-sheen-wing calc(620ms / var(--kb-speed, 1)) cubic-bezier(0.16, 0.88, 0.24, 1) calc(90ms / var(--kb-speed, 1)) 1 both;
+}
+
+/* ============================================================================
+ * REDUCED MOTION ACCESSIBILITY
+ * Preserves 1100ms hold delay contract while stripping kinetic/burst motion.
+ * ============================================================================ */
+
+@media (prefers-reduced-motion: reduce) {
+  .eq-kill-badge.is-active {
+    animation: eq-kb-enter-reduced calc(95ms / var(--kb-speed, 1)) ease-out both;
+  }
+  .eq-kill-badge.is-holding {
+    animation: eq-kb-exit-reduced calc(180ms / var(--kb-speed, 1)) ease-in calc(1100ms / var(--kb-speed, 1)) forwards;
+  }
+  .eq-kill-badge.is-persistent.is-holding {
+    animation: none;
+  }
+  .eq-kill-badge .eq-kb-wings,
+  .eq-kill-badge .eq-kb-crest,
+  .eq-kill-badge .eq-kb-core,
+  .eq-kill-badge .eq-kb-skin-accent,
+  .eq-kill-badge .eq-kb-headshot-fx,
+  .eq-kill-badge .eq-kb-headshot-ring-half,
+  .eq-kill-badge .eq-kb-weapon-body,
+  .eq-kill-badge .eq-kb-rifle-half-anim,
+  .eq-kill-badge .eq-kb-rifle-core,
+  .eq-kill-badge .eq-kb-knife-handle-anim,
+  .eq-kill-badge .eq-kb-knife-blade,
+  .eq-kill-badge .eq-kb-sniper-reticle,
+  .eq-kill-badge .eq-kb-sniper-scope,
+  .eq-kill-badge .eq-kb-sniper-rail-anim,
+  .eq-kill-badge .eq-kb-sniper-rings,
+  .eq-kill-badge .eq-kb-impact-fx,
+  .eq-kill-badge .eq-kb-fx-knife-slash,
+  .eq-kill-badge .eq-kb-fx-knife-slash-sub,
+  .eq-kill-badge .eq-kb-fx-rifle-muzzle,
+  .eq-kill-badge .eq-kb-fx-sniper-beam,
+  .eq-kill-badge .eq-kb-orbit-cw,
+  .eq-kill-badge .eq-kb-orbit-ccw,
+  .eq-kill-badge .eq-kb-sheen-bar,
+  .eq-kill-badge .eq-kb-halo,
+  .eq-kill-badge .eq-kb-caption {
+    animation: none !important;
+  }
+  .eq-kill-badge .eq-kb-fx-sniper-beam,
+  .eq-kill-badge .eq-kb-fx-knife-slash,
+  .eq-kill-badge .eq-kb-fx-knife-slash-sub {
+    opacity: 0.22;
+  }
+  .eq-kill-badge .eq-kb-fx-rifle-muzzle {
+    opacity: 0.18;
+  }
+  .eq-kb-particles,
+  .eq-kb-shockwave,
+  .eq-kb-flash {
+    display: none !important;
+  }
+}

@@ -2,10 +2,12 @@ import * as THREE from 'three';
 import { createBotModelKit } from './bot-model.js';
 import { advanceFootstep } from './footsteps.js';
 import { eyeHeight } from './player-collision.js';
-import {BOT_SPAWN_SHIELD, SHOT_RANGE, VIEW_RANGE, advanceBotAim, advanceBotBurst, botDamage,
-  botFirstShot, botInitialThink, botReaction, botReadyToFire, botShotAligned, botShotError, botStyle, botThink} from './bot-gunner.js';
+import {BOT_SPAWN_SHIELD, DEFAULT_BOT_COUNT, DEFAULT_BOT_DIFFICULTY, SHOT_RANGE, VIEW_RANGE,
+  advanceBotAim, advanceBotBurst, botDamage, botFirstShot, botInitialThink, botReaction,
+  botReadyToFire, botShotAligned, botShotError, botStyle, botThink,
+  normalizeBotCount, normalizeBotDifficulty} from './bot-gunner.js';
 
-const NAMES = ['岬鸦', '铁锚', '渡鸫', '砂雀', '白砾', '烟舟', '盐雁', '山鹞'];
+const NAMES = ['岬鸦', '铁锚', '渡鸫', '砂雀', '白砾', '烟舟', '盐雁', '山鹞', '潮隼', '礁鸥'];
 const RADIUS = .34;
 const CELL = 1.25;
 const TRAVEL_SPEED = 5.35; // Matches standing, unscoped rifle movement in main.js.
@@ -183,28 +185,38 @@ function capsuleDistance(px, py, pz, dir, low, high, r) {
 }
 
 // The rigs survive map changes. Each map still owns its navigation, RNG and actors.
-export function createBotPool(count) {
+export function createBotPool(count = DEFAULT_BOT_COUNT) {
   const models = createBotModelKit();
   const group = new THREE.Group();
   group.name = 'Ember Quay · Rivals';
-  const rigs = Array.from({ length: count }, (_, index) => {
-    const model = models.create(index);
-    group.add(model.root);
-    return model;
-  });
-  return { group, rigs, flashMeshes: models.flashMeshes, dispose: models.dispose };
+  const rigs = [];
+  function ensure(target) {
+    const needed = normalizeBotCount(target);
+    while (rigs.length < needed) {
+      const model = models.create(rigs.length);
+      group.add(model.root);
+      rigs.push(model);
+    }
+    return rigs;
+  }
+  ensure(count);
+  return { group, rigs, ensure, flashMeshes: models.flashMeshes, dispose: models.dispose };
 }
 
-export function createBots({ scene, map, onShot, onKill, onStep, count = 6, seed = 0x454d4245, pool }) {
+export function createBots({ scene, map, onShot, onKill, onStep, count, difficulty = DEFAULT_BOT_DIFFICULTY, seed = 0x454d4245, pool }) {
+  const targetCount = count === undefined ? (pool ? pool.rigs.length : DEFAULT_BOT_COUNT) : normalizeBotCount(count);
+  const activeDifficulty = normalizeBotDifficulty(difficulty);
   const navigation = buildNavigation(map);
-  const models = pool ?? createBotPool(count);
+  if (pool) pool.ensure?.(targetCount);
+  const models = pool ?? createBotPool(targetCount);
   scene.add(models.group);
+  for (let i = targetCount; i < models.rigs.length; i++) models.rigs[i].root.visible = false;
   const rand = makeRandom(seed);
-  const actors = models.rigs.map((model, index) => {
+  const actors = models.rigs.slice(0, targetCount).map((model, index) => {
     return {
       id: `bot-${index+1}`, name: NAMES[index % NAMES.length] + (index >= NAMES.length ? ` ${Math.floor(index / NAMES.length) + 1}` : ''),
       x: 0, y: 0, z: 0, hp: 0, alive: false, kills: 0, deaths: 0, model,
-      style: botStyle(rand),
+      style: botStyle(rand, activeDifficulty),
       skull: new THREE.Vector3(), fallAxis: new THREE.Vector3(),
     };
   });
@@ -301,8 +313,8 @@ export function createBots({ scene, map, onShot, onKill, onStep, count = 6, seed
       x: p.x, y: 0, z: p.z, hp: 100, alive: true, shield: BOT_SPAWN_SHIELD, yaw: p.yaw + Math.PI,
       vx: 0, vz: 0, phase: random()*TAU, gait: 0, legYaw: 0, aim: 0, pitch: 0,
       recoil: 0, flash: 0, clock: random()*TAU, focus: null, memory: null, goal: null, path: [],
-      think: botInitialThink(random), aimHead: false, plan: 0, strafe: random() < .5 ? -1 : 1, switchIn: .5,
-      shotIn: botFirstShot(random), burst: 0, stuck: 0, respawnIn: 0, deadFor: 0,
+      think: botInitialThink(random, activeDifficulty), aimHead: false, plan: 0, strafe: random() < .5 ? -1 : 1, switchIn: .5,
+      shotIn: botFirstShot(random, activeDifficulty), burst: 0, stuck: 0, respawnIn: 0, deadFor: 0,
       fallX: 0, fallZ: 0, notice: null, stepTravel: 0,
     });
     a.model.root.visible = true;
@@ -371,7 +383,7 @@ export function createBots({ scene, map, onShot, onKill, onStep, count = 6, seed
     for (const other of actors) consider(other);
     if (best) {
       if (a.focus !== best) {
-        a.shotIn = Math.max(a.shotIn, botReaction(random));
+        a.shotIn = Math.max(a.shotIn, botReaction(random, activeDifficulty));
         a.burst = 0;
       }
       a.focus = best;
@@ -503,7 +515,7 @@ export function createBots({ scene, map, onShot, onKill, onStep, count = 6, seed
     if (!canSee(a.x, a.y+1.42, a.z, from.x, from.y, from.z)) from.set(a.x,a.y+1.42,a.z);
     const planar = Math.hypot(tx-from.x,tz-from.z) || 1;
     const headLift = a.aimHead ? 0 : targetHeight(intended,true)-targetHeight(intended,false);
-    const {lateral, vertical} = botShotError(horizontal, a.style.accuracy, planar, headLift, random);
+    const {lateral, vertical} = botShotError(horizontal, a.style.accuracy, planar, headLift, random, activeDifficulty);
     const aimAt = new THREE.Vector3(tx + (tz-from.z)*lateral, ty + vertical, tz - (tx-from.x)*lateral);
     const dir = aimAt.sub(from).normalize();
     const world = map.raycast(from,dir,SHOT_RANGE);
@@ -511,8 +523,8 @@ export function createBots({ scene, map, onShot, onKill, onStep, count = 6, seed
     const contact = traceActors(from,dir,limit-.005,a,player);
     const target = contact?.actor;
     const hit = !!target && !protectedActor(target);
-    const damage = hit ? botDamage(contact.head, random) : 0;
-    advanceBotBurst(a, random);
+    const damage = hit ? botDamage(contact.head, random, activeDifficulty) : 0;
+    advanceBotBurst(a, random, activeDifficulty);
     a.recoil = 1;
     a.flash = .056;
     setPose(a);
@@ -555,7 +567,7 @@ export function createBots({ scene, map, onShot, onKill, onStep, count = 6, seed
       }
       if (a.think <= 0 || (a.focus && !a.focus.alive)) {
         sense(a,player);
-        a.think = botThink(random);
+        a.think = botThink(random, activeDifficulty);
       }
       move(a,dt);
     }
@@ -570,5 +582,5 @@ export function createBots({ scene, map, onShot, onKill, onStep, count = 6, seed
   }
 
   reset();
-  return { actors, update, trace, hurt, reset, findSpawn, dispose, flashMeshes: models.flashMeshes };
+  return { actors, count: targetCount, difficulty: activeDifficulty, update, trace, hurt, reset, findSpawn, dispose, flashMeshes: models.flashMeshes };
 }

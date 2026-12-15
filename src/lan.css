@@ -116,6 +116,20 @@
   box-shadow: inset 0 -3px var(--eq-amber, #f4ad68);
   color: #ffdaa9;
 }
+.eq-lan-bots {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  margin-top: 12px;
+}
+.eq-lan-bots label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+  font-size: 13px;
+}
+.eq-lan-bots select { width: 100%; }
 .eq-lan button.eq-lan-start {
   width: 100%;
   margin-top: 10px;

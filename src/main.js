@@ -97,6 +97,7 @@ async function boot({
   let knownFriendIds=new Set();
   let prewarmedDistrict=null;
   let lanActorsWarmed=null;
+  let lanActorsWarmedCount=0;
   let prewarmedLayout=null;
   let prewarmToken=0;
   let lanStartTimer=null;
@@ -122,6 +123,7 @@ async function boot({
     onLanChangeMap:handleLanChangeMap,
     onLanReturnToLobby:handleLanReturnToLobby,
     onLanToSolo:handleLanToSolo,
+    onBotConfig:handleBotConfig,
     onDesktopGuestConnect:handleDesktopGuestConnect,
     onDesktopGuestLeave:handleDesktopGuestLeave,
     onGuestJoin:handleGuestJoin,
@@ -239,8 +241,9 @@ async function boot({
 
   // Page lifetime. Only the effects and actor roots are attached to the active world.
   let botPool=null;
-  function ensureBotPool(){
-    if(!botPool)botPool=createBotPool(6);
+  function ensureBotPool(count=ui.settings.botCount){
+    if(!botPool)botPool=createBotPool(count);
+    else botPool.ensure?.(count);
     return botPool;
   }
   const legacy=Boolean(session&&!session.single);
@@ -261,7 +264,9 @@ async function boot({
     const next=await createMatchScene(district,{
       renderReference,
       effectsRoot,
-      botPool:withBots?ensureBotPool():null,
+      botPool:withBots?ensureBotPool(ui.settings.botCount):null,
+      botCount:withBots?ui.settings.botCount:undefined,
+      botDifficulty:withBots?ui.settings.botDifficulty:undefined,
       onShot:botShot,
       onKill,
       onStep:enemyStep,
@@ -437,6 +442,7 @@ async function boot({
     if(previous)await previous.resume();
     prewarmedDistrict=null;
     lanActorsWarmed=null;
+    lanActorsWarmedCount=0;
     prewarmedLayout=null;
     if(!match)return;
     audio.stopReload();
@@ -576,8 +582,9 @@ async function boot({
       prewarmedDistrict=targetMap;
       roomActors??=createLanActors(scene,undefined,enemyStep);
       remote=roomActors;
+      const botTotal=session?.room?.botCount??ui.settings.botCount;
       const peers=[...(session?.room?.players??[]),
-        ...Array.from({length:session?.room?.botCount??6},(_,appearance)=>({kind:'bot',appearance}))];
+        ...Array.from({length:botTotal},(_,i)=>({kind:'bot',appearance:i%6}))];
       const remotePool=remote.prime(peers,session?.id,scene);
       if(warmScene){
         if(remotePool&&!remotePool.parent)scene.add(remotePool);
@@ -591,6 +598,7 @@ async function boot({
       }
       if(token===prewarmToken&&targetMap===district&&match){
         lanActorsWarmed=targetMap;
+        lanActorsWarmedCount=Math.max(lanActorsWarmedCount,botTotal);
       }
     }catch(err){
       console.warn('LAN prewarm skipped:',err);
@@ -641,12 +649,29 @@ async function boot({
         owner:desktop.lan,
         map:district,
         primary,
+        botCount:ui.settings.botCount,
+        botDifficulty:ui.settings.botDifficulty,
       });
       attachUnifiedSession(next);
       return next;
     }catch(err){
       ui.setLobbyState({lanError:cleanDesktopError(err)});
       return null;
+    }
+  }
+
+  function handleBotConfig({botCount,botDifficulty}){
+    if(session?.view?.host){
+      session.setBotConfig({botCount,botDifficulty});
+      return;
+    }
+    if(!session&&match&&lobbyMode==='solo'&&mode==='start'){
+      bots=match.attachBots(ensureBotPool(botCount),{
+        onShot:botShot,onKill,onStep:enemyStep,
+        count:botCount,difficulty:botDifficulty,
+      });
+      resetRound();
+      if(sun)sun.shadow.needsUpdate=true;
     }
   }
 
@@ -729,7 +754,10 @@ async function boot({
     mode='start';
 
     if(match&&renderer){
-      bots=match.attachBots(ensureBotPool(),{onShot:botShot,onKill,onStep:enemyStep});
+      bots=match.attachBots(ensureBotPool(ui.settings.botCount),{
+        onShot:botShot,onKill,onStep:enemyStep,
+        count:ui.settings.botCount,difficulty:ui.settings.botDifficulty,
+      });
       fx?.reset();
       resetRound();
       if(sun)sun.shadow.needsUpdate=true;
@@ -1178,7 +1206,7 @@ async function boot({
         }else if(match&&renderer&&ready){
           switchDistrict(room.map,{withBots:false});
         }
-      }else if(session?.view?.host&&match&&renderer&&prewarmedDistrict!==district){
+      }else if(session?.view?.host&&match&&renderer&&(prewarmedDistrict!==district||(room.botCount??0)>lanActorsWarmedCount)){
         prewarmLanDistrict(district);
       }
       return;
@@ -2426,7 +2454,7 @@ async function boot({
     await ui.warmHud({player,enemies:remote?.actors??bots?.actors??[],map:match.radar});
     if(mode==='error')return;
     const peers=session?.single ? [...(session.room?.players??[]),
-      ...Array.from({length:session.room?.botCount??0},(_,appearance)=>({kind:'bot',appearance}))] : session?.latest?.players;
+      ...Array.from({length:session.room?.botCount??0},(_,i)=>({kind:'bot',appearance:i%6}))] : session?.latest?.players;
     const remotePool=remote?.prime(peers??[],session?.id,scene);
     warmScene=createSceneWarmup(()=>mode,()=>config,async({worldDisplay,offscreen},allowed)=>{
       const normalMaterial=worldDisplay?null:ao.normalMaterial;

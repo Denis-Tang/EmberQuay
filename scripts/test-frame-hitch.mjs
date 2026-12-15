@@ -9,7 +9,7 @@ import { createBenchTrigger, createBenchTurn, createProgramCounter, startBenchMa
 import { entryFrameTiming, frameHitchLimitMs, openingFrameTiming } from './lan-timing-metrics.mjs';
 import { turnMetrics } from './turn-metrics.mjs';
 import { loadLanLayout } from '../src/lan-layout.js';
-import { stepPlayer } from '../src/player-collision.js';
+import { JUMP_SPEED, stepPlayer } from '../src/player-collision.js';
 import { DISTRICT_IDS, loadDistrict } from '../src/districts.js';
 
 const hz144 = 1000 / 144;
@@ -157,7 +157,7 @@ const main = readFileSync(new URL('../src/main.js', import.meta.url), 'utf8');
 const solo = new Script(`"use strict"; (${main.match(/^  function move\([^]*?^  }/m)[0]})`);
 function soloMotion(map, spawn, held) {
   const state = {
-    player: { ...spawn, y: 0, crouch: 0 }, map, held, stepPlayer, damp: MathUtils.damp, clamp: MathUtils.clamp, audio: { step() {} },
+    player: { ...spawn, y: 0, crouch: 0 }, map, held, JUMP_SPEED, stepPlayer, damp: MathUtils.damp, clamp: MathUtils.clamp, audio: { step() {} },
     grounded: true, sprint: false, aim: false, reloadFor: 0, trigger: false, jumpTap: false, parity: false,
     moveX: 0, moveZ: 0, dy: 0, stepDist: 0, eyeMotion: 0, avatarClock: 0, weapon: 'rifle',
   };

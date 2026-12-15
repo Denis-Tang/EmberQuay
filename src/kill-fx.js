@@ -2488,7 +2488,12 @@ export function createKillFinisherSystem(root, { maxConcurrent = 6, quality = 'f
 
     populateParticles(target);
 
-    // Evaluate t = 0 frame immediately so frame-0 burst flash is ready even before first update().
+    // Make the burst visible immediately, even before the first update().
+    packFrame(cameraPosition);
+    return { id, archetypeId: arch.id, duration, corpseHideDelay };
+  }
+
+  function packFrame(cameraPosition) {
     const hasCam = !!cameraPosition;
     if (hasCam) readVec3(cameraPosition, _cam, 0, 1.6, 5);
     for (let i = 0; i < allPools.length; i++) allPools[i].visibleCount = 0;
@@ -2506,26 +2511,18 @@ export function createKillFinisherSystem(root, { maxConcurrent = 6, quality = 'f
       if (res.sightlineMax > maxSightlineOpacity) maxSightlineOpacity = res.sightlineMax;
     }
     flushPoolsAndStats(activeCount, totalParticles, totalHeroDraws, maxSightlineOpacity);
-
-    return { id, archetypeId: arch.id, duration, corpseHideDelay };
   }
 
   function update(dt, cameraPosition) {
     if (disposed || lastStats.activeCount === 0) return;
     const step = Number.isFinite(dt) && dt > 0 ? dt : 0;
-    const hasCam = !!cameraPosition;
-    if (hasCam) readVec3(cameraPosition, _cam, 0, 1.6, 5);
-
-    for (let i = 0; i < allPools.length; i++) allPools[i].visibleCount = 0;
-
-    let activeCount = 0;
-    let totalParticles = 0;
-    let totalHeroDraws = 0;
-    let maxSightlineOpacity = 0;
+    // Callbacks may trigger new effects. Advance only the original generation,
+    // then pack a complete frame so nested triggers cannot duplicate instances.
+    const generation = triggerCounter;
 
     for (let i = 0; i < slots.length; i++) {
       const slot = slots[i];
-      if (!slot.active) continue;
+      if (!slot.active || slot.id > generation) continue;
 
       slot.elapsed += step;
 
@@ -2534,23 +2531,12 @@ export function createKillFinisherSystem(root, { maxConcurrent = 6, quality = 'f
         const cb = slot.onCorpseHide;
         slot.onCorpseHide = null;
         if (cb) cb();
-        // Guard against re-entrant clear() or dispose() inside callback.
-        if (!slot.active || disposed) continue;
+        if (disposed) return;
+        if (!slot.active || slot.id > generation) continue;
       }
-
-      if (slot.elapsed >= slot.duration) {
-        deactivateSlot(slot);
-        continue;
-      }
-
-      activeCount++;
-      const res = evaluateSlot(slot, hasCam);
-      totalHeroDraws += res.heroDraws;
-      totalParticles += res.particles;
-      if (res.sightlineMax > maxSightlineOpacity) maxSightlineOpacity = res.sightlineMax;
+      if (slot.elapsed >= slot.duration) deactivateSlot(slot);
     }
-
-    flushPoolsAndStats(activeCount, totalParticles, totalHeroDraws, maxSightlineOpacity);
+    packFrame(cameraPosition);
   }
 
   function clear() {

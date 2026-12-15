@@ -5,6 +5,29 @@ import { Group, Matrix4, Vector3 } from 'three';
 import { WebGLAttributes } from 'three/src/renderers/webgl/WebGLAttributes.js';
 import { KILL_FX_ARCHETYPES, createKillFinisherSystem } from '../src/kill-fx.js';
 
+test('a finisher triggered by a corpse callback cannot double-pack the instance buffers', t => {
+  const fx = createKillFinisherSystem(new Group(), { maxConcurrent: 3 });
+  t.after(() => fx.dispose());
+  const burst = { archetypeId: 'cyber_derez', head: true };
+  let callbacks = 0;
+  fx.trigger({ ...burst, onCorpseHide() { callbacks++; fx.trigger(burst); } });
+  fx.trigger(burst);
+  fx.trigger(burst);
+  fx.update(.149);
+  fx.update(.020);
+  assert.equal(callbacks, 1);
+  let submitted = 0;
+  for (const mesh of fx.warmupMeshes.filter(m => m.isInstancedMesh && m.visible)) {
+    assert.ok(mesh.count <= mesh.instanceMatrix.count, `${mesh.name} overflow: ${mesh.count}`);
+    submitted += mesh.count;
+    for (const attr of [mesh.instanceMatrix, mesh.geometry.getAttribute('aTint')]) {
+      assert.deepEqual(attr.updateRanges, [{ start: 0, count: mesh.count * attr.itemSize }]);
+    }
+  }
+  assert.ok(submitted > 0);
+  assert.equal(submitted, fx.getStats().activeParticles);
+});
+
 test('20 minutes of overlapping finishers submit and upload only live particles', t => {
   const root = new Group();
   const fx = createKillFinisherSystem(root);

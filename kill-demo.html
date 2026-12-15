@@ -1,0 +1,905 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="application-name" content="Ember Quay Kill-Finisher Lab" />
+    <meta name="color-scheme" content="dark" />
+    <meta name="theme-color" content="#070b12" />
+    <title>余烬港 · 击杀特效实验室 (Kill-Finisher 3D + Audio Lab)</title>
+    <link rel="icon" type="image/svg+xml" href="./icon.svg" />
+    <style>
+      :root {
+        color-scheme: dark;
+        --kd-bg: #070b12;
+        --kd-glass: rgba(10, 15, 24, 0.78);
+        --kd-glass-strong: rgba(13, 20, 32, 0.90);
+        --kd-glass-soft: rgba(14, 22, 34, 0.58);
+        --kd-stroke: rgba(132, 214, 242, 0.22);
+        --kd-stroke-strong: rgba(74, 232, 255, 0.56);
+        --kd-ink: #eef6fc;
+        --kd-muted: #93a7bb;
+        --kd-accent: #42e8ff;
+        --kd-accent-soft: rgba(66, 232, 255, 0.14);
+        --kd-amber: #ff9d3b;
+        --kd-crimson: #ff4568;
+        --kd-green: #3ee89e;
+        --kd-font-body: "Segoe UI", "Microsoft YaHei UI", "PingFang SC", system-ui, sans-serif;
+        --kd-font-display: Bahnschrift, "Arial Narrow", "Segoe UI", "Microsoft YaHei UI", sans-serif;
+        --kd-font-mono: "Cascadia Mono", Consolas, ui-monospace, monospace;
+        --kd-shadow: 0 18px 42px rgba(2, 6, 12, 0.58), inset 0 1px 0 rgba(210, 244, 255, 0.08);
+        --kd-radius: 10px;
+      }
+
+      body[data-backdrop="harbor"] {
+        --kd-bg: #171c22;
+        --kd-glass: rgba(24, 21, 18, 0.78);
+        --kd-glass-strong: rgba(28, 24, 20, 0.90);
+        --kd-glass-soft: rgba(26, 22, 19, 0.62);
+        --kd-stroke: rgba(244, 196, 146, 0.26);
+        --kd-stroke-strong: rgba(244, 173, 104, 0.66);
+        --kd-accent: #f4ad68;
+        --kd-accent-soft: rgba(244, 173, 104, 0.18);
+        --kd-muted: #c8b8a7;
+      }
+
+      *,
+      *::before,
+      *::after {
+        box-sizing: border-box;
+      }
+
+      html,
+      body,
+      .kd-app {
+        width: 100%;
+        height: 100%;
+        margin: 0;
+        overflow: hidden;
+        background: var(--kd-bg);
+        color: var(--kd-ink);
+        font: 13.5px/1.42 var(--kd-font-body);
+        -webkit-font-smoothing: antialiased;
+        user-select: none;
+      }
+
+      .kd-app {
+        position: relative;
+        isolation: isolate;
+      }
+
+      .kd-canvas {
+        position: absolute;
+        inset: 0;
+        display: block;
+        width: 100%;
+        height: 100%;
+        z-index: 0;
+        cursor: crosshair;
+        touch-action: none;
+      }
+
+      .kd-canvas.is-dragging {
+        cursor: grabbing;
+      }
+
+      .kd-vignette {
+        position: absolute;
+        inset: 0;
+        z-index: 1;
+        pointer-events: none;
+        background:
+          radial-gradient(ellipse 72% 72% at 60% 48%, transparent 52%, rgba(4, 8, 14, 0.42) 100%),
+          linear-gradient(180deg, rgba(6, 10, 18, 0.48) 0%, transparent 14%, transparent 84%, rgba(5, 9, 16, 0.56) 100%);
+        transition: background 0.3s ease;
+      }
+
+      body[data-backdrop="harbor"] .kd-vignette {
+        background:
+          radial-gradient(ellipse 74% 72% at 60% 48%, transparent 58%, rgba(20, 15, 10, 0.26) 100%),
+          linear-gradient(180deg, rgba(20, 16, 12, 0.30) 0%, transparent 14%, transparent 84%, rgba(16, 12, 9, 0.42) 100%);
+      }
+
+      /* Center tactical reticle & hit-confirm flash */
+      .kd-reticle {
+        position: absolute;
+        left: calc(50% + 148px);
+        top: 50%;
+        transform: translate(-50%, -50%);
+        width: 28px;
+        height: 28px;
+        z-index: 2;
+        pointer-events: none;
+      }
+
+      .kd-reticle i {
+        position: absolute;
+        background: rgba(238, 250, 255, 0.78);
+        box-shadow: 0 0 3px rgba(0, 0, 0, 0.85);
+      }
+      .kd-reticle i:nth-child(1) { left: 13px; top: 2px; width: 2px; height: 7px; }
+      .kd-reticle i:nth-child(2) { left: 13px; bottom: 2px; width: 2px; height: 7px; }
+      .kd-reticle i:nth-child(3) { top: 13px; left: 2px; width: 7px; height: 2px; }
+      .kd-reticle i:nth-child(4) { top: 13px; right: 2px; width: 7px; height: 2px; }
+      .kd-reticle b {
+        position: absolute;
+        left: 13px;
+        top: 13px;
+        width: 2px;
+        height: 2px;
+        border-radius: 50%;
+        background: var(--kd-accent);
+      }
+
+      .kd-hitmark {
+        position: absolute;
+        left: calc(50% + 148px);
+        top: 50%;
+        width: 34px;
+        height: 34px;
+        transform: translate(-50%, -50%) scale(0.75);
+        z-index: 2;
+        pointer-events: none;
+        opacity: 0;
+        transition: opacity 0.06s linear;
+      }
+
+      .kd-hitmark.is-hit {
+        opacity: 1;
+        transform: translate(-50%, -50%) scale(1);
+      }
+
+      .kd-hitmark i {
+        position: absolute;
+        left: 16px;
+        top: 3px;
+        width: 2px;
+        height: 9px;
+        background: #ff5864;
+        transform-origin: 1px 14px;
+        box-shadow: 0 0 8px rgba(255, 70, 96, 0.85);
+      }
+      .kd-hitmark.is-head i {
+        background: #ffd45c;
+        box-shadow: 0 0 10px rgba(255, 212, 92, 0.95);
+      }
+      .kd-hitmark i:nth-child(1) { transform: rotate(45deg); }
+      .kd-hitmark i:nth-child(2) { transform: rotate(135deg); }
+      .kd-hitmark i:nth-child(3) { transform: rotate(225deg); }
+      .kd-hitmark i:nth-child(4) { transform: rotate(315deg); }
+
+      /* Transient CFM/Valorant-style Kill Banner */
+      .kd-banner {
+        position: absolute;
+        left: calc(50% + 148px);
+        bottom: 92px;
+        transform: translate(-50%, 10px) scale(0.92);
+        z-index: 2;
+        pointer-events: none;
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        padding: 8px 18px;
+        border-radius: 999px;
+        border: 1px solid var(--banner-accent, var(--kd-accent));
+        background: rgba(8, 13, 22, 0.84);
+        backdrop-filter: blur(10px);
+        box-shadow: 0 0 26px var(--banner-glow, rgba(66, 232, 255, 0.35)), inset 0 1px 0 rgba(255, 255, 255, 0.14);
+        opacity: 0;
+        transition: opacity 0.16s ease, transform 0.18s cubic-bezier(0.16, 0.9, 0.28, 1);
+      }
+
+      .kd-banner.is-visible {
+        opacity: 1;
+        transform: translate(-50%, 0) scale(1);
+      }
+
+      .kd-banner-streak {
+        font: 800 17px/1 var(--kd-font-display);
+        letter-spacing: 0.08em;
+        color: var(--banner-accent, var(--kd-accent));
+      }
+
+      .kd-banner-title {
+        font: 700 13.5px/1.1 var(--kd-font-body);
+        color: #f6fbff;
+      }
+
+      .kd-banner-pill {
+        padding: 2px 7px;
+        border-radius: 4px;
+        font: 700 11px/1.2 var(--kd-font-mono);
+        letter-spacing: 0.06em;
+        background: rgba(255, 72, 92, 0.24);
+        border: 1px solid rgba(255, 130, 120, 0.65);
+        color: #ffe8c0;
+      }
+
+      /* UI Chrome Layer */
+      .kd-ui {
+        position: absolute;
+        inset: 0;
+        z-index: 3;
+        pointer-events: none;
+      }
+
+      .kd-ui [hidden] {
+        display: none !important;
+      }
+
+      .kd-ui button,
+      .kd-ui a,
+      .kd-ui input {
+        font: inherit;
+        color: inherit;
+      }
+
+      .kd-ui :is(button, a, input):focus-visible {
+        outline: 2px solid var(--kd-accent);
+        outline-offset: 2px;
+      }
+
+      .kd-ui h1,
+      .kd-ui h2,
+      .kd-ui h3,
+      .kd-ui p {
+        margin: 0;
+      }
+
+      /* Top Studio Bar */
+      .kd-topbar {
+        position: absolute;
+        top: 12px;
+        left: 14px;
+        right: 14px;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        pointer-events: none;
+      }
+
+      .kd-brand {
+        pointer-events: auto;
+        display: flex;
+        align-items: center;
+        gap: 11px;
+        padding: 8px 14px 8px 11px;
+        border-radius: var(--kd-radius);
+        border: 1px solid var(--kd-stroke);
+        background: var(--kd-glass);
+        backdrop-filter: blur(16px);
+        -webkit-backdrop-filter: blur(16px);
+        box-shadow: var(--kd-shadow);
+      }
+
+      .kd-emblem {
+        width: 32px;
+        height: 32px;
+        color: var(--kd-accent);
+        flex: none;
+      }
+
+      .kd-brand h1 {
+        font: 700 14.5px/1.18 var(--kd-font-display), var(--kd-font-body);
+        letter-spacing: 0.05em;
+      }
+
+      .kd-subtitle {
+        margin-top: 2px;
+        font: 600 10px/1.2 var(--kd-font-mono);
+        letter-spacing: 0.14em;
+        color: var(--kd-muted);
+      }
+
+      .kd-top-controls {
+        pointer-events: auto;
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        flex-wrap: wrap;
+        justify-content: flex-end;
+      }
+
+      .kd-segment {
+        display: inline-flex;
+        align-items: center;
+        padding: 3px;
+        gap: 3px;
+        border-radius: var(--kd-radius);
+        border: 1px solid var(--kd-stroke);
+        background: var(--kd-glass);
+        backdrop-filter: blur(14px);
+        box-shadow: var(--kd-shadow);
+      }
+
+      .kd-seg-btn {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        padding: 6px 10px;
+        border: 1px solid transparent;
+        border-radius: 7px;
+        background: transparent;
+        color: var(--kd-muted);
+        font-size: 12px;
+        font-weight: 600;
+        cursor: pointer;
+        white-space: nowrap;
+        transition: background 0.16s ease, color 0.16s ease, border-color 0.16s ease;
+      }
+
+      .kd-seg-btn:hover {
+        color: var(--kd-ink);
+        background: rgba(255, 255, 255, 0.06);
+      }
+
+      .kd-seg-btn.is-active {
+        color: var(--kd-ink);
+        background: var(--kd-accent-soft);
+        border-color: var(--kd-stroke-strong);
+      }
+
+      .kd-nav-link {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        padding: 7px 11px;
+        border-radius: var(--kd-radius);
+        border: 1px solid var(--kd-stroke);
+        background: var(--kd-glass);
+        backdrop-filter: blur(14px);
+        color: var(--kd-ink);
+        text-decoration: none;
+        font-size: 12px;
+        font-weight: 600;
+        transition: border-color 0.16s ease, background 0.16s ease;
+      }
+
+      .kd-nav-link:hover {
+        border-color: var(--kd-stroke-strong);
+        background: var(--kd-glass-strong);
+      }
+
+      /* Left Control Dock */
+      .kd-dock {
+        pointer-events: auto;
+        position: absolute;
+        top: 68px;
+        left: 14px;
+        bottom: 74px;
+        width: 312px;
+        display: flex;
+        flex-direction: column;
+        border-radius: var(--kd-radius);
+        border: 1px solid var(--kd-stroke);
+        background: var(--kd-glass);
+        backdrop-filter: blur(16px);
+        -webkit-backdrop-filter: blur(16px);
+        box-shadow: var(--kd-shadow);
+        overflow: hidden;
+      }
+
+      .kd-dock-scroll {
+        flex: 1;
+        overflow-y: auto;
+        padding: 12px;
+        display: flex;
+        flex-direction: column;
+        gap: 12px;
+        scrollbar-width: thin;
+        scrollbar-color: rgba(140, 200, 230, 0.35) transparent;
+      }
+
+      .kd-section {
+        display: flex;
+        flex-direction: column;
+        gap: 7px;
+      }
+
+      .kd-section-head {
+        display: flex;
+        align-items: baseline;
+        justify-content: space-between;
+        gap: 8px;
+      }
+
+      .kd-kicker {
+        font: 700 10px/1 var(--kd-font-mono);
+        letter-spacing: 0.14em;
+        color: var(--kd-accent);
+      }
+
+      .kd-section-head h2 {
+        font-size: 12.5px;
+        font-weight: 700;
+        color: var(--kd-ink);
+      }
+
+      /* Archetype Cards */
+      .kd-arch-list {
+        display: flex;
+        flex-direction: column;
+        gap: 5px;
+      }
+
+      .kd-arch-btn {
+        display: flex;
+        align-items: center;
+        gap: 9px;
+        width: 100%;
+        padding: 7px 9px;
+        border-radius: 8px;
+        border: 1px solid rgba(150, 200, 230, 0.14);
+        background: rgba(255, 255, 255, 0.025);
+        text-align: left;
+        cursor: pointer;
+        transition: border-color 0.15s ease, background 0.15s ease, transform 0.12s ease;
+      }
+
+      .kd-arch-btn:hover {
+        background: rgba(255, 255, 255, 0.06);
+        border-color: rgba(150, 210, 240, 0.34);
+      }
+
+      .kd-arch-btn.is-active {
+        background: var(--kd-accent-soft);
+        border-color: var(--kd-stroke-strong);
+        box-shadow: inset 2px 0 0 var(--kd-accent);
+      }
+
+      .kd-arch-key {
+        width: 20px;
+        height: 20px;
+        border-radius: 5px;
+        display: grid;
+        place-items: center;
+        flex: none;
+        font: 700 11px/1 var(--kd-font-mono);
+        background: rgba(255, 255, 255, 0.07);
+        color: var(--kd-muted);
+      }
+
+      .kd-arch-btn.is-active .kd-arch-key {
+        background: var(--kd-accent);
+        color: #061018;
+      }
+
+      .kd-arch-meta {
+        flex: 1;
+        min-width: 0;
+        display: flex;
+        flex-direction: column;
+        gap: 1px;
+      }
+
+      .kd-arch-title {
+        font-size: 12.5px;
+        font-weight: 700;
+        color: var(--kd-ink);
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+
+      .kd-arch-skin {
+        font-size: 11px;
+        color: var(--kd-muted);
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+
+      .kd-swatches {
+        display: flex;
+        align-items: center;
+        gap: 3px;
+        flex: none;
+      }
+
+      .kd-swatch {
+        width: 9px;
+        height: 9px;
+        border-radius: 50%;
+        border: 1px solid rgba(255, 255, 255, 0.35);
+      }
+
+      /* Controls Grid */
+      .kd-btn-row {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 6px;
+      }
+
+      .kd-btn-row-3 {
+        display: grid;
+        grid-template-columns: repeat(3, 1fr);
+        gap: 5px;
+      }
+
+      .kd-btn {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 5px;
+        padding: 7px 8px;
+        border-radius: 7px;
+        border: 1px solid rgba(150, 200, 230, 0.22);
+        background: rgba(255, 255, 255, 0.045);
+        color: var(--kd-ink);
+        font-size: 12px;
+        font-weight: 600;
+        cursor: pointer;
+        transition: background 0.14s ease, border-color 0.14s ease, transform 0.1s ease;
+      }
+
+      .kd-btn:hover {
+        background: rgba(255, 255, 255, 0.09);
+        border-color: var(--kd-stroke-strong);
+      }
+
+      .kd-btn:active {
+        transform: scale(0.98);
+      }
+
+      .kd-btn.is-active {
+        background: var(--kd-accent-soft);
+        border-color: var(--kd-stroke-strong);
+        color: #ffffff;
+      }
+
+      .kd-btn.is-primary {
+        background: linear-gradient(135deg, rgba(46, 212, 255, 0.26), rgba(32, 138, 216, 0.22));
+        border-color: var(--kd-stroke-strong);
+        color: #f4fdff;
+        font-weight: 700;
+      }
+
+      body[data-backdrop="harbor"] .kd-btn.is-primary {
+        background: linear-gradient(135deg, rgba(255, 152, 62, 0.34), rgba(226, 98, 36, 0.24));
+      }
+
+      .kd-btn.is-hot {
+        background: rgba(255, 68, 98, 0.20);
+        border-color: rgba(255, 102, 128, 0.62);
+        color: #ffe6eb;
+      }
+
+      .kd-btn kbd {
+        padding: 1px 4px;
+        border-radius: 4px;
+        font: 600 10px/1.2 var(--kd-font-mono);
+        background: rgba(0, 0, 0, 0.35);
+        color: var(--kd-muted);
+      }
+
+      /* Audio Panel */
+      .kd-audio-row {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+      }
+
+      .kd-vol-slider {
+        flex: 1;
+        accent-color: var(--kd-accent);
+        cursor: pointer;
+      }
+
+      .kd-meter-wrap {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        padding: 6px 8px;
+        border-radius: 7px;
+        border: 1px solid rgba(150, 200, 230, 0.15);
+        background: rgba(4, 8, 14, 0.55);
+      }
+
+      .kd-wave-canvas {
+        flex: 1;
+        height: 30px;
+        display: block;
+        border-radius: 4px;
+      }
+
+      .kd-db-readout {
+        width: 58px;
+        text-align: right;
+        font: 700 11px/1.2 var(--kd-font-mono);
+        color: var(--kd-accent);
+      }
+
+      .kd-hint {
+        font-size: 11px;
+        color: var(--kd-muted);
+        line-height: 1.38;
+      }
+
+      /* Bottom Telemetry & Stage Bar */
+      .kd-bottombar {
+        pointer-events: auto;
+        position: absolute;
+        left: 14px;
+        right: 14px;
+        bottom: 12px;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 14px;
+        padding: 9px 14px;
+        border-radius: var(--kd-radius);
+        border: 1px solid var(--kd-stroke);
+        background: var(--kd-glass);
+        backdrop-filter: blur(16px);
+        -webkit-backdrop-filter: blur(16px);
+        box-shadow: var(--kd-shadow);
+      }
+
+      .kd-stages {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        flex: 1;
+        max-width: 520px;
+      }
+
+      .kd-stage-pill {
+        flex: 1;
+        display: flex;
+        flex-direction: column;
+        gap: 3px;
+        padding: 4px 8px;
+        border-radius: 6px;
+        border: 1px solid rgba(150, 200, 230, 0.14);
+        background: rgba(255, 255, 255, 0.025);
+        transition: border-color 0.12s ease, background 0.12s ease;
+      }
+
+      .kd-stage-pill.is-active {
+        border-color: var(--kd-stroke-strong);
+        background: var(--kd-accent-soft);
+      }
+
+      .kd-stage-head {
+        display: flex;
+        justify-content: space-between;
+        font: 700 10.5px/1 var(--kd-font-mono);
+        color: var(--kd-muted);
+      }
+
+      .kd-stage-pill.is-active .kd-stage-head {
+        color: var(--kd-ink);
+      }
+
+      .kd-stage-bar {
+        height: 3px;
+        border-radius: 2px;
+        background: rgba(255, 255, 255, 0.10);
+        overflow: hidden;
+      }
+
+      .kd-stage-bar i {
+        display: block;
+        height: 100%;
+        width: 0%;
+        background: var(--kd-accent);
+      }
+
+      .kd-metrics {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        flex-wrap: wrap;
+        justify-content: flex-end;
+      }
+
+      .kd-metric {
+        display: flex;
+        flex-direction: column;
+        align-items: flex-end;
+      }
+
+      .kd-metric-label {
+        font: 600 9.5px/1.1 var(--kd-font-mono);
+        letter-spacing: 0.08em;
+        color: var(--kd-muted);
+        text-transform: uppercase;
+      }
+
+      .kd-metric-val {
+        font: 700 12.5px/1.25 var(--kd-font-mono);
+        color: var(--kd-ink);
+      }
+
+      .kd-metric-val.is-ok { color: var(--kd-green); }
+      .kd-metric-val.is-warn { color: var(--kd-amber); }
+      .kd-metric-val.is-bad { color: var(--kd-crimson); }
+
+      @media (max-width: 960px) {
+        .kd-dock {
+          width: 268px;
+        }
+        .kd-reticle,
+        .kd-hitmark,
+        .kd-banner {
+          left: calc(50% + 124px);
+        }
+      }
+
+      @media (max-width: 720px) {
+        .kd-dock {
+          top: auto;
+          bottom: 66px;
+          left: 10px;
+          right: 10px;
+          width: auto;
+          max-height: 40vh;
+        }
+        .kd-reticle,
+        .kd-hitmark,
+        .kd-banner {
+          left: 50%;
+        }
+        .kd-stages {
+          display: none;
+        }
+      }
+    </style>
+  </head>
+  <body data-backdrop="cyber">
+    <main id="kill-demo-app" class="kd-app">
+      <canvas id="kill-demo-canvas" class="kd-canvas" aria-label="余烬港击杀特效 3D 实验室视口"></canvas>
+      <div class="kd-vignette" aria-hidden="true"></div>
+
+      <div class="kd-reticle" aria-hidden="true"><i></i><i></i><i></i><i></i><b></b></div>
+      <div id="kd-hitmark" class="kd-hitmark" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
+
+      <div id="kd-banner" class="kd-banner" role="status" aria-live="polite">
+        <span id="kd-banner-streak" class="kd-banner-streak">1×</span>
+        <span id="kd-banner-title" class="kd-banner-title">灰烬粉尘爆散</span>
+        <span id="kd-banner-pill" class="kd-banner-pill" hidden>爆头</span>
+      </div>
+
+      <div class="kd-ui">
+        <header class="kd-topbar">
+          <div class="kd-brand">
+            <div class="kd-emblem" aria-hidden="true">
+              <svg viewBox="0 0 36 36" fill="none">
+                <polygon points="18,2 33,10 33,26 18,34 3,26 3,10" stroke="currentColor" stroke-width="1.5" />
+                <circle cx="18" cy="18" r="7" stroke="currentColor" stroke-opacity="0.55" stroke-width="1.3" />
+                <path d="M18 6V12M18 24V30M6 18H12M24 18H30" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
+                <circle cx="18" cy="18" r="2.2" fill="currentColor" />
+              </svg>
+            </div>
+            <div>
+              <h1>余烬港 · 击杀特效实验室</h1>
+              <p class="kd-subtitle">KILL-FINISHER VFX + WEBAUDIO LAB // ZERO-LOCK 3D</p>
+            </div>
+          </div>
+
+          <div class="kd-top-controls">
+            <div class="kd-segment" role="group" aria-label="光照与场景切换">
+              <button type="button" class="kd-seg-btn is-active" data-backdrop-btn="cyber">霓虹夜汐</button>
+              <button type="button" class="kd-seg-btn" data-backdrop-btn="harbor">白昼旧港</button>
+            </div>
+
+            <div class="kd-segment" role="group" aria-label="特效质量档位">
+              <button type="button" class="kd-seg-btn is-active" data-quality-btn="full">Full</button>
+              <button type="button" class="kd-seg-btn" data-quality-btn="clean">Clean</button>
+              <button type="button" class="kd-seg-btn" data-quality-btn="off">Off</button>
+            </div>
+
+            <a href="./armory.html" class="kd-nav-link">军械库</a>
+            <a href="./index.html" class="kd-nav-link">主游戏</a>
+          </div>
+        </header>
+
+        <aside class="kd-dock" aria-label="击杀特效控制面板">
+          <div class="kd-dock-scroll">
+            <section class="kd-section">
+              <div class="kd-section-head">
+                <span class="kd-kicker">01 // SKIN FINISHERS</span>
+                <h2>皮肤专属击杀特效 (1-6)</h2>
+              </div>
+              <div id="kd-arch-list" class="kd-arch-list" role="radiogroup" aria-label="选择武器皮肤击杀特效"></div>
+            </section>
+
+            <section class="kd-section">
+              <div class="kd-section-head">
+                <span class="kd-kicker">02 // COMBAT TRIGGER</span>
+                <h2>打击与连杀测试</h2>
+              </div>
+              <div class="kd-btn-row">
+                <button type="button" id="kd-fire-btn" class="kd-btn is-primary">开火击杀 <kbd>Space</kbd></button>
+                <button type="button" id="kd-chain-btn" class="kd-btn">1x–5x 连杀 <kbd>C</kbd></button>
+              </div>
+              <div class="kd-btn-row">
+                <button type="button" id="kd-body-btn" class="kd-btn is-active">躯干击杀</button>
+                <button type="button" id="kd-head-btn" class="kd-btn">精准爆头 <kbd>H</kbd></button>
+              </div>
+              <div class="kd-btn-row">
+                <button type="button" id="kd-sightline-btn" class="kd-btn is-active">视线活靶：开</button>
+                <button type="button" id="kd-cam-reset-btn" class="kd-btn">重置镜头</button>
+              </div>
+            </section>
+
+            <section class="kd-section">
+              <div class="kd-section-head">
+                <span class="kd-kicker">03 // SLOW-MO &amp; STEP</span>
+                <h2>慢动作与单帧审视</h2>
+              </div>
+              <div class="kd-btn-row-3">
+                <button type="button" class="kd-btn is-active" data-timescale="1">1.0×</button>
+                <button type="button" class="kd-btn" data-timescale="0.35">0.35×</button>
+                <button type="button" class="kd-btn" data-timescale="0.15">0.15×</button>
+              </div>
+              <div class="kd-btn-row">
+                <button type="button" id="kd-pause-btn" class="kd-btn">暂停 <kbd>P</kbd></button>
+                <button type="button" id="kd-step-btn" class="kd-btn">+16.6ms <kbd>.</kbd></button>
+              </div>
+            </section>
+
+            <section class="kd-section">
+              <div class="kd-section-head">
+                <span class="kd-kicker">04 // WEBAUDIO SFX</span>
+                <h2>击杀音效与实时电平</h2>
+              </div>
+              <div class="kd-audio-row">
+                <button type="button" id="kd-mute-btn" class="kd-btn" style="min-width: 74px;">声音：开</button>
+                <input id="kd-volume" class="kd-vol-slider" type="range" min="0" max="1" step="0.02" value="0.58" aria-label="击杀音效音量" />
+              </div>
+              <div class="kd-meter-wrap">
+                <canvas id="kd-wave-canvas" class="kd-wave-canvas" width="210" height="30" aria-label="实时音频波形"></canvas>
+                <span id="kd-peak-db" class="kd-db-readout">-∞ dB</span>
+              </div>
+              <p class="kd-hint">左键点击视口开火击杀 · 拖拽旋转视角 · 滚轮缩放 · 无指针锁定</p>
+            </section>
+          </div>
+        </aside>
+
+        <footer class="kd-bottombar">
+          <div class="kd-stages" aria-label="三阶段毫秒级演出进度">
+            <div class="kd-stage-pill" data-stage-pill="impact">
+              <div class="kd-stage-head"><span>1. 0–45ms 冲击</span><span id="kd-elapsed-ms">0 ms</span></div>
+              <div class="kd-stage-bar"><i id="kd-bar-impact"></i></div>
+            </div>
+            <div class="kd-stage-pill" data-stage-pill="motif">
+              <div class="kd-stage-head"><span>2. 45–380ms 演出</span><span>MOTIF</span></div>
+              <div class="kd-stage-bar"><i id="kd-bar-motif"></i></div>
+            </div>
+            <div class="kd-stage-pill" data-stage-pill="clear">
+              <div class="kd-stage-head"><span>3. 380–850ms 退场</span><span>CLEAR</span></div>
+              <div class="kd-stage-bar"><i id="kd-bar-clear"></i></div>
+            </div>
+          </div>
+
+          <div class="kd-metrics">
+            <div class="kd-metric">
+              <span class="kd-metric-label">DRAW CALLS</span>
+              <span id="kd-stat-calls" class="kd-metric-val">0</span>
+            </div>
+            <div class="kd-metric">
+              <span class="kd-metric-label">PARTICLES</span>
+              <span id="kd-stat-particles" class="kd-metric-val">0</span>
+            </div>
+            <div class="kd-metric">
+              <span class="kd-metric-label">SIGHTLINE α</span>
+              <span id="kd-stat-sightline" class="kd-metric-val is-ok">0.00</span>
+            </div>
+            <div class="kd-metric">
+              <span class="kd-metric-label">STREAK</span>
+              <span id="kd-stat-streak" class="kd-metric-val">1×</span>
+            </div>
+            <div class="kd-metric">
+              <span class="kd-metric-label">FPS</span>
+              <span id="kd-stat-fps" class="kd-metric-val">60</span>
+            </div>
+          </div>
+        </footer>
+      </div>
+    </main>
+
+    <script type="module" src="/src/kill-demo.js"></script>
+  </body>
+</html>

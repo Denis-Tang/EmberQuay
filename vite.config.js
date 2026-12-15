@@ -20,6 +20,7 @@ export default defineConfig({
       input: {
         main: resolve(__dirname, 'index.html'),
         armory: resolve(__dirname, 'armory.html'),
+        killDemo: resolve(__dirname, 'kill-demo.html'),
       },
     },
   },

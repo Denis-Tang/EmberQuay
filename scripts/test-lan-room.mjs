@@ -169,6 +169,38 @@ for (const [i, map] of GATE_MAPS.entries()) {
   });
 }
 
+test('LAN broadcasts validated hand styles without changing room dyes or requiring the field', { timeout: 15000 }, async t => {
+  const { url } = await serve(t, { botCount: 0 });
+  const [host, guest] = await Promise.all([client(url), client(url)]);
+  const owner = await enter(host, '房主', { map: 'cyber' });
+  const other = await enter(guest, '访客');
+  const lobby = await confirmLayouts(host, [host, guest], 'cyber');
+  const dyes = [playerIn(lobby, owner.id).appearance, playerIn(lobby, other.id).appearance];
+  host.send({ type: 'start' });
+  await Promise.all([host.wait('state'), guest.wait('state')]);
+  host.send(input(0, { handStyle: { id: 'luminous' } }));
+  guest.send(input(0));
+  const initial = await guest.wait('state', s => s.players.every(p => p.ack === 0));
+  assert.ok(initial.players.every(p => !Object.hasOwn(p, 'handStyle')));
+  const updates = [
+    [{ handStyle: 'luminous' }, 'luminous'],
+    [{ handStyle: 'unknown' }, 'luminous'],
+    [{}, 'luminous'],
+    [{ handStyle: 'tactical' }, 'tactical'],
+    [{ handStyle: 'shadow' }, 'shadow'],
+  ];
+  for (const [i, [fields, style]] of updates.entries()) {
+    const seq = i + 1;
+    if (seq === 3) host.send(input(1, { handStyle: 'shadow' }));
+    host.send(input(seq, fields));
+    const state = await guest.wait('state', s => playerIn(s, owner.id)?.ack === seq);
+    const a = playerIn(state, owner.id), b = playerIn(state, other.id);
+    assert.equal(a.handStyle, style);
+    assert.ok(!Object.hasOwn(b, 'handStyle'));
+    assert.deepEqual([a.appearance, b.appearance], dyes);
+  }
+});
+
 test('start requires the current local layout from each online player after joining, switching maps or reconnecting', { timeout: 15000 }, async t => {
   const { url } = await serve(t, { botCount: 0 });
   const a = await client(url);

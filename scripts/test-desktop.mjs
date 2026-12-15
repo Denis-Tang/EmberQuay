@@ -123,6 +123,7 @@ test('desktop lan-host status(), DHCP stale-IP fallback, and atomic closeToSolo(
   writeFileSync(join(dir, 'room-settings.json'), JSON.stringify({ allowFriends: true, address: '192.168.250.99', password: null }));
   const lan = createLanHost({
     webRoot: 'dist', userData: dir, log,
+    restorePort: 0, // A running desktop room may already own the default LAN port.
     getInterfaces: () => ({
       'vEthernet (WSL)': [{ family: 'IPv4', internal: false, address: '172.29.0.1' }],
       'Wi-Fi': [{ family: 'IPv4', internal: false, address: bindable }],

@@ -1179,9 +1179,10 @@ export function createKillFinisherSystem(root, { maxConcurrent = 6, quality = 'f
   }
 
   function clearPoolInstance(pool, idx) {
+    const alpha = idx * 4 + 3;
+    if (!pool.tintArray[alpha]) return;
     pool.mesh.setMatrixAt(idx, _zeroMat4);
-    const o = idx * 4;
-    pool.tintArray[o + 3] = 0;
+    pool.tintArray[alpha] = 0;
     pool.dirty = true;
   }
 
@@ -2566,7 +2567,7 @@ export function createKillFinisherSystem(root, { maxConcurrent = 6, quality = 'f
   }
 
   function update(dt, cameraPosition) {
-    if (disposed) return;
+    if (disposed || lastStats.activeCount === 0) return;
     const step = Number.isFinite(dt) && dt > 0 ? dt : 0;
     const hasCam = !!cameraPosition;
     if (hasCam) readVec3(cameraPosition, _cam, 0, 1.6, 5);
@@ -2611,17 +2612,16 @@ export function createKillFinisherSystem(root, { maxConcurrent = 6, quality = 'f
   function clear() {
     for (let i = 0; i < slots.length; i++) {
       if (slots[i].active) deactivateSlot(slots[i]);
-      else clearSlotParticles(i);
     }
     for (let i = 0; i < allPools.length; i++) allPools[i].visibleCount = 0;
     flushPoolsAndStats(0, 0, 0, 0);
   }
 
   function setQuality(mode) {
-    if (mode !== 'full' && mode !== 'clean' && mode !== 'off') return qualityMode;
+    if (disposed || mode === qualityMode || (mode !== 'full' && mode !== 'clean' && mode !== 'off')) return qualityMode;
     qualityMode = mode;
-    if (mode === 'off') clear();
-    lastStats.quality = qualityMode;
+    // Active slots were prepared for the old mode (different particles, timing and visibility).
+    clear();
     return qualityMode;
   }
 
@@ -2639,6 +2639,7 @@ export function createKillFinisherSystem(root, { maxConcurrent = 6, quality = 'f
     if (disposed) return;
     clear();
     disposed = true;
+    for (const pool of allPools) pool.mesh.dispose();
     for (const key in sharedGeos) sharedGeos[key].dispose();
     for (let i = 0; i < disposableSlotGeos.length; i++) disposableSlotGeos[i].dispose();
     for (let i = 0; i < disposableMaterials.length; i++) disposableMaterials[i].dispose();

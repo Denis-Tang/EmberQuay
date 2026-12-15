@@ -10,7 +10,7 @@ function bestPhysicalAddress(candidates) {
     ?? candidates.find(c => !c.virtual)?.address;
 }
 
-export function createLanHost({ webRoot, log, userData, onActivity, onStatus, getInterfaces = networkInterfaces }) {
+export function createLanHost({ webRoot, log, userData, onActivity, onStatus, getInterfaces = networkInterfaces, restorePort = LAN_PORT }) {
   let core, room, local, hostToken, current, store, lastStatusKey = '';
   function remember(address) {
     if (!store || (store.settings.allowFriends === Boolean(address) && store.settings.address === address)) return;
@@ -68,7 +68,7 @@ export function createLanHost({ webRoot, log, userData, onActivity, onStatus, ge
       room.setAccepting(false);
       if (store.settings.allowFriends) {
         const target = resolveSavedAddress(store.settings.address, lanCandidates(getInterfaces()));
-        try { await start(target); }
+        try { await start(target, restorePort); }
         catch { store.warning += ' 无法恢复邀请，请重新选择网卡并检查端口。'; }
       }
       core.onChange(() => {

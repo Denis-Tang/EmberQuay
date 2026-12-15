@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { createFriends } from './friends.mjs';
-import { normalizeStyles } from '../src/viewmodel-styles.js';
+import { normalizeStyles, STYLE_IDS } from '../src/viewmodel-styles.js';
 import { BUTTONS, LAN_INPUT_PROTOCOL, PITCH_LIMIT, SUBSTEP, validInputButtons, yawAngle } from '../src/lan-movement.js';
 import { DEFAULT_BOT_COUNT, DEFAULT_BOT_DIFFICULTY, isBotCount, isBotDifficulty, normalizeBotCount, normalizeBotDifficulty } from '../src/bot-gunner.js';
 
@@ -21,11 +21,13 @@ const parseName = value => {
 };
 
 function readInput(message) {
-  const { seq, yaw, pitch, weapon, heavy, view, active = false, aimTap, fireTap, autoRezoom } = message;
+  const { seq, yaw, pitch, weapon, heavy, view, active = false, aimTap, fireTap, autoRezoom, handStyle, weaponStyle } = message;
   if (!Number.isSafeInteger(seq) || seq < 0 || !Number.isFinite(yaw) || !Number.isFinite(pitch) ||
       Math.abs(pitch) > Math.PI / 2 || !WEAPONS.includes(weapon) ||
       !validInputButtons(message)) return null;
   return { seq, yaw: yaw % (2 * Math.PI), pitch, weapon, heavy, active, aimTap, fireTap, autoRezoom,
+    ...(handStyle !== undefined ? { handStyle } : {}),
+    ...(STYLE_IDS.includes(weaponStyle) ? { weaponStyle } : {}),
     ...(Number.isFinite(view) ? { view } : {}),
     ...Object.fromEntries(BUTTONS.map(button => [button, message[button]])) };
 }

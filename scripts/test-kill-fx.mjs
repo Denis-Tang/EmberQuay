@@ -3,6 +3,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import * as THREE from 'three';
+import { loadSettings, saveSettings } from '../src/controls.js';
 import {
   KILL_FX_ARCHETYPES,
   resolveKillFinisherId,
@@ -84,6 +85,24 @@ class MockAudioContext {
     return { duration: length / rate, sampleRate: rate, length, getChannelData: i => data[i] };
   }
 }
+
+test('kill effects default to full on upgrade and persist each supported setting', () => {
+  const previous = globalThis.localStorage;
+  const store = new Map();
+  globalThis.localStorage = { getItem: key => store.get(key), setItem: (key, value) => store.set(key, value) };
+  try {
+    saveSettings({ volume: 0 });
+    assert.equal(loadSettings().killFxQuality, 'full');
+    for (const killFxQuality of ['off', 'clean', 'full', 'invalid']) {
+      saveSettings({ ...loadSettings(), killFxQuality });
+      assert.equal(loadSettings().killFxQuality, killFxQuality === 'invalid' ? 'full' : killFxQuality);
+      assert.equal(loadSettings().volume, 0);
+    }
+  } finally {
+    if (previous === undefined) delete globalThis.localStorage;
+    else globalThis.localStorage = previous;
+  }
+});
 
 test('resolveKillFinisherId maps all 9 EmberQuay (weapon, style) combinations and falls back cleanly', () => {
   const expected = [

@@ -52,18 +52,26 @@ export function beginReload(p) {
 }
 
 /** Horizontal steering, aim/sprint flags, jump impulse and the collision step. */
-export function moveActor(world, p, dt, c, edges) {
+export function moveActor(world, p, dt, c, edges, yawDelta = 0) {
   let ahead = Number(c?.forward ?? false) - Number(c?.back ?? false);
   let across = Number(c?.right ?? false) - Number(c?.left ?? false);
   const n = Math.hypot(ahead, across);
   if (n > 1) { ahead /= n; across /= n; }
   const crouch = c?.crouch ?? false, low = crouch || p.crouch > 0;
   if (p.weapon !== 'sniper') p.aim = Boolean(c?.aim && p.weapon === 'rifle' && !p.equipFor && !p.reloadFor);
+  const wasSprinting = p.sprint;
   p.sprint = Boolean(c?.sprint && ahead > 0 && !low && !p.aim && !p.reloadFor && !c.fire && !c.heavy && !(edges & (FIRE | HEAVY)));
   const speed = (low ? (p.aim ? 1.76 : 2.32) : p.sprint ? 7.05 : p.aim ? 3.0 : 5.35) * (p.weapon === 'knife' ? 1.12 : 1);
   const s = Math.sin(p.yaw), cos = Math.cos(p.yaw);
   const response = n ? (p.grounded ? (crouch ? 22 : 17) : 4.4) : 22;
   const blend = 1 - Math.exp(-response*dt);
+  if (wasSprinting && p.sprint && p.grounded && !(edges & JUMP) && !across && Math.abs(yawDelta) > Math.PI*dt) {
+    const back = p.vx*s + p.vz*cos;
+    if (back > 0 && back + (-speed-back)*blend > 0) {
+      const side = (p.vx*cos - p.vz*s)*Math.max(0, 1-back/speed);
+      p.vx = side*cos; p.vz = -side*s;
+    }
+  }
   p.vx += ((across*cos - ahead*s)*speed - p.vx)*blend;
   p.vz += ((-across*s - ahead*cos)*speed - p.vz)*blend;
   if ((edges & JUMP) && p.grounded) { p.vy = JUMP_SPEED; p.grounded = false; }
@@ -76,6 +84,7 @@ export function moveActor(world, p, dt, c, edges) {
  * {ammo, reserve}; a missing entry simply cannot reload.
  */
 export function stepMovement(world, p, dt, c, edges) {
+  const oldYaw = p.yaw;
   const aimTap = Boolean(edges & SCOPE);
   const lockedAtPress = aimTap && scopeLocked(p.equipFor, p.reloadFor, p.loadout.sniper?.cooldown);
   p.equipFor = p.equipFor > dt+EPS ? p.equipFor-dt : 0;
@@ -110,6 +119,6 @@ export function stepMovement(world, p, dt, c, edges) {
     p.aim = scope.aiming;
     p.rezoom = scope.rezoom;
   }
-  moveActor(world, p, dt, c, edges);
+  moveActor(world, p, dt, c, edges, yawAngle(p.yaw-oldYaw));
   return scope;
 }

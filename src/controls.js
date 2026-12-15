@@ -73,6 +73,7 @@ export function loadSettings() {
     quality: QUALITY_IDS.includes(saved?.quality) ? saved.quality : 'auto',
     frameRate: ['full', 'half'].includes(saved?.frameRate) ? saved.frameRate : 'full',
     autoRezoom: saved?.autoRezoom !== false,
+    killFxQuality: ['full', 'clean', 'off'].includes(saved?.killFxQuality) ? saved.killFxQuality : 'full',
     volume: numberSetting(saved?.volume, 0.65, 0, 1),
     sensitivity: numberSetting(saved?.sensitivity, 1, 0.3, 2.5),
     botCount: isBotCount(saved?.botCount) ? saved.botCount : DEFAULT_BOT_COUNT,

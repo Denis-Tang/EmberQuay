@@ -1,4 +1,5 @@
 import { STEP_RANGE } from './footsteps.js';
+import { scheduleKillFinisherOnContext } from './kill-fx-audio.js';
 
 const clamp = (value, min, max) => Math.min(max, Math.max(min, value));
 const floor = 0.0001;
@@ -374,10 +375,17 @@ export function createAudio() {
     else tone(t, .085, .054, 260, 95, 'sine', 0, .002);
   }
 
-  function kill(streak = 1) {
+  function kill(streak = 1, options) {
     const t = time();
     if (!Number.isFinite(t)) return;
     const tier = Number.isFinite(streak) ? clamp(Math.floor(streak), 1, resolutions.length) : 1;
+    const { weapon, style, head, quality } = options ?? {};
+    if (quality === 'full' || quality === 'clean') {
+      // Replace the badge cue, not the hit cue; use the existing gameplay master and limiter.
+      scheduleKillFinisherOnContext(ctx, bus, noiseBuffer, { weapon, style, head, quality, streak: tier, startTime: t });
+      return;
+    }
+    // Off and legacy callers keep the original three-note feedback.
     const note = resolutions[tier - 1];
     // Leave room for the hit cue, then resolve in the center of the stereo field.
     tone(t + .036, .1, .106, 448, 440, 'triangle', 0, .003);

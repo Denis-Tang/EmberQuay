@@ -290,7 +290,7 @@ test('four-player lifecycle, host authority, reconnection, expiry and reliable r
   const lobby = await a.wait('room');
   assert.equal(owner.name, '房主');
   const members = lobby.players.map(({ id, name, connected, ready }) => ({ id, name, connected, ready }));
-  assert.deepEqual({ ...lobby, players: members }, { type: 'room', roomId: '1', botCount: 0, tickRate: 60, phase: 'lobby', hostId: owner.id, map: 'cyber',
+  assert.deepEqual({ ...lobby, players: members }, { type: 'room', roomId: '1', botCount: 0, botDifficulty: 'standard', tickRate: 60, phase: 'lobby', hostId: owner.id, map: 'cyber',
     players: [{ id: owner.id, name: '房主', connected: true, ready: false }], matchId: null, layoutVersion: lobby.layoutVersion });
   assert.ok(lobby.layoutVersion);
   a.send({ type: 'start' });
@@ -400,7 +400,7 @@ test('discovery lists only two fixed rooms, with isolated maps, host commands an
   for (const room of empty.rooms) {
     assert.ok(GATE_MAPS.includes(room.map));
     assert.deepEqual(room, { id: room.id, phase: 'empty', hostName: null, map: room.map,
-      time: null, humans: 0, maxPlayers: 4, botCount: 0, joinable: true });
+      time: null, humans: 0, maxPlayers: 4, botCount: 0, botDifficulty: 'standard', joinable: true });
   }
   observer.send({ type: 'join', roomId: '3', name: '第三房' });
   assert.match((await observer.wait('error')).message, /房间|对局/);

@@ -2,6 +2,7 @@ import { createSnapshotBuffer, lanInterpolationOptions } from './lan-interp.js';
 import { LAN_INPUT_PROTOCOL } from './lan-movement.js';
 import { desktopServer } from './lan-endpoint.js';
 import { isDistrict } from './districts.js';
+import { isBotCount, isBotDifficulty } from './bot-gunner.js';
 
 export const RECONNECT_BACKOFF_MS = [300, 800, 1600, 2800];
 export const RECONNECT_WINDOW_MS = 8_000;
@@ -49,6 +50,8 @@ export function connectLanSession({
   map,
   district = 'cyber',
   primary = 'rifle',
+  botCount: initialBotCount,
+  botDifficulty: initialBotDifficulty,
   video: videoPref = 'auto',
   single: initialSingle = Boolean(owner),
   onRoomChange,
@@ -362,7 +365,11 @@ export function connectLanSession({
       if (socket !== ws || left) return;
       connection = 'open';
       if (ticket) {
-        requestJoin({ roomId: '1', name: '房主', map: initialMap, primary: chosenPrimary, hostToken: ticket.hostToken });
+        requestJoin({
+          roomId: '1', name: '房主', map: initialMap, primary: chosenPrimary, hostToken: ticket.hostToken,
+          ...(isBotCount(initialBotCount) && { botCount: initialBotCount }),
+          ...(isBotDifficulty(initialBotDifficulty) && { botDifficulty: initialBotDifficulty }),
+        });
         ticket = null;
       } else tryResume();
       emitStatus();
@@ -552,6 +559,20 @@ export function connectLanSession({
     pause() { return Boolean(room?.phase === 'playing' && send({ type: 'pause', matchId: room.matchId })); },
     resume() { return Boolean(room?.phase === 'playing' && send({ type: 'resume', matchId: room.matchId })); },
     setPassword(password) { return id != null && send({ type: 'password', password }); },
+    setBotConfig({ botCount, botDifficulty } = {}) {
+      if (id == null) return false;
+      const payload = { type: 'botConfig' };
+      if (botCount !== undefined) {
+        if (!isBotCount(botCount)) return false;
+        payload.botCount = botCount;
+      }
+      if (botDifficulty !== undefined) {
+        if (!isBotDifficulty(botDifficulty)) return false;
+        payload.botDifficulty = botDifficulty;
+      }
+      if (payload.botCount === undefined && payload.botDifficulty === undefined) return false;
+      return send(payload);
+    },
     kick(playerId) { return id != null && send({ type: 'kick', id: playerId }); },
     setPrimary(next) {
       if (!validPrimary(next)) return false;

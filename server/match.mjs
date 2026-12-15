@@ -1,6 +1,6 @@
 import {BODY_RADIUS, bodyHeight, eyeHeight, playerFits} from '../src/player-collision.js';
 import {BOT_NAMES, canSee, chest, createLanBots} from './lan-bots.mjs';
-import {BOT_SPAWN_SHIELD, SHOT_RANGE, botDamage} from '../src/bot-gunner.js';
+import {BOT_SPAWN_SHIELD, DEFAULT_BOT_DIFFICULTY, SHOT_RANGE, botDamage, isBotCount, isBotDifficulty} from '../src/bot-gunner.js';
 import {traceLanHitboxes} from '../src/lan-hitboxes.js';
 import {BUTTONS, EPS, FIRE, HEAVY, JUMP, LAN_WEAPONS as WEAPONS, PITCH_LIMIT, SUBSTEP as MAX_STEP,
   inputEdges, stepMovement, validInputButtons, yawAngle} from '../src/lan-movement.js';
@@ -12,6 +12,7 @@ const FIRST_SPAWN_SHIELD = 1.25, RESPAWN_SHIELD = 1.55;
 const DEEP_INPUT_DEPTH = 2, DEEP_INPUT_SLICES = 6;
 const HISTORY_SECONDS = .3, MAX_REWIND = .2, HISTORY_SIZE = Math.ceil(HISTORY_SECONDS/MAX_STEP)+1;
 const KNIFE_REACH = 1.85;
+const BOT_UNIFORMS = 6;
 const clamp = (x, lo, hi) => Math.max(lo, Math.min(hi, x));
 const mix = (a, b, t) => a + (b-a)*t;
 const historySlice = time => Math.floor((time+EPS)/MAX_STEP);
@@ -33,9 +34,9 @@ function mergeOldestInput(inputs) {
   next.edges |= skipped.edges;
 }
 
-export function createMatch(world, {players = [], botCount = 0, seconds = 300, winScore = 30, random = Math.random, initialSpawns = []} = {}) {
+export function createMatch(world, {players = [], botCount = 0, botDifficulty = DEFAULT_BOT_DIFFICULTY, seconds = 300, winScore = 30, random = Math.random, initialSpawns = []} = {}) {
   if (!Array.isArray(players) || players.length > 4 || !Number.isFinite(seconds) || seconds < 0 ||
-      !Number.isInteger(botCount) || botCount < 0 || botCount > BOT_NAMES.length ||
+      !isBotCount(botCount) || botCount > BOT_NAMES.length || !isBotDifficulty(botDifficulty) ||
       !Number.isSafeInteger(winScore) || winScore < 1 || !Array.isArray(initialSpawns)) throw new RangeError('Invalid match options');
   // Node verification can arrange starting poses; these never replace map respawns.
   for (const [index, pose] of initialSpawns.entries()) {
@@ -47,7 +48,7 @@ export function createMatch(world, {players = [], botCount = 0, seconds = 300, w
   const spawns = world.spawnPoints.filter(s => playerFits(world, s.x, s.y ?? 0, s.z));
   if ((players.length || botCount) && !spawns.length) throw new Error('World has no valid player spawns');
   const roster = new Map();
-  const bots = botCount ? createLanBots(world, spawns, random) : null;
+  const bots = botCount ? createLanBots(world, spawns, random, botDifficulty) : null;
   let clock = 0, over = seconds === 0, events = [];
 
   function liveOpponents(p) {
@@ -111,7 +112,7 @@ export function createMatch(world, {players = [], botCount = 0, seconds = 300, w
 
   function join({id, name, appearance, primary}, kind, s) {
     if (id == null || roster.has(id)) return false;
-    const appearances = kind === 'human' ? 4 : BOT_NAMES.length;
+    const appearances = kind === 'human' ? 4 : BOT_UNIFORMS;
     const look = Number.isInteger(appearance) && appearance >= 0 && appearance < appearances ? appearance : 0;
     const staged = kind === 'human';
     const startPrimary = kind === 'human' && (primary === 'rifle' || primary === 'sniper') ? primary : 'rifle';
@@ -132,7 +133,7 @@ export function createMatch(world, {players = [], botCount = 0, seconds = 300, w
   for (let i = 0, serial = 0; i < botCount; i++) {
     let id;
     do { id = `bot:${++serial}`; } while (roster.has(id));
-    if (!join({id, name: BOT_NAMES[i], appearance: i}, 'bot', initialSpawns[players.length+i])) throw new Error('World has no clear bot spawn');
+    if (!join({id, name: BOT_NAMES[i], appearance: i % BOT_UNIFORMS}, 'bot', initialSpawns[players.length+i])) throw new Error('World has no clear bot spawn');
   }
 
   function addPlayer(player) {
@@ -283,7 +284,7 @@ export function createMatch(world, {players = [], botCount = 0, seconds = 300, w
     const {d, distance, victim, wall} = result, head = !knife && result.head;
     const reach = !botRay && !victim && !wall && !knife ? 63 : distance;
     const protectedHit = victim?.shieldUntil > clock+shotOffset;
-    const rolledDamage = botRay && victim && !protectedHit ? botDamage(head, random) : undefined;
+    const rolledDamage = botRay && victim && !protectedHit ? botDamage(head, random, botDifficulty) : undefined;
     events.push({type: 'shot', shooter: p.id, shooterDeaths: p.deaths, weapon,
       ...(attack ? {seq: attack.seq, shotIndex: attack.shotIndex} : {}),
       ...(attack?.pressSeq === undefined ? {} : {pressSeq: attack.pressSeq, pressShot: attack.pressShot, shotOffset}),

@@ -11,7 +11,9 @@ const luma = (r,g,b) => .2126*r+.7152*g+.0722*b;
 function uniform({kind,appearance}) {
   const bot = kind === 'bot';
   const count = bot ? BOT_UNIFORMS : humanDyes.length;
-  const index = Number.isInteger(appearance) && appearance >= 0 && appearance < count ? appearance : 0;
+  const index = Number.isInteger(appearance) && appearance >= 0
+    ? (bot ? appearance % count : (appearance < count ? appearance : 0))
+    : 0;
   return bot ? index : BOT_UNIFORMS + index;
 }
 
@@ -60,16 +62,24 @@ export function createLanActors(scene, kit = createBotModelKit(), onStep) {
   }
   function prime(peers,self,world = scene) {
     scene = world;
-    function reserve(style) {
-      if (!models.get(style)?.length) park(style,createModel(style));
+    function reserve(style, needed = 1) {
+      let parked = models.get(style)?.length ?? 0;
+      let active = 0;
+      for (const a of byId.values()) if (a.style === style) active++;
+      while (parked + active < needed) {
+        park(style, createModel(style));
+        parked++;
+      }
     }
     const freeSeats = new Set(humanDyes.map((_,i) => BOT_UNIFORMS + i));
+    const counts = new Map();
     for (const peer of peers) {
       const style = uniform(peer);
       freeSeats.delete(style);
-      if (peer.id !== self) reserve(style);
+      if (peer.id !== self) counts.set(style, (counts.get(style) ?? 0) + 1);
     }
-    for (const style of freeSeats) reserve(style);
+    for (const [style, needed] of counts) reserve(style, needed);
+    for (const style of freeSeats) reserve(style, 1);
     scene.add(pool);
     return pool;
   }

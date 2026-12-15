@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { createFriends } from './friends.mjs';
 import { normalizeStyles } from '../src/viewmodel-styles.js';
 import { BUTTONS, LAN_INPUT_PROTOCOL, PITCH_LIMIT, SUBSTEP, validInputButtons, yawAngle } from '../src/lan-movement.js';
+import { DEFAULT_BOT_COUNT, DEFAULT_BOT_DIFFICULTY, isBotCount, isBotDifficulty, normalizeBotCount, normalizeBotDifficulty } from '../src/bot-gunner.js';
 
 const MAX_PLAYERS = 4;
 const MAX_NAME = 24;
@@ -29,11 +30,15 @@ function readInput(message) {
     ...Object.fromEntries(BUTTONS.map(button => [button, message[button]])) };
 }
 
-export function createLanRoom({ id, worlds, seconds, winScore, random, makeMatch, matchOptions, botCount, reconnectMs,
-  desktop = false, store, unicast, send, changed, now = () => performance.now() }) {
+export function createLanRoom({ id, worlds, seconds, winScore, random, makeMatch, matchOptions,
+  botCount: initialBotCount = DEFAULT_BOT_COUNT, botDifficulty: initialBotDifficulty = DEFAULT_BOT_DIFFICULTY,
+  reconnectMs, desktop = false, store, unicast, send, changed, now = () => performance.now() }) {
   const players = new Map();
   const profiles = desktop && createFriends(store, now);
   const menu = desktop ? 'menu' : 'lobby';
+  const defaultBotCount = normalizeBotCount(initialBotCount);
+  const defaultBotDifficulty = normalizeBotDifficulty(initialBotDifficulty);
+  let botCount = defaultBotCount, botDifficulty = defaultBotDifficulty;
   let paused = false, accepting = true;
   let phase = menu, map = 'cyber', hostId = null, matchId = null, match = null, finalState = null;
   let tick = 0, nextTickAt = 0, time = null;
@@ -48,7 +53,7 @@ export function createLanRoom({ id, worlds, seconds, winScore, random, makeMatch
   }
   function roomChanged() {
     const state = { type: 'room', roomId: id, phase, hostId, map, matchId,
-      ...(desktop && { paused, passwordRequired: profiles.required }), botCount, tickRate: TICK_RATE,
+      ...(desktop && { paused, passwordRequired: profiles.required }), botCount, botDifficulty, tickRate: TICK_RATE,
       layoutVersion: worlds.get(map).layoutVersion,
       players: [...players.values()].map(p => ({ id: p.id, name: p.name, appearance: p.appearance,
         primary: p.primary ?? 'rifle', connected: Boolean(p.socket), ready: p.ready, kind: 'human' })) };
@@ -72,7 +77,7 @@ export function createLanRoom({ id, worlds, seconds, winScore, random, makeMatch
   function summary() {
     return { id, phase: desktop || players.size ? phase : 'empty', hostName: players.get(hostId)?.name ?? null,
       map, time: time === null ? null : Math.ceil(time), humans: players.size, maxPlayers: MAX_PLAYERS,
-      botCount, joinable: accepting && !full(), ...(desktop && { accepting, passwordRequired: profiles.required }) };
+      botCount, botDifficulty, joinable: accepting && !full(), ...(desktop && { accepting, passwordRequired: profiles.required }) };
   }
   function resetMatch() {
     phase = menu;
@@ -93,6 +98,8 @@ export function createLanRoom({ id, worlds, seconds, winScore, random, makeMatch
     if (!players.size) {
       resetMatch();
       map = 'cyber';
+      botCount = defaultBotCount;
+      botDifficulty = defaultBotDifficulty;
     }
     roomChanged();
   }
@@ -167,6 +174,12 @@ export function createLanRoom({ id, worlds, seconds, winScore, random, makeMatch
       if (phase === menu && message.map !== undefined && !worlds.has(message.map)) {
         return error(socket, INVALID_MAP);
       }
+      if (phase === menu && message.botCount !== undefined && !isBotCount(message.botCount)) {
+        return error(socket, 'BOT 数量须为 0 到 10 的整数。');
+      }
+      if (phase === menu && message.botDifficulty !== undefined && !isBotDifficulty(message.botDifficulty)) {
+        return error(socket, '请选择有效的 BOT 难度。');
+      }
       p = players.get(hostId);
       // Reload may beat the close event for the old page. Retire its connection first.
       if (p.socket) {
@@ -177,6 +190,8 @@ export function createLanRoom({ id, worlds, seconds, winScore, random, makeMatch
         map = message.map;
         for (const player of players.values()) player.ready = false;
       }
+      if (phase === menu && message.botCount !== undefined) botCount = message.botCount;
+      if (phase === menu && message.botDifficulty !== undefined) botDifficulty = message.botDifficulty;
       if (message.primary !== undefined) p.primary = message.primary;
     } else if (!owner && message.token !== undefined) {
       if (typeof message.token === 'string' && message.token.length === 36) {
@@ -200,9 +215,18 @@ export function createLanRoom({ id, worlds, seconds, winScore, random, makeMatch
       }
       if (!owner && full()) return error(socket, '房间已满（最多 4 名真人）。');
       // A guest always inherits the active room's map, even when their local selection differs.
-      if ((owner || (!desktop && !players.size)) && message.map !== undefined) {
+      const configuresRoom = owner || (!desktop && !players.size);
+      if (configuresRoom && message.map !== undefined) {
         if (!worlds.has(message.map)) return error(socket, INVALID_MAP);
         map = message.map;
+      }
+      if (configuresRoom && message.botCount !== undefined) {
+        if (!isBotCount(message.botCount)) return error(socket, 'BOT 数量须为 0 到 10 的整数。');
+        botCount = message.botCount;
+      }
+      if (configuresRoom && message.botDifficulty !== undefined) {
+        if (!isBotDifficulty(message.botDifficulty)) return error(socket, '请选择有效的 BOT 难度。');
+        botDifficulty = message.botDifficulty;
       }
       const appearances = new Set([...players.values()].map(player => player.appearance));
       const requested = desktop && !owner ? message.appearance ?? profile?.appearance : undefined;
@@ -329,7 +353,7 @@ export function createLanRoom({ id, worlds, seconds, winScore, random, makeMatch
       const options = matchOptions?.(map);
       match = makeMatch(worlds.get(map), {
         seconds: options?.seconds ?? seconds, winScore: options?.winScore ?? winScore,
-        initialSpawns: options?.initialSpawns, random, botCount,
+        initialSpawns: options?.initialSpawns, random, botCount, botDifficulty,
         players: online.map(playerData),
       });
     } catch (err) {
@@ -401,6 +425,18 @@ export function createLanRoom({ id, worlds, seconds, winScore, random, makeMatch
     if (kind !== 'stop' && (kind !== (owner ? 'offer' : 'answer') || typeof sdp !== 'string' || !sdp)) return;
     send(other.socket, { type: 'video', matchId, from: p.id, kind, ...(kind !== 'stop' && { sdp }) });
   }
+  function updateBotConfig(p, message) {
+    if (phase !== menu && phase !== 'results') return error(p.socket, '只能在大厅调整 BOT 设置。');
+    const hasCount = message.botCount !== undefined;
+    const hasDiff = message.botDifficulty !== undefined;
+    if (!hasCount && !hasDiff) return error(p.socket, '请指定要调整的 BOT 设置。');
+    if (hasCount && !isBotCount(message.botCount)) return error(p.socket, 'BOT 数量须为 0 到 10 的整数。');
+    if (hasDiff && !isBotDifficulty(message.botDifficulty)) return error(p.socket, '请选择有效的 BOT 难度。');
+    let dirty = false;
+    if (hasCount && botCount !== message.botCount) { botCount = message.botCount; dirty = true; }
+    if (hasDiff && botDifficulty !== message.botDifficulty) { botDifficulty = message.botDifficulty; dirty = true; }
+    if (dirty) roomChanged();
+  }
   function receive(p, message) {
     const socket = p.socket;
     if (message.type === 'video') return videoSignal(p, message);
@@ -431,8 +467,9 @@ export function createLanRoom({ id, worlds, seconds, winScore, random, makeMatch
       });
     }
     const liveCommand = desktop && ['pause', 'resume', 'changeMap'].includes(message.type);
-    if (!liveCommand && !['map', 'start', 'lobby'].includes(message.type)) return error(socket, '不支持的消息类型。');
+    if (!liveCommand && !['map', 'start', 'lobby', 'botConfig'].includes(message.type)) return error(socket, '不支持的消息类型。');
     if (p.id !== hostId) return error(socket, '此操作仅限房主。');
+    if (message.type === 'botConfig') return updateBotConfig(p, message);
     if (liveCommand) {
       if (phase !== 'playing' || message.matchId !== matchId) return error(socket, '请确认当前对局。', 'match');
       if (message.type === 'changeMap') return load(socket, message.map);

@@ -598,14 +598,15 @@ export function createBladeTrail(colorCore = 0xdffbff, colorAura = 0x35dfff, seg
     geometry.attributes.aEnergy.needsUpdate = true;
   }
 
-  function push(tip, heel, energy) {
+  function push(tip, heel, energy, elapsedSamples = 1) {
     if (!initialized) {
       reset(tip, heel);
     }
+    const decay = Math.pow(0.87, elapsedSamples);
     for (let i = segments - 1; i > 0; i--) {
       tipHistory[i].copy(tipHistory[i - 1]);
       heelHistory[i].copy(heelHistory[i - 1]);
-      energyHistory[i] = energyHistory[i - 1] * 0.87;
+      energyHistory[i] = energyHistory[i - 1] * decay;
     }
     tipHistory[0].copy(tip);
     heelHistory[0].copy(heel);

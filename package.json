@@ -48,6 +48,7 @@
     "art:characters": "node scripts/capture-archetypes-showcase.mjs",
     "art:hands": "node scripts/capture-art-hands.mjs",
     "art:compare-hands": "node scripts/hand-review/build.mjs",
+    "art:knife": "node scripts/knife-review/build.mjs",
     "verify:feedback": "node scripts/verify-gameplay-feel.mjs --feedback-only",
     "verify:districts": "node scripts/verify-districts.mjs",
     "art:capture": "node scripts/capture-art-audit.mjs",

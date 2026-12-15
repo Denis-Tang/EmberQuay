@@ -1,0 +1,23 @@
+name: Map materials
+
+on:
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  materials:
+    name: Map textures and wall filtering
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci --ignore-scripts --registry=https://registry.npmjs.org --replace-registry-host=always --no-audit --no-fund
+      - run: npm run gate:map-art

@@ -8,7 +8,7 @@ import { WebGLPrograms } from 'three/src/renderers/webgl/WebGLPrograms.js';
 import { createViewmodel } from '../src/viewmodel.js';
 import { createKnifeViewmodel } from '../src/knife-viewmodel.js';
 import { DEFAULT_STYLES } from '../src/viewmodel-styles.js';
-import { createSceneWarmup, QUALITY_PRESETS } from '../src/render-budget.js';
+import { applyAnisotropy, createSceneWarmup, QUALITY_PRESETS } from '../src/render-budget.js';
 import { precompileScene, warmCombatRendering } from '../src/render-warmup.js';
 import { createBenchTrigger, startBenchMatch } from '../src/perf-probe.js';
 
@@ -61,7 +61,7 @@ function game(session) {
     lanProbe: null, inputsOff: noop, surface: renderer.domElement, stream: null, guestCameras: null,
     ui: { styles, screen: noop, backpack: noop }, primary: 'rifle', audio: { unlock: noop },
     models, modelList, vm: models.rifle, sniperVM: models.sniper, knifeVM: models.knife,
-    config: QUALITY_PRESETS.fast, applyAnisotropy: noop, mode: 'start', scene: new Scene(),
+    config: QUALITY_PRESETS.fast, applyAnisotropy, maxAnisotropy: 16, mode: 'start', scene: new Scene(),
     camera: new PerspectiveCamera(), fx: { warmupMeshes: [] }, bots: { flashMeshes: [] },
     remote: session ? { flashMeshes: [] } : null, remotePool: null, createSceneWarmup, precompileScene, warmCombatRendering,
     enterPlay() { context.missingAtEntry = context.missing(); context.mode = 'playing'; },

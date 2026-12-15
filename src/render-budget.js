@@ -19,6 +19,29 @@ export const QUALITY_PRESETS = Object.freeze({
 });
 export const QUALITY_IDS = Object.freeze(['auto', ...Object.keys(QUALITY_PRESETS)]);
 
+// Custom world shaders keep their extra samplers outside the standard material slots.
+const textureSlots = ['map', 'normalMap', 'roughnessMap', 'metalnessMap', 'bumpMap', 'emissiveMap', 'aoMap'];
+export function applyAnisotropy(root, limit, hardwareLimit) {
+  if (!root || !hardwareLimit) return;
+  const target = Math.min(hardwareLimit, limit);
+  const seen = new Set();
+  function update(texture) {
+    if (!texture?.isTexture || texture.anisotropy === target) return;
+    texture.anisotropy = target;
+    texture.needsUpdate = true;
+  }
+  root.traverse(object => {
+    if (!object.material) return;
+    for (const material of Array.isArray(object.material) ? object.material : [object.material]) {
+      if (!material || seen.has(material)) continue;
+      seen.add(material);
+      for (const slot of textureSlots) update(material[slot]);
+      const extra = material.userData?.anisoTextures;
+      if (Array.isArray(extra)) extra.forEach(update);
+    }
+  });
+}
+
 // Drain changes in one chain so boot waits for the latest preset. Recheck after each
 // asynchronous batch: entering play defers unfinished work until the next pause/results.
 export function createSceneWarmup(getMode, getConfig, run) {

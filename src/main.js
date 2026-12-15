@@ -2,7 +2,7 @@ import * as T from 'three';
 import {createMatchScene} from './match-scene.js';
 import {districtInfo,isDistrict} from './districts.js';
 import {createBotPool} from './bots.js';
-import {QUALITY_PRESETS,createSceneWarmup,drawingScale,estimateRefreshMs,pickAutoQuality,renderDue} from './render-budget.js';
+import {QUALITY_PRESETS,applyAnisotropy,createSceneWarmup,drawingScale,estimateRefreshMs,pickAutoQuality,renderDue} from './render-budget.js';
 import {createBenchTrigger,createBenchTurn,createGpuProbe,createProgramCounter,startBenchMatch} from './perf-probe.js';
 import {eyeHeight,playerFits,stepPlayer, JUMP_SPEED} from './player-collision.js';
 import {createEquipMotion,createViewmodel} from './viewmodel.js';
@@ -215,29 +215,6 @@ async function boot({
   if(!guestMode&&!stream&&!initRenderer())return;
 
   const probe=benchMode&&renderer?createGpuProbe(renderer.getContext()):null;
-  const textureSlots=['map','normalMap','roughnessMap','metalnessMap','bumpMap','emissiveMap','aoMap'];
-  function applyAnisotropy(rootObj,limit){
-    if(!rootObj||!maxAnisotropy)return;
-    const target=Math.min(maxAnisotropy,limit);
-    const seen=new Set();
-    rootObj.traverse(obj=>{
-      const mats=Array.isArray(obj.material)?obj.material:(obj.material?[obj.material]:[]);
-      for(const mat of mats){
-        if(!mat||seen.has(mat))continue;
-        seen.add(mat);
-        for(const slot of textureSlots){
-          const tex=mat[slot];
-          if(tex?.isTexture&&tex.anisotropy!==target){tex.anisotropy=target;tex.needsUpdate=true;}
-        }
-        const extra=mat.userData?.anisoTextures;
-        if(Array.isArray(extra)){
-          for(const tex of extra){
-            if(tex?.isTexture&&tex.anisotropy!==target){tex.anisotropy=target;tex.needsUpdate=true;}
-          }
-        }
-      }
-    });
-  }
 
   // Page lifetime. Only the effects and actor roots are attached to the active world.
   let botPool=null;
@@ -355,8 +332,8 @@ async function boot({
       sun.shadow.map?.dispose();sun.shadow.map=null;
       sun.shadow.mapSize.set(config.shadow,config.shadow);sun.shadow.needsUpdate=true;
     }
-    applyAnisotropy(scene,config.anisotropy);
-    for(const model of Object.values(models))applyAnisotropy(model.scene,config.anisotropy);
+    applyAnisotropy(scene,config.anisotropy,maxAnisotropy);
+    for(const model of Object.values(models))applyAnisotropy(model.scene,config.anisotropy,maxAnisotropy);
     resize();
     warmScene?.request();
   }
@@ -384,7 +361,7 @@ async function boot({
     sniperVM.setStyles?.({hand,weapon:sniper});
     knifeVM.setStyles?.({hand,knife});
     modelList=Object.values(models);
-    for(const model of Object.values(models))applyAnisotropy(model.scene,config.anisotropy);
+    for(const model of Object.values(models))applyAnisotropy(model.scene,config.anisotropy,maxAnisotropy);
     warmScene?.request();
   };
   let armoryDirty=false;

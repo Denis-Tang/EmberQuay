@@ -3,7 +3,7 @@ import {createMatchScene} from './match-scene.js';
 import {districtInfo,isDistrict} from './districts.js';
 import {createBotPool} from './bots.js';
 import {QUALITY_PRESETS,createSceneWarmup,drawingScale,estimateRefreshMs,pickAutoQuality,renderDue} from './render-budget.js';
-import {createBenchTrigger,createGpuProbe,createProgramCounter,startBenchMatch} from './perf-probe.js';
+import {createBenchTrigger,createBenchTurn,createGpuProbe,createProgramCounter,startBenchMatch} from './perf-probe.js';
 import {eyeHeight,playerFits,stepPlayer} from './player-collision.js';
 import {createEquipMotion,createViewmodel} from './viewmodel.js';
 import * as knifeModel from './knife-viewmodel.js';
@@ -1674,14 +1674,24 @@ async function boot({
     const interval=scoped()&&sniperCooldown>0 ? .016 : .045;
     if(hudClock>=interval||displayedKills!==player.kills){hudClock=0;syncHud();}
   }
-  function move(dt) {
+  function move(dt,yawDelta) {
     let ahead=+held('forward')-+held('back'), across=+held('right')-+held('left');
     const n=Math.hypot(ahead,across);if(n>1){ahead/=n;across/=n;}
     const wantCrouch=held('crouch'), low=wantCrouch||player.crouch>0;
+    const wasSprinting=sprint;
     sprint=ahead>0&&held('sprint')&&!low&&!aim&&reloadFor===0&&!trigger;
     const s=Math.sin(player.yaw), c=Math.cos(player.yaw);
     const speed=(low?(aim?1.76:2.32):sprint?7.05:aim?3.0:5.35)*(weapon==='knife'?1.12:1);
     const response=grounded?(wantCrouch?22:17):4.4;
+    // Only trim sprint momentum if normal acceleration would still step backwards
+    // after a flick. Reduce sideways drift in proportion to the opposing speed.
+    if(wasSprinting&&sprint&&grounded&&!jumpTap&&!across&&Math.abs(yawDelta)>Math.PI*dt){
+      const back=moveX*s+moveZ*c;
+      if(back>0&&damp(back,-speed,response,dt)>0){
+        const side=(moveX*c-moveZ*s)*Math.max(0,1-back/speed);
+        moveX=side*c;moveZ=-side*s;
+      }
+    }
     moveX=damp(moveX,(across*c-ahead*s)*speed,n?response:22,dt);
     moveZ=damp(moveZ,(-across*s-ahead*c)*speed,n?response:22,dt);
     if(jumpTap&&grounded){dy=5.51;grounded=false;audio.step(low?.50:.7);}
@@ -1818,7 +1828,8 @@ async function boot({
       equipFor=Math.max(0,equipFor-dt);
       const mouse=mouseScale();
       if(parity)lanProbe.look(rawDt,mouse);
-      player.yaw=(player.yaw-mouseX*mouse)%TAU;
+      const yawDelta=-mouseX*mouse;
+      player.yaw=(player.yaw+yawDelta)%TAU;
       player.pitch=clamp(player.pitch-mouseY*mouse,-maxAng,maxAng);
       shield=Math.max(0,shield-dt);player.invulnerable=shield>0;
       if(reloadFor>0){
@@ -1829,7 +1840,7 @@ async function boot({
       const scope=weapon==='sniper'?stepSniperScope({aim,rezoom},{aimTap,lockedAtPress,fireTap,ammo,reserve,
         equipFor,reloadFor,cooldown:sniperCooldown,autoRezoom:ui.settings.autoRezoom}):null;
       aim=scope?scope.aiming:rifleAim();
-      move(Math.min(rawDt,.12));
+      move(Math.min(rawDt,.12),yawDelta);
       const firing=!sprint&&(scope?scope.fire||scope.empty:(trigger||fireTap)&&!reloadFor&&!equipFor);
       decayRecoil(dt,firing);
       if(!trigger&&(scope?sniperCooldown:shotCool)<=0&&!fireTap)burst=0;
@@ -2241,6 +2252,7 @@ async function boot({
 
   // Bench phases: 'menu' idles on the start screen, 'warm' and 'play' run a scripted invulnerable
   // walk-turn-fire loop against the six seeded bots, 'pause' holds the pause screen.
+  // 'turn' drives horizontal look with a sustained sprint, walk or stationary control.
   function gpuName(){
     if(!renderer)return 'none';
     const gl=renderer.getContext(),ext=gl.getExtension('WEBGL_debug_renderer_info');
@@ -2249,6 +2261,16 @@ async function boot({
   const bench=benchMode?{
     phase:null,frames:[],phases:[],
     drive(now,rawDt){
+      if(this.phase==='turn'&&mode==='playing'){
+        this.turn=this.sequence(now);
+        if(this.turn.forward&&this.motion!=='still'){
+          keys.add(ui.settings.bindings.forward);
+          if(this.motion==='sprint')keys.add(ui.settings.bindings.sprint);
+        }
+        moveMouse(-this.turn.delta/mouseScale(),0);
+        shield=99;
+        return;
+      }
       if((this.phase!=='play'&&this.phase!=='warm')||mode!=='playing')return;
       keys.add(ui.settings.bindings.forward);
       mouseX+=900*rawDt;
@@ -2257,14 +2279,20 @@ async function boot({
       if(ammo===0&&!reloadFor)beginReload();
     },
     record(t,cpuMs,timing){
-      if(this.phase)this.frames.push({phase:this.phase,t,gpuFrame:probe.frameId,cpuMs,calls:stats.calls,triangles:stats.triangles,...timing});
+      if(this.phase)this.frames.push({phase:this.phase,t,gpuFrame:probe.frameId,cpuMs,calls:stats.calls,triangles:stats.triangles,...timing,
+        ...(this.phase==='turn'&&{turn:this.turn,yaw:camera.rotation.y,x:camera.position.x,z:camera.position.z,
+          vx:moveX,vz:moveZ,sprint,shadow:probe.frameTag.shadow,playing:mode==='playing'&&player.alive})});
       probe.poll();
     },
-    async start(name,shotDelay=0){
+    async start(name,shotDelay=0,turnOptions){
       if(this.phases.length)this.phases.at(-1).end=performance.now();
       let blockingMs=[];
-      if((name==='play'||name==='warm')&&mode!=='playing'){
-        this.firing=createBenchTrigger(shotDelay);
+      if((name==='play'||name==='warm'||name==='turn')&&mode!=='playing'){
+        if(name==='turn'){
+          this.sequence=createBenchTurn(turnOptions.durationMs);
+          this.motion=turnOptions.motion;
+        }
+        else this.firing=createBenchTrigger(shotDelay);
         this.phase=null;
         let entering;
         blockingMs=startBenchMatch(audio,kind=>{entering=beginEntry(kind);});
@@ -2339,7 +2367,8 @@ async function boot({
       gpu:()=>gpuName(),
     };
   }
-  if(bench)window.__emberBench={start:(name,shotDelay)=>bench.start(name,shotDelay),collect:()=>bench.collect(),quality:value=>changeQuality(value),ready:()=>ready,get district(){return district;}};
+  if(bench)window.__emberBench={start:(...args)=>bench.start(...args),collect:()=>bench.collect(),quality:value=>changeQuality(value),
+    ready:()=>ready,get turnDone(){return bench.turn?.done;},get district(){return district;}};
   if(benchMode&&navigator.webdriver===true&&query.has('switchprobe')){
     window.__emberSwitch={memory:()=>({...renderer.info.memory})};
   }

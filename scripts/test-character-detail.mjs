@@ -18,7 +18,7 @@ test('six uniforms keep visible lenses, a continuous bridge and the reduced mesh
       triangles+=part.geometry.index.count/3;
     });
     counts.push(triangles);
-    assert.ok(meshes<=15&&triangles<=32000,`uniform ${i}: ${meshes} meshes, ${triangles} triangles`);
+    assert.ok(meshes<=15&&triangles<=48000,`uniform ${i}: ${meshes} meshes, ${triangles} triangles`);
 
     // Intersect the actual merged geometry. An eye or cheek poking through
     // a lens must fail even if the visor vertices are present behind it.

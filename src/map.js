@@ -3,6 +3,8 @@ import {worldKit,collisionWorld,random} from './world-kit.js';
 import {house,frontage,portal,chapel,bellTower,loggia,streetSign,framedArtwork} from './facades.js';
 import {fountain,crateStack,wineBarrels,wineBarrelLayout,cafeTable,terracottaPlanter,oliveTree,cypress,flowerSprays,streetLamp,drainGrate,streetSetts,fishingBoat,cargoCart} from './props.js';
 import {wallArt} from './wall-art.js';
+import {coverAtlas,coverFaces} from './cover-art.js';
+import {dressQuay,finishes,tileCourse} from './quay-craft.js';
 
 const PI=Math.PI;
 const sand=0xc1af93, granite=0x9b9180, rope=0x776750, iron=0x3a3d37;
@@ -86,27 +88,29 @@ function lowWall(k,x,z,length,yaw,height=.92){
   k.block(x-(b?length:.56)*.5,x+(b?length:.56)*.5,z-(b?.56:length)*.5,z+(b?.56:length)*.5,height+.06);
 }
 
-// Mediterranean stucco-and-limestone quay/courtyard screen (flush collider -> ~0% visOnly).
-function quayShelter(k,x,z,w,d,h=2.45){
-  k.box(x,h*.5,z,w,h,d,0xb8a388,'plaster');
-  k.box(x,.28,z,w+.03,.56,d+.03,0x9e8f79,'stone');
-  k.box(x,h-.08,z,w+.06,.18,d+.06,sand,'stone');
+function quayShelter(k,atlas,kind,x,z,w,d,h=2.45){
+  const [wall,base,coping,corner]=finishes[kind];
+  k.box(x,h*.5,z,w,h,d,wall,'plaster');
+  k.box(x,.28,z,w+.03,.56,d+.03,base,'stone');
+  k.box(x,h-.08,z,w+.06,.18,d+.06,coping,'stone');
   const ph=h-.73;
   for(const sx of [-1,1])for(const sz of [-1,1]){
-    k.box(x+sx*(w*.5-.15),.56+ph*.5,z+sz*(d*.5-.15),.34,ph,.34,0xc5b396,'stone');
+    k.box(x+sx*(w*.5-.15),.56+ph*.5,z+sz*(d*.5-.15),.34,ph,.34,corner,'stone');
   }
+  if(atlas)dressQuay(k,atlas,[x,z,w,d,h],kind);
   k.block(x-w*.5,x+w*.5,z-d*.5,z+d*.5,h);
 }
 
 // Dual-approach Mediterranean travertine stone terrace (0 -> 0.74 -> 1.48).
-function stoneTerrace(k,x,z,topW,topD,stepW,stepD){
+function stoneTerrace(k,atlas,x,z,topW,topD,stepW,stepD){
   const build=(cx,cz,w,d,h)=>{
-    k.box(cx,h*.5,cz,w,h,d,0xb7a488,'stone');
-    k.box(cx,h-.05,cz,w+.03,.12,d+.03,sand,'stone');
+    k.box(cx,h*.5,cz,w,h,d,x<0?0xaaa997:0xc1997e,'stone');
+    k.box(cx,h-.05,cz,w+.03,.12,d+.03,0xdac6a1,'stone');
     k.box(cx,.16,cz,w+.02,.32,d+.02,granite,'stone');
     k.block(cx-w*.5,cx+w*.5,cz-d*.5,cz+d*.5,h);
   };
   build(x,z,topW,topD,1.48);
+  if(atlas)coverFaces(k,[x,z,topW,topD,1.48],(f,len)=>tileCourse(atlas,f,len,1.255,x>0));
   k.box(x,1.495,z,topW-.36,.018,topD-.36,flags[2],'pave');
   for(const s of [-1,1])build(x,z+s*(topD*.5+stepD*.5),stepW,stepD,.74);
 }
@@ -275,7 +279,7 @@ function harborDetails(k){
   });
 }
 
-function cover(k){
+function cover(k,atlas){
   const prop=(id,build)=>k.withArt(`harbor/prop/${id}`,build);
   function bbox(x,z,w,d,h){k.block(x-w*.5,x+w*.5,z-d*.5,z+d*.5,h);}
   // Piazza della Fonte centerpiece
@@ -295,11 +299,11 @@ function cover(k){
   prop('chapel-court-parapet',()=>lowWall(k,9.8,-5.8,3.2,0,.92));
   prop('chapel-forecourt-parapet',()=>lowWall(k,3.4,-7.8,3.0,0,1.08));
   // Tactical stone quay & alley shelters (break perimeter highways & preserve legacy westWall/shotLane/7.94)
-  prop('market-street-shelter',()=>quayShelter(k,-1.6,12.2,3.4,1.6,2.45));
-  prop('south-west-quay-shelter',()=>quayShelter(k,-11.4,24.2,2.0,3.8,2.45));
-  prop('south-east-quay-shelter',()=>quayShelter(k,9.14,23.6,2.0,4.0,2.45));
-  prop('north-west-alley-shelter',()=>quayShelter(k,-11.2,-23.6,2.0,4.0,2.45));
-  prop('north-east-alley-shelter',()=>quayShelter(k,4.8,-24.0,3.2,1.8,2.45));
+  prop('market-street-shelter',()=>quayShelter(k,atlas,'pescheria',-1.6,12.2,3.4,1.6));
+  prop('south-west-quay-shelter',()=>quayShelter(k,atlas,'octopus',-11.4,24.2,2.0,3.8));
+  prop('south-east-quay-shelter',()=>quayShelter(k,atlas,'regatta',9.14,23.6,2.0,4.0));
+  prop('north-west-alley-shelter',()=>quayShelter(k,atlas,'cantina',-11.2,-23.6,2.0,4.0));
+  prop('north-east-alley-shelter',()=>quayShelter(k,atlas,'limoni',4.8,-24.0,3.2,1.8));
   // Crate stacks
   for(const [id,x,z,level,yaw,seed] of [
     ['piazza-se',9.8,6.8,2,-.09,83],['vico-north',-12.6,-5.2,2,.14,15],
@@ -345,6 +349,7 @@ export const shots={
 
 export function createMap(scene,options){
   const k=worldKit(scene,options), bounds={minX:-29.0,maxX:31.0,minZ:-27.0,maxZ:28.6};
+  const atlas=options?.batchGeometry===false?null:coverAtlas(k,'Ember Quay / maiolica & shopfronts');
   const r=random(47297);
   const buildHouse=(id,...args)=>k.withArt(`harbor/house/${id}`,()=>house(k,...args));
   // Ten compact Mediterranean townhouses (4 with shop signs + 2 numbered = 10 applique plates).
@@ -375,8 +380,8 @@ export function createMap(scene,options){
     bridge.box(0,5.24,1.09,1.62,.13,.32,sand);
   });
   // Two dual-approach Mediterranean travertine stone terraces (0 -> 0.74 -> 1.48).
-  k.withArt('harbor/terrace/west-harbor',()=>stoneTerrace(k,-24.2,1.4,3.6,4.8,3.0,1.8));
-  k.withArt('harbor/terrace/east-piazza',()=>stoneTerrace(k,15.2,2.2,3.4,4.8,3.0,1.8));
+  k.withArt('harbor/terrace/west-harbor',()=>stoneTerrace(k,atlas,-24.2,1.4,3.6,4.8,3.0,1.8));
+  k.withArt('harbor/terrace/east-piazza',()=>stoneTerrace(k,atlas,15.2,2.2,3.4,4.8,3.0,1.8));
   // Overhead atmosphere: light strings, laundry & raised awnings (>2.7m clear).
   k.withArt('harbor/detail/vico-low-light-strings',()=>lightStrings(scene,k));
   k.withArt('harbor/detail/market-light-string',()=>strings(k,-8.1,5.75,18.2,7.1,5.30,17.2,.95,18));
@@ -404,22 +409,21 @@ export function createMap(scene,options){
   k.withArt('harbor/boat/east-quay',()=>fishingBoat(k,36.1,11.0,{yaw:0,scale:1.10}));
   k.withArt('harbor/detail/south-mooring-line',()=>k.rod(-7.4,.17,28.0,-8.1,-.54,32.5,.033,rope,'wood'));
   k.withArt('harbor/detail/east-mooring-line',()=>k.rod(30.6,.13,12.2,35.2,-.64,13.2,.027,rope,'wood'));
-  cover(k);
+  cover(k,atlas);
   harborDetails(k);
   pave(k,r);
   if(options?.batchGeometry!==false){
     const murals=wallArt(k,'Ember Quay');
     k.withArt('harbor/mural/quay-octopus',()=>{
-      // Sun-faded cobalt & terracotta harbor street-art mural on quay plaster shelters
-      murals.decal('/art/harbor/graffiti-octopus.png',-1.6,1.42,13.022,0,1.58,1.58,{opacity:.92,roughness:.93});
+      // Keep the cobalt octopus a single recognisable location from either approach.
       murals.decal('/art/harbor/graffiti-octopus.png',-12.422,1.42,24.2,-PI*.5,1.58,1.58,{opacity:.92,roughness:.93});
       murals.decal('/art/harbor/graffiti-octopus.png',-10.378,1.42,24.2,PI*.5,1.58,1.58,{opacity:.92,roughness:.93});
-      murals.decal('/art/harbor/graffiti-octopus.png',8.118,1.42,23.6,-PI*.5,1.58,1.58,{opacity:.92,roughness:.93});
     });
     muralStat=murals.flush();
     if(muralStat.ready)pending.push(muralStat.ready);
   }
   const stat=k.flush();
+  if(atlas){const art=atlas.flush();stat.batches+=art.batches;stat.triangles+=art.triangles;}
   if(muralStat){stat.batches+=muralStat.batches;stat.triangles+=muralStat.triangles;}
   const ready=pending.length?Promise.all(pending):undefined;
   // 16 sheltered balanced spawns (index 2 near east wall for test-lan-predict.mjs).

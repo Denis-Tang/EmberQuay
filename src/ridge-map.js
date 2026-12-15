@@ -4,6 +4,8 @@ import {frontage} from './facades.js';
 import {signPainter} from './cyber-props.js';
 import {artCatalogFor} from './art-catalog.js';
 import {wallArt} from './wall-art.js';
+import {coverAtlas} from './cover-art.js';
+import {equipment} from './ridge-equipment.js';
 
 const PI=Math.PI, tau=2*PI, half=PI/2;
 const ice=0xd9e5ed, steel=0x455567, shadow=0x293947, orange=0xe36526, ember=0xad3b18, slate=0x63798a;
@@ -236,7 +238,7 @@ function cabin(k,signs,x,z,w,d,h,color,title,code){
 function telescope(k,signs){
   const z=-1.0;
   for(const s of [-1,1]){
-    solid(k,s*2.8,z,1.8,4.8,3.90,steel);
+    solid(k,s*2.8,z,1.8,4.8,3.90,0x90a9bb);
     k.box(s*2.8,2.79,z,1.85,.50,4.85,orange,'metal');
     k.box(s*2.8,.22,z,1.84,.44,4.84,slate,'metal');
     for(const side of [-1,1]){
@@ -300,7 +302,7 @@ function telescope(k,signs){
 
 // Dual-approach elevated arctic snowcat loading deck (0 -> 0.74 -> 1.48).
 function loadingDeck(k,x,z,topW,topD,stepW,stepD,label,signs){
-  solid(k,x,z,topW,topD,1.48,0x556c7d);
+  solid(k,x,z,topW,topD,1.48,0x8cabb9);
   k.box(x,1.45,z,topW-.12,.08,topD-.12,0x8ca3b3,'metal');
   k.box(x,1.38,z,topW+.05,.12,topD+.05,orange,'metal');
   for(const s of [-1,1]){
@@ -308,25 +310,30 @@ function loadingDeck(k,x,z,topW,topD,stepW,stepD,label,signs){
     solid(k,x,sz,stepW,stepD,.74,slate);
     k.box(x,.71,sz,stepW+.04,.08,stepD+.04,ice,'pave');
     k.box(x,.59,sz+s*(stepD/2-.01),stepW-.1,.12,.06,orange,'metal');
+    const riser=frontage(k,x,sz+s*stepD/2,s>0?0:PI);
+    for(const t of [-1,1])riser.tilt(t*.16,.31,.008,.38,.065,.016,ice,'metal',0,-t*.49);
   }
   const f=frontage(k,x,z,x<0?half:-half);
   signs.put(f,0,.80,topW/2+.03,2.2,.56,label,'LOADING DECK  ·  1.48 M','#f8dca3',{panel:'#233342'});
 }
 
-function container(k,x,z,w,d,h,color=steel){
-  solid(k,x,z,w,d,h,color);
+function supplies(k,x,z,w,d,h){
+  const low=h<1;
+  solid(k,x,z,w,d,h,low?0xff9d49:0x81a9b9);
   // Snow cap sits cleanly proud of the container roof (+2cm) so roof & cap never Z-fight.
   k.box(x,h-.02,z,w+.03,.08,d+.03,ice,'pave');
-  // Orange lashing straps wrap proud of the dark rim bars (+15mm) and terminate under the snow cap.
+  // Bright straps over the dark rim terminate under the snow cap.
   for(const s of [-1,1]){
-    k.box(x+s*w*.36,(h-.05)*.5,z,.14,h-.05,d+.074,orange,'metal');
+    k.box(x+s*w*.36,(h-.05)*.5,z,.14,h-.05,d+.074,low?ice:orange,'metal');
     for(const side of [0,half]){
       const f=frontage(k,x,z,side+(s>0?0:PI)),width=side?d:w,v=(side?w:d)/2;
       // Mitered perimeter rim bars (Z-side spans corners, X-side tucks inside) eliminate corner overlap.
       const barW=side?d-.03:w+.044;
       for(const y of [.09,h-.14])f.box(0,y,v,barW,.09,.044,shadow,'metal');
       const ribH=Math.max(.12,h-.334), ribY=.142+ribH*.5;
-      for(let j=0;j<5;j++)f.box((j-2)*width*.14,ribY,v+.004,.075,ribH,.026,steel,'metal');
+      for(const t of [-1,1])f.box(t*width*.23,ribY,v+.004,.075,ribH,.026,steel,'metal');
+      f.box(0,ribY,v+.004,.52,.16,.026,shadow,'metal');
+      f.box(0,ribY+.026,v+.019,.37,.055,.018,ice,'metal');
     }
   }
 }
@@ -372,24 +379,23 @@ export function createMap(scene,options={}){
     weatherMast(k,23,-29,17);
     weatherMast(k,6,28,16);
   });
-  k.withArt('containers',()=>{
-    for(const [x,z,w,d,h] of [
-      [-3.8,13.8,4.4,2.2,2.65],[4.8,-11.4,4.2,2.2,2.55],
-      [-6.2,4.2,2.2,4.0,2.55],[6.4,3.4,2.2,4.0,2.55],
-      [-9.0,20.6,2.2,4.2,2.60],[8.2,20.6,2.2,4.2,2.60],
-      [-9.6,-20.6,2.2,4.2,2.60],[9.4,-20.6,2.2,4.2,2.60],
-      [-22.2,11.6,4.2,2.2,2.60],[-22.2,-12.0,4.2,2.2,2.60],
-      [22.2,-11.6,4.2,2.2,2.60],[22.2,12.2,4.2,2.2,2.60],
-    ])container(k,x,z,w,d,h,steel);
-  });
+  const atlas=options.batchGeometry===false?null:coverAtlas(k,'Frost Peak / field instruments');
+  for(const [i,unit] of [
+    [-3.8,13.8,4.4,2.2,2.65,'receiver'],[4.8,-11.4,4.2,2.2,2.55,'sampler','aurora'],
+    [-6.2,4.2,2.2,4.0,2.55,'receiver'],[6.4,3.4,2.2,4.0,2.55,'thermal'],
+    [-9.0,20.6,2.2,4.2,2.60,'thermal'],[8.2,20.6,2.2,4.2,2.60,'stores','SOUTH'],
+    [-9.6,-20.6,2.2,4.2,2.60,'stores','NORTH'],[9.4,-20.6,2.2,4.2,2.60,'thermal','twin'],
+    [-22.2,11.6,4.2,2.2,2.60,'sampler'],[-22.2,-12.0,4.2,2.2,2.60,'thermal'],
+    [22.2,-11.6,4.2,2.2,2.60,'stores','EAST'],[22.2,12.2,4.2,2.2,2.60,'sampler','shelf'],
+  ].entries())k.withArt('station/'+unit[5]+'-'+i,()=>equipment(k,atlas,unit));
   k.withArt('supplies',()=>{
     for(const [x,z,w,d,h] of [
       [-5.2,-6.2,2.4,2.6,1.24],[5.2,-5.6,2.6,2.0,.78],
       [-1.0,7.6,2.8,1.8,.78],[12.4,-1.8,2.6,1.8,1.24],
       [-19.2,16.8,3.2,1.8,1.24],[19.2,-16.8,3.2,1.8,1.24],
-    ])container(k,x,z,w,d,h,slate);
+    ])supplies(k,x,z,w,d,h);
   });
-  const extras=options.batchGeometry===false?[]:[k.withArt('snow-ridges',()=>peaks(k.world)),signs.flush()];
+  const extras=options.batchGeometry===false?[]:[k.withArt('snow-ridges',()=>peaks(k.world)),signs.flush(),atlas.flush()];
   if(options.batchGeometry!==false){
     const wa=wallArt(k,'Frost Peak');
     const panel=(url,x,y,z,yaw,w,h)=>{
@@ -398,20 +404,12 @@ export function createMap(scene,options={}){
       wa.poster(url,f.px(0,.021),y,f.pz(0,.021),yaw,w,h,{roughness:.68,metalness:.14});
     };
     k.withArt('station-graphics',()=>{
-      // Swiss Alpine expedition posters mounted on clean cabin side flanks
+      // One alpine expedition poster at the habitat.
       panel('/art/ridge/poster-observatory.jpg',-7.92,1.98,11.6,half,1.44,1.92);
-      panel('/art/ridge/poster-observatory.jpg',9.54,1.98,12.60,-half,1.44,1.92);
-      panel('/art/ridge/poster-observatory.jpg',7.62,1.98,-6.40,-half,1.44,1.92);
-      // Industrial telemetry & high-wind warning signboards on central windbreak containers
-      panel('/art/ridge/sign-weather.jpg',-3.8,1.38,14.955,0,2.66,1.50);
-      panel('/art/ridge/sign-weather.jpg',-3.8,1.38,12.645,PI,2.66,1.50);
-      panel('/art/ridge/sign-weather.jpg',4.8,1.38,-10.245,0,2.66,1.50);
-      panel('/art/ridge/sign-weather.jpg',4.8,1.38,-12.555,PI,2.66,1.50);
-      // Arctic wolf Outpost 04 stencil spray-paint graffiti on windbreak containers
-      wa.decal('/art/ridge/graffiti-wolf.png',-5.045,1.32,4.2,half,1.94,2.00,{opacity:.96,roughness:.88});
-      wa.decal('/art/ridge/graffiti-wolf.png',5.245,1.32,3.4,-half,1.94,2.00,{opacity:.96,roughness:.88});
-      wa.decal('/art/ridge/graffiti-wolf.png',-22.2,1.32,-10.845,0,1.94,2.00,{opacity:.96,roughness:.88});
-      wa.decal('/art/ridge/graffiti-wolf.png',22.2,1.32,13.355,0,1.94,2.00,{opacity:.96,roughness:.88});
+      // One weather station on the south approach, one wolf at the west link.
+      panel('/art/ridge/sign-weather.jpg',-3.8,1.38,14.91,0,2.66,1.50);
+      panel('/art/ridge/sign-weather.jpg',-3.8,1.38,12.69,PI,2.66,1.50);
+      for(const s of [-1,1])wa.decal('/art/ridge/graffiti-wolf.png',-6.2+s*1.105,1.32,4.2,s*half,1.94,2.00,{opacity:.96,roughness:.88});
     });
     extras.push(wa.flush());
   }

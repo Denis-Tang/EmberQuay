@@ -1,7 +1,7 @@
 // Headless, fixed-step screenshots of authored camera shots for before/after image comparison.
 // Same safety contract as bench-gpu.mjs: no window, no OS input, pointer lock fails the run.
 //
-//   node scripts/capture-quality-shots.mjs --out DIR [--quality high] [--size 1920x1080] [--maps all]
+//   node scripts/capture-quality-shots.mjs --out DIR [--quality high] [--size 1920x1080] [--maps all] [--cover]
 // Then: python scripts/compare-shots.py BASE_DIR CANDIDATE_DIR
 import { existsSync } from 'node:fs';
 import { mkdir, writeFile } from 'node:fs/promises';
@@ -9,11 +9,13 @@ import { parseArgs } from 'node:util';
 import { createRequire } from 'node:module';
 import { createServer } from 'vite';
 import { gateMaps } from './gate-maps.mjs';
+import { coverViews } from './cover-views.mjs';
 
 const { chromium } = createRequire(import.meta.url)('playwright-core');
 const { values: opt } = parseArgs({ options: {
   out: { type: 'string' }, quality: { type: 'string', default: 'high' },
   size: { type: 'string', default: '1920x1080' }, maps: { type: 'string' },
+  cover: { type: 'boolean' },
 } });
 if (!opt.out) throw new Error('--out is required');
 const selectedMaps = gateMaps(opt.maps);
@@ -46,14 +48,21 @@ try {
     const errors = [];
     page.on('pageerror', e => errors.push(e.message));
     await page.goto(`${url}/?map=${map}&verify&stepped`, { waitUntil: 'domcontentloaded' });
-    await page.waitForFunction(() => window.__ember?.snapshot().ready, undefined, { timeout: 60000 });
+    await page.waitForFunction(() => window.__ember?.snapshot().ready, undefined, { timeout: 120000 });
     await page.addStyleTag({ content: '#app > :not(canvas){visibility:hidden!important}' });
-    for (const [name, weapon] of views) {
-      const snap = await page.evaluate(([n, w]) => { __ember.inspect(n, w); __ember.step(24); return __ember.snapshot(); }, [name, weapon]);
+    for (const [name, weapon, camera] of opt.cover ? coverViews(map) : views) {
+      const snap = await page.evaluate(([n, w, cam]) => {
+        if (cam) __ember.lookAt(cam);
+        else __ember.inspect(n, w);
+        __ember.step(24);
+        return __ember.snapshot();
+      }, [name, weapon, camera]);
       if (snap.district !== map) throw new Error(`Expected ${map}, loaded ${snap.district}`);
       const file = `${map}-${name}.png`;
-      await page.locator('canvas.game-canvas').screenshot({ path: `${opt.out}/${file}`, animations: 'disabled' });
-      index.shots.push({ map, name, file, quality: snap.quality, viewport: snap.viewport, stats: snap.stats });
+      // A software renderer can take longer than Playwright's default 30 s
+      // to finish a full-resolution frame. Keep the simulation step fixed.
+      await page.locator('canvas.game-canvas').screenshot({ path: `${opt.out}/${file}`, animations: 'disabled', timeout: 180000 });
+      index.shots.push({ map, name, camera, file, quality: snap.quality, viewport: snap.viewport, stats: snap.stats });
       console.log(`${file} ${snap.quality} ${snap.viewport.join('x')} calls ${snap.stats.calls} tris ${snap.stats.triangles}`);
     }
     if (await page.evaluate(() => window.__pointerLockAttempts)) throw new Error('pointer lock requested');

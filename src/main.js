@@ -272,7 +272,7 @@ async function boot({
   let weapon=primary, equipFor=0, slashContact=0, slashDamage=55, lastWheel=-Infinity, killStreak=0, lastHitWeapon=primary;
   const view=()=>equipment?.view();
   let sniperCooldown=0,sniperShots=0,rezoom=false,aimTap=false;
-  const stored={rifle:[30,120],sniper:[5,20]};
+  const stored={}; // Solo magazines are reset together on each spawn, never used for LAN ammo.
   const scoped=()=>weapon==='sniper'&&aim&&aiming>SCOPE_VISIBLE_AT&&player?.alive;
   let mode='start', pending=null, quality='high', config=QUALITY_PRESETS.high;
   let warmScene, ramp=null, entryPrograms=0;
@@ -381,13 +381,19 @@ async function boot({
     keys.clear();trigger=fireTap=aimTap=aimMouse=heavyTap=jumpTap=emptyHeld=lanReload=false;mouseX=mouseY=0;
     if(session&&lanSelf&&!ramp){lanStepTime=0;sendLanInput(false);}
   }
+  function resetWeapon() {
+    for(const [kind,spec] of Object.entries(guns))stored[kind]=[spec.capacity,spec.spare];
+    [ammo,reserve]=stored[primary];
+    weapon=primary;equipment?.reset(weapon);audio.stopReload();
+    reloadFor=shotCool=sniperCooldown=equipFor=slashContact=aiming=burst=0;
+    lastWheel=-Infinity;aim=rezoom=false;
+  }
   function spawn(p,fresh=false) {
     Object.assign(player,{x:p.x,y:0,z:p.z,yaw:p.yaw??0,pitch:fresh?.007:0,alive:true,hp:100,invulnerable:true,crouch:0});
-    for(const [kind,spec] of Object.entries(guns))stored[kind]=[spec.capacity,spec.spare];
-    [ammo,reserve]=stored[primary];reloadFor=shotCool=respawnFor=dy=moveX=moveZ=stepDist=sniperCooldown=0;
-    weapon=primary;equipment?.reset(weapon);equipFor=slashContact=0;lastWheel=-Infinity;aim=rezoom=sprint=false;audio.stopReload();inputsOff();
-    xKick=yKick=aimWobble=eyeMotion=aiming=0;
-    shield=fresh?1.25:1.55;grounded=true;burst=0;killStreak=0;ui.resetKillBadge?.();
+    resetWeapon();
+    respawnFor=dy=moveX=moveZ=stepDist=0;sprint=false;inputsOff();
+    xKick=yKick=aimWobble=eyeMotion=0;
+    shield=fresh?1.25:1.55;grounded=true;killStreak=0;ui.resetKillBadge?.();
   }
   function resetRound() {
     duration=ROUND_SECONDS;player.kills=player.deaths=0;
@@ -544,6 +550,7 @@ async function boot({
     lanNames.clear();lanCorrection.set(0,0,0);
     lanView=lanSampleMode=undefined;lanPoseStep=lanStepTime=0;
     lanWeapon=primary;lanEquipFromScope=false;
+    resetWeapon(); // Same-map reuse skips spawn; the next server frame owns the live ammo.
     inputsOff();
     if(showLoadingPanel)ui.screen('loading',{title:`正在准备${districtInfo(district).name}…`});
   }
@@ -1305,31 +1312,26 @@ async function boot({
     if(document.pointerLockElement)document.exitPointerLock();
   }
   function handlePrimaryChange(kind,{fromLobby=false}={}){
-    primary=savePrimary(kind);
-    if(fromLobby){
-      weapon=primary;
-      lanWeapon=primary;
-      [ammo,reserve]=stored[primary];
-      equipment?.reset(weapon);
-      if(session&&(session.room?.phase==='menu'||session.room?.phase==='lobby')){
-        session.setPrimary(primary);
+    const next=savePrimary(kind);
+    // The pause modal is also outside the HUD, but it is still the current match.
+    if(mode==='backpack'||mode==='pause'){
+      if(!session&&next!==primary){
+        stored[primary]=[ammo,reserve];[ammo,reserve]=stored[next];primary=next;
       }
-      return;
+      equip(next,mode==='backpack'?packFromScope:undefined);
+      if(mode==='backpack')closePack();
+    }else if(fromLobby){
+      primary=lanWeapon=next;
+      resetWeapon();
+      if(session&&(session.room?.phase==='menu'||session.room?.phase==='lobby'))session.setPrimary(primary);
     }
-    closePack(primary);
   }
   function handleCloseBackpack({fromLobby=false}={}){
     if(fromLobby)return;
     closePack();
   }
-  function closePack(kind){
+  function closePack(){
     if(mode!=='backpack')return;
-    if(kind==='rifle'||kind==='sniper'){
-      if(!session&&kind!==primary){
-        stored[primary]=[ammo,reserve];[ammo,reserve]=stored[kind];primary=typeof savePrimary==='function'?savePrimary(kind):kind;
-      }
-      equip(kind,packFromScope);
-    }
     ui.backpack(false,primary);mode='pause';ui.screen('pause');startInput('resume');
   }
   function lockFailed() {
@@ -1358,6 +1360,7 @@ async function boot({
     if(kind==='new'&&!session)resetRound();
     if(!lanSelf?.staged){
       poseCamera(0);
+      if(session)syncHud(); // Publish the current frame's ammo before making the HUD visible.
       ui.screen('playing');
     }
     menu.inert=true;

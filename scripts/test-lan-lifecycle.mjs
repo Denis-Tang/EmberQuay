@@ -88,3 +88,80 @@ for (const boundary of ['round end', 'disconnect', 'new match', 'respawn']) {
     assert.deepEqual(timeline.takeThrough(20, []), boundary === 'respawn' ? [shot(12)] : [shot(1), shot(12)]);
   });
 }
+
+function weaponFixture(options = {}) {
+  const guns = { rifle: { capacity: 30, spare: 120 }, sniper: { capacity: 5, spare: 20 } };
+  const state = {
+    guns, stored: { rifle: [30, 120], sniper: [5, 20] }, primary: 'rifle', weapon: 'rifle', ammo: 30, reserve: 120,
+    mode: 'start', player: { alive: true }, match: { defaultSpawn: { x: 0, z: 0 } }, bots: null, fx: null, sun: null,
+    ROUND_SECONDS: 300, parity: null, session: null, lanSelf: null, lanWeapon: 'rifle', pending: null,
+    clearLanStartTimer: noop, clearKillFinishers: noop, root: { querySelector: () => ({}) }, performance, stepped: false, ramp: null,
+    equipFor: 0, reloadFor: 0, sniperCooldown: 0, shotCool: 0, respawnFor: 0, dy: 0, moveX: 0, moveZ: 0, stepDist: 0,
+    slashContact: 0, lastWheel: 0, aim: false, rezoom: false, sprint: false, xKick: 0, yKick: 0, aimWobble: 0,
+    eyeMotion: 0, aiming: 0, shield: 0, grounded: true, burst: 0, killStreak: 0, packFromScope: false, duration: 300,
+    ui: { screen: noop, backpack: noop, clearOnboarding: noop, completeOnboardingStep: noop },
+    equipment: { select: noop, reset: noop }, audio: { stopReload: noop, equip: noop }, scoped: () => false,
+    view: noop, confirmedUntil: 0, aimTap: false, aimMouse: false, trigger: false, fireTap: false, heavyTap: false,
+    emptyHeld: false, DRAW_TIME: { rifle: .12, sniper: .3, knife: .1 }, savePrimary: kind => kind,
+    startInput: noop, inputsOff: noop, syncHud: noop, poseCamera: noop, ...options,
+  };
+  const names = ['resetWeapon', 'spawn', 'resetRound', 'returnToMenu', 'handlePrimaryChange', 'closePack', 'beginEntry', 'equip', 'stopRoomMatch', 'syncLanWeapon'];
+  runInNewContext('"use strict";\n' + names.map(name => block(main.indexOf(`  function ${name}(`))).join('\n'), state);
+  return state;
+}
+
+test('solo loadout keeps independent magazines in backpack and pause, but a new round starts full', () => {
+  const game = weaponFixture();
+  const mag = () => [game.ammo, game.reserve];
+  Object.assign(game, { mode: 'backpack', ammo: 11, reserve: 91 });
+  game.handlePrimaryChange('sniper');
+  assert.deepEqual(mag(), [5, 20], 'rifle ammo must not be assigned to the sniper');
+  Object.assign(game, { ammo: 2, reserve: 15 });
+  // The pause modal reports fromLobby=true; it is still the same live match.
+  game.handlePrimaryChange('rifle', { fromLobby: true });
+  assert.deepEqual(mag(), [11, 91]);
+  game.handlePrimaryChange('rifle', { fromLobby: true });
+  assert.deepEqual(mag(), [11, 91], 'reselecting the same gun must not refill it');
+  game.handlePrimaryChange('sniper', { fromLobby: true });
+  assert.deepEqual(mag(), [2, 15]);
+  game.beginEntry('resume');
+  assert.deepEqual(mag(), [2, 15]);
+  game.mode = 'results';
+  game.beginEntry('new');
+  assert.deepEqual(mag(), [5, 20]);
+  game.mode = 'backpack';
+  game.handlePrimaryChange('rifle');
+  assert.deepEqual(mag(), [30, 120], 'the unequipped weapon must also refill on rematch');
+  Object.assign(game, { ammo: 4, reserve: 54 });
+  game.returnToMenu();
+  game.handlePrimaryChange('sniper', { fromLobby: true });
+  game.beginEntry('new');
+  assert.deepEqual(mag(), [5, 20]);
+});
+
+test('LAN pause selection does not replace server ammo; leaving the match discards old weapon presentation', () => {
+  const game = weaponFixture({ mode: 'pause', ammo: 11, reserve: 91,
+    session: { room: { phase: 'playing', paused: true } }, sendLanInput: noop,
+    lanSelf: {}, lanFrame: {}, predictor: {}, lanShotTimeline: { reset: noop }, lanShots: {}, ready: true,
+    lanPeers: [], lanRenderedPeers: [], lanPendingShots: [], lanNames: new Map(), lanCorrection: { set: noop },
+    lanView: null, lanSampleMode: null, lanPoseStep: 0, lanStepTime: 0, lanEquipFromScope: false, lanReload: false,
+    document: { documentElement: { dataset: {} } }, hudClock: 0 });
+  const mag = () => [game.ammo, game.reserve];
+  game.handlePrimaryChange('sniper', { fromLobby: true });
+  assert.equal(game.lanWeapon, 'sniper');
+  assert.equal(game.weapon, 'rifle', 'only the authoritative/predicted state equips the requested weapon');
+  assert.deepEqual(mag(), [11, 91]);
+  game.syncLanWeapon({ weapon: 'sniper', primary: 'sniper', ammo: 2, reserve: 15, reloadFor: 1, equipFor: 0 });
+  assert.deepEqual(mag(), [2, 15]);
+  game.stopRoomMatch({ keepLock: true, showLoadingPanel: false });
+  assert.equal(game.predictor, null);
+  assert.equal(game.reloadFor, 0);
+  assert.deepEqual(mag(), [5, 20]);
+  // A reconnect must adopt the saved server magazine, never keep the provisional local value.
+  game.syncLanWeapon({ weapon: 'sniper', primary: 'sniper', ammo: 2, reserve: 15, reloadFor: 0, equipFor: 0 });
+  const entry = [];
+  game.syncHud = () => entry.push(mag());
+  game.ui.screen = mode => entry.push(mode);
+  game.beginEntry('new');
+  assert.deepEqual(entry, [[2, 15], 'playing'], 'the first visible HUD must already reflect the current frame');
+});

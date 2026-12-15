@@ -3,6 +3,7 @@
 //
 //   node scripts/bench-gpu.mjs [--maps all] [--quality default|high|balanced|fast]
 //     [--size 1920x1080] [--runs 3] [--menu 6] [--warm 3] [--play 15] [--pause 5] [--shot-delay 1] [--uncapped] [--out DIR]
+//   --turn-ms 120 [--turn-motion sprint|walk|still] selects a separate 180° diagnostic (DIR/turn.json).
 //
 // Output: DIR/bench.json with raw per-frame CPU timings, per-section GPU timer samples,
 // and a summary per map/phase. Compare two runs with scripts/compare-bench.mjs.
@@ -14,6 +15,7 @@ import { createServer } from 'vite';
 import { entryFrameTiming, openingFrameTiming } from './lan-timing-metrics.mjs';
 import { gateMaps } from './gate-maps.mjs';
 import { entryGpuRatio, gpuRampGate, gpuSummary } from './host-gates.mjs';
+import { turnMetrics } from './turn-metrics.mjs';
 
 const { chromium } = createRequire(import.meta.url)('playwright-core');
 const { values: opt } = parseArgs({ options: {
@@ -23,7 +25,14 @@ const { values: opt } = parseArgs({ options: {
   play: { type: 'string', default: '15' }, pause: { type: 'string', default: '5' }, out: { type: 'string' },
   // The first shot waits 1 s so entry and first shot are timed apart; a player's entry click does not fire.
   uncapped: { type: 'boolean', default: false }, 'shot-delay': { type: 'string', default: '1' },
+  'turn-ms': { type: 'string' }, 'turn-motion': { type: 'string' },
 } });
+const turnMs = Number(opt['turn-ms']);
+const motion = opt['turn-motion'] ?? 'sprint';
+if (opt['turn-ms'] !== undefined && !(Number.isFinite(turnMs) && turnMs > 0 && turnMs <= 2000))
+  throw Error('--turn-ms requires a duration in (0, 2000] ms');
+if (opt['turn-motion'] !== undefined && (!turnMs || !['sprint', 'walk', 'still'].includes(motion)))
+  throw Error('use --turn-ms <duration> with --turn-motion sprint|walk|still');
 const [width, height] = opt.size.split('x').map(Number);
 const maps = gateMaps(opt.maps);
 const runs = Number(opt.runs);
@@ -101,10 +110,14 @@ async function runOnce(browser, url, map) {
     const loaded = await page.evaluate(() => window.__emberBench.district);
     if (loaded !== map) throw new Error(`requested ${map}, page loaded ${loaded}`);
     const hold = s => page.waitForTimeout(s * 1000);
-    for (const phase of ['menu', 'warm', 'play', 'pause']) {
+    for (const phase of turnMs ? ['menu'] : ['menu', 'warm', 'play', 'pause']) {
       if (!seconds[phase]) continue;
       await page.evaluate(([name, shotDelay]) => window.__emberBench.start(name, shotDelay), [phase, +opt['shot-delay']]);
       await hold(seconds[phase]);
+    }
+    if (turnMs) {
+      await page.evaluate(options => window.__emberBench.start('turn', 0, options), { durationMs: turnMs, motion });
+      await page.waitForFunction(() => window.__emberBench.turnDone, undefined, { polling: 100, timeout: 60000 });
     }
     await hold(.3); // let in-flight timer queries resolve
     const raw = await page.evaluate(() => window.__emberBench.collect());
@@ -132,7 +145,26 @@ try {
     report.results[map] = [];
     for (let i = 0; i < runs; i++) {
       const raw = await runOnce(browser, url, map);
+      const turns = turnMs ? turnMetrics(raw, motion) : null;
+      if (turns) console.log(`${map} #${i + 1} verified ${turns.perTurn.length} × 180°, ${motion} ` +
+        `${turns.motionOk ? 'verified' : 'INVALID'}, new programs ${turns.newPrograms}`);
+      if (turns && !turns.motionOk) console.warn(`slow approaches: ${turns.slowApproaches}, ` +
+        `slow or blocked straight frames: ${turns.blockedFrames}, incorrect sprint state: ${turns.wrongGait}`);
       if (/SwiftShader|llvmpipe|WARP|Basic Render/i.test(raw.gpuName)) throw new Error(`software renderer: ${raw.gpuName}`);
+      if (turns) {
+        report.results[map].push({ turns, raw });
+        console.log(`${raw.quality} ${raw.viewport.join('x')} ${turnMs}ms/turn, ` +
+          `hitch limit ${round(turns.limitMs) ?? 'n/a'}ms`);
+        console.log('backward travel per turn (cm):', turns.perTurn.map(t => round(t.backwardCm)).join(', '));
+        for (const name of ['hold', 'turn', 'after']) {
+          const { intervalMs: d, hitches, gpuMs } = turns[name];
+          console.log(`  ${name} rAF ms p50/p95/p99/max ${[d.p50, d.p95, d.p99, d.max].map(v => round(v) ?? 'n/a').join('/')}, ` +
+            `hitches ${hitches ?? 'n/a'}/${d.samples}, GPU p95 ${round(gpuMs.p95) ?? 'n/a'}ms, ` +
+            `min speed/forward ${round(turns[name].minSpeed) ?? 'n/a'}/${round(turns[name].minForward) ?? 'n/a'}`);
+        }
+        if (!turns.motionOk || turns.limitMs == null || turns.newPrograms) process.exitCode = 1;
+        continue;
+      }
       const summary = summarize(raw);
       // Entry and every later frame in the match: warm and play run back to back without leaving it.
       const match = raw.frames.filter(frame => frame.phase === 'warm' || frame.phase === 'play');
@@ -156,13 +188,14 @@ try {
       }
     }
   }
-  report.gpuName = report.results[maps[0]][0].gpuName;
-  report.gpuRamp = gpuRampGate(report.results);
+  report.gpuName = report.results[maps[0]][0].raw.gpuName;
+  if (!turnMs) report.gpuRamp = gpuRampGate(report.results);
   await mkdir(out, { recursive: true });
-  await writeFile(`${out}/bench.json`, JSON.stringify(report) + '\n');
-  console.log(`evidence: ${out}/bench.json`);
-  console.log('entry frames, first shot and programs:', gpuSummary(report.results, seconds.warm || seconds.play));
-  if (seconds.warm || seconds.play) {
+  const path = `${out}/${turnMs ? 'turn' : 'bench'}.json`;
+  await writeFile(path, JSON.stringify(report) + '\n');
+  console.log(`evidence: ${path}`);
+  if (!turnMs) console.log('entry frames, first shot and programs:', gpuSummary(report.results, seconds.warm || seconds.play));
+  if (!turnMs && (seconds.warm || seconds.play)) {
     const { mean, limit, samples, passed } = report.gpuRamp;
     console.log(`entry GPU ratio mean: ${mean?.toFixed(3) ?? 'n/a'} (n=${samples}, limit ${limit}) — ${mean === null ? 'SKIP' : passed ? 'PASS' : 'FAIL'}`);
     if (!passed) process.exitCode = 1;

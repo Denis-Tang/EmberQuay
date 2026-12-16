@@ -2,13 +2,16 @@ import * as THREE from 'three';
 import { createBotModelKit } from './bot-model.js';
 import { KILL_FX_ARCHETYPES, createKillFinisherSystem } from './kill-fx.js';
 import { createKillFinisherAudio } from './kill-fx-audio.js';
+import { getLocale, isEnglish, onLocaleChange, setLocale, t } from './i18n.js';
 
 const { clamp, damp } = THREE.MathUtils;
 
 const ARCHETYPE_UI_FALLBACK = {
   ash_burst: {
     name: '灰烬粉尘爆散',
+    nameEn: 'Ash Dust Burst',
     skin: 'EQ-17 战术近未来步枪',
+    skinEn: 'EQ-17 Tactical Rifle',
     weapon: 'rifle',
     style: 'tactical',
     swatches: ['#fff6d6', '#ff6e14', '#1c1715'],
@@ -16,7 +19,9 @@ const ARCHETYPE_UI_FALLBACK = {
   },
   seraph_ascension: {
     name: '圣羽星穹升天',
+    nameEn: 'Seraph Ascension',
     skin: 'NT-90 星穹能量狙击枪',
+    skinEn: 'NT-90 Astral Energy Sniper',
     weapon: 'sniper',
     style: 'luminous',
     swatches: ['#ffffff', '#ffe27a', '#4ae8ff'],
@@ -24,7 +29,9 @@ const ARCHETYPE_UI_FALLBACK = {
   },
   voltaic_arc: {
     name: '苍雷电磁击穿',
+    nameEn: 'Voltaic Rail Pierce',
     skin: 'NT-90 双轨电磁狙击枪',
+    skinEn: 'NT-90 Twin-Rail Sniper',
     weapon: 'sniper',
     style: 'tactical',
     swatches: ['#f2feff', '#10ceff', '#d88440'],
@@ -32,7 +39,9 @@ const ARCHETYPE_UI_FALLBACK = {
   },
   cryo_shatter: {
     name: '棱晶脉冲爆碎',
+    nameEn: 'Cryo-Prism Shatter',
     skin: 'EQ-17 等离子脉冲步枪',
+    skinEn: 'EQ-17 Plasma Pulse Rifle',
     weapon: 'rifle',
     style: 'luminous',
     swatches: ['#f2feff', '#10c8ff', '#9970ff'],
@@ -40,7 +49,9 @@ const ARCHETYPE_UI_FALLBACK = {
   },
   cyber_derez: {
     name: '暗影矩阵解构',
+    nameEn: 'Shadow Matrix Derez',
     skin: 'EQ-17 暗影电磁无托枪',
+    skinEn: 'EQ-17 Shadow Rail Bullpup',
     weapon: 'rifle',
     style: 'shadow',
     swatches: ['#fff6e2', '#ff1a34', '#181c26'],
@@ -48,7 +59,9 @@ const ARCHETYPE_UI_FALLBACK = {
   },
   void_implosion: {
     name: '虚空奇点坍缩',
+    nameEn: 'Void Singularity',
     skin: 'NT-90 暗影反器材狙击枪',
+    skinEn: 'NT-90 Shadow Anti-Materiel',
     weapon: 'sniper',
     style: 'shadow',
     swatches: ['#ffdfb8', '#ff2866', '#c238ff'],
@@ -56,13 +69,8 @@ const ARCHETYPE_UI_FALLBACK = {
   },
 };
 
-const STREAK_LABELS = {
-  1: '击杀',
-  2: '双杀 · DOUBLE',
-  3: '三杀 · TRIPLE',
-  4: '四杀 · QUADRA',
-  5: '五杀 · ACE',
-};
+const archName = (item) => (isEnglish() ? (item.nameEn || item.name) : item.name);
+const archSkin = (item) => (isEnglish() ? (item.skinEn || item.skin) : item.skin);
 
 const DEFAULT_ORBIT = Object.freeze({
   yaw: 0.08,
@@ -91,7 +99,9 @@ function normalizeArchetypeMeta(entry) {
   return {
     id: entry.id,
     name: entry.name ?? entry.cn ?? entry.title ?? fb.name,
+    nameEn: entry.nameEn ?? fb.nameEn,
     skin: entry.skinLabel ?? entry.skin ?? fb.skin,
+    skinEn: entry.skinLabelEn ?? entry.skinEn ?? fb.skinEn,
     weapon: entry.weapon ?? fb.weapon,
     style: entry.style ?? fb.style,
     swatches,
@@ -607,8 +617,8 @@ function initKillDemo() {
       btn.innerHTML = `
         <span class="kd-arch-key">${index + 1}</span>
         <span class="kd-arch-meta">
-          <span class="kd-arch-title">${item.name}</span>
-          <span class="kd-arch-skin">${item.skin}</span>
+          <span class="kd-arch-title">${archName(item)}</span>
+          <span class="kd-arch-skin">${archSkin(item)}</span>
         </span>
         <span class="kd-swatches" aria-hidden="true">
           ${item.swatches.map((hex) => `<i class="kd-swatch" style="background:${hex}"></i>`).join('')}
@@ -643,12 +653,12 @@ function initKillDemo() {
     headBtn.classList.toggle('is-active', state.head);
     headBtn.classList.toggle('is-hot', state.head);
     sightlineBtn.classList.toggle('is-active', state.sightlineVisible);
-    sightlineBtn.textContent = `视线活靶：${state.sightlineVisible ? '开' : '关'}`;
+    sightlineBtn.textContent = t(state.sightlineVisible ? 'kd.sightlineOn' : 'kd.sightlineOff');
     pauseBtn.classList.toggle('is-active', state.paused);
-    pauseBtn.innerHTML = state.paused ? '继续 <kbd>P</kbd>' : '暂停 <kbd>P</kbd>';
+    pauseBtn.innerHTML = `${t(state.paused ? 'kd.resume' : 'kd.pause')} <kbd>P</kbd>`;
     chainBtn.classList.toggle('is-active', state.aceChainActive);
     muteBtn.classList.toggle('is-hot', state.audioMuted);
-    muteBtn.textContent = state.audioMuted ? '已静音' : '声音：开';
+    muteBtn.textContent = t(state.audioMuted ? 'kd.soundMuted' : 'kd.soundOn');
     statStreakEl.textContent = `${state.streak}×`;
   }
 
@@ -747,7 +757,7 @@ function initKillDemo() {
     bannerEl.style.setProperty('--banner-accent', meta.accent);
     bannerEl.style.setProperty('--banner-glow', `${meta.accent}66`);
     bannerStreakEl.textContent = `${streak}×`;
-    bannerTitleEl.textContent = `${STREAK_LABELS[streak] ?? '击杀'} · ${meta.name}`;
+    bannerTitleEl.textContent = `${t(`kd.streak.${clamp(streak, 1, 5)}`)} · ${archName(meta)}`;
     bannerPillEl.hidden = !head;
     bannerEl.classList.add('is-visible');
     state.bannerTimer = 1.15;
@@ -1206,8 +1216,35 @@ function initKillDemo() {
     }),
   };
 
+  const langBtns = [...document.querySelectorAll('[data-kd-lang]')];
+  function applyLocale() {
+    const lang = getLocale();
+    document.title = t('kd.docTitle');
+    for (const el of document.querySelectorAll('[data-kd-i18n]')) {
+      el.textContent = t(el.dataset.kdI18n);
+    }
+    for (const el of document.querySelectorAll('[data-kd-aria]')) {
+      el.setAttribute('aria-label', t(el.dataset.kdAria));
+    }
+    for (const btn of langBtns) {
+      const active = btn.dataset.kdLang === lang;
+      btn.classList.toggle('is-active', active);
+      btn.setAttribute('aria-pressed', String(active));
+    }
+    renderArchetypeCards();
+    syncUiState();
+    const activeMeta = byId.get(state.archetypeId) ?? archetypes[0];
+    if (activeMeta) {
+      bannerTitleEl.textContent = `${t(`kd.streak.${clamp(state.streak, 1, 5)}`)} · ${archName(activeMeta)}`;
+    }
+  }
+  for (const btn of langBtns) {
+    btn.addEventListener('click', () => setLocale(btn.dataset.kdLang));
+  }
+  onLocaleChange(applyLocale);
+
   // Initial Setup & First Frame
-  renderArchetypeCards();
+  applyLocale();
   setBackdrop(state.backdrop, true);
   setQuality(state.quality);
   setSightlineTarget(true);

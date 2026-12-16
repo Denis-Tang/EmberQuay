@@ -196,6 +196,35 @@ video.game-canvas { object-fit: contain; background: #060a11; pointer-events: no
 .eq-top-btn:hover { background: #0e1826e0; border-color: var(--eq-amber); }
 .eq-top-btn svg { width: 16px; height: 16px; color: var(--eq-amber); }
 
+.eq-lang-toggle {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px;
+  gap: 2px;
+  border-radius: 8px;
+}
+.eq-lang-toggle button {
+  padding: 4px 9px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--eq-muted);
+  font: 700 12px/1.15 var(--eq-mono), var(--eq-body);
+  letter-spacing: .04em;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 140ms, color 140ms, border-color 140ms;
+}
+.eq-lang-toggle button:hover { color: var(--eq-paper); background: #ffffff14; }
+.eq-lang-toggle button[aria-pressed="true"] {
+  background: var(--eq-amber);
+  color: var(--eq-ink);
+  border-color: var(--eq-amber);
+  cursor: default;
+}
+.eq-lang-toggle-sm button { padding: 3px 7px; font-size: 11px; }
+.eq-guest-head-right { display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
+
 .eq-topbar-lan-pill {
   display: inline-flex;
   align-items: center;
@@ -1139,8 +1168,9 @@ video.game-canvas { object-fit: contain; background: #060a11; pointer-events: no
   font-size: 13px;
 }
 .eq-setting-row:first-child { border-top: 0; }
-.eq-setting-row > span { color: var(--eq-paper); white-space: nowrap; }
+.eq-setting-row > span { color: var(--eq-paper); line-height: 1.3; min-width: 0; }
 .eq-setting-row select, .eq-ui .eq-config-button {
+  flex: none;
   min-width: 82px;
   padding: 5px 9px;
   border: 1px solid var(--eq-stroke);

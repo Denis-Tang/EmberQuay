@@ -1,3 +1,5 @@
+import { isEnglish } from './i18n.js';
+
 export const VIEW_RANGE = 37;
 export const SHOT_RANGE = 44;
 export const BOT_SPAWN_SHIELD = .88;
@@ -8,9 +10,18 @@ export const BOT_DIFFICULTY_IDS = Object.freeze(['easy', 'standard', 'hard']);
 export const DEFAULT_BOT_DIFFICULTY = 'standard';
 
 export const BOT_DIFFICULTY_META = Object.freeze({
-  easy: Object.freeze({ id: 'easy', label: '休闲', desc: '反应更慢、伤害与命中更温和，不易被秒杀' }),
-  standard: Object.freeze({ id: 'standard', label: '标准', desc: '默认强度，保持当前对局节奏与手感' }),
-  hard: Object.freeze({ id: 'hard', label: '精英', desc: '索敌更快、点射更紧凑，更具对抗压迫感' }),
+  easy: Object.freeze({
+    id: 'easy', label: '休闲', desc: '反应更慢、伤害与命中更温和，不易被秒杀',
+    enLabel: 'Casual', enDesc: 'Slower reactions, gentler aim and damage — ideal for warming up',
+  }),
+  standard: Object.freeze({
+    id: 'standard', label: '标准', desc: '默认强度，保持当前对局节奏与手感',
+    enLabel: 'Standard', enDesc: 'Balanced default pace and tactical gunfight intensity',
+  }),
+  hard: Object.freeze({
+    id: 'hard', label: '精英', desc: '索敌更快、点射更紧凑，更具对抗压迫感',
+    enLabel: 'Elite', enDesc: 'Faster acquisition, tighter bursts, and high combat pressure',
+  }),
 });
 
 // 'standard' preserves the exact historic constants and RNG draw order verified against f18772b.
@@ -63,7 +74,14 @@ const TAU = Math.PI * 2;
 
 export const isBotDifficulty = value => typeof value === 'string' && Object.hasOwn(DIFFICULTY_PROFILES, value);
 export const normalizeBotDifficulty = value => isBotDifficulty(value) ? value : DEFAULT_BOT_DIFFICULTY;
-export const botDifficultyLabel = value => BOT_DIFFICULTY_META[normalizeBotDifficulty(value)].label;
+export const botDifficultyLabel = (value, locale) => {
+  const meta = BOT_DIFFICULTY_META[normalizeBotDifficulty(value)];
+  return isEnglish(locale) ? meta.enLabel : meta.label;
+};
+export const botDifficultyDesc = (value, locale) => {
+  const meta = BOT_DIFFICULTY_META[normalizeBotDifficulty(value)];
+  return isEnglish(locale) ? meta.enDesc : meta.desc;
+};
 export const isBotCount = value => Number.isInteger(value) && value >= BOT_COUNT_MIN && value <= BOT_COUNT_MAX;
 export const normalizeBotCount = value => Number.isFinite(value)
   ? Math.max(BOT_COUNT_MIN, Math.min(BOT_COUNT_MAX, Math.round(value))) : DEFAULT_BOT_COUNT;

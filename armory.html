@@ -12,7 +12,7 @@
   </head>
   <body data-lighting="cyber" data-view="fps" data-category="knife">
     <main id="armory-app" class="armory-app">
-      <canvas id="armory-canvas" class="armory-canvas" aria-label="夜汐军械库 3D 武器与手部展示视口"></canvas>
+      <canvas id="armory-canvas" class="armory-canvas" aria-label="夜汐军械库 3D 武器与手部展示视口" data-arm-aria="armory.canvasAria"></canvas>
       <div class="armory-vignette" aria-hidden="true"></div>
       <div id="armory-scope" class="armory-scope-overlay" data-testid="armory-sniper-scope" aria-hidden="true" hidden></div>
 
@@ -28,28 +28,33 @@
               </svg>
             </div>
             <div class="armory-title-group">
-              <h1>夜汐军械库 · 3D 建模与动作展示台</h1>
+              <h1 data-arm-i18n="armory.title">夜汐军械库 · 3D 建模与动作展示台</h1>
               <p class="armory-subtitle">NIGHT TIDE ARMORY // ZERO-LOCK INTERACTIVE 3D STUDIO</p>
             </div>
           </div>
 
           <div class="armory-top-controls">
-            <div class="armory-segment" role="group" aria-label="观察视角切换">
+            <div class="armory-segment" role="group" aria-label="观察视角切换" data-arm-aria="armory.viewAria">
               <button type="button" class="armory-seg-btn is-active" data-view-mode="fps">
-                <span class="seg-dot"></span>第一人称实战视角
+                <span class="seg-dot"></span><span data-arm-i18n="armory.viewFps">第一人称实战视角</span>
               </button>
               <button type="button" class="armory-seg-btn" data-view-mode="orbit">
-                <span class="seg-dot"></span>360° 自由审视
+                <span class="seg-dot"></span><span data-arm-i18n="armory.viewOrbit">360° 自由审视</span>
               </button>
             </div>
 
-            <div class="armory-segment" role="group" aria-label="展示台光照切换">
-              <button type="button" class="armory-seg-btn is-active" data-lighting-mode="cyber">
+            <div class="armory-segment" role="group" aria-label="展示台光照切换" data-arm-aria="armory.lightAria">
+              <button type="button" class="armory-seg-btn is-active" data-lighting-mode="cyber" data-arm-i18n="armory.lightCyber">
                 夜汐雨夜光照
               </button>
-              <button type="button" class="armory-seg-btn" data-lighting-mode="harbor">
+              <button type="button" class="armory-seg-btn" data-lighting-mode="harbor" data-arm-i18n="armory.lightHarbor">
                 余烬港晴天光照
               </button>
+            </div>
+
+            <div class="armory-segment" role="group" aria-label="切换界面语言" data-arm-aria="lang.switchAria" data-testid="armory-lang-toggle">
+              <button type="button" class="armory-seg-btn is-active" data-armory-lang="zh" aria-pressed="true">中文</button>
+              <button type="button" class="armory-seg-btn" data-armory-lang="en" aria-pressed="false">EN</button>
             </div>
 
             <a href="./index.html" class="armory-back-link" onclick="if(!window.emberDesktop&&window.opener&&!window.opener.closed){event.preventDefault();try{window.opener.focus&&window.opener.focus();}catch{}window.close();}">
@@ -57,42 +62,42 @@
                 <path d="M9.8 3.2 L4.8 8 L9.8 12.8" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" />
                 <path d="M5.4 8 H13" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" />
               </svg>
-              <span>返回游戏</span>
+              <span data-arm-i18n="armory.back">返回游戏</span>
             </a>
           </div>
         </header>
 
         <!-- Left Floating Customization Dock -->
-        <aside class="armory-dock" aria-label="武器与外观配置面板">
+        <aside class="armory-dock" aria-label="武器与外观配置面板" data-arm-aria="armory.dockAria">
           <div class="armory-dock-scroll">
             <section class="armory-section">
               <div class="armory-section-head">
                 <span class="armory-kicker">01 // CATEGORY</span>
-                <h2>展示品类</h2>
+                <h2 data-arm-i18n="armory.catHeading">展示品类</h2>
               </div>
-              <div class="armory-cat-grid" id="category-tabs" role="tablist" aria-label="武器与手部品类">
+              <div class="armory-cat-grid" id="category-tabs" role="tablist" aria-label="武器与手部品类" data-arm-aria="armory.catAria">
                 <button type="button" class="armory-cat-btn is-active" role="tab" aria-selected="true" data-category="knife">
                   <span class="cat-code">MELEE</span>
-                  <strong>蝴蝶刀</strong>
+                  <strong data-arm-i18n="armory.cat.knife">蝴蝶刀</strong>
                 </button>
                 <button type="button" class="armory-cat-btn" role="tab" aria-selected="false" data-category="rifle">
                   <span class="cat-code">EQ-17</span>
-                  <strong>未来步枪</strong>
+                  <strong data-arm-i18n="armory.cat.rifle">未来步枪</strong>
                 </button>
                 <button type="button" class="armory-cat-btn" role="tab" aria-selected="false" data-category="sniper">
                   <span class="cat-code">NT-90</span>
-                  <strong>未来狙击枪</strong>
+                  <strong data-arm-i18n="armory.cat.sniper">未来狙击枪</strong>
                 </button>
                 <button type="button" class="armory-cat-btn" role="tab" aria-selected="false" data-category="hands">
                   <span class="cat-code">RIG</span>
-                  <strong>双手特写</strong>
+                  <strong data-arm-i18n="armory.cat.hands">双手特写</strong>
                 </button>
                 <button type="button" class="armory-cat-btn armory-cat-featured" role="tab" aria-selected="false" data-category="character">
                   <span class="cat-main">
                     <span class="cat-code">AGENT</span>
-                    <strong>人物形象</strong>
+                    <strong data-arm-i18n="armory.cat.character">人物形象</strong>
                   </span>
-                  <span class="cat-badge">360° 全身</span>
+                  <span class="cat-badge" data-arm-i18n="armory.fullBodyBadge">360° 全身</span>
                 </button>
               </div>
             </section>
@@ -100,7 +105,7 @@
             <section class="armory-section">
               <div class="armory-section-head">
                 <span class="armory-kicker">02 // PRESETS</span>
-                <h2>一键套装方案</h2>
+                <h2 data-arm-i18n="armory.presetsHeading">一键套装方案</h2>
               </div>
               <div class="armory-preset-row" id="preset-buttons"></div>
             </section>
@@ -143,18 +148,18 @@
         <!-- Bottom Action & Orbit Control Bar -->
         <footer class="armory-bottombar">
           <div class="armory-orbit-strip" id="orbit-strip" hidden>
-            <span class="orbit-hint">左键拖拽 360° 审视 · 滚轮缩放 · 双击复位视角</span>
+            <span class="orbit-hint" data-arm-i18n="armory.orbitHint">左键拖拽 360° 审视 · 滚轮缩放 · 双击复位视角</span>
             <div class="orbit-controls">
               <button type="button" id="orbit-autospin-btn" class="armory-mini-btn">
-                <span class="mini-dot"></span>自动旋转
+                <span class="mini-dot"></span><span data-arm-i18n="armory.autoSpin">自动旋转</span>
               </button>
-              <button type="button" id="orbit-reset-btn" class="armory-mini-btn">
+              <button type="button" id="orbit-reset-btn" class="armory-mini-btn" data-arm-i18n="armory.resetView">
                 重置角度
               </button>
             </div>
           </div>
 
-          <div class="armory-action-dock" id="action-bar" role="toolbar" aria-label="武器动作演示触发栏"></div>
+          <div class="armory-action-dock" id="action-bar" role="toolbar" aria-label="武器动作演示触发栏" data-arm-aria="armory.actionBarAria"></div>
         </footer>
 
         <!-- Toast Confirmation -->

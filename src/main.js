@@ -1,6 +1,6 @@
 import * as T from 'three';
 import {createMatchScene} from './match-scene.js';
-import {districtInfo,isDistrict} from './districts.js';
+import {districtInfo,isDistrict,localizedDistrict} from './districts.js';
 import {createBotPool} from './bots.js';
 import {QUALITY_PRESETS,applyAnisotropy,createSceneWarmup,drawingScale,estimateRefreshMs,pickAutoQuality,renderDue} from './render-budget.js';
 import {createBenchTrigger,createBenchTurn,createGpuProbe,createProgramCounter,startBenchMatch} from './perf-probe.js';
@@ -28,6 +28,7 @@ import {createLanShotPresentation,emitLocalTracer,shotRecoil} from './weapon-pre
 import {CROSSHAIR_HIT_SECONDS,crosshairMode,crosshairTone,hasVisibleEnemy} from './crosshair.js';
 import {connectLanSession,openDesktopRoomSession} from './room-state.js';
 import {cleanDesktopError,installDesktopUpdates} from './desktop-bridge.js';
+import {displayActorName,isEnglish,onLocaleChange,syncDesktopLocale,t} from './i18n.js';
 import './style.css';
 
 const ROUND_SECONDS=300, WIN_SCORE=30, RESPAWN_SECONDS=2.18, DEATH_FALL_SECONDS=1;
@@ -148,28 +149,38 @@ async function boot({
 
   if(hostParity)ui.setLobbyState({mode:'lan',lanTab:'host',hostParity:true});
   if(bootNotice)ui.toast(bootNotice,{tone:'w',ms:4800});
-  if(desktop)installDesktopUpdates(desktop,root.querySelector('.eq-ui'));
+  if(desktop){syncDesktopLocale();installDesktopUpdates(desktop,root.querySelector('.eq-ui'));}
 
   let stream=session?.video ? receiveView(session,localFallback,ui.styles) : null;
   audio.setVolume(ui.settings.volume);
 
+  let surface;
   function updateDocumentTitle(){
-    const {name,en}=districtInfo(district);
-    document.title=`${name} · ${en.toLowerCase().replace(/\b[a-z]/g,c=>c.toUpperCase())}`;
+    if(guestMode){
+      document.title=t('app.title');
+      return;
+    }
+    const info=localizedDistrict(district);
+    const enCap=info.en.toLowerCase().replace(/\b[a-z]/g,c=>c.toUpperCase());
+    document.title=isEnglish()?`${info.name} · Ember Quay`:`${info.name} · ${enCap}`;
   }
+  onLocaleChange(()=>{
+    updateDocumentTitle();
+    if(surface)surface.setAttribute('aria-label',t('main.surfaceAria',{map:localizedDistrict(district).name}));
+  });
   function showLoading(){
     updateDocumentTitle();
     if(!guestMode){
-      ui.screen('start',{loading:!session||session.single,message:`正在绘制${districtInfo(district).name}…`});
+      ui.screen('start',{loading:!session||session.single,message:t('main.drawingMap',{map:localizedDistrict(district).name})});
     }
   }
   if(!guestMode)showLoading();
-  else document.title='余烬港 · Ember Quay';
+  else updateDocumentTitle();
   await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
 
   // Keep one input target through a video failure. The empty canvas doesn't
   // acquire a WebGL context unless the player actually needs local rendering.
-  const surface=document.createElement('canvas');
+  surface=document.createElement('canvas');
   surface.className='game-canvas';
   root.prepend(surface);
   function attachStreamVideo(nextStream){
@@ -190,7 +201,7 @@ async function boot({
       renderer=new T.WebGLRenderer({canvas:surface,antialias:true,alpha:false,powerPreference:'high-performance'});
     }catch(error){
       console.error(error);
-      const message='无法初始化 WebGL 2。请用新版 Chrome 或 Edge，并开启浏览器的图形加速。';
+      const message=t('main.webglError');
       ui.screen('error',{message});
       return false;
     }
@@ -238,7 +249,7 @@ async function boot({
     bots=match?.bots??null;
   }
   async function mountMatch({withBots=!session&&!guestMode}={}){
-    surface.setAttribute('aria-label',`${districtInfo(district).name} 3D 游戏画面`);
+    surface.setAttribute('aria-label',t('main.surfaceAria',{map:localizedDistrict(district).name}));
     const next=await createMatchScene(district,{
       renderReference,
       effectsRoot,
@@ -264,7 +275,7 @@ async function boot({
     if(session.room.matchId!==bootRoom.matchId||session.room.map!==bootRoom.map){returnToLan();return;}
     if(bootRoom.layoutVersion!==layoutVersion(map)){
       session.leave();
-      ui.screen('error',{message:'地图版本与房主不一致。请回联机房间重新加入。'});
+      ui.screen('error',{message:t('main.mapVersionError')});
       return;
     }
   }
@@ -448,7 +459,7 @@ async function boot({
     if(measureFrames)loadingStarted=performance.now();
     ui.setDistrict(district);
     updateDocumentTitle();
-    if(!cache&&!guestMode)ui.screen('start',{loading:true,message:`正在绘制${districtInfo(district).name}…`});
+    if(!cache&&!guestMode)ui.screen('start',{loading:true,message:t('main.drawingMap',{map:localizedDistrict(district).name})});
     if(!stream){
       if(!renderer&&!initRenderer())return;
       await mountMatch({withBots:cache?false:withBots});
@@ -494,7 +505,7 @@ async function boot({
     console.error(error);
     clearLanStartTimer();
     mode='error';
-    ui.screen('error',{message:'地图初始化失败。请刷新页面后重试。'});
+    ui.screen('error',{message:t('main.mapInitError')});
   }
 
   async function switchDistrict(next, {withBots=!session&&!guestMode}={}){
@@ -503,7 +514,7 @@ async function boot({
     ready=false;
     delete document.documentElement.dataset.emberReady;
     mode='start';
-    ui.screen('start',{loading:true,message:`正在绘制${districtInfo(next).name}…`});
+    ui.screen('start',{loading:true,message:t('main.drawingMap',{map:localizedDistrict(next).name})});
     try{
       const url=new URL(location.href);
       url.searchParams.set('map',next);
@@ -558,7 +569,7 @@ async function boot({
     lanWeapon=primary;lanEquipFromScope=false;
     resetWeapon(); // Same-map reuse skips spawn; the next server frame owns the live ammo.
     inputsOff();
-    if(showLoadingPanel)ui.screen('loading',{title:`正在准备${districtInfo(district).name}…`});
+    if(showLoadingPanel)ui.screen('loading',{title:t('loading.titleMap',{map:localizedDistrict(district).name})});
   }
 
   // Silently prewarm LAN actor shaders & layout on the mounted 3D district while in LanHostLobby.
@@ -687,7 +698,7 @@ async function boot({
           ui.setLobbyState({desktopGuestState:'password',joinPasswordRequired:true,joinError:''});
         }else if(!st.summary.joinable){
           desktopGuestPending=null;
-          const msg=st.summary.accepting?'房间已满 (4/4)，暂无法加入。':'房主已关闭新加入。';
+          const msg=st.summary.accepting?t('main.roomFullError'):t('legacy.rmClosedJoin');
           ui.setLobbyState({desktopGuestState:'idle',joinError:msg});
           disposeActiveSession();
         }else{
@@ -696,7 +707,7 @@ async function boot({
         }
       }else if(desktopGuestPending&&st.connection==='closed'){
         desktopGuestPending=null;
-        ui.setLobbyState({desktopGuestState:'idle',joinError:st.problem||'无法连接到该局域网地址，请确认房主已开启房间且在同一 Wi-Fi 下。'});
+        ui.setLobbyState({desktopGuestState:'idle',joinError:st.problem||t('main.connectFailed')});
         disposeActiveSession();
       }else if(lanTab==='join'&&lobbyMode==='lan'&&!next.view&&st.problem&&next.id==null&&!st.joining){
         ui.setLobbyState({desktopGuestState:st.summary?.passwordRequired?'password':'idle',joinPasswordRequired:Boolean(st.summary?.passwordRequired),joinError:st.problem});
@@ -772,8 +783,8 @@ async function boot({
     ui.screen('start');
 
     if(showUndo){
-      ui.showUndoBanner('局域网邀请已关闭，之前分享的链接已失效',{
-        actionLabel:'重新开启',
+      ui.showUndoBanner(t('main.undoInviteClosed'),{
+        actionLabel:t('main.undoReopen'),
         seconds:8,
         onAction:async()=>{
           await handleModeChange('lan');
@@ -781,6 +792,14 @@ async function boot({
         },
       });
     }
+  }
+
+  function formatOnlineFriendNames(){
+    const sep=isEnglish()?', ':'、';
+    const names=(session?.room?.players??[])
+      .filter(p=>p.kind!=='bot'&&p.id!==session.room.hostId&&p.connected!==false)
+      .map(p=>displayActorName(p.name)).join(sep);
+    return names?(isEnglish()?` (${names})`:`（${names}）`):'';
   }
 
   async function handleModeChange(nextMode){
@@ -830,7 +849,7 @@ async function boot({
       nics=await desktop.lan.interfaces();
       ui.setLobbyState({lanStatus,nics,lanError:''});
       const nic=nics.find(n=>n.address===lanStatus.address);
-      ui.toast(`局域网邀请已开启${nic?`（自动选用 ${nic.name} · ${nic.address}）`:''}`,{tone:'s'});
+      ui.toast(t('main.toastInviteOpen',{nic:nic?t('main.toastInviteNic',{name:nic.name,addr:nic.address}):''}),{tone:'s'});
       if(session?.room?.phase==='menu')prewarmLanDistrict(district);
     }catch(err){
       ui.setLobbyState({lanError:cleanDesktopError(err)});
@@ -848,18 +867,17 @@ async function boot({
         if(lobbyMode==='lan'&&lanTab==='host'){
           await ensureHostSession();
         }
-        ui.toast(friends>=1?`已关闭局域网邀请并断开 ${friends} 位朋友`:'已关闭局域网邀请',{tone:friends>=1?'w':'d'});
+        ui.toast(friends>=1?t('main.toastInviteClosedFriends',{count:friends}):t('main.toastInviteClosed'),{tone:friends>=1?'w':'d'});
       }catch(err){
         ui.setLobbyState({lanError:cleanDesktopError(err)});
       }
     };
     if(friends>=1){
-      const names=(session?.room?.players??[]).filter(p=>p.kind!=='bot'&&p.id!==session.room.hostId&&p.connected!==false).map(p=>p.name).join('、');
       ui.openConfirm({
-        title:'关闭局域网房间？',
-        body:`当前有 ${friends} 位朋友在你的房间中${names?`（${names}）`:''}，关闭局域网邀请将断开所有朋友。`,
-        keepLabel:'留在局域网房间',
-        confirmLabel:'关闭房间并断开朋友',
+        title:t('main.confirmCloseTitle'),
+        body:t('main.confirmCloseBody',{count:friends,names:formatOnlineFriendNames()}),
+        keepLabel:t('confirm.keepLan'),
+        confirmLabel:t('main.confirmCloseBtn'),
         onConfirm:doClose,
       });
     }else{
@@ -874,7 +892,7 @@ async function boot({
       nics=await desktop.lan.interfaces();
       ui.setLobbyState({lanStatus,nics,lanError:''});
       const nic=nics.find(n=>n.address===address);
-      ui.toast(`局域网分享地址已切换为 ${nic?`${nic.name} · ${nic.address}`:address}`,{tone:'s'});
+      ui.toast(t('main.toastNicSwitched',{target:nic?`${nic.name} · ${nic.address}`:address}),{tone:'s'});
     }catch(err){
       ui.setLobbyState({lanError:cleanDesktopError(err)});
     }
@@ -884,7 +902,7 @@ async function boot({
     if(!session?.view?.host)return;
     const trimmed=String(password??'');
     session.setPassword(trimmed);
-    ui.toast(trimmed?'房间密码已更新':'已清除房间密码（公开房间）',{tone:'s'});
+    ui.toast(trimmed?t('main.toastPwdUpdated'):t('main.toastPwdCleared'),{tone:'s'});
   }
 
   function handleLanKick(playerId){
@@ -899,7 +917,7 @@ async function boot({
     try{
       lanStatus=await desktop.lan.disconnectFriends();
       ui.setLobbyState({lanStatus});
-      ui.toast(`已断开全部 ${friends} 位朋友，房间保持开放`,{tone:'w'});
+      ui.toast(t('main.toastDiscAll',{count:friends}),{tone:'w'});
     }catch(err){
       ui.setLobbyState({lanError:cleanDesktopError(err)});
     }
@@ -909,12 +927,11 @@ async function boot({
     const friends=countOnlineFriends();
     const isHosting=Boolean(lanStatus.hosting||lanStatus.listenerActive||friends>0);
     if(desktop&&isHosting&&friends>=1){
-      const names=(session?.room?.players??[]).filter(p=>p.kind!=='bot'&&p.id!==session.room.hostId&&p.connected!==false).map(p=>p.name).join('、');
       ui.openConfirm({
-        title:'关闭房间并切回单人模式？',
-        body:`当前有 ${friends} 位朋友在你的房间中${names?`（${names}）`:''}，切回单人将关闭房间并断开所有朋友。`,
-        keepLabel:'留在局域网房间',
-        confirmLabel:'关闭房间并切回单人',
+        title:t('main.confirmSoloTitle'),
+        body:t('main.confirmSoloBody',{count:friends,names:formatOnlineFriendNames()}),
+        keepLabel:t('confirm.keepLan'),
+        confirmLabel:t('main.confirmSoloBtn'),
         onConfirm:()=>returnToSoloInPlace({closeLan:true,showUndo:false}),
       });
       return;
@@ -961,7 +978,7 @@ async function boot({
         if(lanFrame)showRoomEntry();
       },2500);
     }else{
-      ui.screen('loading',{title:`正在准备${districtInfo(mapId).name}…`});
+      ui.screen('loading',{title:t('loading.titleMap',{map:localizedDistrict(mapId).name})});
     }
   }
 
@@ -980,12 +997,12 @@ async function boot({
     if(!desktop?.lan)return;
     const raw=String(address??'').trim();
     if(!raw){
-      ui.setLobbyState({joinError:'请输入朋友的局域网地址（例如 192.168.1.88）或粘贴完整链接。'});
+      ui.setLobbyState({joinError:t('main.joinEmptyAddr')});
       return;
     }
     const parsed=await desktop.lan.parseInvite(raw);
     if(!parsed){
-      ui.setLobbyState({joinError:'地址格式无效，请输入有效的局域网 IPv4（如 192.168.1.88）或完整 http:// 邀请链接。'});
+      ui.setLobbyState({joinError:t('main.joinBadAddr')});
       return;
     }
 
@@ -1019,12 +1036,11 @@ async function boot({
 
     const friends=countOnlineFriends();
     if((lanStatus.hosting||lanStatus.listenerActive)&&friends>=1){
-      const names=(session?.room?.players??[]).filter(p=>p.kind!=='bot'&&p.id!==session.room.hostId&&p.connected!==false).map(p=>p.name).join('、');
       ui.openConfirm({
-        title:'关闭你的房间并加入朋友房间？',
-        body:`当前有 ${friends} 位朋友在你的房间中${names?`（${names}）`:''}，加入其他房间将先关闭你的房间并断开所有朋友。`,
-        keepLabel:'留在我的房间',
-        confirmLabel:'关闭并加入朋友房间',
+        title:t('main.confirmSwitchRoomTitle'),
+        body:t('main.confirmSwitchRoomBody',{count:friends,names:formatOnlineFriendNames()}),
+        keepLabel:t('main.confirmKeepMyRoom'),
+        confirmLabel:t('main.confirmSwitchRoomBtn'),
         onConfirm:()=>executeConnect(true),
       });
       return;
@@ -1060,7 +1076,7 @@ async function boot({
     ui.setCapabilities(capabilities);
     if(!initRenderer())return;
     await rebuildMatch(district,undefined,{withBots:true});
-    ui.toast('已切至单人模式（本机），可随时练习 6 张地图',{tone:'s'});
+    ui.toast(t('main.toastSoloFallback'),{tone:'s'});
   }
 
   function handleGuestLeave(){
@@ -1136,10 +1152,10 @@ async function boot({
 
   function showRoomEntry(){
     if(stream&&stream.video.readyState<2){
-      ui.screen('loading',{title:'正在连接房主的实时画面…',sub:'等待视频流首帧就绪'});
+      ui.screen('loading',{title:t('loading.videoTitle'),sub:t('loading.videoSub')});
     }else{
-      const source=stream?'房主代渲染':session?.localVideoFallback?'本机渲染':'已同步对局';
-      ui.screen('ready_gate',{source,message:`${source} · 点击画面或下方按钮进入战斗`});
+      const source=stream?t('ready.sourceHostRender'):session?.localVideoFallback?t('ready.sourceLocalRender'):t('ready.sourceSynced');
+      ui.screen('ready_gate',{source,message:t('ready.subSource',{source})});
     }
   }
 
@@ -1154,7 +1170,7 @@ async function boot({
         if(p.kind==='bot'||p.id===session?.id||p.connected===false)continue;
         nextIds.add(p.id);
         if(!knownFriendIds.has(p.id)&&(mode==='playing'||mode==='pause')){
-          ui.toast(`${p.name} 已加入战局`,{dot:dyeHex(p.appearance),tone:'s'});
+          ui.toast(t('main.toastJoinedMatch',{name:displayActorName(p.name)}),{dot:dyeHex(p.appearance),tone:'s'});
         }
       }
       knownFriendIds=nextIds;
@@ -1232,7 +1248,7 @@ async function boot({
         if(version!==room.layoutVersion||!session.confirmLayout(version,primary)){
           clearLanStartTimer();
           if(document.pointerLockElement===surface)document.exitPointerLock();
-          ui.screen('error',{message:'地图版本与房主不一致或连接已断开，无法确认地图。'});
+          ui.screen('error',{message:t('main.mapVersionOrDisc')});
         }else if(session.latest){
           followRoom(session.room);
         }
@@ -1252,7 +1268,7 @@ async function boot({
         if(activeCache!==cache||!session?.room||session.room.phase==='results'||session.room.phase==='menu'||mode==='error')return;
         const version=layoutVersion(map);
         if(version!==room.layoutVersion||!session.confirmLayout(version,primary)){
-          ui.screen('error',{message:'地图版本与房主不一致或连接已断开，无法确认地图。'});
+          ui.screen('error',{message:t('main.mapVersionOrDisc')});
         }else if(session.latest){
           followRoom(session.room);
         }
@@ -1364,7 +1380,7 @@ async function boot({
     if(!pending)return;
     if(typeof clearLanStartTimer==='function')clearLanStartTimer();
     cancelEntry();
-    ui.screen(mode,{message:'无法锁定鼠标。请将此标签页切到前台，再点击进入；若仍失败，请用 Chrome 或 Edge。'});
+    ui.screen(mode,{message:typeof t==='function'?t('main.lockFailed'):'无法锁定鼠标。请将此标签页切到前台，再点击进入；若仍失败，请用 Chrome 或 Edge。'});
   }
   startInput=(kind)=>{
     if(!ready||pending||mode==='playing'||(session&&session.room?.phase!=='playing'))return;
@@ -1373,7 +1389,7 @@ async function boot({
       if(lanProbe?.active){beginEntry(kind);return;}
     }
     if(!surface.requestPointerLock){
-      ui.screen(mode,{message:'此浏览器不支持鼠标锁定。请用电脑上的 Chrome 或 Edge 打开。'});return;
+      ui.screen(mode,{message:typeof t==='function'?t('main.noPointerLock'):'此浏览器不支持鼠标锁定。请用电脑上的 Chrome 或 Edge 打开。'});return;
     }
     syncArmory();
     pending=kind;
@@ -1440,7 +1456,7 @@ async function boot({
     syncHud();
     if(kind==='new'){
       audio.spawn();
-      ui.notice(session?'联机死斗 · 击倒任意对手得分':'个人死斗 · 击倒任意对手得分');
+      ui.notice(typeof t==='function'?t(session?'main.noticeLanFfa':'main.noticeSoloFfa'):(session?'联机死斗 · 击倒任意对手得分':'个人死斗 · 击倒任意对手得分'));
       if(!verifyMode&&!benchMode&&!lanProbeMode&&!parity)ui.startOnboarding();
     }
   }
@@ -1552,7 +1568,7 @@ async function boot({
   surface.addEventListener('webglcontextlost',event=>{
     event.preventDefault();mode='error';inputsOff();cancelEntry();
     if(document.pointerLockElement===surface)document.exitPointerLock();
-    ui.screen('error',{message:'浏览器已释放显卡资源。请刷新页面重新开始。'});
+    ui.screen('error',{message:t('main.contextLost')});
   });
 
   const BASE_MOUSE_SCALE=.00176;
@@ -1666,7 +1682,7 @@ async function boot({
     victim.deaths++;
     if(killer&&killer!==victim)killer.kills++;
     const own=killer===player;
-    ui.killfeed({killer:killer?.name??districtInfo(district).name,victim:victim.name,head,local:own||victim===player});
+    ui.killfeed({killer:killer?.name??localizedDistrict(district).name,victim:victim.name,head,local:own||victim===player});
     if(victim===player){killStreak=0;ui.resetKillBadge?.();return;}
     const kind=own?lastHitWeapon:'rifle';
     if(own)celebrateKill(head,kind,victim.name);
@@ -1914,7 +1930,7 @@ async function boot({
     }else{
       aim=sprint=false;
       respawnFor=Math.max(0,respawnFor-dt);
-      if(respawnFor===0){spawn(bots.findSpawn());if(parity)lanProbe.resumeHold();audio.spawn();ui.notice('已重生');syncHud();}
+      if(respawnFor===0){spawn(bots.findSpawn());if(parity)lanProbe.resumeHold();audio.spawn();ui.notice(typeof t==='function'?t('main.respawned'):'已重生');syncHud();}
       poseCamera(dt);
     }
     equipment.update(dt,{moving:clamp(Math.hypot(moveX,moveZ)/5.35,0,1),sprinting:sprint,grounded,aim,
@@ -2004,7 +2020,7 @@ async function boot({
       xKick=yKick=aimWobble=0;
       killStreak=0;ui.resetKillBadge?.();
       equipment?.reset(weapon);
-      if(respawn&&mode==='playing'){inputsOff();lanProbe?.resumeHold();audio.spawn();ui.notice('已重生');}
+      if(respawn&&mode==='playing'){inputsOff();lanProbe?.resumeHold();audio.spawn();ui.notice(typeof t==='function'?t('main.respawned'):'已重生');}
     }else if(!self.staged&&self.ack!==undefined){
       const {dx,dy,dz,snap}=predictor.reconcile(self);
       if(snap||!self.alive)lanCorrection.set(0,0,0);
@@ -2462,7 +2478,7 @@ async function boot({
       if(room.phase==='lobby'){
         lanShotTimeline.reset();
         if(lanReturning||mode!=='results'){returnToLan();return;}
-        ui.screen('results',{rows:rankRows(),kills:player.kills,deaths:player.deaths,message:'房主已回到等待区。点击「返回联机房间」加入下一局。'});
+        ui.screen('results',{rows:rankRows(),kills:player.kills,deaths:player.deaths,message:typeof t==='function'?t('main.hostBackToLobby'):'房主已回到等待区。点击「返回联机房间」加入下一局。'});
       }
       if(room.phase==='playing'&&room.matchId!==bootRoom.matchId){
         lanShotTimeline.reset();
@@ -2474,7 +2490,7 @@ async function boot({
       clearKillFinishers();
       mode='error';inputsOff();cancelEntry();
       if(document.pointerLockElement===surface)document.exitPointerLock();
-      ui.screen('error',{message:'与房主的连接已断开。可返回联机房间重试。'});
+      ui.screen('error',{message:typeof t==='function'?t('main.hostDisconnected'):'与房主的连接已断开。可返回联机房间重试。'});
     }
     session.onDisconnect(disconnected);
     if(session.connected===false){disconnected();return;}
@@ -2518,7 +2534,7 @@ async function boot({
         console.error(error);
         cancelEntry();mode='error';
         if(document.pointerLockElement===surface)document.exitPointerLock();
-        ui.screen('error',{message:'画面预热失败，请刷新页面后重试。'});
+        ui.screen('error',{message:typeof t==='function'?t('main.warmFailed'):'画面预热失败，请刷新页面后重试。'});
       }finally{remotePool?.removeFromParent();}
     });
     await warmScene.request();
@@ -2531,7 +2547,7 @@ async function boot({
     document.documentElement.dataset.emberReady='1';
     if(session?.single){then=performance.now();return;}
     if(session?.latest?.over){lanEvents();finish();}
-    else ui.screen('start',session?{message:'已同步进行中的对局。点击「进入对局」后才会锁定鼠标。'}:{});
+    else ui.screen('start',session?{message:t('main.syncedInProgress')}:{});
     then=performance.now();
   }
 
@@ -2605,7 +2621,7 @@ async function start() {
     const url=new URL(location.href);
     url.searchParams.delete('lan');
     history.replaceState(history.state,'',url);
-    bootNotice='当前网页环境未运行局域网服务，已为你开启单人模式';
+    bootNotice=t('main.bootNoLan');
   }
   return boot({district:defaultDistrict,capabilities:{mode:'web-only',hasDesktop:false},bootNotice});
 }
@@ -2614,5 +2630,5 @@ start().catch(error=>{
   console.error(error);
   root.replaceChildren();
   const lan=query.get('lan')==='1';
-  createUI(root,{district:bootDistrict,lan,onLobby:returnToLan}).screen('error',{message:'地图初始化失败。请刷新页面，或在新版 Chrome / Edge 中重试。'});
+  createUI(root,{district:bootDistrict,lan,onLobby:returnToLan}).screen('error',{message:t('main.mapInitBootError')});
 });

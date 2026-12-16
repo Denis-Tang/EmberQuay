@@ -22,6 +22,8 @@
  *    - Full `--kb-speed` & WAAPI `playbackRate` support for slow-motion inspection (0.25x / 0.5x / 1x)
  */
 
+import { isEnglish } from './i18n.js';
+
 export const KILL_BADGE_VIEWBOX = '0 0 300 148';
 
 export const KILL_BADGE_WEAPON_IDS = Object.freeze(['knife', 'rifle', 'sniper']);
@@ -34,6 +36,8 @@ export const KILL_BADGE_WEAPONS = Object.freeze({
     en: 'BALISONG',
     pill: '刀杀',
     headshotPill: '爆头 · 刀杀',
+    enPill: 'MELEE',
+    enHeadshotPill: 'HEADSHOT · MELEE',
     code: 'MELEE // 03',
   }),
   rifle: Object.freeze({
@@ -42,6 +46,8 @@ export const KILL_BADGE_WEAPONS = Object.freeze({
     en: 'EQ-17 AR',
     pill: '步枪',
     headshotPill: '爆头 · 步枪',
+    enPill: 'RIFLE',
+    enHeadshotPill: 'HEADSHOT · RIFLE',
     code: 'PRIMARY // AR',
   }),
   sniper: Object.freeze({
@@ -50,6 +56,8 @@ export const KILL_BADGE_WEAPONS = Object.freeze({
     en: 'NT-90 SR',
     pill: '狙杀',
     headshotPill: '爆头 · 狙杀',
+    enPill: 'SNIPER',
+    enHeadshotPill: 'HEADSHOT · SNIPER',
     code: 'PRIMARY // SR',
   }),
 });
@@ -134,19 +142,19 @@ export const KILL_BADGE_SKINS = Object.freeze({
 
 export const KILL_BADGE_VARIANTS = Object.freeze({
   knife: Object.freeze({
-    tactical: Object.freeze({ name: '钛金碳纤战术刀', tag: 'CS 写实凌厉', motif: '对称双刃 M390 炽金分节血槽 · CNC 镂空碳纤双柄' }),
-    luminous: Object.freeze({ name: '冰蓝脉冲能量刀', tag: '英雄级光刃', motif: '对称分体冰蓝脉冲光刃 · 珍珠白双柄与镀铬光环主轴' }),
-    shadow: Object.freeze({ name: '暗影绯红双锋刀', tag: '暗影爆发', motif: '曜石大马士革双侧锯齿刃 · 绯红中脉与钩爪双柄' }),
+    tactical: Object.freeze({ name: '钛金碳纤战术刀', enName: 'Titanium Carbon Balisong', tag: 'CS 写实凌厉', motif: '对称双刃 M390 炽金分节血槽 · CNC 镂空碳纤双柄' }),
+    luminous: Object.freeze({ name: '冰蓝脉冲能量刀', enName: 'Frost Pulse Energy Blade', tag: '英雄级光刃', motif: '对称分体冰蓝脉冲光刃 · 珍珠白双柄与镀铬光环主轴' }),
+    shadow: Object.freeze({ name: '暗影绯红双锋刀', enName: 'Umbra Crimson Recurve', tag: '暗影爆发', motif: '曜石大马士革双侧锯齿刃 · 绯红中脉与钩爪双柄' }),
   }),
   rifle: Object.freeze({
-    tactical: Object.freeze({ name: 'EQ-17 战术近未来步枪', tag: '军工科幻', motif: 'X 型双枪交锋 · 暖白陶瓷机匣、铜芯散热笼与六角装甲徽' }),
-    luminous: Object.freeze({ name: 'EQ-17 等离子脉冲步枪', tag: '英雄级流光', motif: 'X 型双枪交锋 · 珍珠白分体装甲、双加速环与星穹棱核' }),
-    shadow: Object.freeze({ name: 'EQ-17 暗影电磁无托枪', tag: '暗影电磁', motif: 'X 型双枪交锋 · 紧凑折面无托布局、绯铜加速窗与碳纤锋徽' }),
+    tactical: Object.freeze({ name: 'EQ-17 战术近未来步枪', enName: 'EQ-17 Tactical Carbine', tag: '军工科幻', motif: 'X 型双枪交锋 · 暖白陶瓷机匣、铜芯散热笼与六角装甲徽' }),
+    luminous: Object.freeze({ name: 'EQ-17 等离子脉冲步枪', enName: 'EQ-17 Plasma Pulse Rifle', tag: '英雄级流光', motif: 'X 型双枪交锋 · 珍珠白分体装甲、双加速环与星穹棱核' }),
+    shadow: Object.freeze({ name: 'EQ-17 暗影电磁无托枪', enName: 'EQ-17 Umbra Rail Bullpup', tag: '暗影电磁', motif: 'X 型双枪交锋 · 紧凑折面无托布局、绯铜加速窗与碳纤锋徽' }),
   }),
   sniper: Object.freeze({
-    tactical: Object.freeze({ name: 'NT-90 双轨电磁狙击枪', tag: '军工电磁', motif: '中央八角战术瞄具 · 左右对称分裂双轨与六组外露铜线圈' }),
-    luminous: Object.freeze({ name: 'NT-90 星穹能量狙击枪', tag: '英雄级悬浮', motif: '中央星穹全息棱镜 · 左右对称悬浮磁轨与六道轨道加速环' }),
-    shadow: Object.freeze({ name: 'NT-90 暗影反器材狙击枪', tag: '暗影重狙', motif: '中央绯红夜视棱镜 · 左右对称隐身消音磁轨与脉冲电容槽' }),
+    tactical: Object.freeze({ name: 'NT-90 双轨电磁狙击枪', enName: 'NT-90 Twin-Rail Marksman', tag: '军工电磁', motif: '中央八角战术瞄具 · 左右对称分裂双轨与六组外露铜线圈' }),
+    luminous: Object.freeze({ name: 'NT-90 星穹能量狙击枪', enName: 'NT-90 Astral Rail Sniper', tag: '英雄级悬浮', motif: '中央星穹全息棱镜 · 左右对称悬浮磁轨与六道轨道加速环' }),
+    shadow: Object.freeze({ name: 'NT-90 暗影反器材狙击枪', enName: 'NT-90 Umbra Anti-Materiel', tag: '暗影重狙', motif: '中央绯红夜视棱镜 · 左右对称隐身消音磁轨与脉冲电容槽' }),
   }),
 });
 
@@ -1520,11 +1528,16 @@ export function createKillBadgeEngine(targetEl, options = {}) {
       });
     }
 
-    const titleText = nextStreak > 5 ? `${nextStreak}连杀 · 超神` : tierCfg.cn;
-    const subText = nextStreak > 5
-      ? `UNSTOPPABLE · ×${nextStreak}`
-      : `${tierCfg.en} · ×${nextStreak}`;
-    const pillText = isHead ? weaponMeta.headshotPill : weaponMeta.pill;
+    const en = isEnglish();
+    const titleText = en
+      ? (nextStreak > 5 ? `${nextStreak} STREAK · UNSTOPPABLE` : tierCfg.en)
+      : (nextStreak > 5 ? `${nextStreak}连杀 · 超神` : tierCfg.cn);
+    const subText = en
+      ? `${weaponMeta.en} · ×${nextStreak}`
+      : (nextStreak > 5 ? `UNSTOPPABLE · ×${nextStreak}` : `${tierCfg.en} · ×${nextStreak}`);
+    const pillText = en
+      ? (isHead ? weaponMeta.enHeadshotPill : weaponMeta.enPill)
+      : (isHead ? weaponMeta.headshotPill : weaponMeta.pill);
 
     setNodeText(titleEl, titleText);
     setNodeText(subEl, subText);
@@ -1540,7 +1553,7 @@ export function createKillBadgeEngine(targetEl, options = {}) {
     const variant = KILL_BADGE_VARIANTS[normWeapon][normSkin];
     badgeEl.setAttribute(
       'aria-label',
-      `${titleText} ${pillText} ${variant.name}${victim ? ` ${victim}` : ''}`
+      `${titleText} ${pillText} ${en ? (variant.enName ?? variant.name) : variant.name}${victim ? ` ${victim}` : ''}`
     );
 
     badgeEl.hidden = false;

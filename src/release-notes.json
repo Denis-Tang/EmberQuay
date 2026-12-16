@@ -1,4 +1,16 @@
 {
+  "1.4.1": {
+    "zh": {
+      "title": "画面更稳，什么时候更新由你选",
+      "items": ["跑动时镜头晃得更少，转身看路更轻松。", "游戏和桌面菜单都能切换中文和英文。", "大厅能看版本说明、手动检查更新，也能关掉自动下载和退出时安装。"],
+      "thanks": "谢谢你告诉我们哪里玩着不舒服，祝你和朋友玩得尽兴！"
+    },
+    "en": {
+      "title": "A steadier view and updates on your terms",
+      "items": ["The camera moves less as you run, making it easier to look around.", "Switch between English and Chinese in the game and desktop menus.", "Read the lobby notes, check for updates or turn off automatic downloads and installs on exit."],
+      "thanks": "Thanks for telling us what felt uncomfortable. Have fun with your friends!"
+    }
+  },
   "1.4.0": {
     "zh": {
       "title": "今天想怎么打，由你来选",

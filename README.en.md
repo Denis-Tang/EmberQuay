@@ -6,17 +6,21 @@
 
 Ember Quay is a free, open-source first-person arena shooter. **The host installs the Windows app, and friends on the same LAN join straight from their browser.** Each match supports up to 4 human players plus 0–10 configurable AI bots in Free-For-All combat where everyone is a rival.
 
-**[Download Windows Release · v1.4.0](https://github.com/Denis-Tang/EmberQuay/releases/download/v1.4.0/EmberQuay-Setup-1.4.0.exe)** · [Play with Friends](#play-with-friends) · [Six Arenas](#six-arenas) · [Latest Release & Notes](https://github.com/Denis-Tang/EmberQuay/releases/latest)
+**[Download Windows Release · v1.4.1](https://github.com/Denis-Tang/EmberQuay/releases/download/v1.4.1/EmberQuay-Setup-1.4.1.exe)** · [Play with Friends](#play-with-friends) · [Six Arenas](#six-arenas) · [Latest Release & Notes](https://github.com/Denis-Tang/EmberQuay/releases/latest)
 
 ![Arc Market in-game view with neon radio tower at center flanked by stalls and cargo decks](docs/images/arc-market.png)
 
-## What's New in 1.4.0?
+## What's New in 1.4.1?
+
+The camera is steadier when you run. Switch between English and Chinese in the game and desktop menus. In the lobby, read release notes, check for updates, or turn off automatic downloads and installs on exit.
+
+### Highlights from 1.4.0
 
 - **Pick how tough your opponents are.** Choose from three AI difficulty tiers in both Solo and LAN matches — or dial bots down to 0 for solo map practice or pure friend duels.
 - **New landmarks across all six arenas.** Pick your agent look right in the 3D lobby, then drop in with reworked first-person hand animations, butterfly knife inspect flourishes, and skin-matched kill-finisher VFX.
 - **Start every match with full ammo.** Switching maps or replaying resets magazines and reserves, while mid-match weapon swaps, pauses, and reconnects preserve remaining ammo. Rapid multi-kills also cut unnecessary particle draws.
 
-The stable release includes everything from `1.4.0-preview.11`. Stable and Preview install and update independently; Preview players who want to move to Stable can use the installer linked above.
+The stable release includes everything from `1.4.1-preview.3`. Stable and Preview install and update independently; Preview players who want to move to Stable can use the installer linked above.
 
 ## Play with Friends
 

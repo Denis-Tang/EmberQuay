@@ -1,7 +1,8 @@
 // Desktop shell rules that do not need Electron: path safety, CLI parsing, LAN address rules,
 // invite parsing, and the app:// lobby endpoint. The packaged app is checked by `--smoke`.
 import assert from 'node:assert/strict';
-import { once } from 'node:events';
+import { EventEmitter, once } from 'node:events';
+import { guardSmokeAudio } from '../desktop/smoke-audio.mjs';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { networkInterfaces, tmpdir } from 'node:os';
 import { join, resolve, sep } from 'node:path';
@@ -13,6 +14,36 @@ import { APP_ORIGIN, isLanAddress, isPrivateLanAddress, lanCandidates, parseDesk
 import { isLanHost } from '../server/index.mjs';
 import { desktopServer } from '../src/lan-endpoint.js';
 import { LAN_INPUT_PROTOCOL } from '../src/lan-movement.js';
+
+test('host checks require verified mute before page creation; normal play stays audible', () => {
+  guardSmokeAudio({}, parseDesktopArgs([]));
+  for (const mode of ['--smoke', '--smoke-update', '--smoke-second']) {
+    const app = new EventEmitter();
+    const switches = new Set();
+    app.commandLine = { appendSwitch: s => switches.add(s), hasSwitch: s => switches.has(s) };
+    app.exit = code => { app.failure = code; };
+    guardSmokeAudio(app, parseDesktopArgs([mode]));
+    assert.ok(switches.has('mute-audio'));
+    for (const page of [new EventEmitter(), new EventEmitter()]) {
+      page.setAudioMuted = value => { page.muted = value; };
+      page.isAudioMuted = () => page.muted;
+      app.emit('web-contents-created', {}, page);
+      assert.equal(page.muted, true);
+    }
+    assert.equal(app.failure, undefined);
+    app.emit('web-contents-created', {}, Object.assign(new EventEmitter(), {
+      setAudioMuted() {}, isAudioMuted: () => false,
+    }));
+    assert.equal(app.failure, 1);
+  }
+  const source = file => readFileSync(new URL(file, import.meta.url), 'utf8');
+  assert.match(source('../desktop/main.mjs'), /guardSmokeAudio\(app, args\);[^]*?app\.requestSingleInstanceLock/);
+  for (const name of ['bench-gpu', 'capture-quality-shots', 'verify-visual', 'verify-lan-smooth']) {
+    const script = source(`./${name}.mjs`);
+    assert.match(script, /await launchSilent\(/);
+    assert.doesNotMatch(script, /chromium\.launch\(/);
+  }
+});
 
 const repoRoot = resolve(fileURLToPath(import.meta.url), '../..');
 const root = join('C:', 'Program Files', 'Ember Quay', 'resources', 'web');

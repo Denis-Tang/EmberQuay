@@ -10,14 +10,14 @@
 import { existsSync } from 'node:fs';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { parseArgs } from 'node:util';
-import { createRequire } from 'node:module';
+import { launchSilent } from './silent-browser.mjs';
 import { createServer } from 'vite';
 import { entryFrameTiming, openingFrameTiming } from './lan-timing-metrics.mjs';
 import { gateMaps } from './gate-maps.mjs';
 import { entryGpuRatio, gpuRampGate, gpuSummary } from './host-gates.mjs';
 import { turnMetrics } from './turn-metrics.mjs';
 
-const { chromium } = createRequire(import.meta.url)('playwright-core');
+
 const { values: opt } = parseArgs({ options: {
   maps: { type: 'string' }, quality: { type: 'string', default: 'default' },
   size: { type: 'string', default: '1920x1080' }, runs: { type: 'string', default: '3' },
@@ -136,7 +136,7 @@ const url = new URL(server.resolvedUrls.local[0]).origin;
 let browser;
 const report = { createdAt: new Date().toISOString(), options: { ...opt, maps: maps.join(','), width, height }, results: {} };
 try {
-  browser = await chromium.launch({ executablePath, headless: true,
+  browser = await launchSilent({ executablePath,
     // --uncapped keeps the GPU saturated so it holds one clock state: per-frame GPU time is then
     // comparable between builds. Capped (vsync) runs show the real per-second load instead.
     args: ['--disable-renderer-backgrounding', '--disable-background-timer-throttling',

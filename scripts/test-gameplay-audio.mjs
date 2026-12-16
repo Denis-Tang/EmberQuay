@@ -118,6 +118,49 @@ test('streak resolution rises for five tiers with a bounded voice and gain budge
   }
 }));
 
+test('kill finisher quality selects the skin cue, with fewer clean voices and unchanged off feedback', () => withAudio(async ({audio, at}) => {
+  assert.equal(await audio.unlock(), true);
+  const cases = [
+    ['rifle', 'tactical', 135], ['rifle', 'luminous', 1600], ['rifle', 'shadow', 980],
+    ['sniper', 'tactical', 2400], ['sniper', 'luminous', 1760], ['sniper', 'shadow', 155],
+    ['knife', 'tactical', 135], ['knife', 'luminous', 1600], ['knife', 'shadow', 155],
+  ];
+  const legacy = at(1, a => a.kill(5));
+  for (const [weapon, style, signature] of cases) {
+    const play = (quality, head = true) => at(1, a => a.kill(5, {weapon, style, head, quality}));
+    assert.deepEqual(play('off'), legacy);
+    const full = play('full');
+    const clean = play('clean');
+    assert.ok(clean.length > 0 && clean.length < full.length, `${weapon}:${style} clean reduces voice count`);
+    for (const [quality, voices] of [['full', full], ['clean', clean]]) {
+      assert.ok(voices.every(v => v.busThreshold === -20 && v.endAt - 1 <= .55));
+      assert.ok(voices.some(v => v.pitches[0] === signature), `${weapon}:${style} retains its signature`);
+      assert.ok(voices.some(v => v.pitches[0] === (signature === 1760 ? 830.61 : 783.99)), 'ace chord');
+      assert.ok(voices.length > play(quality, false).length, 'headshot accent');
+      assert.ok(voices.every(v => v.pitches[0] !== 448), 'no stacked legacy cue');
+    }
+  }
+}));
+
+test('kill finishers respect the normal unlock, suspension and shared master volume', () => withAudio(async ({audio, context, at}) => {
+  const full = a => a.kill(3, {weapon: 'rifle', style: 'shadow', quality: 'full'});
+  const clean = a => a.kill(3, {weapon: 'rifle', style: 'shadow', quality: 'clean'});
+  assert.deepEqual(at(0, full), []);
+  assert.equal(await audio.unlock(), true);
+  const bus = context.nodes.find(n => n.kind === 'compressor');
+  const master = bus.next.next;
+  assert.equal(master.gain.value, .58 * .65);
+  assert.ok(at(1, full).length > 0);
+  audio.setVolume(0);
+  assert.deepEqual(at(2, a => { full(a); clean(a); }), []);
+  assert.equal(master.events.gain.at(-1).args[0], 0);
+  audio.setVolume(.4);
+  assert.equal(master.events.gain.at(-1).args[0], .4 * .65);
+  assert.ok(at(3, clean).length > 0);
+  context.state = 'suspended';
+  assert.deepEqual(at(4, full), []);
+}));
+
 test('local step synthesis reaches the destination, alternates left/right and honors mute', () => withAudio(async ({audio, context, at}) => {
   assert.deepEqual(at(0, a => a.step()), [], 'before unlock');
   assert.equal(await audio.unlock(), true);

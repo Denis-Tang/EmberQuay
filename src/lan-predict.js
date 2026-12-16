@@ -1,4 +1,4 @@
-import { BUTTONS, EPS, LAN_WEAPONS, SUBSTEP, inputEdges, moveActor, stepMovement } from './lan-movement.js';
+import { BUTTONS, EPS, LAN_WEAPONS, SUBSTEP, inputEdges, moveActor, stepMovement, yawAngle } from './lan-movement.js';
 import { stepLanWeapon, unpackLanWeapons } from './lan-weapon.js';
 
 const HISTORY_LIMIT = Math.round(2/SUBSTEP);
@@ -138,7 +138,7 @@ export function createLanPredictor(world) {
       a = prior; b = before; next = state;
     } else if (control) {
       next = {...state, yaw: control.yaw};
-      moveActor(world, next, SUBSTEP, control, inputEdges(previousControl, control));
+      moveActor(world, next, SUBSTEP, control, inputEdges(previousControl, control), yawAngle(control.yaw - state.yaw));
     }
     const value = k => next ? (b[k]+mix(a[k], next[k], alpha))/2 : mix(a[k], b[k], alpha);
     return {x: value('x'), y: value('y'), z: value('z'), crouch: value('crouch'),

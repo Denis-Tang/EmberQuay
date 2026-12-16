@@ -16,6 +16,7 @@ import { loadLanLayout } from '../src/lan-layout.js';
 import { GATE_MAPS } from './gate-maps.mjs';
 import { LAN_INPUT_PROTOCOL } from '../src/lan-movement.js';
 import { eyeHeight, playerFits } from '../src/player-collision.js';
+import { shotBloom, shotDirection } from '../src/lan-weapon.js';
 
 for (const protocol of [undefined, -1, 2]) {
   test(`room rejects ${protocol === undefined ? 'f18772b' : 'mismatched'} input protocol before seating the client`, () => {
@@ -168,6 +169,38 @@ for (const [i, map] of GATE_MAPS.entries()) {
     assert.equal((await host.wait('state', s => Boolean(playerIn(s, late.id)))).matchId, first.matchId);
   });
 }
+
+test('LAN broadcasts validated hand styles without changing room dyes or requiring the field', { timeout: 15000 }, async t => {
+  const { url } = await serve(t, { botCount: 0 });
+  const [host, guest] = await Promise.all([client(url), client(url)]);
+  const owner = await enter(host, '房主', { map: 'cyber' });
+  const other = await enter(guest, '访客');
+  const lobby = await confirmLayouts(host, [host, guest], 'cyber');
+  const dyes = [playerIn(lobby, owner.id).appearance, playerIn(lobby, other.id).appearance];
+  host.send({ type: 'start' });
+  await Promise.all([host.wait('state'), guest.wait('state')]);
+  host.send(input(0, { handStyle: { id: 'luminous' } }));
+  guest.send(input(0));
+  const initial = await guest.wait('state', s => s.players.every(p => p.ack === 0));
+  assert.ok(initial.players.every(p => !Object.hasOwn(p, 'handStyle')));
+  const updates = [
+    [{ handStyle: 'luminous' }, 'luminous'],
+    [{ handStyle: 'unknown' }, 'luminous'],
+    [{}, 'luminous'],
+    [{ handStyle: 'tactical' }, 'tactical'],
+    [{ handStyle: 'shadow' }, 'shadow'],
+  ];
+  for (const [i, [fields, style]] of updates.entries()) {
+    const seq = i + 1;
+    if (seq === 3) host.send(input(1, { handStyle: 'shadow' }));
+    host.send(input(seq, fields));
+    const state = await guest.wait('state', s => playerIn(s, owner.id)?.ack === seq);
+    const a = playerIn(state, owner.id), b = playerIn(state, other.id);
+    assert.equal(a.handStyle, style);
+    assert.ok(!Object.hasOwn(b, 'handStyle'));
+    assert.deepEqual([a.appearance, b.appearance], dyes);
+  }
+});
 
 test('start requires the current local layout from each online player after joining, switching maps or reconnecting', { timeout: 15000 }, async t => {
   const { url } = await serve(t, { botCount: 0 });
@@ -677,11 +710,18 @@ test('a WebSocket knife stab produces a heavy shot and rejects non-boolean heavy
 
 function twoPoses(world, blocked) {
   const sites = world.spawnPoints.filter(p => playerFits(world, p.x, 0, p.z));
+  // Player IDs seed spread independently of room.random. Avoid grazing a wall
+  // edge by checking the first shot's center and extremes, not just its axis.
+  const spread = shotBloom({ precision: false, aim: false, moving: 0, burst: 1, grounded: true });
+  const offsets = [0, -spread, spread];
   for (const a of sites) for (const b of sites) {
     const x = b.x-a.x, z = b.z-a.z, distance = Math.hypot(x, z);
     if (distance < 4 || distance > 24) continue;
-    const wall = world.impact({ x: a.x, y: eyeHeight(), z: a.z }, { x: x/distance, y: 0, z: z/distance }, distance);
-    if (Boolean(wall) === blocked) return [{ ...a, yaw: Math.atan2(-x, -z) }, b];
+    const origin = { x: a.x, y: eyeHeight(), z: a.z }, yaw = Math.atan2(-x, -z);
+    if (offsets.every(dx => offsets.every(dy =>
+      Boolean(world.impact(origin, shotDirection(yaw, 0, dx, dy), distance)) === blocked))) {
+      return [{ ...a, yaw }, b];
+    }
   }
   assert.fail(`No ${blocked ? 'blocked' : 'clear'} real spawn pair in ${world.layoutVersion}`);
 }

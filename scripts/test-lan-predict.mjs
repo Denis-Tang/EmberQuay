@@ -228,12 +228,13 @@ function lanGame(server, predictor) {
     performance, SUBSTEP, lanInputDue, TAU: 2*Math.PI, maxAng: 1.5, clamp: (x, a, b) => Math.min(b, Math.max(a, x)),
     damp: (a, b, rate, dt) => b+(a-b)*Math.exp(-rate*dt), held: key => keys.has(key), rifleAim: () => false,
     lanNames: new Map(), lanCorrection: new Vector3(), then: 0, lanStepTime: 0, lanWeapon: 'rifle', weapon: 'rifle', mode: 'playing',
-    ui: {setCrosshair: noop, startOnboarding: noop, settings: {sensitivity: 1}}, audio: {step: noop}, equipment: {reset: noop, update: noop},
-    remote: {update: noop}, fx: {update: noop}, poseCamera: noop, lanEvents: noop, tickHud: noop, config: {tick: 2},
+    ui: {setCrosshair: noop, startOnboarding: noop, settings: {sensitivity: 1}, styles: {hand: 'shadow', rifle: 'tactical'}}, audio: {step: noop}, equipment: {reset: noop, update: noop},
+    remote: {update: noop}, fx: {update: noop}, camera: {position: new Vector3()},
+    poseCamera: noop, lanEvents: noop, tickHud: noop, config: {tick: 2},
     seq: 1, confirmedUntil: 0, lanFrame: null, lanSelf: null, lanPeers: [], lanRenderedPeers: [], lanView: undefined, lanSampleMode: undefined, lanPoseStep: 0,
     primary: 'rifle', grounded: true, duration: 60, moveX: 0, moveZ: 0, aim: false, sprint: false, avatarClock: 0,
     killStreak: 0, ammo: 0, reserve: 0, reloadFor: 0, equipFor: 0, respawnFor: 0, hudClock: 0, elapsed: 0,
-    xKick: 0, yKick: 0, aimWobble: 0, burst: 0, lanPendingShots: [],
+    xKick: 0, yKick: 0, aimWobble: 0, burst: 0, lanPendingShots: [], lanPendingFinishers: [],
     aiming: 0, eyeMotion: 0, stepDist: 0, sniperCooldown: 0, rezoom: false, aimTap: false, lanEquipFromScope: false,
     trigger: false, fireTap: false, aimMouse: false, heavyTap: false, jumpTap: false, emptyHeld: false, lanReload: false,
     mouseX: 0, mouseY: 0, lastVideoLook: -Infinity, lanProbe: null,
@@ -307,6 +308,7 @@ test('staged frames send active controls without predicted movement or local fir
   game.session.latest = snapshot(1);
   game.lanSimulation(SUBSTEP, SUBSTEP);
   assert.ok(sent[0].active && sent[0].forward && sent[0].fire);
+  assert.equal(sent[0].weaponStyle, 'tactical');
   assert.deepEqual(shots, []);
   assert.equal(game.lanPoseStep, 0);
   assert.deepEqual(resets, []);

@@ -1063,7 +1063,7 @@ function initArmory() {
       infoHandTag.textContent = `同步手部 #${charMeta.index}`;
       infoTitle.textContent = charMeta.name;
       infoDesc.textContent = charMeta.desc;
-      infoHandNote.textContent = `与手部款式实时同步：当前搭配「${handMeta.name}」，切换 1/2/3 将同步更新全身人物形象与第一人称双手。`;
+      infoHandNote.textContent = `当前搭配「${handMeta.name}」。按 1/2/3 预览，应用后同步切换第一人称双手和其他玩家看到的角色，房间配色不变。`;
       return;
     }
     if (state.category === 'hands') {

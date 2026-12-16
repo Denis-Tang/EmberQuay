@@ -315,7 +315,7 @@ export function createBots({ scene, map, onShot, onKill, onStep, count, difficul
       recoil: 0, flash: 0, clock: random()*TAU, focus: null, memory: null, goal: null, path: [],
       think: botInitialThink(random, activeDifficulty), aimHead: false, plan: 0, strafe: random() < .5 ? -1 : 1, switchIn: .5,
       shotIn: botFirstShot(random, activeDifficulty), burst: 0, stuck: 0, respawnIn: 0, deadFor: 0,
-      fallX: 0, fallZ: 0, notice: null, stepTravel: 0,
+      fallX: 0, fallZ: 0, notice: null, stepTravel: 0, life: (a.life ?? 0) + 1,
     });
     a.model.root.visible = true;
     a.model.collapse(null, 0);
@@ -331,7 +331,11 @@ export function createBots({ scene, map, onShot, onKill, onStep, count, difficul
     for (const a of actors) spawn(a, player);
   }
 
-  function hurt(a, amount, source, head = false) {
+  function hideCorpse(a, life) {
+    if (!disposed && owned.has(a) && !a.alive && a.life === life) a.model.root.visible = false;
+  }
+
+  function hurt(a, amount, source, head = false, hitPoint) {
     if (disposed || !owned.has(a) || !a.alive || protectedActor(a) || !Number.isFinite(amount) || amount <= 0) return false;
     a.hp = Math.max(0, a.hp - amount);
     if (a.hp > 0) {
@@ -357,7 +361,7 @@ export function createBots({ scene, map, onShot, onKill, onStep, count, difficul
     const canSlide = !map.blocked(a.x+x, a.z+z, RADIUS);
     a.fallX = canSlide ? x : 0;
     a.fallZ = canSlide ? z : 0;
-    onKill?.({ victim: a, killer: source, head: !!head });
+    onKill?.({ victim: a, killer: source, head: !!head, hitPoint });
     return true;
   }
 
@@ -530,7 +534,7 @@ export function createBots({ scene, map, onShot, onKill, onStep, count, difficul
     setPose(a);
     const to = from.clone().addScaledVector(dir,contact?.distance ?? limit);
     onShot?.({ x: from.x, y: from.y, z: from.z, target, hit, damage, from, to, actor: a });
-    if (hit && owned.has(target)) hurt(target,damage,a,contact.head);
+    if (hit && owned.has(target)) hurt(target,damage,a,contact.head,to);
   }
 
   function update(dt, player) {
@@ -541,7 +545,7 @@ export function createBots({ scene, map, onShot, onKill, onStep, count, difficul
         a.deadFor += dt;
         a.respawnIn -= dt;
         if (a.respawnIn <= 0) { spawn(a,player); continue; }
-        if (a.deadFor < .86) {
+        if (a.model.root.visible && a.deadFor < .86) {
           const t = Math.min(1,a.deadFor/.51);
           const fall = t*t*(3-2*t);
           const drop = fall*Math.PI*.5 + Math.sin(t*Math.PI)*.07;
@@ -582,5 +586,5 @@ export function createBots({ scene, map, onShot, onKill, onStep, count, difficul
   }
 
   reset();
-  return { actors, count: targetCount, difficulty: activeDifficulty, update, trace, hurt, reset, findSpawn, dispose, flashMeshes: models.flashMeshes };
+  return { actors, count: targetCount, difficulty: activeDifficulty, update, trace, hurt, hideCorpse, reset, findSpawn, dispose, flashMeshes: models.flashMeshes };
 }

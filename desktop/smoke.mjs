@@ -1,7 +1,7 @@
 // Hidden self-test for the packaged app (or `electron . --smoke` in a checkout).
 // Never shows or focuses a window, uses a throwaway profile, refuses pointer lock,
 // and exits with 0 only if every check passed. Output: DIR/smoke.json + screenshots.
-import { app, BrowserWindow } from 'electron';
+import { app, BrowserWindow, nativeImage } from 'electron';
 import { spawn } from 'node:child_process';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -164,9 +164,14 @@ async function exerciseRoom(win, options, out, lan, report, check) {
   await host.wait("trace.room.passwordRequired", 'password enabled');
   check('host sets password in collapsible room settings', await host.run("!document.querySelector('[data-testid=room-password]').value"));
 
-  // Pick map and start match.
+  await host.click('lan-cfg-toggle');
+
+  // The lobby publishes the selected district before its scene finishes loading.
   await host.click('lan-map-harbor');
-  await host.wait("trace.room.map === 'harbor' && document.querySelector('.eq-ui').dataset.district === 'harbor'", 'host map selection');
+  await host.wait(`trace.room.map === 'harbor' && document.querySelector('.eq-ui').dataset.district === 'harbor' &&
+    document.documentElement.dataset.emberReady === '1' &&
+    document.querySelector('[data-testid="lan-start"]:enabled')?.getClientRects().length > 0 &&
+    !document.querySelector('[data-testid="lan-start"]').closest('[inert]')`, 'host map ready to start');
   await host.click('lan-start');
   const first = await host.playing('harbor', 1);
   check('private loading before layout and play', await host.run('trace.loads.includes(trace.match)'));
@@ -391,9 +396,18 @@ export async function runSmoke({ args, log, lan, updater, windowOptions, pointer
         const detail = typeof rest[0] === 'object' ? rest[0] : { level: rest[0], message: rest[1] };
         if (detail.level === 'error' || detail.level === 3) report.pageErrors.push(`[armory] ${detail.message}`);
       });
+      // A hidden window.open child can start with a zero-size viewport.
       await waitFor(armoryWin.webContents, `document.documentElement.dataset.armoryReady === '1'`, 45_000, 'armory ready');
+      armoryWin.webContents.enableDeviceEmulation({ screenPosition: 'desktop',
+        screenSize: { width: 1280, height: 720 }, viewSize: { width: 1280, height: 720 },
+        viewPosition: { x: 0, y: 0 }, deviceScaleFactor: 1, scale: 1 });
+      await waitFor(armoryWin.webContents, `document.getElementById('armory-canvas').width >= 1280`, 5000, 'armory viewport');
       await delay(800);
-      const armoryImg = await armoryWin.webContents.capturePage();
+      // An offscreen window.open child has no compositor surface to capture.
+      // Read the actual WebGL canvas during its render frame, before presentation.
+      const frame = await armoryWin.webContents.executeJavaScript(`new Promise(resolve =>
+        requestAnimationFrame(() => resolve(document.getElementById('armory-canvas').toDataURL())))`);
+      const armoryImg = nativeImage.createFromDataURL(frame);
       writeFileSync(join(out, 'armory.png'), armoryImg.toPNG());
       const armoryStats = imageStats(armoryImg);
       // Clicking the armory link a second time must reuse the single instance rather than spawning duplicates.

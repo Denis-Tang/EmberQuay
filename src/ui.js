@@ -116,7 +116,7 @@ function districtOption(id, attr = 'data-map', testPrefix = '') {
 }
 
 const styleCategories = [
-  { key: 'hand', label: '手部' },
+  { key: 'hand', label: '人物/手' },
   { key: 'knife', label: '蝴蝶刀' },
   { key: 'rifle', label: '步枪' },
   { key: 'sniper', label: '狙击枪' },
@@ -591,6 +591,7 @@ export function createUI(root, {
           <label class="eq-setting-row" for="eq-frame-rate"><span>帧率</span><select id="eq-frame-rate" data-testid="frame-rate"><option value="full" selected>跟随显示器</option><option value="half">半帧（省电）</option></select></label>
           <label class="eq-setting-row" for="eq-volume"><span>主音量 <output for="eq-volume">65%</output></span><input id="eq-volume" data-testid="volume" type="range" min="0" max="1" step="0.01" value="0.65"></label>
           <label class="eq-setting-row" for="eq-sensitivity"><span>鼠标灵敏度 <output for="eq-sensitivity">1.00</output></span><input id="eq-sensitivity" data-testid="sensitivity" type="range" min="0.3" max="2.5" step="0.05" value="1"></label>
+          <label class="eq-setting-row" for="eq-kill-fx"><span>击杀特效</span><select id="eq-kill-fx" data-testid="kill-fx"><option value="full">完整</option><option value="clean">简洁</option><option value="off">关闭</option></select></label>
           <label class="eq-setting-row" for="eq-crosshair-style"><span>准星</span><select id="eq-crosshair-style" data-testid="crosshair-style"><option value="cross">十字</option><option value="dot">点</option></select></label>
           <label class="eq-setting-row" for="eq-auto-rezoom"><span>狙击枪开枪后自动回镜</span><select id="eq-auto-rezoom" data-testid="auto-rezoom"><option value="on">开启</option><option value="off">关闭</option></select></label>
           <div class="eq-setting-row"><span>操作键位</span><button class="eq-config-button" type="button" data-eq="drawer-bindings" aria-haspopup="dialog" aria-controls="eq-bindings">编辑键位</button></div>
@@ -2024,6 +2025,12 @@ export function createUI(root, {
     settings.frameRate = frameRate.value;
     saveSettings(settings);
   });
+  const killFx = test('kill-fx');
+  killFx.value = settings.killFxQuality;
+  killFx.addEventListener('change', () => {
+    settings.killFxQuality = killFx.value;
+    saveSettings(settings);
+  });
   const autoRezoom = test('auto-rezoom');
   autoRezoom.value = settings.autoRezoom ? 'on' : 'off';
   autoRezoom.addEventListener('change', () => {
@@ -2679,6 +2686,7 @@ export function createUI(root, {
 
   return {
     get quality() { return quality.value; },
+    killFxQuality: () => settings.killFxQuality,
     get primary() { return primary; },
     get guestMode() { return isGuestMode; },
     setGuestMode(next) {

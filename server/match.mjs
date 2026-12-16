@@ -5,6 +5,7 @@ import {traceLanHitboxes} from '../src/lan-hitboxes.js';
 import {BUTTONS, EPS, FIRE, HEAVY, JUMP, LAN_WEAPONS as WEAPONS, PITCH_LIMIT, SUBSTEP as MAX_STEP,
   inputEdges, stepMovement, validInputButtons, yawAngle} from '../src/lan-movement.js';
 import {newLanLoadout, packLanWeapons, shotDirection, stepLanWeapon} from '../src/lan-weapon.js';
+import {STYLE_IDS} from '../src/viewmodel-styles.js';
 
 const INPUT_TIMEOUT = .3, MAX_INPUTS = 6, RESPAWN_SECONDS = 2.18; // Timeout is measured in simulation seconds.
 const FIRST_SPAWN_SHIELD = 1.25, RESPAWN_SHIELD = 1.55;
@@ -190,6 +191,9 @@ export function createMatch(world, {players = [], botCount = 0, botDifficulty = 
         !Number.isFinite(msg.yaw) || !Number.isFinite(msg.pitch) || typeof msg.weapon !== 'string' ||
         !Object.hasOwn(WEAPONS, msg.weapon) || !validInputButtons(msg)) return false;
     p.lastSeq = msg.seq;
+    // Cosmetics follow the latest valid input, independently of the movement queue.
+    if (STYLE_IDS.includes(msg.handStyle)) p.handStyle = msg.handStyle;
+    if (STYLE_IDS.includes(msg.weaponStyle)) (p.weaponStyles ??= {})[msg.weapon] = msg.weaponStyle;
     if (!p.alive) return true;
     if (p.staged && (msg.active !== true || !activate(p))) return true;
     const prev = p.inputs.at(-1)?.control ?? p.control;
@@ -301,7 +305,9 @@ export function createMatch(world, {players = [], botCount = 0, botDifficulty = 
       equipFor: 0, reloadFor: 0, slashFor: 0, slash: null, control: null, edges: 0, inputs: []});
     victim.deaths++;
     p.kills++;
-    events.push({type: 'kill', killer: p.id, victim: victim.id, head, weapon});
+    // Use the current corpse position, not the rewound hitbox pose or a later respawn.
+    events.push({type: 'kill', killer: p.id, victim: victim.id, head, weapon,
+      style: p.weaponStyles?.[weapon] ?? 'tactical', victimDeaths: victim.deaths, pos: [victim.x, victim.y, victim.z]});
     if (p.kills >= winScore) over = true;
   }
 
@@ -379,13 +385,13 @@ export function createMatch(world, {players = [], botCount = 0, botDifficulty = 
     const players = [];
     for (const p of roster.values()) {
       const {id, name, x, y, z, yaw, pitch, hp, alive, kills, deaths, crouch, grounded, sprint,
-      weapon, primary, aim, loadout, reloadFor, equipFor, respawnFor, kind, appearance, connected, staged, shieldUntil,
+      weapon, primary, aim, loadout, reloadFor, equipFor, respawnFor, kind, appearance, handStyle, connected, staged, shieldUntil,
       vx, vy, vz, rezoom, ack} = p;
       const {ammo, reserve} = loadout[weapon];
       players.push({id, name, x, y, z, yaw, pitch, hp, alive, kills, deaths, crouch, grounded, sprint,
         weapon, primary, aim, ammo, reserve, reloadFor, equipFor, respawnFor, kind, appearance, connected,
         vx, vy, vz, rezoom, shield: Math.max(0, shieldUntil-clock), ...(staged ? {staged: true} : {}),
-        ...(kind === 'human' ? {ack, arms: packLanWeapons(p)} : {})});
+        ...(kind === 'human' ? {ack, arms: packLanWeapons(p), ...(handStyle && {handStyle})} : {})});
     }
     // LAN frames serialize clock explicitly. Keep the existing replay digest input stable.
     return Object.defineProperty({time: Math.max(0, seconds-clock), over, players}, 'clock', {value: clock});

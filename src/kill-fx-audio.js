@@ -116,16 +116,18 @@ export const KILL_FX_AUDIO_RECIPES = Object.freeze({
 });
 
 /**
- * Schedules a complete 3-layer concise kill-finisher SFX on any standard or mock AudioContext.
+ * Schedules a kill-finisher SFX on any standard or mock AudioContext.
+ * Clean mode keeps the recognizable attack and reward while dropping decorative voices.
  * Returns { archetypeId, endTime, voiceCount, peakGainSum, duration, streakFrequency, chordFrequencies }.
  */
 export function scheduleKillFinisherOnContext(
   ctx,
   destination,
   noiseBuffer,
-  { archetypeId, weapon, style, head = false, streak = 1, startTime } = {},
+  { archetypeId, weapon, style, head = false, streak = 1, startTime, quality } = {},
 ) {
   const id = resolveArchetype(archetypeId, weapon, style);
+  const clean = quality === 'clean';
   const t0 = Number.isFinite(startTime) ? startTime : (ctx?.currentTime ?? 0);
   const tier = clamp(Math.round(streak || 1), 1, 5);
   const isHead = !!head;
@@ -267,10 +269,10 @@ export function scheduleKillFinisherOnContext(
     tone(t0, 0.145, 0.034, 135, 52, 'sine', 0.002);
     noise(t0, 0.095, 0.026, 'highpass', 2400, 2400, 0.9, 0.002);
     // L2 Ember Crackle (15-210ms): swept bandpass + 4 micro cinder pops
-    noise(t0 + 0.015, 0.088, 0.165, 'bandpass', 900, 3400, 2.2, 0.006);
-    const pops = [[0.026, 3600], [0.062, 4350], [0.104, 5100], [0.148, 5750]];
-    for (let i = 0; i < pops.length; i++) {
-      noise(t0 + pops[i][0], 0.038, 0.014, 'bandpass', pops[i][1], pops[i][1], 4.2, 0.002);
+    if (!clean) {
+      noise(t0 + 0.015, 0.088, 0.165, 'bandpass', 900, 3400, 2.2, 0.006);
+      const pops = [[0.026, 3600], [0.062, 4350], [0.104, 5100], [0.148, 5750]];
+      for (const [delay, hz] of pops) noise(t0 + delay, 0.038, 0.014, 'bandpass', hz, hz, 4.2, 0.002);
     }
     // L3 Reward Tone (25-350ms)
     scheduleRewardLayer(t0 + 0.025, isHead ? 0.34 : 0.30, 0.115, 'triangle');
@@ -284,7 +286,7 @@ export function scheduleKillFinisherOnContext(
     tone(t0, 0.082, 0.026, 1760, 1760, 'sine', 0.002);
     tone(t0, 0.105, 0.048, 105, 65, 'sine', 0.003);
     // L2 Wing Lift (10-185ms): airy smooth bandpass sweep
-    noise(t0 + 0.010, 0.078, 0.175, 'bandpass', 900, 3600, 1.4, 0.032);
+    if (!clean) noise(t0 + 0.010, 0.078, 0.175, 'bandpass', 900, 3600, 1.4, 0.032);
     // L3 Celestial Chime (22-430ms) with E-major 5x Ace!
     scheduleRewardLayer(t0 + 0.022, isHead ? 0.41 : 0.37, 0.12, 'sine', { detuneDual: true });
     if (isHead) {
@@ -296,10 +298,10 @@ export function scheduleKillFinisherOnContext(
     tone(t0, 0.11, 0.030, 2400, 190, 'sawtooth', 0.002, { type: 'lowpass', from: 4800, q: 1.0 });
     noise(t0, 0.095, 0.022, 'highpass', 4200, 4200, 1.0, 0.002);
     // L2 Arc Crackle (18-160ms): electric bandpass sweep + 3 rapid flutter stabs
-    noise(t0 + 0.018, 0.082, 0.135, 'bandpass', 1800, 5200, 2.5, 0.003);
-    const arcs = [[0.026, 3300], [0.060, 4500], [0.098, 2950]];
-    for (let i = 0; i < arcs.length; i++) {
-      noise(t0 + arcs[i][0], 0.042, 0.020, 'bandpass', arcs[i][1], arcs[i][1] * 0.78, 5.0, 0.002);
+    if (!clean) {
+      noise(t0 + 0.018, 0.082, 0.135, 'bandpass', 1800, 5200, 2.5, 0.003);
+      const arcs = [[0.026, 3300], [0.060, 4500], [0.098, 2950]];
+      for (const [delay, hz] of arcs) noise(t0 + delay, 0.042, 0.020, 'bandpass', hz, hz * 0.78, 5.0, 0.002);
     }
     // L3 Crisp filtered square/triangle reward tone
     scheduleRewardLayer(t0 + 0.025, isHead ? 0.31 : 0.27, 0.11, 'triangle', { lpfHz: 3200 });
@@ -312,16 +314,16 @@ export function scheduleKillFinisherOnContext(
     noise(t0, 0.088, 0.022, 'highpass', 3000, 3000, 1.2, 0.002);
     tone(t0, 0.075, 0.046, 1600, 2600, 'sine', 0.002);
     // L2 Ice Shatter (50-220ms): 6 staggered micro high-Q glass pings synced with 55ms shatter!
-    const shards = [
-      [0.050, 2500, 0.044],
-      [0.062, 3100, 0.050],
-      [0.076, 3900, 0.056],
-      [0.092, 4700, 0.062],
-      [0.110, 5400, 0.068],
-      [0.130, 6300, 0.072],
-    ];
-    for (let i = 0; i < shards.length; i++) {
-      tone(t0 + shards[i][0], 0.036, shards[i][2], shards[i][1], shards[i][1] * 0.98, 'sine', 0.002);
+    if (!clean) {
+      const shards = [
+        [0.050, 2500, 0.044],
+        [0.062, 3100, 0.050],
+        [0.076, 3900, 0.056],
+        [0.092, 4700, 0.062],
+        [0.110, 5400, 0.068],
+        [0.130, 6300, 0.072],
+      ];
+      for (const [delay, hz, duration] of shards) tone(t0 + delay, 0.036, duration, hz, hz * 0.98, 'sine', 0.002);
     }
     // L3 Glassy sine + 2.76x bell partial
     scheduleRewardLayer(t0 + 0.055, isHead ? 0.35 : 0.31, 0.11, 'sine', { inharmonic: 2.76 });
@@ -333,10 +335,12 @@ export function scheduleKillFinisherOnContext(
     tone(t0, 0.105, 0.025, 980, 140, 'square', 0.002, { type: 'lowpass', from: 3600, q: 1.0 });
     noise(t0, 0.080, 0.016, 'highpass', 3800, 3800, 1.2, 0.002);
     // L2 De-Rez Chirp (20-120ms): 3-step quantized micro-arp (1.0x -> 1.5x -> 2.0x)
-    const arpBase = streakFreq * 0.5;
-    const arpSteps = [[0.022, 1.0], [0.050, 1.5], [0.078, 2.0]];
-    for (let i = 0; i < arpSteps.length; i++) {
-      tone(t0 + arpSteps[i][0], 0.052, 0.028, arpBase * arpSteps[i][1], arpBase * arpSteps[i][1], 'square', 0.002, { type: 'lowpass', from: 3600, q: 1.0 });
+    if (!clean) {
+      const arpSteps = [[0.022, 1.0], [0.050, 1.5], [0.078, 2.0]];
+      for (const [delay, ratio] of arpSteps) {
+        const hz = streakFreq * 0.5 * ratio;
+        tone(t0 + delay, 0.052, 0.028, hz, hz, 'square', 0.002, { type: 'lowpass', from: 3600, q: 1.0 });
+      }
     }
     // L3 Clean FM-style synth pluck
     scheduleRewardLayer(t0 + 0.032, isHead ? 0.31 : 0.27, 0.11, 'triangle', { fmDecay: true });
@@ -348,8 +352,10 @@ export function scheduleKillFinisherOnContext(
   } else if (id === 'void_implosion') {
     // L1 Suction Pull (0-145ms): rising reverse-envelope bandpass noise + downward-then-rising sine warp
     noise(t0, 0.098, 0.145, 'bandpass', 280, 2100, 2.5, 0.130);
-    tone(t0, 0.072, 0.072, 220, 110, 'sine', 0.012);
-    tone(t0 + 0.066, 0.082, 0.079, 110, 320, 'sine', 0.055);
+    if (!clean) {
+      tone(t0, 0.072, 0.072, 220, 110, 'sine', 0.012);
+      tone(t0 + 0.066, 0.082, 0.079, 110, 320, 'sine', 0.055);
+    }
     // L2 Singularity Snap (142-210ms): vacuum pop + 3.2kHz snap transient
     tone(t0 + 0.142, 0.155, 0.062, 155, 46, 'sine', 0.002);
     noise(t0 + 0.142, 0.095, 0.024, 'bandpass', 3200, 2600, 2.0, 0.002);

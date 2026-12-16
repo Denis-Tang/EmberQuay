@@ -5,12 +5,15 @@ import { runInNewContext } from 'node:vm';
 import { createLanRoom } from '../server/lan-room.mjs';
 import { LAN_INPUT_PROTOCOL } from '../src/lan-movement.js';
 import { createSnapshotBuffer, lanInterpolationOptions } from '../src/lan-interp.js';
-import { DISTRICT_IDS, districtInfo, isDistrict } from '../src/districts.js';
+import { DISTRICT_IDS, districtInfo, isDistrict, localizedDistrict } from '../src/districts.js';
 import { desktopServer } from '../src/lan-endpoint.js';
 import {
   BOT_COUNT_MAX, BOT_COUNT_MIN, BOT_DIFFICULTY_IDS, BOT_DIFFICULTY_META,
   DEFAULT_BOT_COUNT, DEFAULT_BOT_DIFFICULTY, botDifficultyLabel, isBotCount, isBotDifficulty,
 } from '../src/bot-gunner.js';
+import {
+  displayActorName, displayRole, getLocale, isEnglish, onLocaleChange, setLocale, t, translateServerMessage,
+} from '../src/i18n.js';
 
 // Run the real lobby (minus its CSS import) with an in-memory socket and just the DOM it uses.
 const source = readFileSync(new URL('../src/lan-client.js', import.meta.url), 'utf8');
@@ -40,9 +43,10 @@ function lobby() {
   const open = runInNewContext(source.slice(source.indexOf('const SESSION_KEY')).replace('export function', 'function')
     + '\nopenLanLobby', {
     document: { createElement: element }, window: new EventTarget(), WebSocket: Socket, URL, performance,
-    location: { href: 'http://localhost/?lan=1' }, desktopServer, DISTRICT_IDS, districtInfo, isDistrict,
+    location: { href: 'http://localhost/?lan=1' }, desktopServer, DISTRICT_IDS, districtInfo, isDistrict, localizedDistrict,
     BOT_COUNT_MAX, BOT_COUNT_MIN, BOT_DIFFICULTY_IDS, BOT_DIFFICULTY_META,
     DEFAULT_BOT_COUNT, DEFAULT_BOT_DIFFICULTY, botDifficultyLabel, isBotCount, isBotDifficulty,
+    displayActorName, displayRole, getLocale, isEnglish, onLocaleChange, setLocale, t, translateServerMessage,
     LAN_INPUT_PROTOCOL, createSnapshotBuffer, lanInterpolationOptions, loadLanLayout: async () => ({ layoutVersion: 'v' }),
   });
   const ready = open(element());

@@ -9,6 +9,7 @@ const listen = (channel, callback) => {
 
 const bridge = {
   info: () => ipcRenderer.invoke('app:info'),
+  setLocale: locale => ipcRenderer.invoke('app:set-locale', locale),
   lan: {
     interfaces: () => ipcRenderer.invoke('lan:interfaces'),
     status: () => ipcRenderer.invoke('lan:status'),
@@ -23,6 +24,8 @@ const bridge = {
   update: {
     status: () => ipcRenderer.invoke('update:status'),
     check: () => ipcRenderer.invoke('update:check'),
+    setAutomatic: value => ipcRenderer.invoke('update:set-automatic', value),
+    download: () => ipcRenderer.invoke('update:download'),
     install: () => ipcRenderer.invoke('update:install'),
     onChange: callback => listen('update:changed', callback),
   },

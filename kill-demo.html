@@ -749,7 +749,7 @@
   </head>
   <body data-backdrop="cyber">
     <main id="kill-demo-app" class="kd-app">
-      <canvas id="kill-demo-canvas" class="kd-canvas" aria-label="余烬港击杀特效 3D 实验室视口"></canvas>
+      <canvas id="kill-demo-canvas" class="kd-canvas" aria-label="余烬港击杀特效 3D 实验室视口" data-kd-aria="kd.canvasAria"></canvas>
       <div class="kd-vignette" aria-hidden="true"></div>
 
       <div class="kd-reticle" aria-hidden="true"><i></i><i></i><i></i><i></i><b></b></div>
@@ -758,7 +758,7 @@
       <div id="kd-banner" class="kd-banner" role="status" aria-live="polite">
         <span id="kd-banner-streak" class="kd-banner-streak">1×</span>
         <span id="kd-banner-title" class="kd-banner-title">灰烬粉尘爆散</span>
-        <span id="kd-banner-pill" class="kd-banner-pill" hidden>爆头</span>
+        <span id="kd-banner-pill" class="kd-banner-pill" data-kd-i18n="kd.headshotPill" hidden>爆头</span>
       </div>
 
       <div class="kd-ui">
@@ -773,61 +773,66 @@
               </svg>
             </div>
             <div>
-              <h1>余烬港 · 击杀特效实验室</h1>
+              <h1 data-kd-i18n="kd.title">余烬港 · 击杀特效实验室</h1>
               <p class="kd-subtitle">KILL-FINISHER VFX + WEBAUDIO LAB // ZERO-LOCK 3D</p>
             </div>
           </div>
 
           <div class="kd-top-controls">
-            <div class="kd-segment" role="group" aria-label="光照与场景切换">
-              <button type="button" class="kd-seg-btn is-active" data-backdrop-btn="cyber">霓虹夜汐</button>
-              <button type="button" class="kd-seg-btn" data-backdrop-btn="harbor">白昼旧港</button>
+            <div class="kd-segment" role="group" aria-label="光照与场景切换" data-kd-aria="kd.backdropAria">
+              <button type="button" class="kd-seg-btn is-active" data-backdrop-btn="cyber" data-kd-i18n="kd.backdropCyber">霓虹夜汐</button>
+              <button type="button" class="kd-seg-btn" data-backdrop-btn="harbor" data-kd-i18n="kd.backdropHarbor">白昼旧港</button>
             </div>
 
-            <div class="kd-segment" role="group" aria-label="特效质量档位">
+            <div class="kd-segment" role="group" aria-label="特效质量档位" data-kd-aria="kd.qualityAria">
               <button type="button" class="kd-seg-btn is-active" data-quality-btn="full">Full</button>
               <button type="button" class="kd-seg-btn" data-quality-btn="clean">Clean</button>
               <button type="button" class="kd-seg-btn" data-quality-btn="off">Off</button>
             </div>
 
-            <a href="./armory.html" class="kd-nav-link">军械库</a>
-            <a href="./index.html" class="kd-nav-link">主游戏</a>
+            <div class="kd-segment" role="group" aria-label="切换界面语言" data-kd-aria="lang.switchAria" data-testid="kd-lang-toggle">
+              <button type="button" class="kd-seg-btn is-active" data-kd-lang="zh" aria-pressed="true">中文</button>
+              <button type="button" class="kd-seg-btn" data-kd-lang="en" aria-pressed="false">EN</button>
+            </div>
+
+            <a href="./armory.html" class="kd-nav-link" data-kd-i18n="kd.navArmory">军械库</a>
+            <a href="./index.html" class="kd-nav-link" data-kd-i18n="kd.navGame">主游戏</a>
           </div>
         </header>
 
-        <aside class="kd-dock" aria-label="击杀特效控制面板">
+        <aside class="kd-dock" aria-label="击杀特效控制面板" data-kd-aria="kd.dockAria">
           <div class="kd-dock-scroll">
             <section class="kd-section">
               <div class="kd-section-head">
                 <span class="kd-kicker">01 // SKIN FINISHERS</span>
-                <h2>皮肤专属击杀特效 (1-6)</h2>
+                <h2 data-kd-i18n="kd.sec1">皮肤专属击杀特效 (1-6)</h2>
               </div>
-              <div id="kd-arch-list" class="kd-arch-list" role="radiogroup" aria-label="选择武器皮肤击杀特效"></div>
+              <div id="kd-arch-list" class="kd-arch-list" role="radiogroup" aria-label="选择武器皮肤击杀特效" data-kd-aria="kd.sec1Aria"></div>
             </section>
 
             <section class="kd-section">
               <div class="kd-section-head">
                 <span class="kd-kicker">02 // COMBAT TRIGGER</span>
-                <h2>打击与连杀测试</h2>
+                <h2 data-kd-i18n="kd.sec2">打击与连杀测试</h2>
               </div>
               <div class="kd-btn-row">
-                <button type="button" id="kd-fire-btn" class="kd-btn is-primary">开火击杀 <kbd>Space</kbd></button>
-                <button type="button" id="kd-chain-btn" class="kd-btn">1x–5x 连杀 <kbd>C</kbd></button>
+                <button type="button" id="kd-fire-btn" class="kd-btn is-primary"><span data-kd-i18n="kd.fireBtn">开火击杀</span> <kbd>Space</kbd></button>
+                <button type="button" id="kd-chain-btn" class="kd-btn"><span data-kd-i18n="kd.chainBtn">1x–5x 连杀</span> <kbd>C</kbd></button>
               </div>
               <div class="kd-btn-row">
-                <button type="button" id="kd-body-btn" class="kd-btn is-active">躯干击杀</button>
-                <button type="button" id="kd-head-btn" class="kd-btn">精准爆头 <kbd>H</kbd></button>
+                <button type="button" id="kd-body-btn" class="kd-btn is-active" data-kd-i18n="kd.bodyBtn">躯干击杀</button>
+                <button type="button" id="kd-head-btn" class="kd-btn"><span data-kd-i18n="kd.headBtn">精准爆头</span> <kbd>H</kbd></button>
               </div>
               <div class="kd-btn-row">
                 <button type="button" id="kd-sightline-btn" class="kd-btn is-active">视线活靶：开</button>
-                <button type="button" id="kd-cam-reset-btn" class="kd-btn">重置镜头</button>
+                <button type="button" id="kd-cam-reset-btn" class="kd-btn" data-kd-i18n="kd.camReset">重置镜头</button>
               </div>
             </section>
 
             <section class="kd-section">
               <div class="kd-section-head">
                 <span class="kd-kicker">03 // SLOW-MO &amp; STEP</span>
-                <h2>慢动作与单帧审视</h2>
+                <h2 data-kd-i18n="kd.sec3">慢动作与单帧审视</h2>
               </div>
               <div class="kd-btn-row-3">
                 <button type="button" class="kd-btn is-active" data-timescale="1">1.0×</button>
@@ -843,33 +848,33 @@
             <section class="kd-section">
               <div class="kd-section-head">
                 <span class="kd-kicker">04 // WEBAUDIO SFX</span>
-                <h2>击杀音效与实时电平</h2>
+                <h2 data-kd-i18n="kd.sec4">击杀音效与实时电平</h2>
               </div>
               <div class="kd-audio-row">
                 <button type="button" id="kd-mute-btn" class="kd-btn" style="min-width: 74px;">声音：开</button>
-                <input id="kd-volume" class="kd-vol-slider" type="range" min="0" max="1" step="0.02" value="0.58" aria-label="击杀音效音量" />
+                <input id="kd-volume" class="kd-vol-slider" type="range" min="0" max="1" step="0.02" value="0.58" aria-label="击杀音效音量" data-kd-aria="kd.volAria" />
               </div>
               <div class="kd-meter-wrap">
-                <canvas id="kd-wave-canvas" class="kd-wave-canvas" width="210" height="30" aria-label="实时音频波形"></canvas>
+                <canvas id="kd-wave-canvas" class="kd-wave-canvas" width="210" height="30" aria-label="实时音频波形" data-kd-aria="kd.waveAria"></canvas>
                 <span id="kd-peak-db" class="kd-db-readout">-∞ dB</span>
               </div>
-              <p class="kd-hint">左键点击视口开火击杀 · 拖拽旋转视角 · 滚轮缩放 · 无指针锁定</p>
+              <p class="kd-hint" data-kd-i18n="kd.hint">左键点击视口开火击杀 · 拖拽旋转视角 · 滚轮缩放 · 无指针锁定</p>
             </section>
           </div>
         </aside>
 
         <footer class="kd-bottombar">
-          <div class="kd-stages" aria-label="三阶段毫秒级演出进度">
+          <div class="kd-stages" aria-label="三阶段毫秒级演出进度" data-kd-aria="kd.stagesAria">
             <div class="kd-stage-pill" data-stage-pill="impact">
-              <div class="kd-stage-head"><span>1. 0–45ms 冲击</span><span id="kd-elapsed-ms">0 ms</span></div>
+              <div class="kd-stage-head"><span data-kd-i18n="kd.stage1">1. 0–45ms 冲击</span><span id="kd-elapsed-ms">0 ms</span></div>
               <div class="kd-stage-bar"><i id="kd-bar-impact"></i></div>
             </div>
             <div class="kd-stage-pill" data-stage-pill="motif">
-              <div class="kd-stage-head"><span>2. 45–380ms 演出</span><span>MOTIF</span></div>
+              <div class="kd-stage-head"><span data-kd-i18n="kd.stage2">2. 45–380ms 演出</span><span>MOTIF</span></div>
               <div class="kd-stage-bar"><i id="kd-bar-motif"></i></div>
             </div>
             <div class="kd-stage-pill" data-stage-pill="clear">
-              <div class="kd-stage-head"><span>3. 380–850ms 退场</span><span>CLEAR</span></div>
+              <div class="kd-stage-head"><span data-kd-i18n="kd.stage3">3. 380–850ms 退场</span><span>CLEAR</span></div>
               <div class="kd-stage-bar"><i id="kd-bar-clear"></i></div>
             </div>
           </div>

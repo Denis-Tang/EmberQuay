@@ -1,66 +1,173 @@
-// Updates from GitHub Releases (configured in electron-builder's `publish`), or from a local
-// HTTP feed passed with --update-feed for testing. New versions download in the background and
-// install only after the main process has confirmed exit and closed the room.
+// Update downloads use electron-updater's feed, cache and installer, while this
+// shell decides when to download and whether a confirmed exit should install.
+import { readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { join } from 'node:path';
 import updaterPkg from 'electron-updater';
 
-const { autoUpdater } = updaterPkg;
+// Use the same cancellation token as electron-updater, even if its dependency is nested.
+const require = createRequire(import.meta.url);
+const { CancellationToken } = createRequire(require.resolve('electron-updater'))('builder-util-runtime');
 const CHECK_EVERY_MS = 4 * 60 * 60 * 1000;
 
-export function createUpdater({ log, feed = null, channel = null, enabled = true, onChange = () => {} }) {
-  let state = { state: enabled ? 'idle' : 'disabled' };
-  const set = next => { state = next; onChange(state); };
-  if (!enabled) return { status: () => state, check: async () => state, install: () => false, ready: () => false,
-    allowInstallOnQuit() {} };
-
-  autoUpdater.logger = { info: m => log.info(`[update] ${m}`), warn: m => log.warn(`[update] ${m}`),
-    error: m => log.error(`[update] ${m}`), debug: () => {} };
-  autoUpdater.autoDownload = true;
-  autoUpdater.autoInstallOnAppQuit = false;
-  if (channel) {
-    // Custom channel (e.g. `preview`) stays sealed on its own prerelease tags and `<channel>.yml`.
-    // Reset allowDowngrade after assigning channel because electron-updater's channel setter enables it.
-    autoUpdater.allowPrerelease = true;
-    autoUpdater.channel = channel;
-    autoUpdater.allowDowngrade = false;
+function readAutomatic(file, log) {
+  if (!file) return true;
+  try {
+    return JSON.parse(readFileSync(file, 'utf8'))?.automatic !== false;
+  } catch (err) {
+    if (err.code !== 'ENOENT') log.warn('[update] cannot read update settings', err);
+    return true;
   }
-  if (feed) {
-    autoUpdater.setFeedURL({ provider: 'generic', url: feed, ...(channel ? { channel } : {}) });
-    autoUpdater.forceDevUpdateConfig = true; // An explicit test feed also works in an unpackaged checkout.
+}
+
+function saveAutomatic(file, automatic) {
+  if (!file) return;
+  const tmp = `${file}.tmp`;
+  try {
+    writeFileSync(tmp, JSON.stringify({ automatic }));
+    renameSync(tmp, file);
+  } catch (err) {
+    try { rmSync(tmp, { force: true }); } catch { /* Preserve the original error. */ }
+    throw err;
   }
+}
 
-  autoUpdater.on('checking-for-update', () => set({ state: 'checking' }));
-  autoUpdater.on('update-not-available', info => set({ state: 'current', version: info?.version }));
-  autoUpdater.on('update-available', info => set({ state: 'downloading', version: info.version, percent: 0 }));
-  autoUpdater.on('download-progress', p => set({ ...state, state: 'downloading', percent: Math.round(p.percent) }));
-  autoUpdater.on('update-downloaded', info => set({ state: 'ready', version: info.version }));
-  autoUpdater.on('error', err => set({ state: 'error', message: String(err?.message ?? err).split('\n')[0] }));
+export function createUpdater({ log, userData, feed = null, channel = null, enabled = true,
+  onChange = () => {}, backend = enabled ? updaterPkg.autoUpdater : null }) {
+  const settingsFile = userData && join(userData, 'update-settings.json');
+  let automatic = readAutomatic(settingsFile, log);
+  let state = { state: enabled ? 'idle' : 'disabled', automatic, enabled };
+  const set = next => { state = { ...next, automatic, enabled }; onChange(state); };
+  const fail = err => set({ state: 'error', message: String(err?.message ?? err).split('\n')[0] });
 
-  let timer = null;
-  async function check() {
-    if (state.state === 'checking' || state.state === 'downloading' || state.state === 'ready') return state;
-    try {
-      // Resolves null without any event when electron-updater skips the check (e.g. unpackaged app).
-      if (!(await autoUpdater.checkForUpdates())) set({ state: 'error', message: 'update check skipped' });
+  let checking = false, installing = false;
+  let availableVersion = null, transfer = null;
+  let firstCheck = null, periodicCheck = null;
+
+  if (enabled) {
+    backend.logger = { info: m => log.info(`[update] ${m}`), warn: m => log.warn(`[update] ${m}`),
+      error: m => log.error(`[update] ${m}`), debug: () => {} };
+    // Do not let electron-updater launch a download outside the shell's cancellation
+    // policy, or install on quit before the shell has confirmed exit and closed LAN.
+    backend.autoDownload = false;
+    backend.autoInstallOnAppQuit = false;
+    if (channel) {
+      // Assigning channel enables allowDowngrade; explicitly undo that side effect.
+      backend.allowPrerelease = true;
+      backend.channel = channel;
+      backend.allowDowngrade = false;
     }
-    catch (err) { set({ state: 'error', message: String(err?.message ?? err).split('\n')[0] }); }
+    if (feed) {
+      backend.setFeedURL({ provider: 'generic', url: feed, ...(channel ? { channel } : {}) });
+      backend.forceDevUpdateConfig = true;
+    }
+    backend.on('download-progress', p => {
+      if (transfer && !transfer.cancelled) set({ ...state, percent: Math.round(p.percent) });
+    });
+    backend.on('error', err => {
+      // Check and download failures are handled by their promises. quitAndInstall
+      // returns void and uses this event to report a launch failure.
+      if (installing) {
+        installing = false;
+        fail(err);
+      }
+    });
+  }
+
+  const ready = () => state.state === 'ready';
+
+  async function check() {
+    if (!enabled || checking || transfer || ready() || installing) return state;
+    checking = true;
+    availableVersion = null;
+    set({ state: 'checking' });
+    let result;
+    try {
+      result = await backend.checkForUpdates();
+      if (!result) throw new Error('update check skipped');
+    } catch (err) {
+      fail(err);
+      return state;
+    } finally {
+      checking = false;
+    }
+    if (result.isUpdateAvailable) {
+      availableVersion = result.updateInfo.version;
+      if (automatic) download();
+      else set({ state: 'available', version: availableVersion });
+    } else {
+      set({ state: 'current', version: result.updateInfo?.version });
+    }
     return state;
   }
+
+  function download() {
+    if (!enabled || checking || transfer || !availableVersion || ready() || installing) return state;
+    const token = transfer = new CancellationToken();
+    set({ state: 'downloading', version: availableVersion, percent: 0 });
+    void finishDownload(token, availableVersion);
+    return state;
+  }
+
+  async function finishDownload(token, version) {
+    let error;
+    try {
+      await backend.downloadUpdate(token);
+    } catch (err) {
+      error = err;
+    }
+    transfer = null;
+    if (token.cancelled) {
+      set({ state: 'available', version });
+      if (automatic) download(); // The player may have turned it back on during cleanup.
+    } else if (error) {
+      fail(error);
+    } else {
+      set({ state: 'ready', version });
+    }
+  }
+
+  function setAutomatic(value) {
+    if (typeof value !== 'boolean') throw new TypeError('automatic must be a boolean');
+    if (!enabled || value === automatic) return state;
+    saveAutomatic(settingsFile, value);
+    automatic = value;
+    if (!automatic) transfer?.cancel();
+    set(state);
+    if (automatic && availableVersion) download();
+    return state;
+  }
+
+  /** Silent NSIS install; relaunch only on explicit request from the lobby. */
+  function install({ relaunch = true } = {}) {
+    if (!ready() || installing) return false;
+    installing = true;
+    try {
+      backend.quitAndInstall(true, relaunch);
+    } catch (err) {
+      installing = false;
+      fail(err);
+    }
+    if (installing) {
+      clearTimeout(firstCheck);
+      clearInterval(periodicCheck);
+    }
+    return installing;
+  }
+
   return {
     status: () => state,
     check,
-    /** Begin periodic checks; failures (offline, rate limits) only show as a quiet status. */
+    download,
+    setAutomatic,
+    /** Checking for a newer version does not download anything when automatic is off. */
     schedule(delayMs = 15_000) {
-      setTimeout(check, delayMs);
-      timer ??= setInterval(check, CHECK_EVERY_MS);
+      if (!enabled || periodicCheck) return;
+      firstCheck = setTimeout(check, delayMs);
+      periodicCheck = setInterval(check, CHECK_EVERY_MS);
     },
-    ready: () => state.state === 'ready',
-    allowInstallOnQuit() { autoUpdater.autoInstallOnAppQuit = true; },
-    /** Silent NSIS install, then relaunch (or exit, for the update smoke test). */
-    install({ relaunch = true } = {}) {
-      if (state.state !== 'ready') return false;
-      clearInterval(timer);
-      autoUpdater.quitAndInstall(true, relaunch);
-      return true;
-    },
+    ready,
+    install,
+    installOnQuit: () => automatic && install({ relaunch: false }),
   };
 }

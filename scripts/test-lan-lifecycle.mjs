@@ -99,7 +99,7 @@ function weaponFixture(options = {}) {
     clearLanStartTimer: noop, clearKillFinishers: noop, root: { querySelector: () => ({}) }, performance, stepped: false, ramp: null,
     equipFor: 0, reloadFor: 0, sniperCooldown: 0, shotCool: 0, respawnFor: 0, dy: 0, moveX: 0, moveZ: 0, stepDist: 0,
     slashContact: 0, lastWheel: 0, aim: false, rezoom: false, sprint: false, xKick: 0, yKick: 0, aimWobble: 0,
-    eyeMotion: 0, aiming: 0, shield: 0, grounded: true, burst: 0, killStreak: 0, packFromScope: false, duration: 300,
+    aiming: 0, shield: 0, grounded: true, burst: 0, killStreak: 0, packFromScope: false, duration: 300,
     ui: { screen: noop, backpack: noop, clearOnboarding: noop, completeOnboardingStep: noop },
     equipment: { select: noop, reset: noop }, audio: { stopReload: noop, equip: noop }, scoped: () => false,
     view: noop, confirmedUntil: 0, aimTap: false, aimMouse: false, trigger: false, fireTap: false, heavyTap: false,

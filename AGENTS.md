@@ -1,5 +1,7 @@
 # EmberQuay 开发规则
 
+- 视觉舒缓优先于美术效果。新增或修改地图须先通过 `npm run gate:comfort` 全图门禁，任一机位超限或缺测均不放行；不以美术分数抵扣、不为单图放宽。该命令复用下述 `npm run shots` 无输入入口，规则与排查见 [视觉舒缓门禁](verification/regression-gates.md#视觉舒缓门禁)。
+
 - 不控制用户桌面的鼠标或键盘，不切换其窗口，不在宿主机启动会请求 Pointer Lock 的开发验收。Chromium 的 `headless` 不算隔离；不要使用桌面自动化、操作系统输入 API 或附着到用户正在使用的浏览器。玩家自己点击开始对局时的正常鼠标锁定不受此规则影响。
 - 本机用命令行构建、纯逻辑测试、静态检查和已有截图取证。浏览器验收及美术采集统一通过 `scripts/isolated-browser.mjs`，只可在与用户桌面隔离的 CI 或虚拟机中设 `EMBER_ISOLATED_BROWSER=1` 后运行。没有隔离环境时标注未验收，不绕开入口。
 - 例外：GPU 测速、画质截图和联机平滑度可以在宿主机通过 `npm run bench:gpu`、`npm run shots`、`npm run verify:visual`、`npm run verify:lan-smooth` 运行。它们只启动无窗口 Chromium，不弹出窗口、不抢焦点，页面不会收到真实鼠标或键盘输入；页面加载前会替换 `requestPointerLock`，只要有一次锁鼠请求，本次运行就判为失败。新增的宿主机浏览器脚本必须满足这三条，并直接复用这几个入口的启动方式。运行期间不要同时跑其他 GPU 测速。

@@ -1,4 +1,5 @@
 import {createVideoBudget} from './lan-video-budget.js';
+import {t} from './i18n.js';
 
 // One send-only camera per remote seat. No desktop, microphone, public STUN
 // service or media relay. Signalling uses the existing room socket.
@@ -111,7 +112,7 @@ export function sendView(session, id, canvas) {
 export function receiveView(session, fallback, styles) {
   const video = document.createElement('video');
   video.autoplay = video.muted = video.playsInline = true;
-  video.setAttribute('aria-label', '房主实时渲染的游戏画面');
+  video.setAttribute('aria-label', t('main.videoAria'));
   let pc, match, timer, lastFrame, frames = 0, started = 0, fps = 0;
   function close() {
     clearInterval(timer);

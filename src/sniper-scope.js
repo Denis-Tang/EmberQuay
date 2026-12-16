@@ -1,6 +1,6 @@
-// Vertical field of view of the world camera, in degrees.
-export function gameplayFov(weapon, aiming, sprinting = false) {
-  return 65 - aiming * (weapon === 'sniper' ? 47 : 17) + (sprinting ? 1.9 : 0);
+// Vertical field of view of the world camera, in degrees. Only aiming changes it.
+export function gameplayFov(weapon, aiming) {
+  return 65 - aiming * (weapon === 'sniper' ? 47 : 17);
 }
 
 export const SCOPE_VISIBLE_AT = .68;

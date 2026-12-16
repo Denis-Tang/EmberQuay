@@ -1385,6 +1385,7 @@ export function createKnifeViewmodel({
     grounded = true,
     lookX = 0,
     lookY = 0,
+    lookDt,
     raise = 1,
     equip,
     stow = 0,
@@ -1392,7 +1393,7 @@ export function createKnifeViewmodel({
     dt = clamp(Number.isFinite(dt) ? dt : 0, 0, 0.065);
     const activeStrike = (slashTime < KNIFE_LIGHT_CADENCE || heavyTime < KNIFE_HEAVY_CADENCE) && dt > 0.006;
     const subSteps = activeStrike ? STRIKE_SUBSTEPS : 1;
-    const subDt = dt / subSteps;
+    const subDt = dt / subSteps, swayDt = (lookDt ?? dt) / subSteps;
     const move = clamp(moving, 0, 1);
 
     for (let s = 0; s < subSteps; s++) {
@@ -1408,8 +1409,8 @@ export function createKnifeViewmodel({
       stride = damp(stride, grounded ? move : 0, 11, subDt);
       run = damp(run, sprinting && grounded ? move : 0, 9, subDt);
       air = damp(air, grounded ? 0 : 1, 8, subDt);
-      swayX = damp(swayX, clamp(lookX * 0.0018, -0.072, 0.072), 15, subDt);
-      swayY = damp(swayY, clamp(lookY * 0.0017, -0.063, 0.063), 15, subDt);
+      swayX = damp(swayX, clamp(lookX * 0.0018, -0.072, 0.072), 15, swayDt);
+      swayY = damp(swayY, clamp(lookY * 0.0017, -0.063, 0.063), 15, swayDt);
       phase = (phase + subDt * (1.8 + stride * (5.6 + run * 3.1))) % TAU;
       idle = (idle + subDt * 1.25) % (2 * TAU);
 

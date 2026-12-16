@@ -479,6 +479,7 @@ export async function runSmoke({ args, log, lan, updater, windowOptions, pointer
       delay(140_000).then(() => { throw Error('room smoke timed out'); })]);
 
     check('second launch defers to the running instance', (await secondInstanceExitCode(app.getPath('userData'))) === 3);
+    check('audio output muted', app.commandLine.hasSwitch('mute-audio') && win.webContents.isAudioMuted());
     check('no pointer-lock request', pointerLockRequests.count === 0, { requests: pointerLockRequests.count });
     check('no page errors', report.pageErrors.length === 0, { errors: report.pageErrors.slice(0, 5) });
   } catch (err) {

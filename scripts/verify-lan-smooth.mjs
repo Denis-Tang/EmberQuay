@@ -1,7 +1,7 @@
 // Two real render loops over loopback. Same host-safe Chromium launch as capture-quality-shots.mjs.
 import { existsSync } from 'node:fs';
 import { mkdir, writeFile } from 'node:fs/promises';
-import { createRequire } from 'node:module';
+import { launchSilent } from './silent-browser.mjs';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
@@ -31,7 +31,7 @@ if (existsSync(out)) throw new Error(`Refusing to overwrite existing evidence: $
 const staticRoot = fileURLToPath(new URL('../dist/', import.meta.url));
 if (!existsSync(join(staticRoot, 'index.html'))) throw new Error('Run npm run build first to create dist/.');
 
-const { chromium } = createRequire(import.meta.url)('playwright-core');
+
 const executablePath = [process.env.BROWSER_PATH, 'C:/Program Files/Google/Chrome/Application/chrome.exe',
   'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe'].find(p => p && existsSync(p));
 if (!executablePath) throw new Error('No Chromium executable found');
@@ -286,7 +286,7 @@ async function runMatch(row, scopeOnly) {
 
   try {
     if (!scopeOnly) await mkdir(join(out, map));
-    browser = await chromium.launch({ executablePath, headless: true });
+    browser = await launchSilent({ executablePath });
     const [a, b] = await Promise.all([openClient('A'), openClient('B')]);
     await joinRoom(a, 'A', 'empty');
     await joinRoom(b, 'B', 'lobby');

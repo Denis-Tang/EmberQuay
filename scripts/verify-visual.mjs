@@ -12,13 +12,13 @@ import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { parseArgs } from 'node:util';
-import { createRequire } from 'node:module';
+import { launchSilent } from './silent-browser.mjs';
 import { createServer } from 'vite';
 import { loadDistrict } from '../src/districts.js';
 import { gateMaps } from './gate-maps.mjs';
 import { visualStaging } from './visual-staging.mjs';
 
-const { chromium } = createRequire(import.meta.url)('playwright-core');
+
 const { values: opt } = parseArgs({
   options: {
     out: { type: 'string' },
@@ -142,7 +142,7 @@ async function checkHudMotion(browserInstance) {
 }
 
 try {
-  browser = await chromium.launch({ executablePath, headless: true });
+  browser = await launchSilent({ executablePath });
   await mkdir(opt.out, { recursive: true });
   if (opt.knife || opt.stage) {
     const { captureKnifeReview } = await import('./knife-review/verify.mjs');

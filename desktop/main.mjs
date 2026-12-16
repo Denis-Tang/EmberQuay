@@ -21,7 +21,9 @@ app.commandLine.appendSwitch('force-fieldtrials',
   'WebRTC-ForceSendPlayoutDelay/min_ms:0,max_ms:0/WebRTC-Video-Pacing/max_delay:50ms/');
 
 const here = dirname(fileURLToPath(import.meta.url));
+import { guardSmokeAudio } from './smoke-audio.mjs';
 const args = parseDesktopArgs(process.argv);
+guardSmokeAudio(app, args);
 
 // 1. Pick the profile directory first: the single-instance lock is keyed on userData, so a
 //    smoke test in its own directory never collides with (or focuses) the player's instance.

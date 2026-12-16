@@ -6,13 +6,13 @@
 import { existsSync } from 'node:fs';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { parseArgs } from 'node:util';
-import { createRequire } from 'node:module';
+import { launchSilent } from './silent-browser.mjs';
 import { createServer } from 'vite';
 import { gateMaps } from './gate-maps.mjs';
 import { coverViews } from './cover-views.mjs';
 import { reportFailures } from './comfort-report.mjs';
 
-const { chromium } = createRequire(import.meta.url)('playwright-core');
+
 const { values: opt } = parseArgs({ options: {
   out: { type: 'string' }, quality: { type: 'string', default: 'high' },
   size: { type: 'string', default: '1920x1080' }, maps: { type: 'string' },
@@ -37,7 +37,7 @@ const url = new URL(server.resolvedUrls.local[0]).origin;
 let browser;
 const index = { quality: opt.quality, width, height, shots: [] };
 try {
-  browser = await chromium.launch({ executablePath, headless: true,
+  browser = await launchSilent({ executablePath,
     ...(opt.comfort && { args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'] }) });
   if (opt.comfort) console.log(`Visual comfort: Chromium ${browser.version()}, SwiftShader, ${width}x${height}, ${opt.quality}`);
   if (opt.out) await mkdir(opt.out, { recursive: true });

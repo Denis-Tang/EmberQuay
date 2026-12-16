@@ -8,6 +8,8 @@
  * Shared cleanly by both the main game HUD (src/ui.js) and the 3D Armory Showcase (src/armory.js).
  */
 
+import { isEnglish } from './i18n.js';
+
 export const SCOPE_STYLE_IDS = Object.freeze(['tactical', 'luminous', 'shadow']);
 
 export const SCOPE_META = Object.freeze({
@@ -16,6 +18,7 @@ export const SCOPE_META = Object.freeze({
     index: 1,
     code: 'MK-IV // EM-RAIL',
     name: '军工电磁双轨瞄准镜',
+    enName: 'Mil-Spec Twin-Rail Optic',
     zoom: '8.0×',
     diameterPercent: 88,
     accent: '#42f5c8',
@@ -26,6 +29,7 @@ export const SCOPE_META = Object.freeze({
     index: 2,
     code: 'ASTRAL PRISM HOLO',
     name: '星穹全息光棱瞄准镜',
+    enName: 'Astral Prism Holo Scope',
     zoom: '8.0×',
     diameterPercent: 90,
     accent: '#5af4ff',
@@ -36,11 +40,17 @@ export const SCOPE_META = Object.freeze({
     index: 3,
     code: 'UMBRA // NV-PRISM',
     name: '暗影数字夜视棱镜',
+    enName: 'Umbra Digital NV Prism',
     zoom: '8.0×',
     accent: '#ff3166',
     accentAlt: '#cf52ff',
   },
 });
+
+export function localizedScopeName(style, locale) {
+  const meta = SCOPE_META[style] ?? SCOPE_META.luminous;
+  return isEnglish(locale) ? (meta.enName ?? meta.name) : meta.name;
+}
 
 const clamp = (x, min, max) => Math.max(min, Math.min(max, x));
 const normalizeStyle = (id) => (SCOPE_STYLE_IDS.includes(id) ? id : 'luminous');

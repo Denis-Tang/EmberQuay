@@ -9,6 +9,7 @@ const listen = (channel, callback) => {
 
 const bridge = {
   info: () => ipcRenderer.invoke('app:info'),
+  setLocale: locale => ipcRenderer.invoke('app:set-locale', locale),
   lan: {
     interfaces: () => ipcRenderer.invoke('lan:interfaces'),
     status: () => ipcRenderer.invoke('lan:status'),

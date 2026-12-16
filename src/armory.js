@@ -5,24 +5,21 @@ import { createArticulatedHand, HAND_POSES, lerpHandPose } from './viewmodel-han
 import {
   STYLE_CATALOG,
   STYLE_PRESETS,
-  getStyleMeta,
   loadStyles,
+  localizedStyleMeta,
+  localizedStylePresetName,
   normalizeStyles,
   saveStyles,
 } from './viewmodel-styles.js';
-import { SCOPE_META, createScopeOverlay } from './scope-designs.js';
+import { SCOPE_META, createScopeOverlay, localizedScopeName } from './scope-designs.js';
 import { disposeObject3D } from './weapon-fx.js';
 import { createBotModelKit } from './bot-model.js';
+import { getLocale, onLocaleChange, setLocale, syncDesktopLocale, t } from './i18n.js';
 
 const { clamp, damp } = THREE.MathUtils;
 
-const CATEGORY_LABELS = {
-  knife: '蝴蝶刀',
-  rifle: '未来步枪',
-  sniper: '未来狙击枪',
-  hands: '双手特写',
-  character: '人物形象',
-};
+const CATEGORY_IDS = ['knife', 'rifle', 'sniper', 'hands', 'character'];
+const categoryLabel = (cat) => t(`armory.cat.${cat}`);
 
 const ORBIT_PRESETS = {
   knife:     { yaw: -0.46, pitch: 0.22, dist: 0.64, minDist: 0.28, maxDist: 1.40, pedestalY: -0.34 },
@@ -34,37 +31,37 @@ const ORBIT_PRESETS = {
 
 const ACTION_CONFIG = {
   knife: [
-    { id: 'draw', label: '切刀甩出', key: '3' },
-    { id: 'inspect', label: '检视蝴蝶刀', key: 'F', toggle: true },
-    { id: 'slash', label: '轻挥连击', key: '左键/J' },
-    { id: 'heavy', label: '爆发重刺', key: '右键/K' },
+    { id: 'draw', labelKey: 'armory.act.draw', key: '3' },
+    { id: 'inspect', labelKey: 'armory.act.inspectKnife', key: 'F', toggle: true },
+    { id: 'slash', labelKey: 'armory.act.slash', keyKey: 'armory.key.lmbJ' },
+    { id: 'heavy', labelKey: 'armory.act.heavy', keyKey: 'armory.key.rmbK' },
   ],
   rifle: [
-    { id: 'fire', label: '开火光效', key: '左键/Space' },
-    { id: 'aim', label: '瞄准姿态', key: '右键/V', toggle: true },
-    { id: 'reload', label: '换弹动画', key: 'R' },
-    { id: 'inspect', label: '检视武器', key: 'F', toggle: true },
+    { id: 'fire', labelKey: 'armory.act.fire', keyKey: 'armory.key.lmbSpace' },
+    { id: 'aim', labelKey: 'armory.act.aim', keyKey: 'armory.key.rmbV', toggle: true },
+    { id: 'reload', labelKey: 'armory.act.reload', key: 'R' },
+    { id: 'inspect', labelKey: 'armory.act.inspectWeapon', key: 'F', toggle: true },
   ],
   sniper: [
-    { id: 'scope', label: '开镜效果预览', key: '右键/Z', toggle: true, featured: true },
-    { id: 'fire', label: '开火光效', key: '左键/Space' },
-    { id: 'aim', label: '举枪姿态', key: 'V', toggle: true },
-    { id: 'reload', label: '换弹动画', key: 'R' },
-    { id: 'inspect', label: '检视武器', key: 'F', toggle: true },
+    { id: 'scope', labelKey: 'armory.act.scope', keyKey: 'armory.key.rmbZ', toggle: true, featured: true },
+    { id: 'fire', labelKey: 'armory.act.fire', keyKey: 'armory.key.lmbSpace' },
+    { id: 'aim', labelKey: 'armory.act.aimSniper', key: 'V', toggle: true },
+    { id: 'reload', labelKey: 'armory.act.reload', key: 'R' },
+    { id: 'inspect', labelKey: 'armory.act.inspectWeapon', key: 'F', toggle: true },
   ],
   hands: [
-    { id: 'pose:relaxed', label: '自然备战', key: '1', pose: 'relaxed' },
-    { id: 'pose:knifeGrip', label: '握刀手势', key: '2', pose: 'knifeGrip' },
-    { id: 'pose:knifePinch', label: '甩刀张指', key: '3', pose: 'knifePinch' },
-    { id: 'pose:knifeSplay', label: '转刀舒展', key: '4', pose: 'knifeSplay' },
-    { id: 'pose:gunRight', label: '持枪握姿', key: '5', pose: 'gunRight' },
+    { id: 'pose:relaxed', labelKey: 'armory.act.poseRelaxed', key: '1', pose: 'relaxed' },
+    { id: 'pose:knifeGrip', labelKey: 'armory.act.poseKnifeGrip', key: '2', pose: 'knifeGrip' },
+    { id: 'pose:knifePinch', labelKey: 'armory.act.poseKnifePinch', key: '3', pose: 'knifePinch' },
+    { id: 'pose:knifeSplay', labelKey: 'armory.act.poseKnifeSplay', key: '4', pose: 'knifeSplay' },
+    { id: 'pose:gunRight', labelKey: 'armory.act.poseGunRight', key: '5', pose: 'gunRight' },
   ],
   character: [
-    { id: 'pose:ready', label: '持枪戒备', key: '1', pose: 'ready' },
-    { id: 'pose:aim', label: '举枪瞄准', key: '2', pose: 'aim' },
-    { id: 'pose:run', label: '战术冲刺', key: '3', pose: 'run' },
-    { id: 'pose:crouch', label: '战术下蹲', key: '4', pose: 'crouch' },
-    { id: 'pose:knife', label: '近战拔刀', key: '5', pose: 'knife' },
+    { id: 'pose:ready', labelKey: 'armory.act.charReady', key: '1', pose: 'ready' },
+    { id: 'pose:aim', labelKey: 'armory.act.charAim', key: '2', pose: 'aim' },
+    { id: 'pose:run', labelKey: 'armory.act.charRun', key: '3', pose: 'run' },
+    { id: 'pose:crouch', labelKey: 'armory.act.charCrouch', key: '4', pose: 'crouch' },
+    { id: 'pose:knife', labelKey: 'armory.act.charKnife', key: '5', pose: 'knife' },
   ],
 };
 
@@ -873,8 +870,7 @@ function initArmory() {
         studio.fpsCamera.updateProjectionMatrix();
       }
       if (!silent) {
-        const meta = SCOPE_META[state.styles.sniper] ?? SCOPE_META.luminous;
-        showToast(`开镜预览：${meta.name} · 按 1/2/3 切换款式，左键试射`);
+        showToast(t('armory.scopePreviewToast', { name: localizedScopeName(state.styles.sniper) }));
       }
     } else {
       state.aiming = false;
@@ -918,7 +914,7 @@ function initArmory() {
   }
 
   function setCategory(cat) {
-    if (!CATEGORY_LABELS[cat]) return;
+    if (!CATEGORY_IDS.includes(cat)) return;
     state.category = cat;
     state.aiming = false;
     state.scopePreview = false;
@@ -973,7 +969,7 @@ function initArmory() {
       btn.type = 'button';
       btn.className = 'armory-preset-btn';
       btn.dataset.preset = preset.id;
-      btn.textContent = preset.name;
+      btn.textContent = localizedStylePresetName(preset);
       btn.addEventListener('click', () => {
         state.styles = normalizeStyles(preset.styles);
         applyStylesToModels();
@@ -1003,7 +999,8 @@ function initArmory() {
   function buildStyleList(container, categoryKey, selectedId, onSelect) {
     container.innerHTML = '';
     const items = STYLE_CATALOG[categoryKey] ?? [];
-    for (const item of items) {
+    for (const rawItem of items) {
+      const item = localizedStyleMeta(categoryKey, rawItem.id);
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = 'armory-style-btn';
@@ -1026,9 +1023,7 @@ function initArmory() {
     const isChar = state.category === 'character';
     if (handStyleKicker) handStyleKicker.textContent = isChar ? '03 // AGENT' : '03 // HANDS';
     if (handStyleHeading) {
-      handStyleHeading.innerHTML = isChar
-        ? '人物形象 <small>(同步手部)</small>'
-        : '手部与人物 <small>(1/2/3)</small>';
+      handStyleHeading.innerHTML = t(isChar ? 'armory.agentHeading' : 'armory.handsHeading');
     }
     buildStyleList(handStyleList, isChar ? 'character' : 'hand', state.styles.hand, (id) => {
       state.styles.hand = id;
@@ -1045,7 +1040,7 @@ function initArmory() {
       return;
     }
     weaponStyleSection.hidden = false;
-    weaponStyleHeading.innerHTML = `${CATEGORY_LABELS[state.category]}外观 <small>(1/2/3)</small>`;
+    weaponStyleHeading.innerHTML = t('armory.weaponFinishHeading', { category: categoryLabel(state.category) });
     buildStyleList(weaponStyleList, state.category, state.styles[state.category], (id) => {
       state.styles[state.category] = id;
       applyStylesToModels();
@@ -1056,31 +1051,31 @@ function initArmory() {
   }
 
   function renderInfoCard() {
-    const handMeta = getStyleMeta('hand', state.styles.hand);
+    const handMeta = localizedStyleMeta('hand', state.styles.hand);
     if (state.category === 'character') {
-      const charMeta = getStyleMeta('character', state.styles.hand);
+      const charMeta = localizedStyleMeta('character', state.styles.hand);
       infoPrimaryTag.textContent = charMeta.tag;
-      infoHandTag.textContent = `同步手部 #${charMeta.index}`;
+      infoHandTag.textContent = t('armory.syncHandTag', { index: charMeta.index });
       infoTitle.textContent = charMeta.name;
       infoDesc.textContent = charMeta.desc;
-      infoHandNote.textContent = `当前搭配「${handMeta.name}」。按 1/2/3 预览，应用后同步切换第一人称双手和其他玩家看到的角色，房间配色不变。`;
+      infoHandNote.textContent = t('armory.agentNote', { hand: handMeta.name });
       return;
     }
     if (state.category === 'hands') {
-      const charMeta = getStyleMeta('character', state.styles.hand);
+      const charMeta = localizedStyleMeta('character', state.styles.hand);
       infoPrimaryTag.textContent = handMeta.tag;
-      infoHandTag.textContent = `方案 #${handMeta.index}`;
+      infoHandTag.textContent = t('armory.handSlotTag', { index: handMeta.index });
       infoTitle.textContent = handMeta.name;
       infoDesc.textContent = handMeta.desc;
-      infoHandNote.textContent = `双手特写模式：支持 5 种独立手势平滑过渡与 360° 审视，并同步绑定全身形象「${charMeta.name}」。`;
+      infoHandNote.textContent = t('armory.handsNote', { agent: charMeta.name });
       return;
     }
-    const weaponMeta = getStyleMeta(state.category, state.styles[state.category]);
+    const weaponMeta = localizedStyleMeta(state.category, state.styles[state.category]);
     infoPrimaryTag.textContent = weaponMeta.tag;
-    infoHandTag.textContent = `搭配：${handMeta.name}`;
+    infoHandTag.textContent = t('armory.pairedWith', { hand: handMeta.name });
     infoTitle.textContent = weaponMeta.name;
     infoDesc.textContent = weaponMeta.desc;
-    infoHandNote.textContent = `手部护臂 · ${handMeta.desc}`;
+    infoHandNote.textContent = t('armory.handSleeveNote', { desc: handMeta.desc });
   }
 
   function pulseActionButton(actionId) {
@@ -1174,7 +1169,8 @@ function initArmory() {
       const icon = act.id === 'scope'
         ? `<svg class="action-scope-icon" viewBox="0 0 20 20" fill="none" aria-hidden="true"><circle cx="10" cy="10" r="6.5" stroke="currentColor" stroke-width="1.5"/><path d="M10 1.5v4m0 9v4M1.5 10h4m9 0h4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/><circle cx="10" cy="10" r="1.4" fill="currentColor"/></svg>`
         : '';
-      btn.innerHTML = `${icon}<span>${act.label}</span><kbd>${act.key}</kbd>`;
+      const keyText = act.keyKey ? t(act.keyKey) : act.key;
+      btn.innerHTML = `${icon}<span>${t(act.labelKey)}</span><kbd>${keyText}</kbd>`;
       btn.addEventListener('click', () => triggerAction(act.id));
       actionBar.appendChild(btn);
     }
@@ -1226,11 +1222,11 @@ function initArmory() {
     saveStyles(state.styles);
     applyBtn.classList.add('is-saved');
     const labelEl = applyBtn.querySelector('.apply-label');
-    if (labelEl) labelEl.textContent = '已应用到主游戏';
-    showToast('已保存当前武器、手部与人物搭配 · 返回游戏即可生效');
+    if (labelEl) labelEl.textContent = t('armory.appliedBtn');
+    showToast(t('armory.appliedToast'));
     window.setTimeout(() => {
       applyBtn.classList.remove('is-saved');
-      if (labelEl) labelEl.textContent = '应用当前搭配到主游戏';
+      if (labelEl) labelEl.textContent = t('armory.applyBtn');
     }, 1500);
   });
 
@@ -1369,7 +1365,7 @@ function initArmory() {
           syncPresetHighlight();
           if (state.scopePreview && state.category === 'sniper') {
             const meta = SCOPE_META[chosen.id];
-            if (meta) showToast(`已切换 ${meta.index} 号瞄准镜：${meta.name}`);
+            if (meta) showToast(t('armory.scopeSwitchToast', { index: meta.index, name: localizedScopeName(chosen.id) }));
           }
         }
       } else if (key === 'v') {
@@ -1473,11 +1469,39 @@ function initArmory() {
   }
   const desiredOrbitTarget = new THREE.Vector3();
 
+  const langButtons = [...document.querySelectorAll('[data-armory-lang]')];
+  function applyLocale() {
+    const lang = getLocale();
+    document.title = t('armory.title');
+    for (const el of document.querySelectorAll('[data-arm-i18n]')) {
+      el.textContent = t(el.dataset.armI18n);
+    }
+    for (const el of document.querySelectorAll('[data-arm-aria]')) {
+      el.setAttribute('aria-label', t(el.dataset.armAria));
+    }
+    for (const btn of langButtons) {
+      const active = btn.dataset.armoryLang === lang;
+      btn.classList.toggle('is-active', active);
+      btn.setAttribute('aria-pressed', String(active));
+    }
+    const labelEl = applyBtn.querySelector('.apply-label');
+    if (labelEl) labelEl.textContent = t(applyBtn.classList.contains('is-saved') ? 'armory.appliedBtn' : 'armory.applyBtn');
+    renderPresetButtons();
+    renderHandStylePicker();
+    renderWeaponStylePicker();
+    renderInfoCard();
+    renderActionBar();
+  }
+  for (const btn of langButtons) {
+    btn.addEventListener('click', () => setLocale(btn.dataset.armoryLang));
+  }
+  onLocaleChange(applyLocale);
+  syncDesktopLocale();
+
   // Initial UI & Scene Sync
-  renderPresetButtons();
-  renderHandStylePicker();
   applyLightingAll();
   setCategory(state.category);
+  applyLocale();
   setViewMode(state.viewMode);
   if (paramScope && state.category === 'sniper') {
     setScopePreview(true, { silent: true });

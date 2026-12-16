@@ -2,8 +2,9 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
-import { DISTRICT_IDS, districtInfo } from '../src/districts.js';
+import { DISTRICT_IDS, districtInfo, localizedDistrict } from '../src/districts.js';
 import { LAN_INPUT_PROTOCOL } from '../src/lan-movement.js';
+import { displayActorName, onLocaleChange, t, translateServerMessage } from '../src/i18n.js';
 import { RECONNECT_BACKOFF_MS, RECONNECT_WINDOW_MS, connectLanSession, openDesktopRoomSession, reconnectDelay, roomTransition } from '../src/room-state.js';
 
 const menu = { phase: 'menu', map: 'cyber', matchId: null, hostId: 'h', players: [
@@ -95,7 +96,8 @@ test('results let only the host replay, select the next map or return to the sam
     },
   });
   const create = runInNewContext(source.slice(source.indexOf('export function')).replace('export function', 'function') +
-    '\ncreateRoomMenu', { DISTRICT_IDS, districtInfo, hostControls: () => ({ controls: element() }),
+    '\ncreateRoomMenu', { DISTRICT_IDS, districtInfo, localizedDistrict, displayActorName, onLocaleChange, t, translateServerMessage,
+    hostControls: () => ({ controls: element() }),
     document: { createElement: element, querySelector: () => null } });
   const sent = [];
   const room = { ...playing, phase: 'results' };

@@ -337,6 +337,7 @@ export async function runSmoke({ args, log, lan, updater, windowOptions, pointer
     if (args.smokeUpdate) {
       // Update path: check the feed, wait for the download, then install silently without relaunching.
       await updater.check();
+      if (updater.status().state === 'available') updater.download(); // Also test an opted-out profile.
       const deadline = Date.now() + 180_000;
       // Stop waiting as soon as the feed answers: an error, or "already the latest version".
       while (!updater.ready() && Date.now() < deadline && !['error', 'current'].includes(updater.status().state)) await delay(500);
@@ -374,6 +375,21 @@ export async function runSmoke({ args, log, lan, updater, windowOptions, pointer
     const gpu = await win.webContents.executeJavaScript(`(() => { const gl = document.createElement('canvas').getContext('webgl2');
       const ext = gl && gl.getExtension('WEBGL_debug_renderer_info'); return gl ? (ext ? gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER)) : null; })()`);
     report.gpu = gpu;
+    // The smoke profile never contacts a feed. Check the real lobby entry and disabled controls.
+    const notes = await win.webContents.executeJavaScript(`(() => {
+      const button = document.querySelector('[data-testid="open-release-notes"]');
+      const dialog = document.querySelector('#eq-lobby-updates');
+      if (!button || !dialog) return { missing: true };
+      button.click();
+      const result = { visible: button.getClientRects().length > 0 && dialog.open && dialog.offsetWidth > 0,
+        version: dialog.querySelector('[data-update="version"]').textContent,
+        items: dialog.querySelectorAll('li').length,
+        disabled: dialog.querySelector('[data-update="check"]').disabled };
+      dialog.querySelector('[data-update="close"]').click();
+      return { ...result, closed: !dialog.open };
+    })()`);
+    check('lobby release notes open and close without checking the network',
+      notes.visible && notes.items > 0 && notes.disabled && notes.closed, notes);
     check('hardware WebGL 2', gpu && !/SwiftShader|llvmpipe|Basic Render|WARP/i.test(gpu), { gpu });
     // 3D Armory popup: open via the real in-game anchor link (same path as exiting a match -> 3D showcase),
     // verify the child window opens, renders non-blank 3D pixels, reuses a single instance, and closes cleanly on "返回游戏".

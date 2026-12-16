@@ -27,7 +27,7 @@ import {traceLanHitboxes} from './lan-hitboxes.js';
 import {createLanShotPresentation,emitLocalTracer,shotRecoil} from './weapon-presentation.js';
 import {CROSSHAIR_HIT_SECONDS,crosshairMode,crosshairTone,hasVisibleEnemy} from './crosshair.js';
 import {connectLanSession,openDesktopRoomSession} from './room-state.js';
-import {cleanDesktopError,installDesktopUpdates} from './desktop-bridge.js';
+import {cleanDesktopError} from './desktop-bridge.js';
 import {displayActorName,isEnglish,onLocaleChange,syncDesktopLocale,t} from './i18n.js';
 import './style.css';
 
@@ -111,6 +111,7 @@ async function boot({
     lan:Boolean(session&&!session.single),
     guestMode,
     capabilities,
+    desktopUpdate:desktop?.update,
     initialPrimary:primary,
     onDistrict:handleDistrictSelect,
     onModeChange:handleModeChange,
@@ -149,7 +150,7 @@ async function boot({
 
   if(hostParity)ui.setLobbyState({mode:'lan',lanTab:'host',hostParity:true});
   if(bootNotice)ui.toast(bootNotice,{tone:'w',ms:4800});
-  if(desktop){syncDesktopLocale();installDesktopUpdates(desktop,root.querySelector('.eq-ui'));}
+  if(desktop)syncDesktopLocale();
 
   let stream=session?.video ? receiveView(session,localFallback,ui.styles) : null;
   audio.setVolume(ui.settings.volume);

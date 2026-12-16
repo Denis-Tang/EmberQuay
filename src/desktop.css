@@ -1,31 +1,22 @@
-/* Desktop-only auto-update toast; inherits each map's palette from .eq-ui tokens.
-   Positioned cleanly near top-center so it never overlaps .eq-menu-footer. */
-.eq-desktop-notice {
-  pointer-events: auto;
-  position: fixed;
-  top: 72px;
-  left: 50%;
-  transform: translateX(-50%);
-  z-index: 45;
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px 14px;
-  align-items: center;
-  max-width: calc(100vw - 48px);
-  padding: 8px 14px;
-  border-radius: 10px;
-  font-size: 13px;
+/* The update panel uses the standard lobby dialog, including its map palette. */
+.eq-updates-header { gap: 12px; }
+.eq-updates-header button { flex: none; }
+.eq-updates-body ul { margin: 0 0 12px; padding-inline-start: 1.3rem; }
+.eq-updates-body li + li { margin-top: 6px; }
+.eq-updates-body li::marker { color: var(--eq-amber); }
+.eq-updates-body .eq-updates-thanks { color: var(--eq-paper); }
+.eq-updates-controls {
+  display: grid;
+  gap: 9px;
+  margin-top: 15px;
+  padding-top: 13px;
+  border-top: 1px solid var(--eq-stroke);
 }
-.eq-desktop-notice span { color: var(--eq-paper); }
-.eq-desktop-notice code { font: 12px var(--eq-mono); user-select: all; }
-.eq-desktop-notice button {
-  padding: 5px 12px;
-  border-radius: 7px;
-  color: var(--eq-ink);
-  background: var(--eq-amber);
-  border: 1px solid var(--eq-amber);
-  font: 700 12px var(--eq-body);
-  cursor: pointer;
-}
-.eq-desktop-notice button:hover { filter: brightness(1.08); }
-.eq-desktop-notice button:disabled { opacity: .45; cursor: default; }
+.eq-updates-controls h3 { font-size: 15px; }
+.eq-updates-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.eq-updates-actions [data-update="install"] { border-color: var(--eq-amber); }
+.eq-updates-actions button:disabled { opacity: .55; cursor: default; }
+.eq-guest-head-right [data-open-lobby-updates] { padding: 3px 7px; font-size: 11px; }
+.eq-updates-switch { display: flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 650; }
+.eq-updates-switch input { margin: 0; accent-color: var(--eq-amber); }
+.eq-updates-controls .eq-inline-error { color: var(--eq-danger); }

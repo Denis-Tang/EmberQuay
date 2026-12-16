@@ -6,7 +6,7 @@ on:
       version:
         description: 'Preview semver version (must match x.y.z-preview.n, e.g. 1.4.0-preview.1)'
         required: true
-        default: '1.4.0-preview.1'
+        default: '1.4.1-preview.3'
         type: string
       notes:
         description: 'Optional extra changelog note for this preview build'
@@ -62,7 +62,8 @@ jobs:
       - name: Run desktop, pose, replay, and build gates
         shell: pwsh
         run: |
-          node --test scripts/test-desktop.mjs scripts/test-desktop-package-graph.mjs
+          node --test scripts/test-desktop.mjs scripts/test-desktop-package-graph.mjs scripts/test-update-policy.mjs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           npm run test:poses
           npm run test:replay
           npm run build
@@ -98,6 +99,7 @@ jobs:
             const crypto = require("node:crypto");
             const ver = process.env.PREVIEW_VERSION;
             const notes = (process.env.PREVIEW_NOTES || "").trim();
+            const lobby = require("./src/release-notes.json")[ver].zh;
             const sha = (process.env.GITHUB_SHA || "").slice(0, 7);
             const hash = p => crypto.createHash("sha256").update(fs.readFileSync(p)).digest("hex");
             const setup = `release/preview/EmberQuay-Preview-Setup-${ver}.exe`;
@@ -106,12 +108,13 @@ jobs:
               `## 余烬港 体验服 ${ver}（Windows Pre-release）`,
               "",
               `基于提交 \`${sha}\` 在 GitHub 官方 Windows 环境原生构建。`,
-              ...(notes ? ["", "### 本次更新说明", notes] : []),
+              "", `### ${lobby.title}`, ...lobby.items.map(item => `- ${item}`), "", lobby.thanks,
+              ...(notes ? ["", "### 补充说明", notes] : []),
               "",
               "### 体验服特性",
               `- **与正式版完全隔离**：独立安装目录 \`%LOCALAPPDATA%\\Programs\\ember-quay-preview\`、独立存档/设置 \`%APPDATA%\\Ember Quay Preview\`、独立桌面快捷方式「余烬港 体验服 Ember Quay Preview」，窗口标题带 \`[体验服 ${ver}]\` 前缀，不覆盖正式版。`,
               "- **单实例运行**：重复双击体验服图标会自动唤起已运行的体验服窗口，不会重复多开。",
-              "- **体验服专属自动更新**：已安装体验服会在后台自动检测并下载后续 `v*-preview.*` 体验服更新（`preview.yml` 通道），不会拉取正式版更新；正式版客户端也不会误收体验服更新。",
+              "- **体验服专属自动更新**：可在大厅关闭自动下载和退出时安装。默认在后台检测并下载后续 `v*-preview.*` 体验服更新（`preview.yml` 通道），不会拉取正式版更新；正式版客户端也不会误收体验服更新。",
               "",
               "### 下载方式（Windows 64 位，二选一）",
               `- **\`EmberQuay-Preview-Setup-${ver}.exe\`（推荐，支持自动更新）**：双击一键安装，无需管理员权限，后续体验服发新版会自动更新，可随时在系统「应用」列表独立卸载。`,

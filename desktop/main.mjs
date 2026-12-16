@@ -67,7 +67,7 @@ async function start() {
     onStatus: state => broadcast('lan:changed', state),
   });
   let armoryWindow = null;
-  const updater = createUpdater({ log, feed: args.updateFeed, channel: updateChannel,
+  const updater = createUpdater({ log, userData: app.getPath('userData'), feed: args.updateFeed, channel: updateChannel,
     enabled: (app.isPackaged || Boolean(args.updateFeed)) && !args.smoke && !args.smokeSecond,
     onChange: state => broadcast('update:changed', state) });
 
@@ -220,8 +220,22 @@ async function start() {
     return status;
   });
   ipcMain.handle('update:status', () => updater.status());
-  ipcMain.handle('update:check', () => updater.check());
-  ipcMain.handle('update:install', () => requestExit(true));
+  ipcMain.handle('update:check', event => {
+    requireMainPage(event);
+    return updater.check();
+  });
+  ipcMain.handle('update:set-automatic', (event, value) => {
+    requireMainPage(event);
+    return updater.setAutomatic(value);
+  });
+  ipcMain.handle('update:download', event => {
+    requireMainPage(event);
+    return updater.download();
+  });
+  ipcMain.handle('update:install', event => {
+    requireMainPage(event);
+    return requestExit(true);
+  });
 
   // Keep pumping the room during confirmation. Only the final quit may pass the event handlers.
   let deciding = false, quitting = false;
@@ -255,8 +269,7 @@ async function start() {
         quitting = updater.install();
         return { ok: quitting };
       }
-      updater.allowInstallOnQuit();
-      app.quit();
+      if (!updater.installOnQuit()) app.quit();
     } finally {
       deciding = false;
     }

@@ -24,6 +24,8 @@ const bridge = {
   update: {
     status: () => ipcRenderer.invoke('update:status'),
     check: () => ipcRenderer.invoke('update:check'),
+    setAutomatic: value => ipcRenderer.invoke('update:set-automatic', value),
+    download: () => ipcRenderer.invoke('update:download'),
     install: () => ipcRenderer.invoke('update:install'),
     onChange: callback => listen('update:changed', callback),
   },

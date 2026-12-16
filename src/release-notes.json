@@ -1,0 +1,26 @@
+{
+  "1.4.0": {
+    "zh": {
+      "title": "今天想怎么打，由你来选",
+      "items": ["电脑对手有三档难度，调到零人就能和朋友单挑。", "六张地图都有了新地标，和朋友约个碰头的地方更容易了。", "在大厅换好喜欢的造型，再和朋友一起出发。"],
+      "thanks": "谢谢你来余烬港，祝你和朋友玩得开心！"
+    },
+    "en": {
+      "title": "Play your way",
+      "items": ["Pick one of three bot difficulties or turn bots off for a duel with a friend.", "New landmarks on all six maps make it easier to call out locations.", "Choose your look in the lobby before you head out."],
+      "thanks": "Thanks for joining us at Ember Quay. Have fun out there!"
+    }
+  },
+  "1.4.1-preview.3": {
+    "zh": {
+      "title": "什么时候更新，你说了算",
+      "items": ["大厅里能看这次改了什么，也能随时检查更新。", "想留在当前版本？关掉自动更新，就不会自动下载或在退出时安装。", "改主意了？手动下载一次就好，不用重新打开自动更新。"],
+      "thanks": "谢谢你来试玩，先和朋友尽兴玩完这一局吧！"
+    },
+    "en": {
+      "title": "Update on your own time",
+      "items": ["See what’s new and check for updates right in the lobby.", "Turn off automatic updates to stop background downloads and installs on exit.", "Changed your mind? Download once without turning automatic updates back on."],
+      "thanks": "Thanks for trying the preview. Enjoy your match with friends!"
+    }
+  }
+}

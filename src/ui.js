@@ -23,6 +23,7 @@ import {
   defaultNickForLocale, displayActorName, displayRole, getLocale,
   isEnglish, onLocaleChange, setLocale, t, translateServerMessage,
 } from './i18n.js';
+import { createLobbyUpdates, lobbyUpdatesButton } from './lobby-updates.js';
 
 export const PRIMARY_STORAGE_KEY = 'ember-quay.primary';
 export const ONBOARDING_STORAGE_KEY = 'ember-quay.onboarding.v1';
@@ -193,6 +194,7 @@ export function createUI(root, {
   lan = false,
   guestMode = false,
   capabilities = { mode: 'web-only', hasDesktop: false },
+  desktopUpdate,
   initialPrimary = loadPrimary(),
   onLobby,
   onDistrict,
@@ -379,6 +381,7 @@ export function createUI(root, {
               <button type="button" class="eq-mini-btn" data-eq="topbar-copy">${esc(t('topbar.copy'))}</button>
             </div>
             ${langToggleMarkup(false, true)}
+            ${lobbyUpdatesButton()}
             <button type="button" class="eq-top-btn" data-testid="open-backpack">${iconPack}<span data-eq="top-bp-lbl">${esc(t('topbar.loadout'))}</span></button>
             <button type="button" class="eq-top-btn" data-testid="open-settings">${iconGear}<span data-eq="top-set-lbl">${esc(t('topbar.settings'))}</span></button>
           </div>
@@ -758,6 +761,7 @@ export function createUI(root, {
   const backpackDialog = test('backpack');
   const confirmDialog = test('confirm-dialog');
   const webLanDialog = test('web-lan-dialog');
+  const updatesDialog = createLobbyUpdates(shell, desktopUpdate);
   const reconnectOverlay = test('reconnect-overlay');
   const toastLayer = named('toast-layer');
   const undoLayer = named('undo-layer');
@@ -932,6 +936,7 @@ export function createUI(root, {
   function renderTopBar() {
     const inGuest = isGuestMode && current === 'start';
     masthead.hidden = inGuest || current === 'loading' || current === 'ready_gate' || current === 'error';
+    test('open-release-notes').hidden = current !== 'start';
     menuFooter.hidden = inGuest || current !== 'start' || lobby.desktopGuestState === 'waiting';
 
     if (caps.mode === 'desktop' || caps.mode === 'legacy') {
@@ -1343,7 +1348,7 @@ export function createUI(root, {
       guestStage.innerHTML = `<div class="eq-guest-card eq-glass" data-testid="guest-connecting">
         <div class="eq-guest-head">
           <div class="eq-brand eq-brand-sm">${marker}<div><strong>EMBER QUAY</strong><span>${esc(t('app.brandSub'))}</span></div></div>
-          <div class="eq-guest-head-right">${langToggleMarkup(true)}<span class="eq-pill-outline">${esc(t('guest.badgeJoin'))}</span></div>
+          <div class="eq-guest-head-right">${langToggleMarkup(true)}${lobbyUpdatesButton(true)}<span class="eq-pill-outline">${esc(t('guest.badgeJoin'))}</span></div>
         </div>
         <div class="eq-guest-skel">
           <div class="eq-wait-pulse"><i class="eq-dot-amber"></i><span>${esc(t('guest.connecting'))}</span></div>
@@ -1371,7 +1376,7 @@ export function createUI(root, {
             <div class="eq-eyebrow">${esc(t('guest.joinedHost'))}</div>
             <strong>${esc(isEnglish() ? `${info.name} · ${info.code}` : `${info.name} · ${info.en}`)}</strong>
           </div>
-          <div class="eq-guest-head-right">${langToggleMarkup(true)}<span class="eq-pill-outline">${esc(renderBadge)}</span></div>
+          <div class="eq-guest-head-right">${langToggleMarkup(true)}${lobbyUpdatesButton(true)}<span class="eq-pill-outline">${esc(renderBadge)}</span></div>
         </div>
         <div class="eq-wait-pulse" data-testid="guest-waiting-status"><i class="eq-dot-live"></i><span>${esc(room.paused ? t('dg.hostPaused') : t('dg.waitStart'))}</span></div>
         <div class="eq-roster-bar">${renderRosterHtml({
@@ -1416,7 +1421,7 @@ export function createUI(root, {
       guestStage.innerHTML = `<div class="eq-guest-card eq-glass" data-testid="guest-join-card" data-connection="${esc(st.connection || 'closed')}">
         <div class="eq-guest-head">
           <div class="eq-brand eq-brand-sm">${marker}<div><strong>EMBER QUAY</strong><span>${esc(t('app.brandSub'))}</span></div></div>
-          <div class="eq-guest-head-right">${langToggleMarkup(true)}<span class="eq-pill-danger">${esc(disconnected ? t('guest.pillDisconnected') : t('guest.pillClosed'))}</span></div>
+          <div class="eq-guest-head-right">${langToggleMarkup(true)}${lobbyUpdatesButton(true)}<span class="eq-pill-danger">${esc(disconnected ? t('guest.pillDisconnected') : t('guest.pillClosed'))}</span></div>
         </div>
         <div class="eq-guest-recovery">
           <h2>${esc(title)}</h2>
@@ -1446,7 +1451,7 @@ export function createUI(root, {
     guestStage.innerHTML = `<form class="eq-guest-card eq-glass" data-testid="guest-join-card" data-eq="guest-join-form" data-connection="${esc(st.connection || 'open')}">
       <div class="eq-guest-head">
         <div class="eq-brand eq-brand-sm">${marker}<div><strong>EMBER QUAY</strong><span>${esc(t('app.brandSub'))}</span></div></div>
-        <div class="eq-guest-head-right">${langToggleMarkup(true)}<span class="eq-pill-outline">${esc(t('guest.badgeJoin'))}</span></div>
+        <div class="eq-guest-head-right">${langToggleMarkup(true)}${lobbyUpdatesButton(true)}<span class="eq-pill-outline">${esc(t('guest.badgeJoin'))}</span></div>
       </div>
       <div class="eq-guest-context">
         <div class="eq-wait-thumb">${districtSvg(info.id)}</div>
@@ -2239,7 +2244,7 @@ export function createUI(root, {
 
   // Close settings drawer on Escape when open outside dialogs
   window.addEventListener('keydown', (event) => {
-    if (event.code === 'Escape' && settingsDrawer.dataset.open === 'true' && !bindingDialog.open && !backpackDialog.open && !confirmDialog.open) {
+    if (event.code === 'Escape' && settingsDrawer.dataset.open === 'true' && !bindingDialog.open && !backpackDialog.open && !confirmDialog.open && !updatesDialog.open) {
       event.preventDefault();
       openSettings(false);
     }
@@ -2571,6 +2576,7 @@ export function createUI(root, {
     if (kind === 'results') renderResultsPanel(details);
     if (kind === 'pause') renderPausePanel();
     if (prev !== kind) {
+      if (updatesDialog.open) updatesDialog.close();
       if (bindingDialog.open) bindingDialog.close();
       openSettings(false);
       const play = matchScreen(kind);

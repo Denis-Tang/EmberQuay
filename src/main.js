@@ -511,7 +511,10 @@ async function boot({
       inputsOff();
       await Promise.all([unmountMatch(),new Promise(resolve=>requestAnimationFrame(resolve))]);
       if(mode!=='error')await rebuildMatch(next,undefined,{withBots});
-      if(mode!=='error'&&session?.view?.host&&session.room?.phase==='menu'){
+      if(mode==='start'&&session?.view?.host&&session.room?.phase==='menu'){
+        // Single-room preparation leaves screen transitions to the lobby. End
+        // its loading state here so the host can start after changing maps.
+        ui.screen('start');
         prewarmLanDistrict(district);
       }
     }catch(error){loadFailed(error);}
@@ -1387,9 +1390,9 @@ async function boot({
   function drawEntry(now) {
     then=lastDraw=now;
     if(sun&&ramp.draws++%config.tick===0)sun.shadow.needsUpdate=true;
-    if(measureFrames)entryPrograms+=countPrograms(renderer.info.programs);
+    if(measureFrames&&renderer)entryPrograms+=countPrograms(renderer.info.programs);
     render();
-    if(measureFrames)entryPrograms+=countPrograms(renderer.info.programs);
+    if(measureFrames&&renderer)entryPrograms+=countPrograms(renderer.info.programs);
     if(now<ramp.until)return;
     const {menu,resolve}=ramp;
     const start=performance.now();

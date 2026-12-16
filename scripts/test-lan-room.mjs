@@ -16,6 +16,7 @@ import { loadLanLayout } from '../src/lan-layout.js';
 import { GATE_MAPS } from './gate-maps.mjs';
 import { LAN_INPUT_PROTOCOL } from '../src/lan-movement.js';
 import { eyeHeight, playerFits } from '../src/player-collision.js';
+import { shotBloom, shotDirection } from '../src/lan-weapon.js';
 
 for (const protocol of [undefined, -1, 2]) {
   test(`room rejects ${protocol === undefined ? 'f18772b' : 'mismatched'} input protocol before seating the client`, () => {
@@ -709,11 +710,18 @@ test('a WebSocket knife stab produces a heavy shot and rejects non-boolean heavy
 
 function twoPoses(world, blocked) {
   const sites = world.spawnPoints.filter(p => playerFits(world, p.x, 0, p.z));
+  // Player IDs seed spread independently of room.random. Avoid grazing a wall
+  // edge by checking the first shot's center and extremes, not just its axis.
+  const spread = shotBloom({ precision: false, aim: false, moving: 0, burst: 1, grounded: true });
+  const offsets = [0, -spread, spread];
   for (const a of sites) for (const b of sites) {
     const x = b.x-a.x, z = b.z-a.z, distance = Math.hypot(x, z);
     if (distance < 4 || distance > 24) continue;
-    const wall = world.impact({ x: a.x, y: eyeHeight(), z: a.z }, { x: x/distance, y: 0, z: z/distance }, distance);
-    if (Boolean(wall) === blocked) return [{ ...a, yaw: Math.atan2(-x, -z) }, b];
+    const origin = { x: a.x, y: eyeHeight(), z: a.z }, yaw = Math.atan2(-x, -z);
+    if (offsets.every(dx => offsets.every(dy =>
+      Boolean(world.impact(origin, shotDirection(yaw, 0, dx, dy), distance)) === blocked))) {
+      return [{ ...a, yaw }, b];
+    }
   }
   assert.fail(`No ${blocked ? 'blocked' : 'clear'} real spawn pair in ${world.layoutVersion}`);
 }

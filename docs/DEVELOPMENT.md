@@ -58,7 +58,7 @@ npm run preview   # 在本机预览 dist/
 npm run test:regression   # 主回归：碰撞、射击判定、联机规则、固定步进重放、渲染预算等
 ```
 
-所有测试都会跑完再汇总结果，任何一项失败，退出码都不为 0。改动玩法或渲染前后都要跑。
+视觉舒缓先行，失败立即停止；通过后其余回归跑完再汇总。任何一项失败，退出码都不为 0。改动玩法或渲染前后都要跑。
 
 单机在开始页或结算页选图后进入新图开始页。暂停时可返回当前图开始页。应用复用渲染器、输入、音频、界面和模型，每张图完成预热后才恢复 `data-ember-ready="1"`。联机仍沿用原房间流程。
 
@@ -80,7 +80,9 @@ python scripts/compare-shots.py .cache/shots-before .cache/shots-after --diff-ou
 
 ### 地图美术与漫游演示
 
-换贴图、调墙贴或画新图集时，先运行 `npm run gate:map-art`。开发时可用 `npm run gate:map-art -- --maps arcade,cyber` 缩小建图范围。门禁在 Node 中解码本地图片，用 Canvas 跑实际绘制逻辑，检查材质、图块和画质切换。无需浏览器或 GPU。新图随注册表自动纳入，换画面或调整装饰数量无需更新素材清单。具体规则见[地图材质门禁](../verification/regression-gates.md#地图材质门禁)。
+**先舒缓、后美术。** `npm run gate:comfort` 使用 Node 和无窗口 Chromium 的 SwiftShader 做全图检查，不依赖独立显卡。使用已安装的 Chrome / Edge、`BROWSER_PATH` 指定的 Chromium，或用 `npx playwright-core install chromium --only-shell` 安装项目对应的无窗口浏览器。运行时不要并行测速。规则与失败定位见[视觉舒缓门禁](../verification/regression-gates.md#视觉舒缓门禁)。
+
+换贴图、调墙贴或画新图集时运行 `npm run gate:map-art`，它先运行完整舒缓门禁，再用 Node Canvas 检查材质、图块和画质切换。`-- --maps arcade,cyber` 只缩小后半段的材质检查。新图随注册表自动纳入。具体规则见[地图材质门禁](../verification/regression-gates.md#地图材质门禁)。
 
 主路和路口的掩体保留原占地和高度。远处靠轮廓、色带和大图案分区，近处看柜内陈列、窗框和浮雕。每处立面沿用原有墙角，玻璃陈列有不透明背板，避免把实墙看成通道。
 

@@ -213,7 +213,8 @@ for (const id of GATE_MAPS) test(`${id}: an empty server queue can correct predi
 
 // Run the game loop's LAN functions with a reference server and no renderer.
 const main = readFileSync(new URL('../src/main.js', import.meta.url), 'utf8');
-const lanLoop = new Script('"use strict";\n'+['inputsOff', 'enterPlay', 'showPlay', 'mouseScale', 'moveMouse', 'cameraLook', 'decayRecoil', 'lanControl', 'sendLanInput',
+const lanLoop = new Script('"use strict";\n'+main.match(/^  const BASE_MOUSE_SCALE=.+;/m)[0]+'\n'+
+  ['inputsOff', 'enterPlay', 'showPlay', 'mouseScale', 'applyMouseLook', 'moveMouse', 'cameraLook', 'decayRecoil', 'lanControl', 'sendLanInput',
   'syncLanWeapon', 'applyLanState', 'presentRemoteShot', 'lanSimulation']
   .map(name => main.match(new RegExp(`^  function ${name}\\([^]*?^  }`, 'm'))[0]).join('\n'));
 
@@ -232,10 +233,10 @@ function lanGame(server, predictor) {
     remote: {update: noop}, fx: {update: noop}, camera: {position: new Vector3()},
     poseCamera: noop, lanEvents: noop, tickHud: noop, config: {tick: 2},
     seq: 1, confirmedUntil: 0, lanFrame: null, lanSelf: null, lanPeers: [], lanRenderedPeers: [], lanView: undefined, lanSampleMode: undefined, lanPoseStep: 0,
-    primary: 'rifle', grounded: true, duration: 60, moveX: 0, moveZ: 0, aim: false, sprint: false, avatarClock: 0,
+    primary: 'rifle', grounded: true, duration: 60, moveX: 0, moveZ: 0, aim: false, sprint: false,
     killStreak: 0, ammo: 0, reserve: 0, reloadFor: 0, equipFor: 0, respawnFor: 0, hudClock: 0, elapsed: 0,
     xKick: 0, yKick: 0, aimWobble: 0, burst: 0, lanPendingShots: [], lanPendingFinishers: [],
-    aiming: 0, eyeMotion: 0, stepDist: 0, sniperCooldown: 0, rezoom: false, aimTap: false, lanEquipFromScope: false,
+    aiming: 0, stepDist: 0, sniperCooldown: 0, rezoom: false, aimTap: false, lanEquipFromScope: false,
     trigger: false, fireTap: false, aimMouse: false, heavyTap: false, jumpTap: false, emptyHeld: false, lanReload: false,
     mouseX: 0, mouseY: 0, lastVideoLook: -Infinity, lanProbe: null,
     verifyMode: false, benchMode: false, lanProbeMode: false, parity: false};

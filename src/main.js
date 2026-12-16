@@ -277,11 +277,11 @@ async function boot({
   const scoped=()=>weapon==='sniper'&&aim&&aiming>SCOPE_VISIBLE_AT&&player?.alive;
   let mode='start', pending=null, quality='high', config=QUALITY_PRESETS.high;
   let warmScene, ramp=null, entryPrograms=0;
-  let duration=ROUND_SECONDS, seq=0, avatarClock=0, fps=0, fpsAccum=0,fpsCount=0,elapsed=0, hudClock=0,warmTime=0;
+  let duration=ROUND_SECONDS, seq=0, fps=0, fpsAccum=0,fpsCount=0,elapsed=0, hudClock=0,warmTime=0;
   let displayedKills=0;
   let ammo=guns[primary].capacity, reserve=guns[primary].spare, reloadFor=0, shotCool=0, respawnFor=0, shield=0;
   let aim=false, sprint=false, aiming=0, zoomWeapon=primary, packFromScope=false, moveX=0, moveZ=0, dy=0, grounded=true, xKick=0, yKick=0;
-  let eyeMotion=0, aimWobble=0, stepDist=0, trigger=false, fireTap=false, aimMouse=false, heavyTap=false, emptyHeld=false;
+  let aimWobble=0, stepDist=0, trigger=false, fireTap=false, aimMouse=false, heavyTap=false, emptyHeld=false;
   let jumpTap=false, mouseX=0,mouseY=0, burst=0, deathEyeY=0;
   const rifleAim=()=>weapon==='rifle'&&aimMouse&&!equipFor&&!reloadFor;
   const keys=new Set();
@@ -393,7 +393,7 @@ async function boot({
     Object.assign(player,{x:p.x,y:0,z:p.z,yaw:p.yaw??0,pitch:fresh?.007:0,alive:true,hp:100,invulnerable:true,crouch:0});
     resetWeapon();
     respawnFor=dy=moveX=moveZ=stepDist=0;sprint=false;inputsOff();
-    xKick=yKick=aimWobble=eyeMotion=0;
+    xKick=yKick=aimWobble=0;
     shield=fresh?1.25:1.55;grounded=true;killStreak=0;ui.resetKillBadge?.();
   }
   function resetRound() {
@@ -477,7 +477,7 @@ async function boot({
       remote=null;
     }
     duration=ROUND_SECONDS;
-    seq=elapsed=warmTime=avatarClock=hudClock=displayedKills=sniperShots=0;
+    seq=elapsed=warmTime=hudClock=displayedKills=sniperShots=0;
     inspection=null;freezeBots=frameOnFire=false;mirrorEnabled=true;
     spawn(match.defaultSpawn);
     if(stream){
@@ -952,7 +952,7 @@ async function boot({
       syncArmory();
       pending='lan-start';
       audio.unlock();
-      try{surface.requestPointerLock()?.catch(lockFailed);}catch{lockFailed();}
+      requestGameLock();
       clearLanStartTimer();
       lanStartTimer=setTimeout(()=>{
         if(pending!=='lan-start')return;
@@ -1343,6 +1343,23 @@ async function boot({
     if(mode!=='backpack')return;
     ui.backpack(false,primary);mode='pause';ui.screen('pause');startInput('resume');
   }
+  // Modern browsers report failure by both promise and event. Use the event
+  // only on legacy void-returning implementations, so a rejected raw request
+  // cannot cancel the ordinary lock that replaces it.
+  let legacyLock=false;
+  function requestGameLock(raw=true) {
+    const failed=error=>{
+      if(!pending)return;
+      if(raw&&error?.name==='NotSupportedError'&&!document.hidden)requestGameLock(false);
+      else lockFailed();
+    };
+    legacyLock=false;
+    try{
+      const result=raw?surface.requestPointerLock({unadjustedMovement:true}):surface.requestPointerLock();
+      legacyLock=!result;
+      result?.catch(failed);
+    }catch(error){failed(error);}
+  }
   function lockFailed() {
     if(!pending)return;
     if(typeof clearLanStartTimer==='function')clearLanStartTimer();
@@ -1361,7 +1378,7 @@ async function boot({
     syncArmory();
     pending=kind;
     audio.unlock();
-    try{surface.requestPointerLock()?.catch(lockFailed);}catch{lockFailed();}
+    requestGameLock();
   };
   function beginEntry(kind) {
     pending=kind;
@@ -1526,7 +1543,7 @@ async function boot({
       if(pending&&mode!=='error'&&document.pointerLockElement===surface)beginEntry(pending);
     }else if(mode==='error'||session)document.exitPointerLock();
   });
-  document.addEventListener('pointerlockerror',lockFailed);
+  document.addEventListener('pointerlockerror',()=>{if(legacyLock)lockFailed();});
   document.addEventListener('visibilitychange',()=>{
     if(document.hidden&&(mode==='playing'||ramp)){cancelEntry();pause();if(document.pointerLockElement)document.exitPointerLock();}
   });
@@ -1538,8 +1555,18 @@ async function boot({
     ui.screen('error',{message:'浏览器已释放显卡资源。请刷新页面重新开始。'});
   });
 
+  const BASE_MOUSE_SCALE=.00176;
   function mouseScale() {
-    return .00176*ui.settings.sensitivity*(aim?(weapon==='sniper'?.30:.72):1);
+    return BASE_MOUSE_SCALE*ui.settings.sensitivity*(aim?(weapon==='sniper'?.30:.72):1);
+  }
+  function applyMouseLook(scale,rawDt) {
+    const yawDelta=-mouseX*scale, previousPitch=player.pitch;
+    player.yaw=(player.yaw+yawDelta)%TAU;
+    player.pitch=clamp(previousPitch-mouseY*scale,-maxAng,maxAng);
+    // Aim takes the full input immediately. Only the foreground uses angular
+    // velocity, expressed in the model's original 60 Hz, sensitivity-1 units.
+    const reference=BASE_MOUSE_SCALE*60*rawDt;
+    return {yawDelta,lookX:-yawDelta/reference,lookY:(previousPitch-player.pitch)/reference};
   }
   let lastVideoLook=-Infinity;
   function moveMouse(dx,dy) {
@@ -1738,9 +1765,6 @@ async function boot({
       stepDist+=distance;
       if(stepDist>(sprint?1.61:aim?1.18:1.45)){audio.step(low?.38:sprint?1.21:aim?.59:.89);stepDist=0;}
     }
-    const gait=grounded?clamp(distance/(dt*5.35),0,1):0;
-    avatarClock+=dt*gait*(sprint?8.1:6.4);
-    eyeMotion=damp(eyeMotion,gait,11,dt);
   }
   function cameraLook(yaw=player.yaw,pitch=player.pitch) {
     return {yaw:yaw+xKick,
@@ -1750,14 +1774,12 @@ async function boot({
     const alive=player.alive;
     aiming=damp(aiming,aim&&alive?1:0,15,dt);
     if(aim&&alive)zoomWeapon=weapon;
-    const fov=gameplayFov(zoomWeapon,aiming,sprint&&alive);
+    const fov=gameplayFov(zoomWeapon,aiming);
     if(Math.abs(camera.fov-fov)>.025){camera.fov=fov;camera.updateProjectionMatrix();}
     if(alive){
       const {yaw,pitch}=look??cameraLook();
-      const eye=eyeHeight(player.crouch), stride=eyeMotion*(1-player.crouch*.48);
-      const bob=Math.sin(avatarClock)*stride*.013*(1-aiming*.83);
-      camera.position.set(player.x,player.y+eye+bob,player.z);
-      camera.rotation.set(pitch,yaw,Math.sin(avatarClock*.5)*stride*.0016*(1-aiming));
+      camera.position.set(player.x,player.y+eyeHeight(player.crouch),player.z);
+      camera.rotation.set(pitch,yaw,0);
     }else{
       const t=clamp((RESPAWN_SECONDS-respawnFor)/DEATH_FALL_SECONDS,0,1);
       const drop=clamp(deathEyeY-player.y-.40,0,.90);
@@ -1853,14 +1875,14 @@ async function boot({
   }
   function simulation(dt,rawDt) {
     duration=Math.max(0,duration-Math.min(.25,rawDt));
+    let lookX=0,lookY=0;
     if(player.alive){
       const lockedAtPress=aimTap&&scopeLocked(equipFor,reloadFor,sniperCooldown);
       equipFor=Math.max(0,equipFor-dt);
       const mouse=mouseScale();
       if(parity)lanProbe.look(rawDt,mouse);
-      const yawDelta=-mouseX*mouse;
-      player.yaw=(player.yaw+yawDelta)%TAU;
-      player.pitch=clamp(player.pitch-mouseY*mouse,-maxAng,maxAng);
+      let yawDelta;
+      ({yawDelta,lookX,lookY}=applyMouseLook(mouse,rawDt));
       shield=Math.max(0,shield-dt);player.invulnerable=shield>0;
       if(reloadFor>0){
         reloadFor-=dt;
@@ -1896,7 +1918,7 @@ async function boot({
       poseCamera(dt);
     }
     equipment.update(dt,{moving:clamp(Math.hypot(moveX,moveZ)/5.35,0,1),sprinting:sprint,grounded,aim,
-      lookX:mouseX,lookY:mouseY,raise:player.alive?1:0,reload:reloadFor>0?1-reloadFor/guns[primary].reload:0});
+      lookX,lookY,lookDt:rawDt,raise:player.alive?1:0,reload:reloadFor>0?1-reloadFor/guns[primary].reload:0});
     mouseX=mouseY=0;fireTap=aimTap=heavyTap=false;
     if(!freezeBots)bots.update(dt,player);
     fx.update(dt,camera.position);
@@ -1978,7 +2000,7 @@ async function boot({
       if(!self.staged&&self.ack!==undefined)predictor.reset(self);
       lanCorrection.set(0,0,0);lanStepTime=0;
       Object.assign(player,{x:self.x,y:self.y,z:self.z,crouch:self.crouch,yaw:self.yaw,pitch:self.pitch});
-      lanWeapon=weapon=self.weapon;aimTap=lanEquipFromScope=false;aiming=eyeMotion=stepDist=sniperCooldown=0;
+      lanWeapon=weapon=self.weapon;aimTap=lanEquipFromScope=false;aiming=stepDist=sniperCooldown=0;
       xKick=yKick=aimWobble=0;
       killStreak=0;ui.resetKillBadge?.();
       equipment?.reset(weapon);
@@ -2110,12 +2132,11 @@ async function boot({
     const {players:peers,clock,tick:renderTick,mode:sampleMode}=session.sampleRemote(performance.now());
     lanRenderedPeers=peers;lanSampleMode=sampleMode;lanPoseStep=0;lanView=Number.isFinite(clock)?clock:undefined;
     aim=canAct&&weapon===lanWeapon&&(weapon==='sniper'?aim:rifleAim());
-    let look;
+    let look,lookX=0,lookY=0;
     if(canAct){
       const mouse=mouseScale();
       lanProbe?.look(rawDt,mouse);
-      player.yaw=(player.yaw-mouseX*mouse)%TAU;
-      player.pitch=clamp(player.pitch-mouseY*mouse,-maxAng,maxAng);
+      ({lookX,lookY}=applyMouseLook(mouse,rawDt));
       decayRecoil(dt,(weapon==='sniper'?fireTap:trigger||fireTap)&&!equipFor&&!reloadFor);
       look=cameraLook();
       lanStepTime=Math.min(lanStepTime+rawDt,6*SUBSTEP);
@@ -2146,10 +2167,8 @@ async function boot({
       grounded=pose.grounded;moveX=pose.vx;moveZ=pose.vz;lanPoseStep=pose.step;
     }
     if(canAct&&!p.staged){
-      const speed=Math.hypot(moveX,moveZ),gait=grounded?clamp(speed/5.35,0,1):0;
-      avatarClock+=dt*gait*(sprint?8.1:6.4);eyeMotion=damp(eyeMotion,gait,11,dt);
       if(grounded){
-        stepDist+=speed*dt;
+        stepDist+=Math.hypot(moveX,moveZ)*dt;
         if(stepDist>(sprint?1.61:1.45)){audio.step(player.crouch?.38:sprint?1.21:.89);stepDist=0;}
       }
     }
@@ -2170,7 +2189,7 @@ async function boot({
     for(const shot of remoteShots)presentRemoteShot(shot);
     if(lanPendingFinishers.length&&state)presentLanFinishers(renderTick,peers,state);
     equipment?.update(dt,{moving:clamp(Math.hypot(moveX,moveZ)/5.35,0,1),sprinting:sprint,grounded,aim,
-      lookX:mouseX,lookY:mouseY,raise:player.alive?1:0,reload:reloadFor>0?1-reloadFor/guns[primary].reload:0});
+      lookX,lookY,lookDt:rawDt,raise:player.alive?1:0,reload:reloadFor>0?1-reloadFor/guns[primary].reload:0});
     mouseX=mouseY=0;
     if(!p.staged)tickHud(dt);
     if(state?.over)finish();
@@ -2376,10 +2395,11 @@ async function boot({
     function placePlayer(x,z,yaw=0,pitch=0) {
       if(!playerFits(map,x,0,z))return false;
       Object.assign(player,{x,z,y:0,yaw,pitch,crouch:0});
-      moveX=moveZ=dy=xKick=yKick=eyeMotion=stepDist=0;grounded=true;return true;
+      moveX=moveZ=dy=xKick=yKick=stepDist=0;grounded=true;return true;
     }
     window.__ember={
       layout:()=>({bounds:map.bounds,blocks:map.blocks,spawns:map.spawnPoints}),
+      comfortViews:()=>({spawn:{...map.spawnPoints[0],y:eyeHeight(0)},lane:match.shots.lane,facade:match.shots.facade}),
       mirror:enabled=>{mirrorEnabled=Boolean(enabled);},
       artGlow:enabled=>{vm.artGlow(enabled);sniperVM.artGlow(enabled);},
       artActors:()=>bots.actors.map(a=>({id:a.id,pose:a.model.artPose()})),

@@ -66,7 +66,9 @@ export function createEquipMotion(models, initial, drawTime) {
           stow = mix(fromStow, 0, ease);
         }
       }
-      view().update(slice, { ...state, equip: progress, stow, reload: kind === target ? state.reload : 0 });
+      // Each rig receives only its share of the frame when a swap spans two rigs.
+      const lookDt = dt > 0 && state.lookDt !== undefined ? state.lookDt * slice / dt : undefined;
+      view().update(slice, { ...state, lookDt, equip: progress, stow, reload: kind === target ? state.reload : 0 });
       if (finished) {
         if (phase === 'holster') reveal();
         else phase = 'ready';
@@ -471,6 +473,7 @@ export function createViewmodel(kind = 'rifle', {
     aim = false,
     lookX = 0,
     lookY = 0,
+    lookDt,
     raise = 1,
     reload = 0,
     equip = 1,
@@ -496,8 +499,8 @@ export function createViewmodel(kind = 'rifle', {
     sightBlend = dampVal(sightBlend, aim && !sprinting && !reload ? 1 : 0, 13);
     raised = dampVal(raised, clamp(raise, 0, 1), 11);
     lower = dampVal(lower, grounded ? 0 : 1, 8);
-    swayX = dampVal(swayX, clamp(lookX * 0.0014, -0.060, 0.060), 16);
-    swayY = dampVal(swayY, clamp(lookY * 0.0012, -0.046, 0.046), 16);
+    swayX = THREE.MathUtils.damp(swayX, clamp(lookX * 0.0014, -0.060, 0.060), 16, lookDt ?? dt);
+    swayY = THREE.MathUtils.damp(swayY, clamp(lookY * 0.0012, -0.046, 0.046), 16, lookDt ?? dt);
     phase += dt * (1.6 + stride * (3.45 + run * 1.35));
     sprayHeat *= Math.exp(-3.4 * dt);
 

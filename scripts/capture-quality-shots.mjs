@@ -10,16 +10,20 @@ import { createRequire } from 'node:module';
 import { createServer } from 'vite';
 import { gateMaps } from './gate-maps.mjs';
 import { coverViews } from './cover-views.mjs';
+import { reportFailures } from './comfort-report.mjs';
 
 const { chromium } = createRequire(import.meta.url)('playwright-core');
 const { values: opt } = parseArgs({ options: {
   out: { type: 'string' }, quality: { type: 'string', default: 'high' },
   size: { type: 'string', default: '1920x1080' }, maps: { type: 'string' },
-  cover: { type: 'boolean' },
+  cover: { type: 'boolean' }, comfort: { type: 'boolean' },
 } });
-if (!opt.out) throw new Error('--out is required');
+if (opt.comfort) {
+  if (opt.maps || opt.cover || opt.out || opt.quality !== 'high') throw Error('comfort requires all maps and the standard preset');
+  opt.size = '480x270';
+} else if (!opt.out) throw new Error('--out is required');
 const selectedMaps = gateMaps(opt.maps);
-if (existsSync(opt.out)) throw new Error(`refusing to overwrite existing evidence: ${opt.out}`);
+if (opt.out && existsSync(opt.out)) throw new Error(`refusing to overwrite existing evidence: ${opt.out}`);
 const [width, height] = opt.size.split('x').map(Number);
 const executablePath = [process.env.BROWSER_PATH, 'C:/Program Files/Google/Chrome/Application/chrome.exe',
   'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe'].find(p => p && existsSync(p));
@@ -33,8 +37,10 @@ const url = new URL(server.resolvedUrls.local[0]).origin;
 let browser;
 const index = { quality: opt.quality, width, height, shots: [] };
 try {
-  browser = await chromium.launch({ executablePath, headless: true });
-  await mkdir(opt.out, { recursive: true });
+  browser = await chromium.launch({ executablePath, headless: true,
+    ...(opt.comfort && { args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'] }) });
+  if (opt.comfort) console.log(`Visual comfort: Chromium ${browser.version()}, SwiftShader, ${width}x${height}, ${opt.quality}`);
+  if (opt.out) await mkdir(opt.out, { recursive: true });
   for (const map of selectedMaps) {
     const context = await browser.newContext({ viewport: { width, height }, deviceScaleFactor: 1, reducedMotion: 'reduce' });
     await context.addInitScript(quality => {
@@ -47,10 +53,20 @@ try {
     const page = await context.newPage();
     const errors = [];
     page.on('pageerror', e => errors.push(e.message));
+    if (opt.comfort) page.on('console', message => {
+      if (message.type() === 'error' && /WebGL|THREE\.WebGLProgram/i.test(message.text())) errors.push(message.text());
+    });
     await page.goto(`${url}/?map=${map}&verify&stepped`, { waitUntil: 'domcontentloaded' });
-    await page.waitForFunction(() => window.__ember?.snapshot().ready, undefined, { timeout: 120000 });
+    await page.waitForFunction(() => window.__ember?.snapshot().ready, undefined, { timeout: opt.comfort ? 300000 : 120000 });
     await page.addStyleTag({ content: '#app > :not(canvas){visibility:hidden!important}' });
-    for (const [name, weapon, camera] of opt.cover ? coverViews(map) : views) {
+    if (opt.comfort) {
+      const rows = await page.evaluate(async id => {
+        const { sampleMap } = await import('/scripts/sample-comfort.mjs');
+        return sampleMap(id);
+      }, map);
+      index.shots.push(...rows);
+      for (const row of rows) console.log(`${map}/${row.view}/${row.motion}`, JSON.stringify(row.metrics));
+    } else for (const [name, weapon, camera] of opt.cover ? coverViews(map) : views) {
       const snap = await page.evaluate(([n, w, cam]) => {
         if (cam) __ember.lookAt(cam);
         else __ember.inspect(n, w);
@@ -69,7 +85,11 @@ try {
     if (errors.length) throw new Error(errors.join(' | '));
     await context.close();
   }
-  await writeFile(`${opt.out}/shots.json`, JSON.stringify(index, null, 2) + '\n');
+  if (opt.comfort) {
+    const failures = reportFailures(index.shots);
+    if (failures.length) throw Error(`Visual comfort failed:\n${failures.join('\n')}`);
+    console.log(`Visual comfort PASS: ${selectedMaps.length} maps, ${index.shots.length} sequences; no pointer lock`);
+  } else await writeFile(`${opt.out}/shots.json`, JSON.stringify(index, null, 2) + '\n');
 } finally {
   await browser?.close();
   await server.close();

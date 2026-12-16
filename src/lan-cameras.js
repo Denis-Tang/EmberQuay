@@ -88,7 +88,7 @@ export function createGuestCameras(session, refreshMs) {
     seat.previous = now;
     seat.ads = T.MathUtils.damp(seat.ads, p.aim&&p.alive?1:0, 15, dt);
     if (p.aim) seat.zoom = p.weapon;
-    camera.fov = gameplayFov(seat.zoom,seat.ads,p.sprint);
+    camera.fov = gameplayFov(seat.zoom,seat.ads);
     camera.updateProjectionMatrix();
     camera.position.set(p.x,p.y+eyeHeight(p.crouch),p.z);
     const look = guestLook(p,seat.look,now);

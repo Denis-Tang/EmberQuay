@@ -138,7 +138,6 @@ test('FOV transition and default circular overlay constrain only the correspondi
   assert.equal(gameplayFov('rifle',1),48);
   assert.equal(gameplayFov('sniper',1),18);
   assert.equal(gameplayFov('sniper',.5),41.5);
-  assert.equal(gameplayFov('rifle',0,true),66.9);
   const p={x:0,y:0,z:0,yaw:0,pitch:0,weapon:'sniper',aim:true,arms:{ads:1}};
   const q={x:1.5,y:0,z:-10};
   assert.ok(inView(p,q,true) && !inView(p,q));

@@ -30,7 +30,7 @@ function measureMotion(state,input,weapon='rifle') {
     moveActor(flat,p,SUBSTEP,{forward:true,...input},0);
     if (i===Math.round(.5/SUBSTEP)) firstHalf=-p.z;
   }
-  const fov=gameplayFov(weapon,Number(p.aim),p.sprint);
+  const fov=gameplayFov(weapon,Number(p.aim));
   const image=f=>new Vector3(0,1,-20).project(new PerspectiveCamera(f,16/9,.1,200)).y;
   const base=gameplayFov(weapon,0),ratio=image(fov)/image(base);
   assert.ok(Math.abs(ratio-Math.tan(base*Math.PI/360)/Math.tan(fov*Math.PI/360))<1e-10);

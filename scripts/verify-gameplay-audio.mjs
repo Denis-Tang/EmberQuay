@@ -8,6 +8,7 @@ import { gateArgs } from './isolated-gates.mjs';
 import { chromium } from './isolated-browser.mjs';
 import { createServer } from 'vite';
 import { walkYaw } from './isolated-sites.mjs';
+import { wav } from './audio-levels.mjs';
 import { audioSite } from './fixtures/shot-lane.mjs';
 import { loadLanLayout } from '../src/lan-layout.js';
 
@@ -158,15 +159,6 @@ function metrics(data, first, last) {
   return {rmsDbfs:db(Math.sqrt((left+right)/(2*(last-first)))),
     leftDbfs:db(Math.sqrt(left/(last-first))), rightDbfs:db(Math.sqrt(right/(last-first))), peak};
 }
-function wav(data, rate) {
-  const bytes = Buffer.alloc(44+data.length*2);
-  bytes.write('RIFF'); bytes.writeUInt32LE(bytes.length-8,4); bytes.write('WAVEfmt ',8);
-  bytes.writeUInt32LE(16,16); bytes.writeUInt16LE(1,20); bytes.writeUInt16LE(2,22);
-  bytes.writeUInt32LE(rate,24); bytes.writeUInt32LE(rate*4,28); bytes.writeUInt16LE(4,32);
-  bytes.writeUInt16LE(16,34); bytes.write('data',36); bytes.writeUInt32LE(bytes.length-44,40);
-  for (let i=0;i<data.length;i++) bytes.writeInt16LE(Math.round(Math.max(-1,Math.min(1,data[i]))*32767),44+i*2);
-  return bytes;
-}
 function decode({chunks, firstFrame}) {
   assert.ok(chunks.length, 'AudioWorklet returned no PCM');
   let cursor = firstFrame;
@@ -189,24 +181,17 @@ async function renderSpatial(page,dir) {
     const cases = [];
     for (const [name,distance,pan] of [['left8',8,-.8],['right8',8,.8],['right40',40,.8],['walk',null,0]]) {
       const context = new OfflineAudioContext(2,Math.round(length*rate),rate);
-      const adapter = new Proxy(context,{get(target, key) {
-        if (key === 'state') return 'running';
-        if (key === 'currentTime') return onset;
-        const value = Reflect.get(target,key,target);
-        return typeof value === 'function' ? value.bind(target) : value;
-      }});
-      // Use identical noise for the A/B. Restore the match RNG and constructor before rendering.
-      const random = Math.random;
-      let seed = 48;
-      Math.random = () => (seed = (Math.imul(seed,1664525)+1013904223)>>>0)/4294967296;
-      globalThis.AudioContext = function () { return adapter; };
+      Object.defineProperty(context, 'currentTime', {value:onset});
+      context.resume = async () => { Object.defineProperty(context, 'state', {value:'running'}); };
+      globalThis.AudioContext = function () { return context; };
       try {
-        const audio = createAudio();
+        const audio = createAudio(48);
         audio.setVolume(.65);
         if (!await audio.unlock()) throw Error('Synth graph failed to initialize on OfflineAudioContext');
+        if (!await audio.samplesReady()) throw Error('Sound bank unavailable');
         if (name === 'walk') audio.step(.89);
         else audio.enemyShot(distance,pan);
-      } finally { globalThis.AudioContext = native; Math.random = random; }
+      } finally { globalThis.AudioContext = native; }
       const buffer = await context.startRendering();
       const left = buffer.getChannelData(0), right = buffer.getChannelData(1);
       const pcm = new Float32Array(left.length*2);

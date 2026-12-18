@@ -38,7 +38,7 @@ test('host checks require verified mute before page creation; normal play stays 
   }
   const source = file => readFileSync(new URL(file, import.meta.url), 'utf8');
   assert.match(source('../desktop/main.mjs'), /guardSmokeAudio\(app, args\);[^]*?app\.requestSingleInstanceLock/);
-  for (const name of ['bench-gpu', 'capture-quality-shots', 'verify-visual', 'verify-lan-smooth']) {
+  for (const name of ['bench-gpu', 'capture-quality-shots', 'verify-visual', 'verify-lan-smooth', 'verify-audio-levels']) {
     const script = source(`./${name}.mjs`);
     assert.match(script, /await launchSilent\(/);
     assert.doesNotMatch(script, /chromium\.launch\(/);

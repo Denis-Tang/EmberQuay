@@ -1,12 +1,13 @@
 // Host-only offline PCM gate. Same headless launch and pointer-lock veto as bench-gpu.
 import { existsSync } from 'node:fs';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
-import { createRequire } from 'node:module';
+import { launchSilent } from './silent-browser.mjs';
 import { setTimeout as delay } from 'node:timers/promises';
 import { parseArgs } from 'node:util';
-import { checkAudioLevels, distances, limits } from './audio-levels.mjs';
+import { checkAudioLevels, checkCombatMix, distances, limits, wav } from './audio-levels.mjs';
+import { audioPreview } from './audio-preview.mjs';
+import { LAN_WEAPONS } from '../src/lan-movement.js';
 
-const { chromium } = createRequire(import.meta.url)('playwright-core');
 const { values: { out, compare } } = parseArgs({ options: {
   out: { type: 'string' }, compare: { type: 'boolean' },
 } });
@@ -15,19 +16,31 @@ const executablePath = [process.env.BROWSER_PATH, 'C:/Program Files/Google/Chrom
   'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe'].find(p => p && existsSync(p));
 if (!executablePath) throw Error('Set BROWSER_PATH to a Chromium executable');
 
-const settings = { rate: 48000, windowMs: 120, renderMs: 320, seeds: 8, distances };
-async function render({ rate, windowMs, renderMs, seeds, distances }) {
+// Twelve balanced, shuffled trials per track. Only the separate key reveals
+// their order. Use the live mixer and leave a full two seconds per judgment.
+const listening = {
+  '01-左右': {左:{pan:-.8}, 右:{pan:.8}},
+  '02-远近': {近:{d:3}, 中:{d:9}, 远:{d:16}},
+  '03-遮挡': {直达:{}, 隔墙:{occluded:true}},
+  '04-前后': {正前:{}, 正后:{rear:1}},
+  '05-材质': {石面:{}, 金属:{surface:'metal'}, 木面:{surface:'wood'}, 积雪:{surface:'snow'}, 砂砾:{surface:'grit'}, 湿地:{surface:'wet'}},
+  '06-敌枪': {步枪:{weapon:'rifle'}, 狙击枪:{weapon:'sniper'}},
+  '07-交火': {左脚步:{fire:true,pan:-.8}, 右脚步:{fire:true,pan:.8}, 无脚步:{fire:true}},
+};
+
+const settings = { rate: 48000, windowMs: 120, renderMs: 320, seeds: 8, distances, cadence: LAN_WEAPONS.rifle.cadence };
+async function render({ rate, windowMs, renderMs, seeds, distances, cadence }) {
   const { createAudio } = await import('/src/audio.js');
   const frames = rate * windowMs / 1000;
-  const offline = () => new OfflineAudioContext(2, rate * renderMs / 1000, rate);
+  const offline = (length, hz=rate) => new OfflineAudioContext(2, length, hz);
 
   // Fourth-order Butterworth edges. Web Audio low/highpass Q is expressed in dB.
-  async function bandpass(pcm) {
-    const ctx = offline();
+  async function bandpass(pcm, low=1000, high=5000) {
+    const ctx = offline(pcm.length,pcm.sampleRate);
     const source = ctx.createBufferSource();
     source.buffer = pcm;
     let tail = source;
-    for (const [type, hz] of [['highpass', 1000], ['lowpass', 5000]]) {
+    for (const [type, hz] of [['highpass', low], ['lowpass', high]]) {
       for (const q of [.5411961, 1.306563]) {
         const filter = ctx.createBiquadFilter();
         filter.type = type;
@@ -41,31 +54,38 @@ async function render({ rate, windowMs, renderMs, seeds, distances }) {
     return ctx.startRendering();
   }
 
-  async function measure(play) {
+  async function synth(play, seed = 48, seconds = renderMs/1000, volume = .58, hz = rate) {
+    const ctx = offline(Math.round(seconds*hz),hz);
+    // Move just the scheduling clock. The entire mix is rendered in one pass.
+    let time = 0;
+    Object.defineProperty(ctx, 'currentTime', {get: () => time});
+    ctx.resume = async () => { Object.defineProperty(ctx, 'state', { value: 'running' }); };
+    window.AudioContext = function () { return ctx; };
+    const audio = createAudio(seed);
+    audio.setVolume(volume);
+    if (!await audio.unlock()) throw Error('Offline synth failed to unlock');
+    if (!await audio.samplesReady()) throw Error('Offline sound bank unavailable');
+    play(audio, t => {time = t;});
+    return ctx.startRendering();
+  }
+
+  async function measure(play, onset = 0, volume = .58, count = seeds, hz = rate) {
+    const first = Math.round(onset*hz), frames = Math.round(windowMs*hz/1000);
     let left = 0, right = 0, band = 0, peak = 0;
-    for (let i = 0; i < seeds; i++) {
-      let seed = 48 + i;
-      Math.random = () => ((seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296);
-      const ctx = offline();
-      // Satisfy unlock() without starting the offline clock before scheduling.
-      ctx.resume = async () => { Object.defineProperty(ctx, 'state', { value: 'running' }); };
-      window.AudioContext = function () { return ctx; };
-      const audio = createAudio();
-      if (!await audio.unlock()) throw Error('Offline synth failed to unlock');
-      play(audio);
-      const pcm = await ctx.startRendering();
+    for (let i = 0; i < count; i++) {
+      const pcm = await synth((a,at) => { at(onset); play(a); }, 48+i, onset+renderMs/1000, volume, hz);
       const filtered = await bandpass(pcm);
       const l = pcm.getChannelData(0), r = pcm.getChannelData(1);
       const bl = filtered.getChannelData(0), br = filtered.getChannelData(1);
       for (let j = 0; j < pcm.length; j++) {
         peak = Math.max(peak, Math.abs(l[j]), Math.abs(r[j]));
-        if (j >= frames) continue;
+        if (j < first || j >= first+frames) continue;
         left += l[j] ** 2;
         right += r[j] ** 2;
         band += bl[j] ** 2 + br[j] ** 2;
       }
     }
-    const db = energy => 10 * Math.log10(energy / (2 * frames * seeds));
+    const db = energy => 10 * Math.log10(energy / (2 * frames * count));
     return { rmsDbfs: db(left + right), bandDbfs: db(band), peakDbfs: 20 * Math.log10(peak),
       rightMinusLeftDb: 10 * Math.log10(right / left) };
   }
@@ -77,7 +97,278 @@ async function render({ rate, windowMs, renderMs, seeds, distances }) {
   }
   levels.left5 = await measure(a => a.enemyStep(5, -1, 5.35));
   levels.right5 = await measure(a => a.enemyStep(5, 1, 5.35));
-  return levels;
+  levels.walk = await measure(a => a.step(.89));
+  levels.crouch = await measure(a => a.step(.38));
+  levels.sprint = await measure(a => a.step(1.21));
+  levels.land = await measure(a => a.step(.89,'stone','land'));
+  levels.hurtLeft = await measure(a => a.hurt(-.8),.2,.65);
+  levels.hurtRight = await measure(a => a.hurt(.8),.2,.65);
+  levels.wall5 = await measure(a => a.enemyStep(5, 0, 5.35, {occluded:true}));
+  levels.rear5 = await measure(a => a.enemyStep(5, 0, 5.35, {rear:1}));
+  levels.rifle = await measure(a => a.shot());
+  levels.sniper = await measure(a => a.shot(true));
+  levels.left8 = await measure(a => a.enemyShot(8,-.8));
+  levels.right8 = await measure(a => a.enemyShot(8,.8));
+  levels.right40 = await measure(a => a.enemyShot(40,.8));
+  levels.sniper8 = await measure(a => a.enemyShot(8,.8,'sniper'));
+  levels.sniper40 = await measure(a => a.enemyShot(40,.8,'sniper'));
+  levels.liveWalk = await measure(a => a.step(.89),.2,.65);
+  levels.liveNear = await measure(a => a.enemyShot(8,.8),.2,.65);
+  levels.liveRifle = await measure(a => a.shot(),.2,.65);
+  levels.liveSniper = await measure(a => a.shot(true),.2,.65);
+  levels.liveStep5 = await measure(a => a.enemyStep(5,0,5.35),.2,.65);
+  levels.liveStep18 = await measure(a => a.enemyStep(18,0,5.35),.2,.65);
+  levels.liveAim = await measure(a => a.scope(true,false),.2,.65);
+  function energy(pcm, start, duration, reference) {
+    const first = Math.round(start*rate), count = Math.round(duration*rate);
+    let sum = 0;
+    for (let channel=0; channel<2; channel++) {
+      const signal = pcm.getChannelData(channel), ref = reference?.getChannelData(channel);
+      for (let j=first; j<first+count; j++) sum += (signal[j]-(ref?.[j] ?? 0))**2;
+    }
+    return 10*Math.log10(Math.max(1e-15, sum/(2*count)));
+  }
+  // Match the isolated gameplay probe's first trial as well as the warm mix.
+  const entryWalk = await measure(a => a.step(.89),.06,.65,1);
+  const entryShot = await measure(a => a.enemyShot(8,.8),.06,.65,1);
+  const mix = { entryGunOverWalk: entryShot.rmsDbfs-entryWalk.rmsDbfs };
+  // Sweep 120 ms windows every 20 ms. Check the loudest passage on any map,
+  // not the average over the long spaces between two ambience cues.
+  const maps=['harbor','cyber','ridge','ruins','garden','arcade'];
+  for(let i=0;i<seeds;i++) {
+    const bed=await synth((a,at)=>{
+      maps.forEach((district,index)=>{ at(.2+2*index); a.ambience(district); });
+      at(12.2); a.reload(1.2);
+    },48+i,13.5,.65);
+    const band=await bandpass(bed);
+    for (let j=10;j<=664;j++) {
+      const key=j<600?'airPeak':'reloadPeak';
+      mix[key]=Math.max(mix[key]??-Infinity,energy(band,j/50,.12));
+    }
+  }
+  // Native-rate noise used to make remote fire too soft on 96 kHz devices.
+  for (const hz of [44100,96000]) {
+    const walk = await measure(a=>a.step(.89),.2,.65,seeds,hz);
+    const shot = await measure(a=>a.enemyShot(8,.8),.2,.65,seeds,hz);
+    mix['gunOverWalk'+hz] = shot.rmsDbfs-walk.rmsDbfs;
+  }
+  const burst = (a,at,start=0) => {
+    for (let i=0; i<7; i++) { at(start+i*cadence); a.shot(); }
+  };
+  // A/B with identical shots. The residual includes any compressor interaction.
+  for (let i=0; i<seeds; i++) {
+    const gun = await bandpass(await synth(burst,48+i,1,.65));
+    for (const [name,phase] of [['onShot',0],['betweenShots',.5]]) {
+      const t = (2+phase)*cadence;
+      const withStep = await bandpass(await synth((a,at) => {
+        burst(a,at);
+        at(t); a.enemyStep(5,.8,5.35);
+      },48+i,1,.65));
+      const residual = energy(withStep,t,.12,gun)-energy(gun,t,.12);
+      mix[name] = Math.min(mix[name] ?? Infinity, residual);
+    }
+  }
+
+  // A quieter flourish can also produce a large A/B difference. Count only
+  // the component aligned with the actual isolated step in this busy scene.
+  for (let i=0;i<seeds;i++) {
+    const t=.7+2*cadence;
+    const scene=(combat,step)=>synth((a,at)=>{
+      if (combat) {
+        a.ambience('cyber'); a.casing('metal',1.626);
+        burst(a,at,.7);
+        at(t-.04); a.enemyShot(9,-.75);
+        at(t); a.hit(true); a.kill(3,{weapon:'rifle',style:'luminous',quality:'full',head:true});
+        a.impact({distance:3,pan:-.4,surface:'metal'});
+      }
+      if (step) { at(t); a.enemyStep(5,.8,5.35); }
+    },48+i,1.6,.65).then(bandpass);
+    const gun=await scene(true,false), both=await scene(true,true), sole=await scene(false,true);
+    let xx=0,xy=0,gg=0;
+    for (const ch of [0,1]) {
+      const g=gun.getChannelData(ch), b=both.getChannelData(ch), s=sole.getChannelData(ch);
+      for (let j=Math.round(t*rate);j<Math.round(t*rate)+frames;j++) {
+        xx+=s[j]*s[j]; xy+=s[j]*(b[j]-g[j]); gg+=g[j]*g[j];
+      }
+    }
+    const db=20*Math.log10(Math.max(1e-8,xy/Math.sqrt(xx*gg)));
+    mix.crossfire=Math.min(mix.crossfire??Infinity,db);
+  }
+
+  // One unnormalised reel at the fresh-profile volume. Every surface and take
+  // is measured through the real compressor, including quiet gaps between steps.
+  const surfaces = ['stone','metal','wood','snow','grit','wet'];
+  const reel = await synth((a,at) => {
+    for (const [i,surface] of surfaces.entries()) for (let j=0;j<6;j++) {
+      at(.2+i*2+j*.27); a.step(.89,surface);
+    }
+    for (const [i,d] of [18,15,12,9,6,3,2,3,6,9,12,15,18].entries()) {
+      at(12.15+i*.27); a.enemyStep(d,Math.tanh((i-6)*.65),5.35);
+    }
+    at(16.1); a.shot();
+    burst(a,at,16.8);
+    at(17.95); a.enemyShot(8,-.8);
+    at(18.55); a.enemyShot(40,.8);
+    at(19.3); a.shot(true);
+    at(20.9); a.enemyShot(8,.8,'sniper');
+    at(22.1); a.enemyShot(40,-.8,'sniper');
+    for (let i=0; i<2; i++) {
+      const t=23.5+i*1.6;
+      burst(a,at,t);
+      for (let j=0; j<4; j++) { at(t+.09+j*.27); a.enemyStep(5,i?.85:-.85,5.35); }
+    }
+  },48,27,.65);
+  const band = await bandpass(reel), contacts=[];
+  for (let i=0;i<surfaces.length;i++) for (let j=0;j<6;j++) {
+    const t=.2+i*2+j*.27;
+    contacts.push({start:Math.round(t*rate), band:energy(band,t,.12), attack:energy(reel,t,.026)-energy(reel,t,.12),
+      tail:energy(reel,t+.21,.05)});
+  }
+  // Compare aligned, band-limited contacts independent of volume or foot pan.
+  // This detects a repeated slot, not whether a listener can name a material.
+  const signal = band.getChannelData(0);
+  mix.takes = contacts.length;
+  mix.maxSimilarity = 0;
+  for (let i=0;i<contacts.length;i++) for (let j=0;j<i;j++) {
+    let xx=0, yy=0, xy=0;
+    for (let k=0;k<frames;k++) {
+      const x=signal[contacts[i].start+k], y=signal[contacts[j].start+k];
+      xx+=x*x; yy+=y*y; xy+=x*y;
+    }
+    mix.maxSimilarity = Math.max(mix.maxSimilarity, Math.abs(xy)/Math.sqrt(xx*yy));
+  }
+  mix.quietest = Math.min(...contacts.map(c=>c.band));
+  mix.spread = Math.max(...contacts.map(c=>c.band))-mix.quietest;
+  mix.attack = Math.min(...contacts.map(c=>c.attack));
+  mix.tail = Math.max(...contacts.map(c=>c.tail));
+
+  // A loud 120 ms average can hide a soft heel followed by a loud scuff.
+  // Check the two windows across all surfaces and the four listening directions.
+  const directions = [[-.8,0],[0,0],[.8,0],[0,1]];
+  const steps = await synth((a,at) => {
+    for (const [id,[pan,rear]] of directions.entries()) for (let j=0;j<6;j++) {
+      at(.2+id*2+j*.27);
+      a.enemyStep(5,pan,5.35,{id,rear});
+    }
+  },48,8,.65);
+  for (const [pcm, groups] of [[reel,surfaces],[steps,directions]]) {
+    const body = await bandpass(pcm,125,680), treble = await bandpass(pcm,2800,9400);
+    for (let i=0;i<groups.length;i++) for (let j=0;j<6;j++) {
+      const t=.2+i*2+j*.27;
+      const decay=energy(pcm,t,.06)-energy(pcm,t+.06,.10);
+      const contrast=energy(body,t,.06)-energy(treble,t+.06,.10);
+      mix.stepDecay=Math.min(mix.stepDecay??Infinity,decay);
+      mix.heelOverScuff=Math.min(mix.heelOverScuff??Infinity,contrast);
+    }
+  }
+
+  const stress = (a,at) => {
+    at(.2);
+    a.shot(true); a.hit(true); a.kill(5,{weapon:'sniper',style:'luminous',quality:'full',head:true});
+    a.ui('error'); a.round('clock'); a.death(); a.spawn(); a.ambience('garden');
+    a.scope(true,true); a.equip('knife'); a.slash(true); a.inspectGun('sniper');
+    a.reload(1.2); a.casing('stone',1.626,true); a.impact({distance:1,pan:.5,surface:'metal'});
+    for (let id=0; id<13; id++) {
+      const pan=(id-6)/6;
+      a.enemyShot(2,pan,id<3?'sniper':'rifle',{id});
+      a.enemyStep(2,pan,7,{id});
+    }
+  };
+  let peak=0;
+  for (let i=0; i<seeds; i++) {
+    const full = await synth(stress,48+i,2,1);
+    for (const ch of [0,1]) for (const x of full.getChannelData(ch)) peak=Math.max(peak,Math.abs(x));
+  }
+  mix.peak = 20*Math.log10(peak);
+  mix.muted = energy(await synth(stress,48,2,0),0,2);
+
+  function encode(pcm) {
+    const interleaved = new Float32Array(pcm.length*2);
+    for (const channel of [0,1]) {
+      const samples=pcm.getChannelData(channel);
+      for(let i=0;i<samples.length;i++) interleaved[2*i+channel]=samples[i];
+    }
+    const bytes=new Uint8Array(interleaved.buffer), chunks=[];
+    for(let i=0;i<bytes.length;i+=16384) chunks.push(btoa(String.fromCharCode(...bytes.subarray(i,i+16384))));
+    return chunks;
+  }
+  window.previewTrack = async ({cues,seconds}) => {
+    const pcm=await synth((a,at)=>{
+      for(const [t,name,...args] of cues) { at(t); a[name](...args); }
+    },48,seconds,.65);
+    // Isolated actions should survive in the actual file, including quiet
+    // details. Casings have a gravity-dependent delay before the first sample.
+    for (const [t,name] of cues) {
+      if (name==='casing' && t<55) continue;
+      const start=t+(name==='casing'?.67:0);
+      const level=energy(pcm,start,name==='ambience'?.7:.15);
+      if (!(level>-72)) throw Error(`Inactive ${name} at ${t}s (${level} dBFS)`);
+    }
+    let peak=0;
+    for (const ch of [0,1]) for (const x of pcm.getChannelData(ch)) peak=Math.max(peak,Math.abs(x));
+    if (!(peak<.89) || energy(pcm,seconds-.22,.22)>-80) throw Error('Preview overload or unfinished tail');
+    return encode(pcm);
+  };
+  window.listeningTrack = async trials => encode(await synth((a,at) => {
+    trials.forEach(({weapon,fire,d=5,pan=0,...path},i) => {
+      const t = .2+i*2;
+      at(t);
+      if (weapon) return a.enemyShot(8,0,weapon);
+      if (fire) {
+        burst(a,at,t);
+        if (!pan) return;
+      }
+      for (const delay of fire ? [cadence,4*cadence] : [0,.27,.54]) {
+        at(t+delay);
+        a.enemyStep(d,pan,5.35,path);
+      }
+    });
+  },48,2*trials.length,.65));
+  return {levels, mix, chunks:encode(reel)};
+}
+
+async function saveTrack(path, chunks) {
+  const bytes = Buffer.concat(chunks.map(chunk=>Buffer.from(chunk,'base64')));
+  await writeFile(path,wav(new Float32Array(bytes.buffer,bytes.byteOffset,bytes.length/4),settings.rate));
+}
+
+async function saveListeningTests(page) {
+  const preview=audioPreview();
+  const full=await page.evaluate(plan=>window.previewTrack(plan),preview);
+  await saveTrack(`${out}/EmberQuay-SFX.wav`,full);
+  const guide=['余烬港 · 竞技音效试听 02     1 分 36 秒 · 立体声',
+    '建议先调低音量，确认第一轮枪声后再固定音量。环境声较轻，末尾提示音会恢复正常音量。',
+    '这是用游戏声音引擎编排的试听，无旁白、配乐和逐段增响。',''];
+  for (const [t,name] of preview.chapters) guide.push(`0${Math.floor(t/60)}:${t%60<10?'0':''}${t%60}  ${name}`);
+  await writeFile(`${out}/试听时间轴.txt`, guide.join('\n')+'\n');
+  const dir = `${out}/listening`;
+  await mkdir(dir);
+  const sheet = [
+    '余烬港 · 竞技音效盲听    设备 ________    音量 ________    日期 ________',
+    '先用主试听开头的交火调到舒适音量。关闭额外环绕和响度均衡，之后保持音量不变。',
+    '先戴立体声耳机，可再用外放单独测一轮。每轨 24 秒，从第 0 秒起每两秒一题。',
+    '每题填一个选项。听不清就填「？」，按未答对计。做完七组再核对同包的答案.txt。',
+    '距离分近 3 米、中 9 米、远 16 米。交火题的左右按敌人方位判断，外放只记有无脚步。','',
+  ];
+  const key = ['每组 12 题，按每 2 秒一题依次核对。'];
+  for (const [name,choices] of Object.entries(listening)) {
+    const labels = Object.keys(choices);
+    sheet.push(name+'　'+labels.join(' / '), '01___  02___  03___  04___  05___  06___',
+      '07___  08___  09___  10___  11___  12___','');
+    const order = Array.from({length:12},(_,i)=>labels[i%labels.length]);
+    for (let i=order.length-1; i>0; i--) {
+      const j = Math.floor(Math.random()*(i+1));
+      [order[i],order[j]] = [order[j],order[i]];
+    }
+    const chunks = await page.evaluate(trials=>window.listeningTrack(trials),order.map(label=>choices[label]));
+    await saveTrack(`${dir}/${name}.wav`,chunks);
+    key.push(name+'  '+order.map((label,i)=>`${i+1}.${label}`).join('  '));
+  }
+  sheet.push('首轮目标 · 每组单独计分，记录最易混淆的声音和题号。',
+    '左右和枪种各答对至少 11 题。距离、遮挡、前后和材质各至少 9 题。单声道跳过左右和前后。',
+    '交火分两项计。8 道有脚步的题至少答对 6 道，4 道无脚步的题最多误报 1 道。');
+  await writeFile(`${dir}/00-盲听答题卡.txt`, sheet.join('\n')+'\n');
+  await writeFile(`${dir}/答案.txt`, key.join('\n')+'\n');
 }
 
 const source = () => readFile(new URL('../src/audio.js', import.meta.url), 'utf8');
@@ -98,28 +389,38 @@ async function capture(browser, code, name) {
       const url = route.request().url();
       if (url === origin + '/') return route.fulfill({ contentType: 'text/html', body: '<!doctype html>' });
       if (url === origin + '/src/audio.js') return route.fulfill({ contentType: 'text/javascript', body: code });
+      if (url === origin + '/src/action-audio.js') return route.fulfill({ path: 'src/action-audio.js', contentType: 'text/javascript' });
       if (url === origin + '/src/footsteps.js') return route.fulfill({ path: 'src/footsteps.js', contentType: 'text/javascript' });
+      if (url === origin + '/src/player-collision.js') return route.fulfill({ path: 'src/player-collision.js', contentType: 'text/javascript' });
+      if (url === origin + '/audio/footfalls.wav') return route.fulfill({ path: 'public/audio/footfalls.wav', contentType: 'audio/wav' });
+      if (url === origin + '/audio/weapons.wav') return route.fulfill({ path: 'public/audio/weapons.wav', contentType: 'audio/wav' });
+      if (url === origin + '/src/kill-fx-audio.js') return route.fulfill({ path: 'src/kill-fx-audio.js', contentType: 'text/javascript' });
       errors.push('Unexpected request blocked');
       return route.abort();
     });
     const page = await context.newPage();
     page.on('pageerror', e => errors.push(e.message));
     await page.goto(origin);
-    const levels = await page.evaluate(render, settings);
+    const {levels,mix,chunks} = await page.evaluate(render, settings);
+    if (name==='audio-levels') await saveListeningTests(page);
     const pointerLockAttempts = await page.evaluate(() => window.__pointerLockAttempts);
     if (pointerLockAttempts) errors.push(`${pointerLockAttempts} pointer lock attempts`);
     if (errors.length) throw Error(errors.join(' | '));
     const result = checkAudioLevels(levels);
-    const report = { settings, limits, pointerLockAttempts, levels, ...result };
+    result.failures.push(...checkCombatMix(levels, mix));
+    result.pass = !result.failures.length;
+    const report = { settings, limits, pointerLockAttempts, levels, mix, ...result };
+    await saveTrack(`${out}/${name}.wav`,chunks);
     await writeFile(`${out}/${name}.json`, JSON.stringify(report, null, 2) + '\n');
     console.table(levels);
+    console.table(mix);
     console.log(`${out}/${name}.json`, result.pass ? 'PASS' : 'FAIL', ...result.failures);
     return result.pass;
   } finally { await context.close(); }
 }
 
 await mkdir(out, { recursive: true });
-const browser = await chromium.launch({ executablePath, headless: true,
+const browser = await launchSilent({ executablePath,
   args: ['--disable-renderer-backgrounding', '--disable-background-timer-throttling'] });
 try {
   let code = await source();

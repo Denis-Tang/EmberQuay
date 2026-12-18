@@ -251,21 +251,26 @@ function arcStack(kit,box){
   });
 }
 
+export function insulators([x,z,w,,h]){
+  return [-1,0,1].map(t=>[x+t*w*.246,h,z]);
+}
+
 export function buildUndercity(kit,blocks,halls,pylons,stack){
   const {k,light,extras}=kit,city=towers(k);
   k.withArt('city',()=>skyline(kit,city));
   blocks.forEach((b,i)=>k.withArt('substation-'+i,()=>riser(kit,city,b,halls[i],i)));
   k.withArt('distribution',()=>{
-    for(const [x,z,w,d,h] of pylons){
+    for(const box of pylons){
+      const [x,z,w,d,h]=box;
       const f=frontage(k,x,z);
-      k.box(x,h+.13,z,w+.21,.31,d+.23,iron,'metal');
-      for(let t=-1;t<=1;t++){
-        const u=t*w*.246;
-        f.cyl(u,h+.83,0,.36,.36,1.25,edge,'metal',10);
-        for(const dy of [.54,.66,1.29])f.cyl(u,h+dy,0,.421,.421,.068,recess,'metal',10);
+      k.box(x,h-.155,z,w+.02,.31,d+.02,iron,'metal');
+      for(const [cx] of insulators(box)){
+        const u=cx-x;
+        f.cyl(u,h+.625,0,.36,.36,1.25,edge,'metal',10);
+        for(const dy of [.335,.455,1.085])f.cyl(u,h+dy,0,.421,.421,.068,recess,'metal',10);
         const a=Math.sign(x);
         const target=blocks[(z>0?2:0)+(a>0?1:0)];
-        cable(kit,[x+u,h+1.41,z],[target[0]+u,9.61+u,target[1]],1.2,.059,iron);
+        cable(kit,[cx,h+1.22,z],[target[0]+u,9.61+u,target[1]],1.2,.059,iron);
       }
     }
   });

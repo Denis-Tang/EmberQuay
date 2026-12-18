@@ -1,5 +1,5 @@
 import {industrialDistrict,cover,plinth,cyan,pink,iron} from './cyber-architecture.js';
-import {buildUndercity} from './arcade-undercity.js';
+import {buildUndercity,insulators} from './arcade-undercity.js';
 
 const bounds={minX:-26,maxX:26,minZ:-24,maxZ:24};
 export const defaultSpawn={x:-.6,z:20.6,yaw:0};
@@ -26,7 +26,7 @@ const pylons=[
   [-21,-6,4,3.5,3.6], [21,5,4,4,3.9],
   [2,-19,6,2.6,3.8], [-6,19,5,2.8,3.5],
   [-9.1,-1.4,4.5,2.7,2.85], [9.2,.8,4.6,2.7,3.1],
-  [-16.4,13.3,3.8,2.4,2.35], [15.5,-13,3.5,2.6,2.45],
+  [-16.8,13.3,3.8,2.4,2.35], [15.5,-13,3.5,2.6,2.45],
 ];
 // Each raised landing has two approaches, with a clear drop to ground.
 const landings=[
@@ -40,7 +40,7 @@ const freight=[
   [11.4,18,4.2,2,1.24], [21,14.8,2.4,3,2.2], [22,-8,2.4,4,1.25],
   [-2.4,-12.7,3.4,2.1,1.25], [4.3,12.8,3.6,2,1.26],
   [-3.4,6,2.4,3.1,1.2], [4.2,-5.2,2.1,4.3,1.23],
-  [5.8,17.6,2.3,2.2,2.15], [-5.2,-18.5,2.5,2.3,2.2],
+  [5.8,17.6,2.3,2.2,2.15], [-6.75,-18.5,2.5,2.3,2.2],
 ];
 const spawns=[defaultSpawn,
   {x:-13,z:21.4,yaw:-.52}, {x:-22.5,z:20,yaw:-.9}, {x:-23.3,z:5,yaw:.08},
@@ -50,7 +50,7 @@ const spawns=[defaultSpawn,
   {x:9,z:21.3,yaw:1.5}, {x:4.4,z:-13.7,yaw:3.1}, {x:-4.5,z:12.7,yaw:.05},
 ];
 
-function layout(hull){
+function layout(hull,block){
   for(const s of [-1,1]){
     hull('retaining-wall',[s*26.3,0,.6,48,3.6],0x526479);
     hull('retaining-wall',[0,s*24.3,53.2,.6,3.6],0x526479);
@@ -58,9 +58,26 @@ function layout(hull){
   towers.forEach((box,i)=>{
     if(halls[i])for(const wing of halls[i])hull('undercroft',wing,0x647385);
     hull('tower',[...box,halls[i]?.[0][4]??0],0x677587);
+    // Model the projecting service belt above the passage, not a full-height wall.
+    const [x,z,w,d]=box;
+    for(const s of [-1,1]){
+      const a=x+s*(w/2+.42), b=z+s*(d/2+.42);
+      block(a-.42,a+.42,z-d/2-.46,z+d/2+.46,3.87,3.285,'metal');
+      block(x-w/2-.46,x+w/2+.46,b-.42,b+.42,3.87,3.285,'metal');
+      // The compressor bays above the belt also overhang the landing.
+      block(a-.42,a+.42,z-d/2,z+d/2,6.74,3.87,'metal');
+      block(x-w/2,x+w/2,b-.42,b+.42,6.74,3.87,'metal');
+    }
   });
   hull('arc-stack',stack,0x829099);
-  for(const box of pylons)hull('pylon',box,0x657280);
+  for(const box of pylons){
+    hull('pylon',box,0x657280);
+    for(const [x,h,z] of insulators(box)){
+      // Two overlapping boxes approximate the round body for hitscan and movement.
+      for(const [a,b] of [[.36,.21],[.21,.36]])
+        block(x-a,x+a,z-b,z+b,h+1.25,h,'metal');
+    }
+  }
   for(const box of landings)hull('landing',box,0x495665,'metal');
   for(const box of freight)hull('equipment',box,0x586977,'metal');
 }

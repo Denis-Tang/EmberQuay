@@ -100,7 +100,7 @@ python scripts/compare-shots.py .cache/shots-before .cache/shots-after --diff-ou
 
 **先舒缓、后美术。** `npm run gate:comfort` 使用 Node 和无窗口 Chromium 的 SwiftShader 做全图检查，不依赖独立显卡。使用已安装的 Chrome / Edge、`BROWSER_PATH` 指定的 Chromium，或用 `npx playwright-core install chromium --only-shell` 安装项目对应的无窗口浏览器。运行时不要并行测速。规则与失败定位见[视觉舒缓门禁](../verification/regression-gates.md#视觉舒缓门禁)。
 
-换贴图、调墙贴或画新图集时运行 `npm run gate:map-art`，它先运行全图舒缓和赛博双图美术门禁，再用 Node Canvas 检查材质、图块和画质切换。`-- --maps arcade,cyber` 只缩小后半段的材质检查。新图随注册表自动纳入。具体规则见[地图材质门禁](../verification/regression-gates.md#地图材质门禁)。
+换贴图、调墙贴或画新图集时运行 `npm run gate:map-art`，它先运行[转向纹理稳定性门禁](../verification/regression-gates.md#转向纹理稳定性门禁)（`npm run gate:surface`）、全图舒缓和赛博双图美术门禁，再用 Node Canvas 检查材质、图块和画质切换。`-- --maps arcade,cyber` 只缩小后半段的材质检查。新图随注册表自动纳入。具体规则见[地图材质门禁](../verification/regression-gates.md#地图材质门禁)。
 
 下城与机厅调整了掩体和通路，其他地图的掩体保留原占地和高度。两张赛博图用建筑轮廓、设备和光色辨向。近看检查混凝土接缝、管箍、背光和通道净空。可站立的检修台与只能蹲下穿过的管廊都用实战碰撞复核。
 

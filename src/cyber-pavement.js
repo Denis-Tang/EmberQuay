@@ -240,11 +240,18 @@ export function finishPavement({world,paintTexture},rain){
   concrete.userData.anisoTextures=[grit,pour];
   concrete.onBeforeCompile=s=>{
     s.uniforms.ntConcrete={value:grit};s.uniforms.ntPour={value:pour};
-    s.vertexShader=s.vertexShader.replace('#include <common>','#include <common>\nvarying vec3 slabP,slabN;').replace('#include <worldpos_vertex>','#include <worldpos_vertex>\nslabP=(modelMatrix*vec4(transformed,1.)).xyz;slabN=normal;');
-    s.fragmentShader=s.fragmentShader.replace('#include <common>','#include <common>\nuniform sampler2D ntConcrete,ntPour;varying vec3 slabP,slabN;')
+    // Choose the panel origin before interpolation. On an integer wall, a
+    // fragment-level floor can jump a whole panel offset between nearby rays
+    // and corrupt the implicit mip gradients of every dependent texture.
+    const slab = 'varying vec3 slabP; varying float panelU, slabNormalY;';
+    s.vertexShader=s.vertexShader.replace('#include <common>','#include <common>\n'+slab)
+      .replace('#include <worldpos_vertex>',`#include <worldpos_vertex>
+        slabP=(modelMatrix*vec4(transformed,1.)).xyz;
+        slabNormalY=normal.y;
+        panelU=(abs(normal.x)>.6?slabP.z:slabP.x)+.73*floor(abs(dot(slabP.xz,normal.xz)));`);
+    s.fragmentShader=s.fragmentShader.replace('#include <common>','#include <common>\nuniform sampler2D ntConcrete,ntPour;'+slab)
       .replace('#include <color_fragment>',`#include <color_fragment>
-        vec2 panelP=vec2(abs(slabN.x)>.6?slabP.z:slabP.x,slabP.y);
-        panelP.x+=.73*floor(abs(slabP.x*slabN.x+slabP.z*slabN.z));
+        vec2 panelP=vec2(panelU,slabP.y);
         vec2 dims=vec2(2.73,1.57),tile=mod(panelP,dims),edge=min(tile,dims-tile);
         vec4 micro=texture2D(ntConcrete,panelP*.78);float slabAA=clamp(length(fwidth(panelP)),.002,.030);
         float seam=1.-smoothstep(.008,.012+slabAA,min(edge.x,edge.y));
@@ -252,7 +259,7 @@ export function finishPavement({world,paintTexture},rain){
         float pocket=1.-smoothstep(.011,.020+slabAA,length(edge-vec2(.082,.086)));
         float run=texture2D(ntConcrete,panelP*vec2(.55,.08)).g, foot=exp(-slabP.y*.91);
         float damp=foot*(.12+.23*run)+.09*(1.-smoothstep(.03,.12,edge.x))*(1.-tile.y/dims.y);
-        float facing=1.-smoothstep(.12,.85,abs(slabN.y));
+        float facing=1.-smoothstep(.12,.85,abs(slabNormalY));
         vec3 pour=texture2D(ntPour,panelP/(2.*dims)).rgb;
         float streak=texture2D(ntConcrete,panelP*vec2(.19,.027)).b;
         float blotch=texture2D(ntConcrete,panelP*.164+vec2(.1,.083)).b;

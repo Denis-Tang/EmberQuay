@@ -35,7 +35,8 @@ npm run preview   # 在本机预览 dist/
 | `src/world-kit.js`、`src/facades.js`、`src/props.js`、`src/landscape.js` | 程序建模工具、建筑立面、道具、天空与海湾 |
 | `src/bots.js`、`src/bot-model.js`、`src/characters/` | AI 寻路与交战、角色模型与动作 |
 | `src/viewmodel*.js`、`src/knife-viewmodel.js`、`src/scope-designs.js` | 第一人称枪、刀与瞄具 |
-| `src/audio.js`、`src/effects.js`、`src/weapon-fx.js` | 合成音效与游戏内特效 |
+| `src/audio.js`、`src/footsteps.js`、`src/action-audio.js`、`public/audio/` | 移动接触、空间声、枪械、动作、界面和混音。见[素材重建、声效排查与听辨标准](../verification/gameplay-feel-acceptance.md#音频设计与验收) |
+| `src/effects.js`、`src/weapon-fx.js` | 游戏内特效 |
 | `src/controls.js`、`src/ui.js`、`src/style.css` | 设置、键位、菜单、HUD、战绩与雷达 |
 | `src/lan-client.js`、`src/lan-actors.js` | 联机大厅、网络状态、远端玩家 |
 | `src/lan-cameras.js`、`src/lan-video.js`、`src/lan-video-budget.js` | 房主多视角、局域网 WebRTC 协商、来宾解码与本机回退、逐路[画质调节](../desktop/README.md#房主渲染) |
@@ -56,6 +57,7 @@ npm run preview   # 在本机预览 dist/
 
 ```bash
 npm run test:regression   # 主回归：碰撞、射击判定、联机规则、固定步进重放、渲染预算等
+npm run verify:audio-levels -- --out .cache/audio-review  # 新目录，静音渲染 96 秒全套试听、基础对照、七组盲听题并检查混音
 ```
 
 视觉舒缓先行，失败立即停止；通过后其余回归跑完再汇总。任何一项失败，退出码都不为 0。改动玩法或渲染前后都要跑。

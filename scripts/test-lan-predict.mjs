@@ -13,6 +13,7 @@ import { createLanPredictor, lanInputDue } from '../src/lan-predict.js';
 import { createSnapshotBuffer } from '../src/lan-interp.js';
 import { createLanShotTimeline } from '../src/lan-shot-timeline.js';
 import { createLanShotPresentation } from '../src/weapon-presentation.js';
+import { advanceFootstep, createLanFootsteps, impactSpatial, stepSurface, stepSpatial, shotSpatial } from '../src/footsteps.js';
 
 const tickMs = 1000/30, frames = 10/SUBSTEP, inputDelay = 4, lostSeq = 24;
 const idle = Object.fromEntries(BUTTONS.map(key => [key, false]));
@@ -215,7 +216,7 @@ for (const id of GATE_MAPS) test(`${id}: an empty server queue can correct predi
 const main = readFileSync(new URL('../src/main.js', import.meta.url), 'utf8');
 const lanLoop = new Script('"use strict";\n'+main.match(/^  const BASE_MOUSE_SCALE=.+;/m)[0]+'\n'+
   ['inputsOff', 'enterPlay', 'showPlay', 'mouseScale', 'applyMouseLook', 'moveMouse', 'cameraLook', 'decayRecoil', 'lanControl', 'sendLanInput',
-  'syncLanWeapon', 'applyLanState', 'presentRemoteShot', 'lanSimulation']
+  'localStep', 'enemyStep', 'syncLanWeapon', 'applyLanState', 'presentRemoteShot', 'lanSimulation']
   .map(name => main.match(new RegExp(`^  function ${name}\\([^]*?^  }`, 'm'))[0]).join('\n'));
 
 function lanGame(server, predictor) {
@@ -226,10 +227,12 @@ function lanGame(server, predictor) {
   const game = {session, predictor, player, keys, ramp: null, surface: domElement, sun: {shadow: {}}, document: {pointerLockElement: domElement},
     lanShotTimeline: createLanShotTimeline(session.id, {own: assert.fail, hurt: assert.fail}),
     lanShots: createLanShotPresentation({predicted: assert.fail, fallback: assert.fail, hit: assert.fail, wall: assert.fail}),
-    performance, SUBSTEP, lanInputDue, TAU: 2*Math.PI, maxAng: 1.5, clamp: (x, a, b) => Math.min(b, Math.max(a, x)),
+    performance, SUBSTEP, lanInputDue, advanceFootstep, impactSpatial, stepSurface, stepSpatial, shotSpatial, district:'harbor',
+    map: {blocks:[],raycast:()=>Infinity}, TAU: 2*Math.PI, maxAng: 1.5, clamp: (x, a, b) => Math.min(b, Math.max(a, x)),
     damp: (a, b, rate, dt) => b+(a-b)*Math.exp(-rate*dt), held: key => keys.has(key), rifleAim: () => false,
     lanNames: new Map(), lanCorrection: new Vector3(), then: 0, lanStepTime: 0, lanWeapon: 'rifle', weapon: 'rifle', mode: 'playing',
-    ui: {setCrosshair: noop, startOnboarding: noop, settings: {sensitivity: 1}, styles: {hand: 'shadow', rifle: 'tactical'}}, audio: {step: noop}, equipment: {reset: noop, update: noop},
+    ui: {setCrosshair: noop, startOnboarding: noop, settings: {sensitivity: 1}, styles: {hand: 'shadow', rifle: 'tactical'}},
+    audio: {step: noop, startRound: noop, impact: noop, death: noop, enemyShot: noop}, equipment: {reset: noop, update: noop},
     remote: {update: noop}, fx: {update: noop}, camera: {position: new Vector3()},
     poseCamera: noop, lanEvents: noop, tickHud: noop, config: {tick: 2},
     seq: 1, confirmedUntil: 0, lanFrame: null, lanSelf: null, lanPeers: [], lanRenderedPeers: [], lanView: undefined, lanSampleMode: undefined, lanPoseStep: 0,
@@ -241,6 +244,7 @@ function lanGame(server, predictor) {
     mouseX: 0, mouseY: 0, lastVideoLook: -Infinity, lanProbe: null,
     verifyMode: false, benchMode: false, lanProbeMode: false, parity: false};
   lanLoop.runInNewContext(game);
+  game.lanFootsteps = createLanFootsteps(game.enemyStep);
   return game;
 }
 
@@ -367,7 +371,10 @@ test('entering a staged match keeps the menu camera and HUD until activation', (
 
 test('remote timeline preserves protected shots without flesh impacts or hurt', () => {
   const {game} = stagedGame();
-  const impacts = [], released = [];
+  const impacts = [], released = [], reports=[], walls=[];
+  game.mode='playing';
+  game.audio.enemyShot=(distance,pan,weapon,path)=>reports.push([weapon,path.id]);
+  game.audio.impact=(path,weapon)=>walls.push([path.surface,weapon]);
   const shot = {tick: 2, shooter: 'host', from: [0, 1, 0], to: [0, 1, -8], weapon: 'rifle', hit: 'peer'};
   for (const [eventIndex, fields] of [{protected: true}, {protected: true, hit: 'self'},
     {}, {hit: null, wall: [0, 0, 1]}].entries()) {
@@ -385,6 +392,8 @@ test('remote timeline preserves protected shots without flesh impacts or hurt', 
   game.lanSimulation(SUBSTEP, SUBSTEP);
   assert.equal(released.length, 4);
   assert.deepEqual(impacts, [true, false]);
+  assert.deepEqual(reports,Array(4).fill(['rifle','host']));
+  assert.deepEqual(walls,[['stone','rifle']]);
 });
 
 for (const id of GATE_MAPS) test(`${id}: LAN render frames accumulate input at 60 Hz and cap a stalled frame at six substeps`, async () => {
@@ -580,6 +589,46 @@ function loopbackGame() {
   game.session.view = {host: true};
   return {game, server, predictor};
 }
+
+test('LAN and streamed clients hear the same peer, landing, shots and local travel without render dependencies', () => {
+  function run(video) {
+    const {game, server} = loopbackGame();
+    game.session.video = video;
+    game.session.view.host = false;
+    game.map.groundSurface='wet';
+    if(video)game.remote=null;
+    else game.remote.muzzle=()=>null;
+    game.lanFrom=new Vector3();
+    game.lanTo=new Vector3();
+    game.start=new Vector3();
+    game.fx=null;
+    const heard=[];
+    game.audio.step=(_pace,surface,contact)=>heard.push(['self',surface,contact]);
+    game.audio.enemyStep=(_d,pan,_speed,p)=>heard.push([p.id,p.surface,p.contact,Math.sign(pan)]);
+    game.audio.enemyShot=(_d,pan,weapon,p)=>heard.push([p.id,weapon,Math.sign(pan)]);
+    game.keys.add('forward');
+    const other={id:'guest',x:3,y:0,z:-2,alive:true,grounded:true,vy:0,deaths:0,crouch:0};
+    game.session.sampleRemote=()=>({players:[other],tick:game.session.latest.tick});
+    for(let i=0;i<65;i++){
+      if(i<25)other.x+=.08;
+      if(i===5)game.lanShotTimeline.receive({tick:5,eventIndex:1,shooter:other.id,shooterDeaths:0,
+        weapon:'rifle',from:[other.x,1.6,-2],to:[0,1.6,0]});
+      if(i===28)Object.assign(other,{grounded:false,y:.08,vy:-4});
+      if(i===29)Object.assign(other,{grounded:true,y:0,vy:0});
+      if(i===31)game.jumpTap=true;
+      game.session.latest=server.snapshot(i);
+      game.lanSimulation(SUBSTEP,SUBSTEP);
+      server.step(i);
+    }
+    return heard;
+  }
+  const events=run(false);
+  assert.deepEqual(run(true),events);
+  assert.deepEqual(events.filter(e=>e[0]==='guest'),[
+    ['guest','rifle',1],['guest','wet',undefined,1],['guest','wet','land',1],
+  ]);
+  assert.deepEqual(events.filter(e=>e[0]==='self'),[['self','wet',undefined],['self','wet','jump']]);
+});
 
 test('streaming previews a turn before the tick and consumes all mouse motion exactly once', () => {
   const {game, server} = loopbackGame();

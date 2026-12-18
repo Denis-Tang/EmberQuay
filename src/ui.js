@@ -225,6 +225,8 @@ export function createUI(root, {
   onRestart,
   onQuality,
   onVolume,
+  onResult,
+  onReady,
   onSensitivity,
   onPrimary,
   onCloseBackpack,
@@ -2576,6 +2578,8 @@ export function createUI(root, {
     if (kind === 'results') renderResultsPanel(details);
     if (kind === 'pause') renderPausePanel();
     if (prev !== kind) {
+      if (kind === 'results') onResult?.(Boolean(rankedRows(details.rows ?? lastState?.rows)[0]?.isPlayer));
+      if (kind === 'ready_gate') onReady?.();
       if (updatesDialog.open) updatesDialog.close();
       if (bindingDialog.open) bindingDialog.close();
       openSettings(false);

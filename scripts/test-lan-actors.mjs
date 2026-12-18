@@ -4,7 +4,7 @@ import { Color, Raycaster, Scene, Vector3 } from 'three';
 import { createBotModelKit } from '../src/bot-model.js';
 import { createLanActors } from '../src/lan-actors.js';
 import { createSnapshotBuffer } from '../src/lan-interp.js';
-import { advanceFootstep } from '../src/footsteps.js';
+import { advanceFootstep, createLanFootsteps } from '../src/footsteps.js';
 import { traceLanHitboxes } from '../src/lan-hitboxes.js';
 
 const peer = (id, kind, appearance) => ({
@@ -12,11 +12,10 @@ const peer = (id, kind, appearance) => ({
   x: 0, y: 0, z: 0, yaw: 0, pitch: 0, crouch: 0,
 });
 
-test('LAN footsteps follow interpolated BOT and human travel, excluding self and discontinuities', t => {
+test('LAN footsteps follow interpolated BOT and human travel without meshes, excluding self and discontinuities', () => {
   const steps = [], expected = [];
   const onStep = (p,speed) => steps.push([p.id,p.x,speed]);
-  const kit = createBotModelKit(), remote = createLanActors(new Scene(), kit, onStep);
-  t.after(() => kit.dispose());
+  const remote = createLanFootsteps(onStep);
   const buffer = createSnapshotBuffer({tickMs:100, delayMs:100});
   const peers = [peer('me','human',0), peer('bot','bot',0), peer('other','human',1)];
   for (let tick=0; tick<=10; tick++) {
@@ -43,6 +42,22 @@ test('LAN footsteps follow interpolated BOT and human travel, excluding self and
   update({x:26,deaths:1,grounded:false});
   update({x:28,deaths:1,crouch:1});
   assert.equal(steps.length, 6, 'no teleport, respawn, airborne or crouched steps');
+});
+
+test('land once after a real fall, never after a lifecycle cut or on a crouched peer', () => {
+  const events=[];
+  const feet=createLanFootsteps((p,speed,contact)=>events.push([p.id,contact]));
+  const update=props=>feet.update([{...peer('guest','human',0),grounded:true,...props}],'me',1/60);
+  const falling={grounded:false,vy:-4,y:.09};
+  update(falling); update({}); update({});
+  assert.deepEqual(events,[['guest','land']]);
+  for(const interruption of [{staged:true},{connected:false},{alive:false}]) {
+    update(falling); update(interruption); update({});
+  }
+  update(falling); update({crouch:1});
+  update(falling); feet.reset(); update({});
+  update(falling); update({deaths:1});
+  assert.equal(events.length,1);
 });
 
 test('LAN warmup hides real models, then reuses them for entry, late joins and seat turnover', t => {

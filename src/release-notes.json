@@ -23,6 +23,18 @@
       "thanks": "Thanks for joining us at Ember Quay. Have fun out there!"
     }
   },
+  "1.4.1-preview.6": {
+    "zh": {
+      "title": "转身时，刀柄上的亮点少闪了",
+      "items": ["转动视角或检视蝴蝶刀时，刀柄上的细小亮点不再那么晃眼。", "步枪和狙击枪的握把、弹匣，还有手套护腕上的反光也更稳了。"],
+      "thanks": "谢谢你帮我们找到这些小闪点，祝你玩得尽兴！"
+    },
+    "en": {
+      "title": "Less sparkle on your butterfly knife",
+      "items": ["Tiny highlights on the handle flicker less when you turn or inspect your butterfly knife.", "Reflections on rifle and sniper grips, magazines and glove cuffs are steadier too."],
+      "thanks": "Thanks for spotting those little flashes. Enjoy your next match!"
+    }
+  },
   "1.4.1-preview.5": {
     "zh": {
       "title": "转身时，墙面纹理更稳了",

@@ -356,5 +356,5 @@ export function createMap(scene,options){
     {x:-3.6,z:10.6,yaw:-half},
   ];
   const collision=collisionWorld(k.blocks,bounds);
-  return {bounds,blocks:k.blocks,stat,ready,spawnPoints:candidates.filter(s=>!collision.blocked(s.x,s.z,.44)),...collision};
+  return {bounds,blocks:k.blocks,groundSurface:'wet',stat,ready,spawnPoints:candidates.filter(s=>!collision.blocked(s.x,s.z,.44)),...collision};
 }

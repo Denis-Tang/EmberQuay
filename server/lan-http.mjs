@@ -9,7 +9,7 @@ const contentTypes = new Map(Object.entries({
   '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg',
   '.jpeg': 'image/jpeg', '.webp': 'image/webp', '.ico': 'image/x-icon',
   '.woff2': 'font/woff2', '.wasm': 'application/wasm', '.ogg': 'audio/ogg',
-  '.mp3': 'audio/mpeg', '.glb': 'model/gltf-binary',
+  '.mp3': 'audio/mpeg', '.wav': 'audio/wav', '.glb': 'model/gltf-binary',
 }));
 
 function reply(req, res, status, body, type = 'text/plain; charset=utf-8') {

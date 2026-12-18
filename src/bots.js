@@ -533,7 +533,8 @@ export function createBots({ scene, map, onShot, onKill, onStep, count, difficul
     a.flash = .056;
     setPose(a);
     const to = from.clone().addScaledVector(dir,contact?.distance ?? limit);
-    onShot?.({ x: from.x, y: from.y, z: from.z, target, hit, damage, from, to, actor: a });
+    onShot?.({ x: from.x, y: from.y, z: from.z, target, hit, damage, from, to, actor: a,
+      wall: !contact && world<SHOT_RANGE });
     if (hit && owned.has(target)) hurt(target,damage,a,contact.head,to);
   }
 

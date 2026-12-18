@@ -157,7 +157,7 @@ const main = readFileSync(new URL('../src/main.js', import.meta.url), 'utf8');
 const solo = new Script(`"use strict"; (${main.match(/^  function move\([^]*?^  }/m)[0]})`);
 function soloMotion(map, spawn, held) {
   const state = {
-    player: { ...spawn, y: 0, crouch: 0 }, map, held, JUMP_SPEED, stepPlayer, damp: MathUtils.damp, clamp: MathUtils.clamp, audio: { step() {} },
+    player: { ...spawn, y: 0, crouch: 0 }, map, held, JUMP_SPEED, stepPlayer, damp: MathUtils.damp, clamp: MathUtils.clamp, localStep() {},
     grounded: true, sprint: false, aim: false, reloadFor: 0, trigger: false, jumpTap: false, parity: false,
     moveX: 0, moveZ: 0, dy: 0, stepDist: 0, weapon: 'rifle',
   };

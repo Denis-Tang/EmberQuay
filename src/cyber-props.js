@@ -144,7 +144,7 @@ export function casework(k,x,z,w,d,h,color,label,signs){
     }
   }
   for(const s of [-1,1])k.box(x+s*w*.32,h+.006,z,.062,.012,d*.88,0x778486,'metal');
-  k.block(x-w*.5,x+w*.5,z-d*.5,z+d*.5,h);
+  k.block(x-w*.5,x+w*.5,z-d*.5,z+d*.5,h,0,'metal');
 }
 
 export function cargo(k,x,z,w,d,h,color,serial,signs){

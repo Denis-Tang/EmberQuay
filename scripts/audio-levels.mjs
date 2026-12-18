@@ -8,22 +8,80 @@ export const limits = {
     18: { min: -20, max: -13 },
   },
   minBandDrop2To15Db: 8, favoredEarDb: 6, clipDbfs: 0,
+  minGunOverWalkDb: 6, minNearOverFarDb: 6, minGunEarDb: 4,
+  minStepInBurstDb: -15, maxMixPeakDbfs: -1,
 };
 
-// Keyed by cue and distance. Only the two explicitly panned steps are off center.
-export function checkAudioLevels(levels) {
+function checkRows(levels, names) {
   const failures = [];
-  const steps = distances.map(d => [`step${d}`, d, 0]);
-  steps.push(['left5', 5, -1], ['right5', 5, 1]);
-  const names = ['player', ...steps.map(([name]) => name), ...distances.map(d => `shot${d}`)];
   for (const name of names) {
     const row = levels?.[name];
-    if (!['rmsDbfs', 'bandDbfs', 'peakDbfs', 'rightMinusLeftDb'].every(k => Number.isFinite(row?.[k]))) {
+    if (!['rmsDbfs','bandDbfs','peakDbfs','rightMinusLeftDb'].every(k => Number.isFinite(row?.[k]))) {
       failures.push(`${name}: missing or invalid PCM metrics`);
     } else if (row.peakDbfs >= limits.clipDbfs) {
       failures.push(`${name}: clipping`);
     }
   }
+  return failures;
+}
+
+export function checkCombatMix(levels, mix = {}) {
+  const failures = checkRows(levels, [
+    'walk','crouch','sprint','land','step5','wall5','rear5','hurtLeft','hurtRight','rifle','sniper',
+    'left8','right8','right40','sniper8','sniper40','liveWalk','liveNear',
+    'liveRifle','liveSniper','liveStep5','liveStep18','liveAim',
+  ]);
+  if (failures.length) return failures;
+  const range = (key,value,min,max=Infinity) => {
+    if (!Number.isFinite(value) || value<min || value>max) failures.push(`${key}: ${value} outside [${min}, ${max}]`);
+  };
+  const diff = (a,b,k='rmsDbfs') => levels[a][k]-levels[b][k];
+  range('walk over crouch',diff('walk','crouch'),5);
+  range('sprint over walk',diff('sprint','walk'),1,5);
+  range('land over walk',diff('land','walk'),2,7);
+  range('occlusion',diff('step5','wall5','bandDbfs'),2,8);
+  range('rear',diff('step5','rear5','bandDbfs'),1,5);
+  range('left hit direction',-levels.hurtLeft.rightMinusLeftDb,4,12);
+  range('right hit direction',levels.hurtRight.rightMinusLeftDb,4,12);
+  for (const [name,side] of [['left8',-1],['right8',1],['sniper8',1]]) {
+    range(name+' pan',levels[name].rightMinusLeftDb*side,limits.minGunEarDb);
+    range(name+' over walk',diff(name,'walk'),limits.minGunOverWalkDb,14);
+  }
+  range('near rifle',diff('right8','right40'),limits.minNearOverFarDb);
+  range('near sniper',diff('sniper8','sniper40'),limits.minNearOverFarDb);
+  range('local rifle over remote',diff('rifle','right8'),2,9);
+  range('sniper over rifle',diff('sniper','rifle'),2,9);
+  range('warm rifle over walk',diff('liveNear','liveWalk'),limits.minGunOverWalkDb,14);
+  range('warm local rifle over remote',diff('liveRifle','liveNear'),2,9);
+  range('warm sniper over rifle',diff('liveSniper','liveRifle'),2,9);
+  range('warm step vs walk',diff('liveStep5','liveWalk','bandDbfs'),-3,1);
+  range('18 m step over scenery',levels.liveStep18.bandDbfs-mix.airPeak,2,18);
+  range('reload relative to 5 m footstep',mix.reloadPeak-levels.liveStep5.bandDbfs,-6,5);
+  range('aim below walk',diff('liveWalk','liveAim'),3,13);
+  range('60 ms onset rifle over walk',mix.entryGunOverWalk,limits.minGunOverWalkDb,14);
+  for (const hz of [44100,96000]) range(hz+' Hz rifle over walk',mix['gunOverWalk'+hz],limits.minGunOverWalkDb,14);
+  range('footstep during shot',mix.onShot,limits.minStepInBurstDb);
+  range('footstep between shots',mix.betweenShots,limits.minStepInBurstDb);
+  range('matched step in crossfire',mix.crossfire,-18);
+  range('take count',mix.takes,36,36);
+  range('duplicate contact',mix.maxSimilarity,0,.94);
+  range('quietest contact',mix.quietest,-51);
+  range('contact band spread',mix.spread,0,4);
+  range('early energy',mix.attack,-9);
+  range('gap after release',mix.tail,-Infinity,-75);
+  range('first 60 ms over trailing 100 ms',mix.stepDecay,10);
+  range('heel body over trailing scuff',mix.heelOverScuff,18);
+  range('full-volume peak',mix.peak,-25,limits.maxMixPeakDbfs);
+  range('mute',mix.muted,-Infinity,-120);
+  return failures;
+}
+
+// Keyed by cue and distance. Only the two explicitly panned steps are off center.
+export function checkAudioLevels(levels) {
+  const steps = distances.map(d => [`step${d}`, d, 0]);
+  steps.push(['left5', 5, -1], ['right5', 5, 1]);
+  const names = ['player', ...steps.map(([name]) => name), ...distances.map(d => `shot${d}`)];
+  const failures = checkRows(levels,names);
   if (failures.length) return { pass: false, failures };
 
   const drop = levels.step2.bandDbfs - levels.step15.bandDbfs;
@@ -52,4 +110,14 @@ export function checkAudioLevels(levels) {
     }
   }
   return { pass: !failures.length, failures };
+}
+
+export function wav(data, rate) {
+  const bytes = Buffer.alloc(44+data.length*2);
+  bytes.write('RIFF'); bytes.writeUInt32LE(bytes.length-8,4); bytes.write('WAVEfmt ',8);
+  bytes.writeUInt32LE(16,16); bytes.writeUInt16LE(1,20); bytes.writeUInt16LE(2,22);
+  bytes.writeUInt32LE(rate,24); bytes.writeUInt32LE(rate*4,28); bytes.writeUInt16LE(4,32);
+  bytes.writeUInt16LE(16,34); bytes.write('data',36); bytes.writeUInt32LE(bytes.length-44,40);
+  for (let i=0;i<data.length;i++) bytes.writeInt16LE(Math.round(Math.max(-1,Math.min(1,data[i]))*32767),44+i*2);
+  return bytes;
 }

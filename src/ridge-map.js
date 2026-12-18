@@ -20,7 +20,7 @@ export const shots={
 
 function solid(k,x,z,w,d,top,color,bottom=0,mat='metal'){
   k.box(x,(top+bottom)/2,z,w,top-bottom,d,color,mat);
-  k.block(x-w/2,x+w/2,z-d/2,z+d/2,top,bottom);
+  k.block(x-w/2,x+w/2,z-d/2,z+d/2,top,bottom,mat);
 }
 
 // Folded rock spurs, lee-side gullies and broken snow lines. One draw for all
@@ -418,5 +418,5 @@ export function createMap(scene,options={}){
   for(const s of extras){stat.batches+=s.batches;stat.triangles+=s.triangles;if(s.ready)readyList.push(s.ready);}
   const ready=readyList.length?Promise.all(readyList):undefined;
   const collision=collisionWorld(k.blocks,bounds);
-  return {bounds,blocks:k.blocks,stat,ready,spawnPoints:spawns.filter(p=>!collision.blocked(p.x,p.z,.45)),...collision};
+  return {bounds,blocks:k.blocks,groundSurface:'snow',stat,ready,spawnPoints:spawns.filter(p=>!collision.blocked(p.x,p.z,.45)),...collision};
 }

@@ -281,11 +281,11 @@ function harborDetails(k){
 
 function cover(k,atlas){
   const prop=(id,build)=>k.withArt(`harbor/prop/${id}`,build);
-  function bbox(x,z,w,d,h){k.block(x-w*.5,x+w*.5,z-d*.5,z+d*.5,h);}
+  function bbox(x,z,w,d,h,surface){k.block(x-w*.5,x+w*.5,z-d*.5,z+d*.5,h,0,surface);}
   // Piazza della Fonte centerpiece
   prop('piazza-fountain',()=>fountain(k,4.2,1.0));bbox(4.2,1.0,3.78,3.78,.77);bbox(4.2,1.0,.75,.88,2.76);
   prop('piazza-handcart',()=>cargoCart(k,-2.2,5.6,{yaw:.22,seed:39}));
-  bbox(-2.2,5.56,2.18,1.88,.67);bbox(-2.22,5.62,1.47,1.41,1.26);
+  bbox(-2.2,5.56,2.18,1.88,.67,'wood');bbox(-2.22,5.62,1.47,1.41,1.26,'wood');
   // Two iconic Mediterranean olive trees (saves ~150k tris vs four while keeping foliage warmth).
   for(const [id,x,z,scale,seed] of [
     ['piazza',10.2,5.0,.90,18],['west-quay',-21.4,23.2,1.05,24],
@@ -310,7 +310,7 @@ function cover(k,atlas){
     ['northwest-lane',-22.6,-20.8,2,-.35,58],['east-quay',17.6,22.8,2,.28,31],
   ]){
     prop(`${id}-crates`,()=>crateStack(k,x,z,{level,yaw,seed}));
-    bbox(x,z,Math.abs(Math.cos(yaw))*1.41+Math.abs(Math.sin(yaw))*.99,Math.abs(Math.sin(yaw))*1.41+Math.abs(Math.cos(yaw))*.99,[0,.80,1.41,1.93][level]);
+    bbox(x,z,Math.abs(Math.cos(yaw))*1.41+Math.abs(Math.sin(yaw))*.99,Math.abs(Math.sin(yaw))*1.41+Math.abs(Math.cos(yaw))*.99,[0,.80,1.41,1.93][level],'wood');
   }
   // Five jumpable wine barrel pairs (exposed approach sides verified in test-harbor-quay-barrel.mjs).
   for(const [id,x,z,yaw,seed] of [
@@ -321,7 +321,7 @@ function cover(k,atlas){
     ['west-quay',-17.6,23.6,.09,53],
   ]){
     prop(`${id}-barrels`,()=>wineBarrels(k,x,z,{yaw,seed}));
-    for(const b of wineBarrelLayout(x,z,yaw))bbox(b.x,b.z,2*b.radius,2*b.radius,b.top);
+    for(const b of wineBarrelLayout(x,z,yaw))bbox(b.x,b.z,2*b.radius,2*b.radius,b.top,'wood');
   }
   // Four clean corner planters (no concave traps).
   for(const [id,x,z,scale,seed] of [

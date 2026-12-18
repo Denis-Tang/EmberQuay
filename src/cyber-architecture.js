@@ -12,7 +12,7 @@ export function way(k,signs,f,u,y,v,w,h,title,sub,tint,opts){
 
 export function solid(k,x,z,w,d,h,c,m='stone',bottom=0){
   k.box(x,(h+bottom)*.5,z,w,h-bottom,d,c,m);
-  k.block(x-w*.5,x+w*.5,z-d*.5,z+d*.5,h,bottom);
+  k.block(x-w*.5,x+w*.5,z-d*.5,z+d*.5,h,bottom,m);
 }
 
 function pad(f,u,y,v,width,depth){

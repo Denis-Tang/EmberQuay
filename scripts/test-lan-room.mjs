@@ -268,10 +268,12 @@ test('HTTP serves static files and read-only health; upgrades require bound host
   t.after(() => rm(staticRoot, { recursive: true, force: true }));
   await writeFile(join(staticRoot, 'index.html'), '<main>EmberQuay LAN</main>');
   await writeFile(join(staticRoot, 'game.js'), 'export default "EmberQuay";');
+  await writeFile(join(staticRoot, 'footfalls.wav'), 'RIFF');
   const server = await serve(t, { staticRoot, botCount: 0 });
   const { url } = server;
   assert.match((await http(url, '/?lan=1&map=harbor')).body, /EmberQuay LAN/);
   assert.match((await http(url, '/game.js')).headers['content-type'], /^text\/javascript/);
+  assert.equal((await http(url, '/footfalls.wav')).headers['content-type'], 'audio/wav');
   assert.deepEqual(JSON.parse((await http(url, '/healthz')).body), { ok: true });
   assert.deepEqual(await http(url, '/healthz', { method: 'HEAD' }).then(r => [r.status, r.body]), [200, '']);
   assert.equal((await http(url, '/healthz', { method: 'POST' })).status, 405);

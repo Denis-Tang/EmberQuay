@@ -9,6 +9,7 @@ import {guestLook} from '../src/lan-cameras.js';
 import {loadLanLayout} from '../src/lan-layout.js';
 import {PITCH_LIMIT, SUBSTEP} from '../src/lan-movement.js';
 import {eyeHeight, JUMP_SPEED, stepPlayer} from '../src/player-collision.js';
+import {advanceFootstep, stepSurface} from '../src/footsteps.js';
 import {gameplayFov, scopeLocked, SCOPE_VISIBLE_AT, stepSniperScope} from '../src/sniper-scope.js';
 import {createEquipMotion, createViewmodel} from '../src/viewmodel.js';
 
@@ -19,7 +20,7 @@ const fn = (text, name) => text.match(new RegExp(`^  function ${name}\\([^]*?^  
 const main = source('main.js');
 const production = new Script('"use strict";\n'+[
   ...main.match(/^  const (?:BASE_MOUSE_SCALE|rifleAim)=.+;/gm),
-  ...['mouseScale', 'moveMouse', 'applyMouseLook', 'move', 'cameraLook', 'poseCamera', 'decayRecoil', 'simulation', 'lanSimulation']
+  ...['mouseScale', 'moveMouse', 'applyMouseLook', 'move', 'localStep', 'cameraLook', 'poseCamera', 'decayRecoil', 'simulation', 'lanSimulation']
     .map(name => fn(main, name)),
 ].join('\n'));
 const guestDraw = new Script('"use strict";\n'+fn(source('lan-cameras.js'), 'draw'));
@@ -43,7 +44,7 @@ function game({lan = false, weapon = 'rifle', sensitivity = 1, model, map = worl
   const g = {
     player, map, weapon, primary: weapon === 'knife' ? 'rifle' : weapon, camera: camera(),
     keys, held: key => keys.has(key), ui: {settings: {sensitivity}},
-    maxAng: PITCH_LIMIT, TAU: 2*Math.PI, clamp, damp, SUBSTEP, performance,
+    maxAng: PITCH_LIMIT, TAU: 2*Math.PI, clamp, damp, SUBSTEP, performance, advanceFootstep, stepSurface, lanFootsteps:{update:noop},
     JUMP_SPEED, stepPlayer, eyeHeight, scopeLocked, gameplayFov, stepSniperScope,
     guns: {rifle: {capacity: 30, reload: 1.2}, sniper: {capacity: 5, reload: 2}},
     duration: 300, elapsed: 0, mode: 'playing', WIN_SCORE: 30,

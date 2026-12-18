@@ -62,6 +62,22 @@ async function roomPage(win, url) {
   await wc.debugger.sendCommand('Emulation.setAutomationOverride', { enabled: true });
   await wc.debugger.sendCommand('Page.addScriptToEvaluateOnNewDocument', { source: `
     window.trace = { boot: crypto.randomUUID(), loads: [], locks: 0, webgl: 0 };
+    // Observe real starts on the muted graph, including the decoded 36 x 200 ms
+    // bank. A successful HTTP request alone could still fall back to noise.
+    const startBuffer = AudioBufferSourceNode.prototype.start;
+    AudioBufferSourceNode.prototype.start = function(...args) {
+      const result = startBuffer.apply(this, args);
+      if (trace.audio && this.context.state === 'running') {
+        const seconds = this.buffer?.duration;
+        if (Math.abs(seconds - 7.2) < .001) trace.audio.contacts++;
+        if (Math.abs(seconds - 1.6) < .001) {
+          if (args[1]<.4) trace.audio.rifles++;
+          // Only the owner hears ejected brass. Remote reports cannot pass this check.
+          if (Math.abs(args[1]-1.4)<.001) trace.audio.casings++;
+        }
+      }
+      return result;
+    };
     const senders = new Set();
     window.RTCPeerConnection = class extends RTCPeerConnection {
       addTransceiver(...args) {
@@ -164,6 +180,14 @@ async function exerciseRoom(win, options, out, lan, report, check) {
   await host.wait("trace.room.passwordRequired", 'password enabled');
   check('host sets password in collapsible room settings', await host.run("!document.querySelector('[data-testid=room-password]').value"));
 
+  // One active sound source at a time. Otherwise a nearby bot can hide a
+  // silent local player (and make a single shot appear to play twice).
+  await host.run(`{
+    const range = document.querySelector('[data-testid="lan-bot-range"]');
+    range.value = '0';
+    range.dispatchEvent(new Event('input', { bubbles:true }));
+  }`);
+  await host.wait("trace.room.botCount === 0", 'no bots during audio checks');
   await host.click('lan-cfg-toggle');
 
   // The lobby publishes the selected district before its scene finishes loading.
@@ -174,10 +198,31 @@ async function exerciseRoom(win, options, out, lan, report, check) {
     !document.querySelector('[data-testid="lan-start"]').closest('[inert]')`, 'host map ready to start');
   await host.click('lan-start');
   const first = await host.playing('harbor', 1);
+  async function exerciseAudio(page, role) {
+    // A straight walk hits cover after just 0.64 m at one harbor spawn.
+    // The diagonal gives a full stride from every spawn.
+    const before = await page.run(`
+      trace.audio = { contacts:0, rifles:0, casings:0 };
+      __emberLanProbe.hold(['forward','right']);
+      __emberLanProbe.scope().ammo
+    `);
+    await delay(950);
+    await page.run('__emberLanProbe.hold([])');
+    await delay(300);
+    await page.run("trace.audio.walk = trace.audio.contacts; __emberLanProbe.hold(['jump','fire'])");
+    await delay(950);
+    await page.run('__emberLanProbe.hold([])');
+    await delay(350);
+    const cues = await page.run('({...trace.audio, ammo:__emberLanProbe.scope().ammo})');
+    const spent = before - cues.ammo;
+    check(role + ' schedules sampled footfalls and rifle fire',
+      cues.walk>0 && cues.contacts===cues.walk+2 && spent>0 && cues.rifles===spent && cues.casings>0, {...cues,spent});
+  }
   check('private loading before layout and play', await host.run('trace.loads.includes(trace.match)'));
   const escape = () => host.run("window.dispatchEvent(new KeyboardEvent('keydown', {code:'Escape'}))");
   await host.run('window.__emberLanProbe.enter()');
   await host.wait("document.querySelector('.eq-ui').dataset.screen === 'playing'", 'host controls');
+  await exerciseAudio(host, 'host');
   await escape();
   await host.wait("trace.room.paused && document.querySelector('.eq-ui').dataset.screen === 'pause'", 'solo pause');
   const stopped = await host.run('trace.tick');
@@ -248,6 +293,7 @@ async function exerciseRoom(win, options, out, lan, report, check) {
     await friend.wait(streamEntry, 'visible video ready gate after first frame');
     await friend.run('window.__emberLanProbe.enter()');
     await host.wait('trace.guestActive', 'authoritative friend activation');
+    await exerciseAudio(friend, 'streaming guest');
     const decoded = `document.querySelector('video.game-canvas')?.getVideoPlaybackQuality().totalVideoFrames`;
     await friend.wait(`(${decoded} > 12) || trace.webgl`, 'host video');
     const received = await friend.run(`({width:document.querySelector('video.game-canvas')?.videoWidth,

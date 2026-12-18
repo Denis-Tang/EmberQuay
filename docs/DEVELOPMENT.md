@@ -28,10 +28,11 @@ npm run preview   # 在本机预览 dist/
 | `src/render-budget.js` | 画质档位、渲染分辨率、空闲降帧、自动选档（纯函数，可在 Node 中测试） |
 | `src/map.js` | 余烬港地图 |
 | `src/districts.js` | 浏览器、服务端与桌面自检共用的地图注册表，按需加载场景 |
-| `src/arcade-map.js`、`src/arcade-market.js` | 弧光夜市的碰撞、出生与美术。两张原创广告位于 `public/arcade/`，由 Antigravity 按本图主题生成 |
+| `src/arcade-map.js`、`src/arcade-undercity.js`、`src/cyber-transit.js` | 弧光下城的穿堂、检修台、供电塔、高架、灯下细雨和列车 |
 | `src/ridge-map.js`、`src/ruins-map.js`、`src/garden-map.js` | 雪岭观测站、赤岩遗迹和云端温室。各自定义场景、镜头与碰撞布局 |
 | `src/highland-sky.js` | 三张日景新图独立的光照、空气透视与程序云层 |
-| `src/cyber-map.js`、`src/cyber-*.js` | 夜汐枢纽地图：布局、建筑、道具、霓虹、湿地倒影 |
+| `src/cyber-map.js`、`src/cyber-turbine.js` | 夜汐机厅的步桥、双向叶轮、泵房和回水管 |
+| `src/cyber-architecture.js`、`src/cyber-pavement.js`、`src/cyber-sky.js` | 两图共享的碰撞体与结构外壳、混凝土浇筑纹、光束、湿地与环境光 |
 | `src/world-kit.js`、`src/facades.js`、`src/props.js`、`src/landscape.js` | 程序建模工具、建筑立面、道具、天空与海湾 |
 | `src/bots.js`、`src/bot-model.js`、`src/characters/` | AI 寻路与交战、角色模型与动作 |
 | `src/viewmodel*.js`、`src/knife-viewmodel.js`、`src/scope-designs.js` | 第一人称枪、刀与瞄具 |
@@ -82,16 +83,33 @@ python scripts/compare-shots.py .cache/shots-before .cache/shots-after --diff-ou
 
 ### 地图美术与漫游演示
 
+#### 两张赛博地图的设计依据
+
+先用游戏内眼高判断路线和角色，再看美术。在固定画质下留取改动前后的入口、近景、侧巷和持枪图。缩小画面看轮廓和光影分组，转成灰度看人物，原尺寸复核材质、接缝、管线和掩体。上线前的硬指标见[赛博地图门禁](../verification/regression-gates.md#赛博地图的美术与角色辨识门禁)。玩家能否一眼认路、愿不愿再回来，留给试玩评审。
+
+| 参考资料 | 采用的方法 | 在游戏中的取舍 |
+|---|---|---|
+| [CGWORLD 采访 CDPR 开发团队](https://cgworld.jp/article/202306-cyberpunk2077.html) 和 [《赛博朋克 2077》夜之城图集](https://www.cyberpunk.net/us/en/cyberpunk-2077) | 按街区用途确定材料、线条形状和细节分布。对照屋顶近景、城市剪影和广告层级 | 下城用高架、垂直供电母线、成片的高层机房组织城市尺度。机厅用承重肋、嵌入式涡轮与水管划分空间 |
+| [TRIGGER 的美术设定分类](https://www.st-trigger.co.jp/news/2080/)、[官方视觉图](https://www.cyberpunk.net/en/edgerunners) 与 [Netflix 分集画面](https://www.netflix.com/title/81054853) | 角色、场景和道具分别定色，用大色块、锐利切面和小面积高亮建立焦点 | 下城冷色高楼分层，玫红电缆串起跨街设备。小灯集中成组，低处给人物留出整面背景 |
+| [Roger Deakins 谈《银翼杀手 2049》的采光与建筑](https://britishcinematographer.co.uk/roger-deakins-cbe-bsc-asc-blade-runner-2049/) | 先设计混凝土体块和开口，再让环境光、暖光和空气透视交代尺度 | 机厅用深窗、轮缘漏光与湿地反光标方向。雾主要拉开远景，避免在枪线上遮人 |
+| [Riot 的地图制作流程](https://playvalorant.com/en-us/news/dev/the-art-of-valorant-map-environments/) 与 [角色着色和可读性](https://technology.riotgames.com/news/valorant-shaders-and-gameplay-clarity) | 先确保转角和人物背板可读，复杂细节尽量高于玩家 | 视点前的高光和碎边有限额，掩体按真实轮廓碰撞。用实机角色与空景配对测量 |
+
+设计侧重按《2077》街区逻辑、《边缘行者》图形节奏、《2049》光与尺度排列。下城取 **50 / 30 / 20**，供电设施在头顶连成一座城市。机厅取 **20 / 5 / 75**，只用巨型机械和厚重结构塑造主体。取消两图的广告贴片、灯箱和商业摊位。比重用于取舍美术方案。
+
+制作时可在 PureRef 按空间、光线、材质和人物整理参考，Blender 按米制预演剖面、曲面和透视，Substance 处理需要独立烘焙的材质。本项目直接在 Three.js 的 `worldKit` 和本地图集中制作，复用材质批处理和碰撞体。用 `shots` 的同机位实拍、`gate:ffa` 的射线和通路采样、`gate:cyber-art` 的像素检查复核，无需额外美术软件或联网取素材。
+
+#### 采集与验收
+
 **先舒缓、后美术。** `npm run gate:comfort` 使用 Node 和无窗口 Chromium 的 SwiftShader 做全图检查，不依赖独立显卡。使用已安装的 Chrome / Edge、`BROWSER_PATH` 指定的 Chromium，或用 `npx playwright-core install chromium --only-shell` 安装项目对应的无窗口浏览器。运行时不要并行测速。规则与失败定位见[视觉舒缓门禁](../verification/regression-gates.md#视觉舒缓门禁)。
 
-换贴图、调墙贴或画新图集时运行 `npm run gate:map-art`，它先运行完整舒缓门禁，再用 Node Canvas 检查材质、图块和画质切换。`-- --maps arcade,cyber` 只缩小后半段的材质检查。新图随注册表自动纳入。具体规则见[地图材质门禁](../verification/regression-gates.md#地图材质门禁)。
+换贴图、调墙贴或画新图集时运行 `npm run gate:map-art`，它先运行[转向纹理稳定性门禁](../verification/regression-gates.md#转向纹理稳定性门禁)（`npm run gate:surface`）、全图舒缓和赛博双图美术门禁，再用 Node Canvas 检查材质、图块和画质切换。`-- --maps arcade,cyber` 只缩小后半段的材质检查。新图随注册表自动纳入。具体规则见[地图材质门禁](../verification/regression-gates.md#地图材质门禁)。
 
-主路和路口的掩体保留原占地和高度。远处靠轮廓、色带和大图案分区，近处看柜内陈列、窗框和浮雕。每处立面沿用原有墙角，玻璃陈列有不透明背板，避免把实墙看成通道。
+下城与机厅调整了掩体和通路，其他地图的掩体保留原占地和高度。两张赛博图用建筑轮廓、设备和光色辨向。近看检查混凝土接缝、管箍、背光和通道净空。可站立的检修台与只能蹲下穿过的管廊都用实战碰撞复核。
 
 | 地图 | 建议先看 | 路线上的区别 |
 |---|---|---|
-| 夜汐枢纽 | 南门双站 | 吊机、灯塔、灯笼对应 01 码头、02 换乘、03 夜市 |
-| 弧光夜市 | 街角面摊和快递街口 | 八种摊位陈列。黄边标出台阶，货箱有不同的格栅和锁扣 |
+| 夜汐机厅 | 涡轮大厅 | 穿过机组下方可走桥底，也可以从两翼连续起跳上桥 |
+| 弧光下城 | 高压母线 | 以供电塔为中心走两侧穿堂，跳上检修台观察侧路 |
 | 余烬港 | 帆船瓷画 | 西岸章鱼、东岸帆船、市场鱼铺，波纹瓷砖沿墙脚延续 |
 | 雪岭观测站 | 散热机组和北部设备区 | 单风扇、双风扇、气象表、采样柜和方位标牌 |
 | 赤岩遗迹 | 翼日石墙 | 翼日、月相、绿洲纹、阶纹。矮台上嵌历法刻度 |
@@ -99,7 +117,7 @@ python scripts/compare-shots.py .cache/shots-before .cache/shots-after --diff-ou
 
 用 `node scripts/compare-map-art.mjs --base 旧版源码目录` 复核。脚本使用相同采样方法检查两版，逐项比较边界、碰撞盒、出生点、原有镜头和布局版本，出现差异时退出码为 1。它还会列出站姿和蹲姿下的遮挡差异与静态网格开销。旧版目录需要能解析项目依赖。可用 `--maps arcade,cyber` 缩小复核范围。几何检查不衡量材质可读性或硬件帧率。
 
-在改图前后各拍一次。普通模式保留每张图的四个原有视角，`--cover` 使用 `scripts/cover-views.mjs` 中的四个街边机位。前后使用相同的浏览器、分辨率和画质。采集命令会拒绝覆盖已有目录。本轮基线是 `4c599f6`，重现时只需在旧版副本里加入当前的 `scripts/capture-quality-shots.mjs` 和 `scripts/cover-views.mjs`，使用同一输出根目录。
+在改图前后各拍一次。普通模式保留每张图的四个原有视角，`--cover` 使用 `scripts/cover-views.mjs` 中的四个街边机位。前后使用相同的浏览器、分辨率和画质。采集命令会拒绝覆盖已有目录。双图演示在 `.cache/cyber-v2` 下保留了前一版和重制版的 1600×900 实机图。
 
 ```bash
 npm run shots -- --out .cache/map-art/hd/before --quality high --size 1920x1080
@@ -111,9 +129,11 @@ node --test scripts/test-map-demo.mjs scripts/test-map-surfaces.mjs scripts/test
 npm run demo:build
 ```
 
-`npm run demo:build` 读取上面四组截图，检查机位、画质和分辨率，使用 ImageMagick 转码为 WebP。可将 `.cache/map-demo/` 作为 HTTP 服务根目录，或直接打开单文件离线版 `.cache/EmberQuay-Maps.html`。用 `npm run demo:build -- --source 目录` 选择另一组截图。用 `python scripts/compare-shots.py .cache/map-art/hd/cover-before .cache/map-art/hd/cover-after --cover` 量化街景变化。大面积重绘会降低 SSIM，视线和通行性应另用 `npm run gate:ffa` 检验。
+`npm run demo:build` 读取上面四组截图，检查机位、画质和分辨率，使用项目已有的 `@napi-rs/canvas` 转码为 WebP。可将 `.cache/map-demo/` 作为 HTTP 服务根目录，或直接打开单文件离线版 `.cache/EmberQuay-Maps.html`。用 `npm run demo:build -- --source 目录` 选择另一组截图。本轮双图可运行 `npm run demo:build -- --source .cache/cyber-v2 --maps arcade,cyber`。不传 `--maps` 仍打包全图。用 `python scripts/compare-shots.py .cache/map-art/hd/cover-before .cache/map-art/hd/cover-after --cover` 量化街景变化。大面积重绘会降低 SSIM，视线和通行性应另用 `npm run gate:ffa` 检验。
 
-街景里点机位名或左右滑动切换视角。自动播放每轮走过六张图，再换下一组机位。前后对比支持拖动分隔线和按住空格查看原版。3D 漫游用拖动转头、WASD 或触摸摇杆移动、空格跳跃、C 蹲下、R 复位。按 M 打开小地图，可点数字前往四个街景机位。为便于观察墙角，所有机位进入漫游时都从地面站姿起步。网页支持直接定位，例如 `#cyber/gates/compare` 和 `#garden/orchids/walk`。
+离线包生成后，用 `npm run verify:visual -- --mode tour --maps arcade,cyber --out .cache/tour-review` 从离线文件抓取街景、对比和 3D 漫游截图。使用新的输出目录，复用静音、无窗口、禁止锁鼠的截图入口。检查页面是否加载到所选地图和模式、图片是否解码、漫游是否回退。该检查不操作键鼠。
+
+街景里点机位名或左右滑动切换视角。自动播放每轮走过所选地图，再换下一组机位。前后对比支持拖动分隔线和按住空格查看原版。3D 漫游用拖动转头、WASD 或触摸摇杆移动、空格跳跃、C 蹲下、R 复位。按 M 打开小地图，可点数字前往四个街景机位。为便于观察墙角，所有机位进入漫游时都从地面站姿起步。网页支持直接定位，例如 `#cyber/gates/compare` 和 `#garden/orchids/walk`。
 
 ### 其他无窗口检查
 

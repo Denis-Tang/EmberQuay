@@ -8,7 +8,7 @@ Ember Quay is a free, open-source first-person arena shooter. **The host install
 
 **[Download Windows Release · v1.4.1](https://github.com/Denis-Tang/EmberQuay/releases/download/v1.4.1/EmberQuay-Setup-1.4.1.exe)** · [Play with Friends](#play-with-friends) · [Six Arenas](#six-arenas) · [Latest Release & Notes](https://github.com/Denis-Tang/EmberQuay/releases/latest)
 
-![Arc Market in-game view with neon radio tower at center flanked by stalls and cargo decks](docs/images/arc-market.png)
+![Arc Undercity in-game view with a power stack beneath a skyway and neon reflected in the street](docs/images/arc-undercity.webp)
 
 ## What's New in 1.4.1?
 
@@ -41,15 +41,15 @@ No need to wait for a full lobby — friends can drop in mid-match whenever a se
 Matches run for up to **5 minutes**, or end early when someone reaches **30 eliminations**. When time expires, players are ranked by eliminations, with fewer deaths breaking ties. Respawns take roughly 2 seconds — no sitting out rounds.
 
 - **Great solo, too.** Want to learn the lanes first? Click **Start Match** in Solo mode to spar against 6 AI bots by default (fully playable offline).
-- **Take another angle.** In Arc Market, drop off the cargo decks straight onto the central radio stand, or slip through the service alleys behind the stalls to flank from the far side.
+- **Take another angle.** In Arc Undercity, jump up to the service deck below the power stack or flank through the substations.
 - **Build your own loadout.** Open **Loadout** or launch the **3D Armory Showcase** to customize gloves, rifles, snipers, and butterfly knife finishes. Cosmetics never alter gameplay stats. Crosshair, sensitivity, and keybindings are all customizable; live **中文 / English** interface switching is available in [Preview builds](https://github.com/Denis-Tang/EmberQuay/releases).
 
 ## Six Arenas
 
-| Arc Market · 弧光夜市 | Night Tide · 夜汐枢纽 |
+| Arc Undercity · 弧光下城 | Tideworks · 夜汐机厅 |
 | :--- | :--- |
-| ![Arc Market first-person lane through neon rooftop stalls](docs/images/arcade-lane.png) | ![Night Tide rain-slicked alley reflecting neon signage](docs/images/night-tide-alley.jpg) |
-| Weave between midnight stalls and vault onto twin cargo decks. | Follow neon reflections across rain-soaked transit alleys. |
+| ![First-person view down the wet eastern alley in Arc Undercity](docs/images/undercity-lane.webp) | ![The amber turbine between two pump houses in Tideworks](docs/images/tideworks.webp) |
+| Cut through a substation to reach the street beneath the skyway. | Pass beneath the turbine, then climb the bridge or spring an ambush from below. |
 | **Ember Quay · 余烬港** | **Sky Bloom · 云端温室** |
 | ![Ember Quay stone walkway beneath laundry lines toward the clocktower plaza](docs/images/ember-quay-square.jpg) | ![Sky Bloom glass conservatory dome with giant blossoms and curved walkways](docs/images/garden-vista.png) |
 | Step through the stone arch into a sunlit clocktower square. | Circle the curved floral galleries beneath the glass conservatory dome. |

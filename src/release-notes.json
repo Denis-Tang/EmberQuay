@@ -23,6 +23,30 @@
       "thanks": "Thanks for joining us at Ember Quay. Have fun out there!"
     }
   },
+  "1.4.1-preview.5": {
+    "zh": {
+      "title": "转身时，墙面纹理更稳了",
+      "items": ["修复了弧光下城和夜汐机厅转动视角时，墙面水渍、颗粒和接缝跳动的问题。"],
+      "thanks": "谢谢你们拍下问题画面，帮我们找到了原因！"
+    },
+    "en": {
+      "title": "Steadier walls as you turn",
+      "items": ["Fixed stains, grain and seams shifting on walls as you turn in Arc Undercity and Tideworks."],
+      "thanks": "Thanks for sharing footage that helped us track this down!"
+    }
+  },
+  "1.4.1-preview.4": {
+    "zh": {
+      "title": "雨夜下城见，还是机厅桥上见？",
+      "items": ["弧光夜市变成了弧光下城。穿过变电站绕后，或连跳两级抢下检修台。", "夜汐枢纽变成了夜汐机厅。涡轮下方有两条路，跳上步桥或从桥底突袭。", "撤掉了柱子上的广告，把亮灯移到高处，让对手的轮廓更清楚。", "和朋友联机前，记得一起更新到这一版。"],
+      "thanks": "谢谢你来试新地图，祝你在下个转角抢到先手！"
+    },
+    "en": {
+      "title": "Meet in the rain or on the turbine bridge?",
+      "items": ["Arc Market is now Arc Undercity. Flank through a substation or jump twice to take the service deck.", "Night Tide is now Tideworks. Climb the bridge beneath the turbine or ambush rivals from below.", "We removed the pillar ads and raised the bright lights to help opponents stand out.", "Update together before joining a LAN match with friends."],
+      "thanks": "Thanks for trying the new maps. Enjoy the hunt around the next corner!"
+    }
+  },
   "1.4.1-preview.3": {
     "zh": {
       "title": "什么时候更新，你说了算",

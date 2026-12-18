@@ -66,7 +66,7 @@ h1{font-size:clamp(2.625rem,4.2vw,5.25rem);line-height:1.2;font-weight:800;lette
 #shots{padding:0 .9rem;gap:.68rem}
 #shots svg{color:var(--accent);width:1.06rem}
 #counter{font:600 .875rem/1.3 Arial,sans-serif;letter-spacing:.02em;color:#c0c8d1;padding-left:.78rem;border-left:1px solid #ffffff38}
-.maps{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:var(--gap);padding-block:clamp(15px,2.3vh,30px);border-top:1px solid #ffffff19;background:#0d1218}
+.maps{display:grid;justify-content:center;grid-template-columns:repeat(min(6,var(--map-count)),minmax(0,21rem));gap:var(--gap);padding-block:clamp(15px,2.3vh,30px);border-top:1px solid #ffffff19;background:#0d1218}
 .tile{display:flex;position:relative;overflow:hidden;isolation:isolate;justify-content:flex-start;align-items:flex-end;border:1px solid #ffffff26;border-radius:10px;background:#202b39;aspect-ratio:1.96;min-height:5.6rem;max-height:clamp(100px,14vh,200px);width:100%;text-align:left}
 .tile img,.tile:after{position:absolute;inset:0;width:100%;height:100%;z-index:-1;pointer-events:none}
 .tile img{object-fit:cover;transition:transform .32s,filter .24s;filter:brightness(.85)}
@@ -181,7 +181,7 @@ dd{margin-top:.22rem;font-size:1rem;color:#e2e6eb;line-height:1.7}
   .modes button svg{width:1.05rem}
   .utilities .icon{width:2.4rem;height:2.4rem}
   .utilities svg{width:1.24rem}
-  .maps{grid-template-columns:repeat(3,minmax(0,1fr));padding-block:.8rem;gap:8px}
+  .maps{grid-template-columns:repeat(min(3,var(--map-count)),minmax(0,1fr));padding-block:.8rem;gap:8px}
   .maps .tile{aspect-ratio:1.74;min-height:4.3rem;max-height:6rem;border-radius:7px}
   .maps .tile span{font-size:.875rem;margin:.44rem .6rem}
   .tile[aria-pressed=true]:before{display:none}
@@ -246,7 +246,7 @@ dd{margin-top:.22rem;font-size:1rem;color:#e2e6eb;line-height:1.7}
   .modes button{padding:.45rem .65rem;font-size:.875rem}
   .utilities{gap:0}
   .utilities .icon{width:2.1rem}
-  .maps{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));padding-block:8px;gap:6px}
+  .maps{display:grid;grid-template-columns:repeat(min(6,var(--map-count)),minmax(0,11rem));padding-block:8px;gap:6px}
   .maps .tile{min-height:0;height:3.6rem;aspect-ratio:auto}
   .tile span,.maps .tile span{font-size:.82rem;letter-spacing:0;margin:.35rem}
   .bottom{bottom:.65rem;flex-wrap:nowrap;gap:.4rem}

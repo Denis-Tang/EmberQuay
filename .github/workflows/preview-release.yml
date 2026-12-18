@@ -6,7 +6,7 @@ on:
       version:
         description: 'Preview semver version (must match x.y.z-preview.n, e.g. 1.4.0-preview.1)'
         required: true
-        default: '1.4.1-preview.3'
+        default: '1.4.1-preview.5'
         type: string
       notes:
         description: 'Optional extra changelog note for this preview build'
@@ -28,7 +28,7 @@ jobs:
   package-windows-preview:
     name: Build & Publish Windows Preview
     runs-on: windows-latest
-    timeout-minutes: 50
+    timeout-minutes: 90
     env:
       PREVIEW_VERSION: ${{ inputs.version }}
       PREVIEW_NOTES: ${{ inputs.notes }}

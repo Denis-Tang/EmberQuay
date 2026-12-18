@@ -34,7 +34,7 @@ function checkQuality(scene, textures) {
   }
 }
 
-function inspect(scene, sources) {
+function inspect(scene, sources, id) {
   const textures = new Map(), canvases = new Set();
   let walls = 0, tiles = 0;
   scene.traverseVisible(mesh => {
@@ -46,6 +46,10 @@ function inspect(scene, sources) {
     const sign = ranges.some(r => r.kind === 'sign' || r.part === 'backlit' ||
       r.part === 'framed-artwork' || r.primitive === 'painted-sign-face');
     const label = sources.get(mat.map) ?? (mesh.name || mat.name);
+    if (id === 'arcade' || id === 'cyber') {
+      assert.ok(!wall && !sign && !panels.length && !sources.has(mat.map),
+        id+' must use architecture and physical fixtures, found a wall graphic or sign on '+label);
+    }
     if (wall) {
       checkWall(mesh, wall.part);
       walls += ranges.length;
@@ -112,7 +116,7 @@ async function run(maps) {
       const map = createMap(scene);
       await map.ready;
       for (const [texture, url] of sources) assert.ok(texture.image?.width > 0, `${url}: texture not ready`);
-      console.log(`PASS ${id} — ${inspect(scene, sources)}`);
+      console.log(`PASS ${id} — ${inspect(scene, sources, id)}`);
     } catch (error) {
       throw new Error(`Map material gate failed for ${id}: ${error.message}`, {cause: error});
     } finally {

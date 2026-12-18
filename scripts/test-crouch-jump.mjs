@@ -40,7 +40,7 @@ for (const fps of [30,60,120,144]) {
 
 // Approach the south face of an authored collider from rest.
 for (const [id,x,edge,top] of [
-  ['arcade',3.7,12,1.26], ['cyber',-19.8,4.7,1.18], ['harbor',9.8,-5.52,.98],
+  ['arcade',4.3,13.8,1.26], ['cyber',-19.8,4.7,1.18], ['harbor',9.8,-5.52,.98],
   ['ridge',-5.2,-4.9,1.24], ['ruins',-4.4,-10.7,1.22], ['garden',4.4,18.8,1.22],
 ]) {
   test(`${id} ground to ${top} with crouch jump only`, async () => {

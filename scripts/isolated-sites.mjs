@@ -59,7 +59,6 @@ export async function westWall(id) {
 
 const pose=(x,z,yaw)=>({x,y:0,z,yaw,pitch:-.055});
 async function wallPair(id) {
-  if (id==='cyber') return [pose(-.86,.2,0),pose(-.86,-5.7,Math.PI)];
   const world=await loadLanWorld(id);
   for (const b of world.blocks) {
     if (b.bottom>0 || b.top<1.65 || b.maxX-b.minX<2*BODY_RADIUS || b.maxZ-b.minZ>4) continue;
@@ -100,7 +99,7 @@ export function paths({blocks,spawns,bounds},district){
   }
   assert.ok(spawns.length>=8);const all=flood([id(spawns[0].x,spawns[0].z)]);
   assert.ok(spawns.every(p=>all[id(p.x,p.z)]));
-  // Only Night Tide authors three distinct north-south corridors at these coordinates.
+  // Only Tideworks has three distinct north-south corridors at these coordinates.
   if(district==='cyber')for(const [l,h] of [[-27,-17.5],[-8,9],[17.5,27]]){
     const starts=[];for(let a=l;a<=h;a+=d)starts.push(id(a,17));
     const visited=flood(starts,l,h);assert.ok(starts.some(i=>visited[id(x(i),-17)]),`no north–south route in [${l},${h}]`);

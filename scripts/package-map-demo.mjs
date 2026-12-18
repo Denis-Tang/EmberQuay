@@ -20,7 +20,7 @@ export async function packageOffline(root,outDir,collection) {
     const rel=path.split(sep).join('/');
     const format=mime[extname(path)];
     if(format){
-      const key=/^(art|arcade)\//.test(rel)?'/'+rel:rel;
+      const key=rel.startsWith('art/')?'/'+rel:rel;
       images[key]='data:image/'+format+';base64,'+(await readFile(join(outDir,path))).toString('base64');
     }else if(/^(LICENSE|NOTICE|(?:third-party|character)-licenses\/.*)/.test(rel)){
       notices.push(rel+'\n'+await readFile(join(outDir,path),'utf8'));

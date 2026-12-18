@@ -1,7 +1,7 @@
 import * as T from 'three';
 import {GTAOPass} from 'three/addons/postprocessing/GTAOPass.js';
 import {createHighQualityComposite} from './high-quality-composite.js';
-import {createCyberSky} from './cyber-sky.js';
+import {cityLight,createCyberSky} from './cyber-sky.js';
 import {createTransit} from './cyber-transit.js';
 import {createStreetReflection} from './cyber-reflections.js';
 import {loadDistrict} from './districts.js';
@@ -147,15 +147,15 @@ export function disposeMapScene(scene) {
 // Shared by the match and the walk-through. A tour needs the real sky,
 // lighting, surfaces and collision layout without starting a round.
 export async function createMapScene(district) {
-  const cyber=district==='cyber'||district==='arcade', harbor=district==='harbor', air=highlands[district];
+  const cyber=Boolean(cityLight[district]), harbor=district==='harbor', air=cityLight[district]??highlands[district];
   const scene=new T.Scene();
   scene.background=new T.Color(0xb8c5c5);
   scene.fog=air?.far?new T.Fog(air.fog,air.near,air.far)
-    :new T.FogExp2(air?.fog??(cyber?0x53647a:0xbdc6be),air?.density??(cyber?.011:.0078));
+    :new T.FogExp2(air?.fog??0xbdc6be,air?.density??.0078);
   const camera=new T.PerspectiveCamera(65,1,.12,265);
   camera.rotation.order='YXZ';
   const sunDirection=new T.Vector3(...(air?.direction??[-.52,.75,.35])).normalize();
-  const sun=new T.DirectionalLight(...(air?.sun??(cyber?[0xbcdcff,2.05]:[0xffebd5,3.85])));
+  const sun=new T.DirectionalLight(...(air?.sun??[0xffebd5,3.85]));
   sun.position.copy(sunDirection).multiplyScalar(72);
   sun.castShadow=true;
   Object.assign(sun.shadow.camera,{left:-48,right:48,top:48,bottom:-48,near:8,far:154});
@@ -165,20 +165,20 @@ export async function createMapScene(district) {
   sun.shadow.radius=2.28;
   sun.shadow.autoUpdate=false;
   sun.shadow.needsUpdate=true;
-  scene.add(sun,sun.target,new T.HemisphereLight(...(air?.hemi??(cyber?[0xc1d5ff,0x806888,1.4]:[0xc5daee,0xb6a18d,2.04]))));
-  const bounce=new T.DirectionalLight(...(air?.bounce??(cyber?[0xff95af,.85]:[0xffe9cd,.46])));
+  scene.add(sun,sun.target,new T.HemisphereLight(...(air?.hemi??[0xc5daee,0xb6a18d,2.04])));
+  const bounce=new T.DirectionalLight(...(air?.bounce??[0xffe9cd,.46]));
   bounce.position.set(24,8,-31);scene.add(bounce);
   const {createMap,defaultSpawn,shots}=await loadDistrict(district);
-  const landscape=district==='arcade'?null:cyber?createTransit(scene):harbor?(await import('./landscape.js')).createLandscape(scene,{sunDirection})
+  const landscape=district==='arcade'?createTransit(scene):cyber?null:harbor?(await import('./landscape.js')).createLandscape(scene,{sunDirection})
     :createHighlandSky(scene,district,sunDirection);
-  if(cyber)createCyberSky(scene);
+  if(cyber)createCyberSky(scene,district);
   const map=createMap(scene);
   if(map.ready){
     try { await map.ready; }
     catch(error){ disposeMapScene(scene); throw error; }
   }
-  const streetMirror=district==='cyber'?createStreetReflection(scene):null;
-  return {scene,camera,sun,landscape,map,defaultSpawn,shots,streetMirror,cyber};
+  const streetMirror=cyber?createStreetReflection(scene):null;
+  return {scene,camera,sun,landscape:landscape??map.landscape,map,defaultSpawn,shots,streetMirror,cyber};
 }
 
 export async function createMatchScene(district, {renderReference, effectsRoot, botPool, botCount, botDifficulty, onShot, onKill, onStep}) {

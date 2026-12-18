@@ -223,6 +223,8 @@ export function createArtProbe({scene,camera,renderer,map,getView,getActors}) {
   let previous;
   return {
     schema:'ember-art-probe/v1',inventory,idTable:()=>entries.slice(),
+    // Keep the exact opaque depth mask in the stepped browser for pixel comparisons.
+    worldPixels:()=>raster(scene,camera,'world',renderer.domElement.width,renderer.domElement.height).pixels,
     capture({world=false,viewKey=null,sequence=null}={}){
       // Read the game framebuffer in the SAME JS turn as __ember.step(); no rerender, UI, or JPEG.
       const c=renderer.domElement,view=getView?.();

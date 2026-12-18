@@ -10,19 +10,29 @@ import { launchSilent } from './silent-browser.mjs';
 import { createServer } from 'vite';
 import { gateMaps } from './gate-maps.mjs';
 import { coverViews } from './cover-views.mjs';
+import { surfaceFailures, surfaceRuns } from './sample-surface.mjs';
 import { reportFailures } from './comfort-report.mjs';
+import { cyberStages, checkCyberArt } from './cyber-art.mjs';
 
 
 const { values: opt } = parseArgs({ options: {
   out: { type: 'string' }, quality: { type: 'string', default: 'high' },
   size: { type: 'string', default: '1920x1080' }, maps: { type: 'string' },
-  cover: { type: 'boolean' }, comfort: { type: 'boolean' },
+  surface: { type: 'boolean' }, cover: { type: 'boolean' }, comfort: { type: 'boolean' }, 'cyber-art': { type: 'boolean' },
 } });
-if (opt.comfort) {
+const cyberArt = opt['cyber-art'];
+const fixedRenderer = opt.comfort || cyberArt || opt.surface;
+if (opt.surface) {
+  if (opt.maps || opt.comfort || cyberArt || opt.cover || opt.out || opt.quality !== 'high') throw Error('surface requires fixed views and preset');
+  opt.size = '960x540';
+} else if (cyberArt) {
+  if (opt.maps || opt.comfort || opt.cover || opt.quality !== 'high') throw Error('cyber-art has fixed maps, views and preset');
+  opt.size = '960x540';
+} else if (opt.comfort) {
   if (opt.maps || opt.cover || opt.out || opt.quality !== 'high') throw Error('comfort requires all maps and the standard preset');
   opt.size = '480x270';
 } else if (!opt.out) throw new Error('--out is required');
-const selectedMaps = gateMaps(opt.maps);
+const selectedMaps = gateMaps(cyberArt ? Object.keys(cyberStages).join(',') : opt.maps);
 if (opt.out && existsSync(opt.out)) throw new Error(`refusing to overwrite existing evidence: ${opt.out}`);
 const [width, height] = opt.size.split('x').map(Number);
 const executablePath = [process.env.BROWSER_PATH, 'C:/Program Files/Google/Chrome/Application/chrome.exe',
@@ -38,28 +48,47 @@ let browser;
 const index = { quality: opt.quality, width, height, shots: [] };
 try {
   browser = await launchSilent({ executablePath,
-    ...(opt.comfort && { args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'] }) });
+    ...(fixedRenderer && { args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'] }) });
   if (opt.comfort) console.log(`Visual comfort: Chromium ${browser.version()}, SwiftShader, ${width}x${height}, ${opt.quality}`);
   if (opt.out) await mkdir(opt.out, { recursive: true });
-  for (const map of selectedMaps) {
+  const runs = opt.surface ? surfaceRuns(selectedMaps) : selectedMaps.map(map => ({map, quality:opt.quality}));
+  for (const {map, quality, views} of runs) {
     const context = await browser.newContext({ viewport: { width, height }, deviceScaleFactor: 1, reducedMotion: 'reduce' });
     await context.addInitScript(quality => {
       let a = 0x7151de; Math.random = () => { a = (Math.imul(a, 1664525) + 1013904223) >>> 0; return a / 4294967296; };
       window.__pointerLockAttempts = 0;
       Element.prototype.requestPointerLock = function () { window.__pointerLockAttempts++; return Promise.reject(new Error('forbidden')); };
       try { localStorage.setItem('ember-quay.settings', JSON.stringify({ quality })); } catch {}
-    }, opt.quality);
+    }, quality);
     await context.route('**/*', r => new URL(r.request().url()).origin === url ? r.continue() : r.abort());
     const page = await context.newPage();
     const errors = [];
     page.on('pageerror', e => errors.push(e.message));
-    if (opt.comfort) page.on('console', message => {
+    if (fixedRenderer) page.on('console', message => {
       if (message.type() === 'error' && /WebGL|THREE\.WebGLProgram/i.test(message.text())) errors.push(message.text());
     });
-    await page.goto(`${url}/?map=${map}&verify&stepped`, { waitUntil: 'domcontentloaded' });
-    await page.waitForFunction(() => window.__ember?.snapshot().ready, undefined, { timeout: opt.comfort ? 300000 : 120000 });
+    await page.goto(`${url}/?map=${map}&verify&stepped${cyberArt ? '&art' : ''}`, { waitUntil: 'domcontentloaded' });
+    await page.waitForFunction(() => window.__ember?.snapshot().ready, undefined, { timeout: fixedRenderer ? 300000 : 120000 });
     await page.addStyleTag({ content: '#app > :not(canvas){visibility:hidden!important}' });
-    if (opt.comfort) {
+    if (opt.surface) {
+      const rows = await page.evaluate(async ([id, preset]) => {
+        const { sampleSurface } = await import('/scripts/sample-surface.mjs');
+        return sampleSurface(id, preset);
+      }, [map, quality]);
+      index.shots.push(...rows);
+      console.table(rows.map(row => Object.fromEntries(Object.entries(row).map(([k,v]) =>
+        [k, typeof v === 'number' ? +v.toFixed(4) : v]))));
+    } else if (cyberArt) {
+      const rows = await page.evaluate(async id => {
+        const { sampleCyberArt } = await import('/scripts/cyber-art.mjs');
+        return sampleCyberArt(id);
+      }, map);
+      for (const {view, metrics, png} of rows) {
+        console.log(map + '/' + view, JSON.stringify(metrics));
+        index.shots.push({map, view, metrics});
+        if (opt.out) await writeFile(`${opt.out}/${map}-${view}.png`, Buffer.from(png, 'base64'));
+      }
+    } else if (opt.comfort) {
       const rows = await page.evaluate(async id => {
         const { sampleMap } = await import('/scripts/sample-comfort.mjs');
         return sampleMap(id);
@@ -84,8 +113,18 @@ try {
     if (await page.evaluate(() => window.__pointerLockAttempts)) throw new Error('pointer lock requested');
     if (errors.length) throw new Error(errors.join(' | '));
     await context.close();
+    if (opt.surface) {
+      const failures = surfaceFailures(index.shots.filter(r => r.map === map && r.quality === quality), {map,quality,views});
+      if (failures.length) throw Error('Surface stability failed:\n' + failures.join('\n'));
+    }
   }
-  if (opt.comfort) {
+  if (opt.surface) {
+    console.log(`Surface stability PASS: ${selectedMaps.length} maps, ${index.shots.length} sequences; no pointer lock`);
+  } else if (cyberArt) {
+    const failures = checkCyberArt(index.shots);
+    if (failures.length) throw Error('Cyber art failed:\n' + failures.join('\n'));
+    console.log('Cyber art PASS: arcade + cyber, landmarks and actor contrast; no pointer lock');
+  } else if (opt.comfort) {
     const failures = reportFailures(index.shots);
     if (failures.length) throw Error(`Visual comfort failed:\n${failures.join('\n')}`);
     console.log(`Visual comfort PASS: ${selectedMaps.length} maps, ${index.shots.length} sequences; no pointer lock`);

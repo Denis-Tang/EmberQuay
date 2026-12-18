@@ -1,6 +1,7 @@
 name: Map materials
 
 on:
+  workflow_call:
   pull_request:
     branches: [main]
 
@@ -9,9 +10,13 @@ permissions:
 
 jobs:
   materials:
-    name: Map textures and wall filtering
+    strategy:
+      fail-fast: false
+      matrix:
+        gate: [surface, visuals]
+    name: Map textures and wall filtering (${{ matrix.gate }})
     runs-on: windows-latest
-    timeout-minutes: 35
+    timeout-minutes: 50
     steps:
       - uses: actions/checkout@v4
         with:
@@ -20,5 +25,8 @@ jobs:
         with:
           node-version: 22
       - run: npm ci --ignore-scripts --registry=https://registry.npmjs.org --replace-registry-host=always --no-audit --no-fund
-      - name: Visual comfort on every map, then material checks
-        run: npm run gate:map-art
+      - name: Run map gate
+        run: npm run gate:${{ matrix.gate }}
+      - name: Check materials
+        if: matrix.gate == 'visuals'
+        run: npm run gate:materials

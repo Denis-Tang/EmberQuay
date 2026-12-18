@@ -24,6 +24,8 @@
 
 ## 转向纹理稳定性门禁
 
+GitHub 的 PR 和体验服工作流共用 `map-materials.yml`。两个独立的 Windows 运行器分别执行 `gate:surface` 和 `gate:visuals` 加 `gate:materials`，全部通过才可放行。体验服随后执行版本、桌面、姿态、重放、对局、构建与打包资源检查。单个矩阵任务不能代替完整检查。
+
 `npm run gate:surface` 通过 `gate:cyber-art` 纳入 `gate:map-art`、正式版和体验服构建、离线 Demo 与主回归。任何机位失败即停止构建。复现用相同 Chromium 版本及 `npm run shots -- --surface`，沿用无输入、静音、固定随机种子与 SwiftShader。开发预览不能代替门禁。
 
 - 每张注册地图用极清档测出生点、街巷、立面。两张工业区额外用自动画质可能选到的 high、balanced、fast 测外墙、塔楼、泵房及对照面。地图重排后要复核 `scripts/sample-surface.mjs` 中的视线是否仍落在目标上。

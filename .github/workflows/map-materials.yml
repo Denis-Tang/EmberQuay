@@ -1,12 +1,15 @@
 name: Map materials
 
 on:
-  workflow_call:
   pull_request:
     branches: [main]
 
 permissions:
   contents: read
+
+concurrency:
+  group: map-materials-pr-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
 
 jobs:
   materials:
@@ -25,6 +28,8 @@ jobs:
         with:
           node-version: 22
       - run: npm ci --ignore-scripts --registry=https://registry.npmjs.org --replace-registry-host=always --no-audit --no-fund
+      - name: Check preview reuse rules
+        run: node --test scripts/test-preview-map-gate.mjs
       - name: Run map gate
         run: npm run gate:${{ matrix.gate }}
       - name: Check materials

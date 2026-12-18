@@ -1,6 +1,7 @@
-// Package only the map viewer, its six district assets and matched screenshots.
+// Package only the map viewer, its district assets and matched screenshots.
 // The application, player settings and LAN server are never served by this build.
-import {execFileSync} from 'node:child_process';
+import {createCanvas,loadImage} from '@napi-rs/canvas';
+import {gateMaps} from './gate-maps.mjs';
 import {copyFile, lstat, mkdir, open, readFile, writeFile} from 'node:fs/promises';
 import {isDeepStrictEqual,parseArgs} from 'node:util';
 import {resolve, join} from 'node:path';
@@ -10,7 +11,9 @@ import {readCollection} from '../map-demo/collection.mjs';
 import {packageOffline} from './package-map-demo.mjs';
 
 const root=fileURLToPath(new URL('..',import.meta.url));
-const {values:{source}}=parseArgs({options:{source:{type:'string',default:resolve(root,'.cache/map-art/hd')}}});
+const {values:{source,maps}}=parseArgs({options:{
+  source:{type:'string',default:resolve(root,'.cache/map-art/hd')}, maps:{type:'string'},
+}});
 const outDir=resolve(root,'.cache/map-demo');
 async function readIndex(dir) {
   const path=join(source,dir,'shots.json');
@@ -31,7 +34,7 @@ async function checkImage(path,width,height){
       throw new Error('Invalid PNG or mismatched screenshot dimensions at '+path);
   }finally{await file.close();}
 }
-const collection=await readCollection();
+const collection=await readCollection(maps?gateMaps(maps):undefined);
 const files=[];
 for (const prefix of ['cover-','']) {
   const snapshots=await Promise.all(['before','after'].map(tag=>readIndex(prefix+tag)));
@@ -54,8 +57,6 @@ for (const prefix of ['cover-','']) {
     }
   }
 }
-const convert=process.platform==='win32'?'magick':'convert';
-execFileSync(convert,['-version']);
 await build({
   root:join(root,'map-demo'), publicDir:join(root,'public'), configFile:false, base:'./',
   define:{__COLLECTION__:JSON.stringify(collection)},
@@ -65,8 +66,18 @@ for(const file of ['LICENSE','NOTICE'])await copyFile(join(root,file),join(outDi
 for(const tag of ['before','after','thumb'])await mkdir(join(outDir,tag),{recursive:true});
 for(const {file,dir,tag} of files){
   const input=join(source,dir,file),name=file.replace('.png','.webp');
-  execFileSync(convert,[input,'-strip','-quality','91',join(outDir,tag,name)]);
-  if(tag==='after')execFileSync(convert,[input,'-thumbnail','384x216','-strip','-quality','84',join(outDir,'thumb',name)]);
+  const image=await loadImage(input);
+  async function encode(folder,width,height,quality){
+    const canvas=createCanvas(width,height),ctx=canvas.getContext('2d');
+    ctx.imageSmoothingQuality='high';
+    ctx.drawImage(image,0,0,width,height);
+    await writeFile(join(outDir,folder,name),await canvas.encode('webp',quality));
+  }
+  await encode(tag,image.width,image.height,91);
+  if(tag==='after'){
+    const scale=Math.min(384/image.width,216/image.height);
+    await encode('thumb',Math.round(image.width*scale),Math.round(image.height*scale),84);
+  }
 }
 await writeFile(join(outDir,'views.json'),JSON.stringify(collection,null,2)+'\n');
 await packageOffline(root,outDir,collection);

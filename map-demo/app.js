@@ -4,6 +4,8 @@ const maps=__COLLECTION__;
 const $=selector=>document.querySelector(selector);
 const app=$('#app'),slider=$('#split'),picker=$('#picker'),instructions=$('#instructions');
 const offline=Boolean(window.__EQ_IMAGES__);
+$('#maps').style.setProperty('--map-count',maps.length);
+const vista=map=>Math.max(0,map.views.findIndex(v=>v.key==='vista'));
 const locator=createLocator($('#locator'),i=>select(map,i));
 const modes=['view','compare','walk'];
 let map=maps[0],index=0,mode='view',autoplay=false,playTimer,walk,walkModule;
@@ -41,12 +43,12 @@ function replaceIcon(button,icon,label){
 function pause(){
   clearTimeout(playTimer);autoplay=false;
   $('#play').setAttribute('aria-pressed','false');
-  replaceIcon($('#play'),'play','连续播放六张地图');
+  replaceIcon($('#play'),'play','连续播放所有地图');
 }
 function scheduleNext(){
   clearTimeout(playTimer);
   if(!autoplay)return;
-  // Show every district in the first half minute. Manual paging stays local.
+  // Visit each district once per viewpoint. Manual paging stays local.
   const next=maps[(maps.indexOf(map)+1)%maps.length];
   const i=next===maps[0]?(index+1)%next.views.length:index;
   preload(imageURL(next.id,next.views[i].key,'after')).catch(()=>{});
@@ -62,7 +64,7 @@ function tile(title,src,select){
   return button;
 }
 const mapButtons=maps.map(item=>{
-  const btn=tile(item.name,imageURL(item.id,item.views[0].key,'thumb'),()=>select(item,0));
+  const btn=tile(item.name,imageURL(item.id,item.views[vista(item)].key,'thumb'),()=>select(item,vista(item)));
   $('#maps').append(btn);
   return btn;
 });
@@ -191,10 +193,10 @@ function select(next,i,nextMode=mode){
 function followHash(){
   const [id,key,presentation]=location.hash.slice(1).split('/');
   const next=maps.find(item=>item.id===id)??maps[0];
-  select(next,Math.max(0,next.views.findIndex(v=>v.key===key)),modes.includes(presentation)?presentation:'view');
+  select(next,key?Math.max(0,next.views.findIndex(v=>v.key===key)):vista(next),modes.includes(presentation)?presentation:'view');
 }
 function cycle(delta,changeMap=false){
-  if(changeMap)select(maps[(maps.indexOf(map)+delta+maps.length)%maps.length],0);
+  if(changeMap)select(maps[(maps.indexOf(map)+delta+maps.length)%maps.length],index);
   else select(map,(index+delta+map.views.length)%map.views.length);
 }
 function expand(open){

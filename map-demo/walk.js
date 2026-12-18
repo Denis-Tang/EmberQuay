@@ -15,7 +15,7 @@ export function createWalkView({canvas,stick,duck,jump,reset,locator,onError}) {
   // District textures use the game's root paths. Keep them beside the tour
   // even if its static directory is mounted below the origin's root.
   T.DefaultLoadingManager.setURLModifier(url=>{
-    if(!url.startsWith('/art/')&&!url.startsWith('/arcade/'))return url;
+    if(!url.startsWith('/art/'))return url;
     return window.__EQ_IMAGES__?.[url]??'.'+url;
   });
   const renderer=new T.WebGLRenderer({canvas,antialias:true,powerPreference:'high-performance'});

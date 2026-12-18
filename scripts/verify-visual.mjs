@@ -6,15 +6,17 @@
 //
 // Usage:
 //   npm run verify:visual -- --out .cache/visual-check [--mode base|full] [--maps all]
+//   npm run verify:visual -- --mode tour --maps arcade,cyber --out .cache/tour-review
 //   npm run verify:visual -- --stage --out .cache/knife/background --size 1600x1000
 //   npm run verify:visual -- --knife preview.html --out .cache/knife/review [--frames]
 import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { parseArgs } from 'node:util';
+import { pathToFileURL } from 'node:url';
 import { launchSilent } from './silent-browser.mjs';
 import { createServer } from 'vite';
-import { loadDistrict } from '../src/districts.js';
+import { districtInfo, loadDistrict } from '../src/districts.js';
 import { gateMaps } from './gate-maps.mjs';
 import { visualStaging } from './visual-staging.mjs';
 
@@ -44,6 +46,15 @@ const executablePath = [
 if (!executablePath) throw new Error('No Chromium executable found');
 
 const server = await createServer({
+  // A fulfilled navigation has no loopback address space in recent Chromium.
+  // Serve the fixture from Vite so imports have the same origin as the game.
+  plugins: [{ name: 'hud-motion-fixture', configureServer(dev) {
+    dev.middlewares.use('/hud-check', (_req, response) => {
+      response.setHeader('Content-Type', 'text/html; charset=utf-8');
+      response.end('<!doctype html><html lang="zh"><meta charset="utf-8">' +
+        '<link rel="stylesheet" href="/src/style.css"><div id="app"></div></html>');
+    });
+  } }],
   cacheDir: 'node_modules/.vite-visual',
   mode: 'development',
   logLevel: 'error',
@@ -87,10 +98,6 @@ async function newSafePage(browserInstance) {
 async function checkHudMotion(browserInstance) {
   const { context, page, errors } = await newSafePage(browserInstance);
   try {
-    await page.route(url + '/hud-check', route => route.fulfill({
-      contentType: 'text/html', body: '<!doctype html><html lang="zh"><meta charset="utf-8">' +
-        '<link rel="stylesheet" href="/src/style.css"><div id="app"></div></html>',
-    }));
     await page.goto(url + '/hud-check');
     await page.evaluate(async () => {
       const { createUI } = await import('/src/ui.js');
@@ -144,7 +151,9 @@ async function checkHudMotion(browserInstance) {
 try {
   browser = await launchSilent({ executablePath });
   await mkdir(opt.out, { recursive: true });
-  if (opt.knife || opt.stage) {
+  if (mode === 'tour') {
+    await captureTour();
+  } else if (opt.knife || opt.stage) {
     const { captureKnifeReview } = await import('./knife-review/verify.mjs');
     await captureKnifeReview(await newSafePage(browser), url, opt, report);
   } else {
@@ -155,6 +164,33 @@ try {
 } finally {
   await browser?.close();
   await server.close();
+}
+
+// Use the self-contained file and its documented hash links. Check that a
+// failed WebGL load didn't quietly fall back to the still photograph.
+async function captureTour() {
+  const tour = pathToFileURL('.cache/EmberQuay-Maps.html').href;
+  for (const map of maps) {
+    const {context, page, errors} = await newSafePage(browser);
+    try {
+      await page.route(tour, route => route.continue());
+      for (const view of ['view', 'compare', 'walk']) {
+        await page.goto(tour + '#' + map + '/vista/' + view);
+        await page.waitForFunction(([name, view]) => {
+          const {ready, mode} = document.querySelector('#app').dataset;
+          const hd = id => document.querySelector(id).naturalWidth > 384;
+          return ready === 'true' && mode === view && document.querySelector('#name').textContent === name &&
+            (view === 'walk' ? document.querySelector('#world').width > 300 :
+              hd('#after') && (view !== 'compare' || hd('#before')));
+        }, [districtInfo(map).name, view]);
+        const file = map + '-' + view + '.png';
+        await page.screenshot({path: opt.out + '/' + file, animations:'disabled'});
+        assert.equal(await page.evaluate(() => window.__pointerLockAttempts), 0);
+        assert.deepEqual(errors, []);
+        report.shots.push(file);
+      }
+    } finally { await context.close(); }
+  }
 }
 
 async function captureStandard() {

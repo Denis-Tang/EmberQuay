@@ -4,19 +4,19 @@ import { isEnglish } from './i18n.js';
 // here constructs a scene or loads geometry until a district has been chosen.
 const districts = [
   {
-    id: 'arcade', name: '弧光夜市', en: 'ARC MARKET', code: 'AM', number: '06',
-    chapter: '夜市 / ARC MARKET', radar: '夜市图',
-    description: '从双层货台跃入霓虹街市，绕过电台，穿梭于深夜商铺之间。',
-    enName: 'Arc Market', enChapter: 'SECTOR 06 / ARC MARKET', enRadar: 'MARKET',
-    enDescription: 'Drop from stacked cargo decks into the neon night market, flank the radio tower, and weave through late-night stalls.',
+    id: 'arcade', name: '弧光下城', en: 'ARC UNDERCITY', code: 'AU', number: '06',
+    chapter: '下城 / ARC UNDERCITY', radar: '下城图',
+    description: '沿霓虹灯下的积水奔向供电塔，跳上检修台，或穿过变电站绕后。',
+    enName: 'Arc Undercity', enChapter: 'SECTOR 06 / ARC UNDERCITY', enRadar: 'UNDERCITY',
+    enDescription: 'Race down the flooded street to the power stack. Scale its service deck or flank through the substations.',
     load: () => import('./arcade-map.js'),
   },
   {
-    id: 'cyber', name: '夜汐枢纽', en: 'NIGHT TIDE', code: 'NT', number: '02',
-    chapter: '枢纽 / NIGHT TIDE', radar: '枢纽图',
-    description: '穿行霓虹街巷，与 AI 对手争夺夜汐枢纽。',
-    enName: 'Night Tide', enChapter: 'SECTOR 02 / NIGHT TIDE', enRadar: 'HUB',
-    enDescription: 'Weave through rain-slick neon alleys and battle rivals across the Night Tide transit hub.',
+    id: 'cyber', name: '夜汐机厅', en: 'TIDEWORKS', code: 'TW', number: '02',
+    chapter: '机厅 / TIDEWORKS', radar: '机厅图',
+    description: '穿过巨型涡轮下的机厅，从两翼跃上步桥，或潜入桥底突袭。',
+    enName: 'Tideworks', enChapter: 'SECTOR 02 / TIDEWORKS', enRadar: 'TURBINE',
+    enDescription: 'Pass beneath the giant turbine. Climb the service bridge from either side or ambush your rivals from below.',
     load: () => import('./cyber-map.js'),
   },
   {

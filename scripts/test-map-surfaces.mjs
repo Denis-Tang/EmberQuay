@@ -73,7 +73,6 @@ for(const id of GATE_MAPS){
     assert.ok(checks.length>0);
     for(const check of checks)assert.deepEqual(check.errors,[]);
     let inlays=0;
-    const kioskWindows=new Set();
     let batches=0,vertices=0,triangles=0,bytes=0,extras=0,extraTriangles=0;
     scene.traverse(mesh=>{
       const name=mesh.material?.name;
@@ -84,9 +83,6 @@ for(const id of GATE_MAPS){
         assert.equal(transparent,false);
         assert.ok(map.image.width<=2048&&map.image.height<=2048);
         for(const value of uv.array)assert.ok(value>0&&value<1);
-        for(const panel of panels){
-          if(panel.group.startsWith('stand-')&&!panel.designKey.startsWith('board-'))kioskWindows.add(panel.designKey);
-        }
       }
       if(!name?.startsWith('World / ')&&name!=='Night Tide / rain-polished station paving'&&name!=='Night Tide / precast panels'){
         if(mesh.isMesh){
@@ -106,10 +102,10 @@ for(const id of GATE_MAPS){
       assert.ok(attributes.normal.normalized&&attributes.color.normalized);
     });
     assert.ok(inlays<=1,'painted wall details share a single batch per map');
-    if(['cyber','arcade','harbor','ridge','garden'].includes(id))assert.equal(inlays,1);
-    if(id==='arcade')assert.equal(kioskWindows.size,8,'each free-standing shop needs its own display');
+    if(['harbor','ridge','garden'].includes(id))assert.equal(inlays,1);
+    if(id==='arcade'||id==='cyber')assert.equal(inlays,0,'no pasted panels in the industrial districts');
     t.diagnostic(`${batches} batches, ${triangles} triangles, ${vertices} vertices, ${bytes} bytes including indices`);
-    const budget={harbor:[159,992661,52_000_000],cyber:[68,99616,4_500_000]}[id];
+    const budget={harbor:[159,992661,52_000_000],arcade:[68,103740,4_500_000],cyber:[48,88764,4_500_000]}[id];
     if(budget){
       assert.equal(batches,budget[0],'every static world batch must be accounted for');
       assert.equal(triangles,budget[1],'preserve the complete surface geometry');
@@ -117,6 +113,8 @@ for(const id of GATE_MAPS){
     }else{
       t.diagnostic(`${id}: 无基线，静态批次、三角形和总字节预算未评定`);
       assert.ok(batches>0&&triangles>0);
+    }
+    if(id!=='harbor'){
       assert.equal(batches+extras,stat.batches);
       assert.equal(triangles+extraTriangles,stat.triangles);
     }

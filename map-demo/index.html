@@ -4,8 +4,8 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
   <meta name="theme-color" content="#0d1218">
-  <title>余烬港 · 六图漫游</title>
-  <meta name="description" content="走进余烬港的六张地图，从 48 个机位看改造前后的街景，也可以进入 3D 场景自由探索。">
+  <title>余烬港 · 地图漫游</title>
+  <meta name="description" content="对比余烬港改造前后的街景，或走进 3D 场景，自由探索各条路线。">
   <link rel="icon" href="/icon.svg">
   <link rel="stylesheet" href="./style.css">
 </head>
@@ -92,7 +92,7 @@
           <p id="note"></p>
         </div>
         <div class="shot-tools">
-          <button class="icon play" id="play" aria-label="连续播放六张地图" title="连续播放六张地图" aria-pressed="false"><svg><use href="#i-play"/></svg></button>
+          <button class="icon play" id="play" aria-label="连续播放所有地图" title="连续播放所有地图" aria-pressed="false"><svg><use href="#i-play"/></svg></button>
           <div class="pager">
             <button id="prev" title="上一个机位" aria-label="上一个机位"><svg><use href="#i-next"/></svg></button>
             <button id="shots" aria-haspopup="dialog" aria-label="选择机位" title="选择机位">
@@ -115,7 +115,7 @@
   <dialog id="instructions" aria-labelledby="help-title">
     <div class="dialog-head"><h2 id="help-title">查看方式</h2><button class="icon close" aria-label="关闭"><svg><use href="#i-close"/></svg></button></div>
     <dl>
-      <dt>切换街景</dt><dd>点缩略图换地图，点机位名称查看全部机位。左右滑动或用左右键切换机位，上下键换图。点播放后，每轮约半分钟看遍六张图，再换下一组机位。</dd>
+      <dt>切换街景</dt><dd>点缩略图换地图，点机位名称查看全部机位。左右滑动或用左右键切换机位，上下键换图。点播放后，每个机位停留约五秒，轮流展示各张地图。</dd>
       <dt>前后对比</dt><dd>拖动分隔线，左侧为原版，右侧为新版。按住空格可暂时查看完整原版。标有「参照」的机位展示保留原貌的街景。</dd>
       <dt>3D 漫游</dt><dd>拖动画面转头，用 WASD 或摇杆移动，空格跳跃，按住 C 蹲下。按 M 查看小地图，点数字直达街景机位。按 R 复位，Esc 退出漫游。</dd>
     </dl>

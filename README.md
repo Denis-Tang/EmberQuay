@@ -8,7 +8,7 @@
 
 **[下载 Windows 正式版 · v1.4.1](https://github.com/Denis-Tang/EmberQuay/releases/download/v1.4.1/EmberQuay-Setup-1.4.1.exe)**　·　[和朋友开一局](#和朋友开一局)　·　[六张地图](#六张地图)　·　[最新版本与更新说明](https://github.com/Denis-Tang/EmberQuay/releases/latest)
 
-![弧光夜市实机画面，中央电台亮着霓虹招牌，两侧是商铺和货台](docs/images/arc-market.png)
+![弧光下城实机画面，高架下是供电塔，积水映着两侧的霓虹灯](docs/images/arc-undercity.webp)
 
 ## 1.4.1 有什么新变化？
 
@@ -41,15 +41,15 @@
 每局最多 **5 分钟**，谁先拿到 **30 次击倒**，谁就提前获胜。时间到时按击倒数排名，同分时阵亡更少的人排在前面。阵亡后约 2 秒自动重生，不用坐等下一轮。
 
 - **一个人也能玩。** 想先熟悉路线？在主菜单直接点「开始对局」，默认和 6 个 AI 较量。单机模式可以离线游玩。
-- **换条路试试。** 在弧光夜市，从货台跳下去就能直奔中央电台。也可以钻进商铺背后的小路，从另一边绕回来。
+- **换条路试试。** 在弧光下城，可以连跳两级抢占供电塔下的检修台，也可以穿过变电站底层，从侧巷绕到对手身后。
 - **搭一套自己的外观。** 打开背包，在 3D 展示台里挑选手套、枪械和蝴蝶刀的外观。外观不改变对局数值，准星、灵敏度和键位都能自己调；[体验服](https://github.com/Denis-Tang/EmberQuay/releases)已支持中 / 英界面实时切换。
 
 ## 六张地图
 
-| 弧光夜市 · ARC MARKET | 夜汐枢纽 · NIGHT TIDE |
+| 弧光下城 · ARC UNDERCITY | 夜汐机厅 · TIDEWORKS |
 | :--- | :--- |
-| ![弧光夜市，第一人称视角穿过屋顶摊位](docs/images/arcade-lane.png) | ![夜汐枢纽，雨后的巷道倒映着霓虹灯牌](docs/images/night-tide-alley.jpg) |
-| 在深夜摊档之间穿行，跳上双层货台。 | 顺着积水里的霓虹倒影，穿过雨夜街巷。 |
+| ![弧光下城，第一人称视角穿过积水的东巷](docs/images/undercity-lane.webp) | ![夜汐机厅，两座泵房之间是琥珀色涡轮](docs/images/tideworks.webp) |
+| 从霓虹映亮的背街穿入变电站，绕到高架下。 | 从巨型涡轮下穿过，选择登上步桥或伏击桥下。 |
 | **余烬港 · EMBER QUAY** | **云端温室 · SKY BLOOM** |
 | ![余烬港，晾衣绳下的石板路通向钟楼广场](docs/images/ember-quay-square.jpg) | ![云端温室，玻璃穹顶下的巨型花朵和弧形廊道](docs/images/garden-vista.png) |
 | 走出石拱门，眼前就是洒满阳光的钟楼广场。 | 沿着弧形花廊，绕过穹顶下盛开的巨花。 |

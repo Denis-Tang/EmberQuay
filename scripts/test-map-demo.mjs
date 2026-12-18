@@ -103,3 +103,24 @@ test('tour movement stops at solid walls and uses the same standing, crouching a
   assert.ok(body.grounded);
   assert.throws(()=>startPosition(map,{x:0,z:-.5,yaw:0,pitch:0}));
 });
+
+test('substation passages, power stack steps and both levels of the turbine bridge are traversable',async()=>{
+  const arcade=await loadLanLayout('arcade'), cyber=await loadLanLayout('cyber');
+  function traverse(map,x,z,side,forward,peak=0){
+    const body=startPosition(map,{x,z,yaw:0,pitch:0});
+    let landed=0;
+    for(let frame=0;frame<60*6;frame++){
+      move(map,body,1/60,side,forward,false,body.grounded&&landed<peak);
+      if(body.grounded)landed=Math.max(landed,body.y);
+    }
+    assert.ok(landed>=peak,'reachable height '+peak);
+    assert.ok(body.grounded);
+    return body;
+  }
+  assert.ok(traverse(arcade,-5,-10.7,-1,0).x<-16);
+  assert.ok(traverse(arcade,6,10,1,0).x>17);
+  assert.equal(traverse(arcade,-.6,4.3,0,1,1.36).y,1.36);
+  assert.ok(traverse(cyber,.9,2.5,0,1).z<-10);
+  assert.ok(traverse(cyber,-7.56,-6.8,1,0,2.96).x>9);
+  assert.ok(traverse(cyber,9.38,-6.8,-1,0,2.96).x<-7.5);
+});

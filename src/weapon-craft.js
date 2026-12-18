@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import {
+  carbonTwillGLSL,
   disposeObject3D,
   holoReticleMaterial,
   orientedCylinder,
@@ -144,17 +145,7 @@ export function craftFinish(color, roughness, metalness = 0, {
           float nx11 = mix(n011, n111, f.x);
           return mix(mix(nx00, nx10, f.y), mix(nx01, nx11, f.y), f.z);
         }
-        vec2 eqCarbonTwill2D(vec2 p) {
-          float aa = 1.0 - smoothstep(0.22, 0.82, length(fwidth(p)));
-          vec2 cell = floor(p);
-          vec2 f = fract(p);
-          float diag = mod(cell.x + cell.y, 4.0);
-          float isWarp = step(diag, 1.5);
-          float tow = isWarp > 0.5
-            ? sin(f.x * 3.14159) * (0.86 + 0.14 * sin(f.y * 3.14159))
-            : sin(f.y * 3.14159) * (0.86 + 0.14 * sin(f.x * 3.14159));
-          return vec2((tow - 0.58) * aa, (isWarp * 2.0 - 1.0) * aa);
-        }
+        ${carbonTwillGLSL}
         float eqDiamondGrip2D(vec2 p) {
           float aa = 1.0 - smoothstep(0.25, 0.80, length(fwidth(p)));
           vec2 q = vec2(p.x + p.y, p.x - p.y);

@@ -18,11 +18,14 @@ import { cyberStages, checkCyberArt } from './cyber-art.mjs';
 const { values: opt } = parseArgs({ options: {
   out: { type: 'string' }, quality: { type: 'string', default: 'high' },
   size: { type: 'string', default: '1920x1080' }, maps: { type: 'string' },
-  surface: { type: 'boolean' }, cover: { type: 'boolean' }, comfort: { type: 'boolean' }, 'cyber-art': { type: 'boolean' },
+  viewmodel: { type: 'boolean' }, surface: { type: 'boolean' }, cover: { type: 'boolean' }, comfort: { type: 'boolean' }, 'cyber-art': { type: 'boolean' },
 } });
 const cyberArt = opt['cyber-art'];
-const fixedRenderer = opt.comfort || cyberArt || opt.surface;
-if (opt.surface) {
+const fixedRenderer = opt.comfort || cyberArt || opt.surface || opt.viewmodel;
+if (opt.viewmodel) {
+  if (process.argv.length !== 3) throw Error('viewmodel requires fixed settings');
+  opt.size = '384x216';
+} else if (opt.surface) {
   if (opt.maps || opt.comfort || cyberArt || opt.cover || opt.out || opt.quality !== 'high') throw Error('surface requires fixed views and preset');
   opt.size = '960x540';
 } else if (cyberArt) {
@@ -51,7 +54,7 @@ try {
     ...(fixedRenderer && { args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'] }) });
   if (opt.comfort) console.log(`Visual comfort: Chromium ${browser.version()}, SwiftShader, ${width}x${height}, ${opt.quality}`);
   if (opt.out) await mkdir(opt.out, { recursive: true });
-  const runs = opt.surface ? surfaceRuns(selectedMaps) : selectedMaps.map(map => ({map, quality:opt.quality}));
+  const runs = opt.viewmodel ? [{quality:opt.quality}] : opt.surface ? surfaceRuns(selectedMaps) : selectedMaps.map(map => ({map, quality:opt.quality}));
   for (const {map, quality, views} of runs) {
     const context = await browser.newContext({ viewport: { width, height }, deviceScaleFactor: 1, reducedMotion: 'reduce' });
     await context.addInitScript(quality => {
@@ -67,9 +70,16 @@ try {
     if (fixedRenderer) page.on('console', message => {
       if (message.type() === 'error' && /WebGL|THREE\.WebGLProgram/i.test(message.text())) errors.push(message.text());
     });
-    await page.goto(`${url}/?map=${map}&verify&stepped${cyberArt ? '&art' : ''}`, { waitUntil: 'domcontentloaded' });
-    await page.waitForFunction(() => window.__ember?.snapshot().ready, undefined, { timeout: fixedRenderer ? 300000 : 120000 });
-    await page.addStyleTag({ content: '#app > :not(canvas){visibility:hidden!important}' });
+    if (opt.viewmodel) {
+      await page.route(url + '/', route => route.fulfill({contentType:'text/html', body:'<!doctype html>'}));
+      await page.goto(url);
+      const rows = await page.evaluate(async () => (await import('/scripts/sample-viewmodels.mjs')).sampleViewmodels());
+      index.shots.push(...rows);
+    } else {
+      await page.goto(`${url}/?map=${map}&verify&stepped${cyberArt ? '&art' : ''}`, { waitUntil: 'domcontentloaded' });
+      await page.waitForFunction(() => window.__ember?.snapshot().ready, undefined, { timeout: fixedRenderer ? 300000 : 120000 });
+      await page.addStyleTag({ content: '#app > :not(canvas){visibility:hidden!important}' });
+    }
     if (opt.surface) {
       const rows = await page.evaluate(async ([id, preset]) => {
         const { sampleSurface } = await import('/scripts/sample-surface.mjs');
@@ -95,7 +105,7 @@ try {
       }, map);
       index.shots.push(...rows);
       for (const row of rows) console.log(`${map}/${row.view}/${row.motion}`, JSON.stringify(row.metrics));
-    } else for (const [name, weapon, camera] of opt.cover ? coverViews(map) : views) {
+    } else if (!opt.viewmodel) for (const [name, weapon, camera] of opt.cover ? coverViews(map) : views) {
       const snap = await page.evaluate(([n, w, cam]) => {
         if (cam) __ember.lookAt(cam);
         else __ember.inspect(n, w);
@@ -118,7 +128,19 @@ try {
       if (failures.length) throw Error('Surface stability failed:\n' + failures.join('\n'));
     }
   }
-  if (opt.surface) {
+  if (opt.viewmodel) {
+    const poses = index.shots.filter(r => !r.flat);
+    const patches = index.shots.filter(r => r.flat);
+    const { unstable } = await import('./sample-viewmodels.mjs');
+    const failures = index.shots.filter(unstable);
+    if (!poses.length || !patches.length || failures.length) {
+      console.table(failures.slice(0, 20));
+      throw Error('First-person surface stability failed');
+    }
+    console.log(`Viewmodel PASS: ${new Set(poses.map(r => r.label)).size} loadouts, ${poses.length} poses, ${patches.length} swatches; no pointer lock`);
+    console.log('Worst swatch delta', Math.max(...patches.map(r => r.peak)),
+      'worst pose spikes per 16x16', Math.max(...poses.map(r => r.local)));
+  } else if (opt.surface) {
     console.log(`Surface stability PASS: ${selectedMaps.length} maps, ${index.shots.length} sequences; no pointer lock`);
   } else if (cyberArt) {
     const failures = checkCyberArt(index.shots);

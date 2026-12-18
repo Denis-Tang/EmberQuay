@@ -33,7 +33,7 @@
     "model:ffa": "node scripts/model-ffa.mjs",
     "gate:ffa": "node scripts/gate-ffa.mjs",
     "gate:comfort": "node --test scripts/test-comfort-camera.mjs scripts/test-comfort-metrics.mjs && npm run shots -- --comfort",
-    "gate:surface": "node --test scripts/test-surface.mjs && npm run shots -- --surface",
+    "gate:surface": "node --test scripts/test-surface.mjs && npm run shots -- --viewmodel && npm run shots -- --surface",
     "gate:cyber-art": "npm run gate:surface && npm run gate:visuals",
     "gate:visuals": "npm run gate:comfort && node --test scripts/test-cyber-art.mjs && node scripts/gate-map-art.mjs --maps arcade,cyber && npm run shots -- --cyber-art",
     "gate:map-art": "npm run gate:cyber-art && npm run gate:materials --",

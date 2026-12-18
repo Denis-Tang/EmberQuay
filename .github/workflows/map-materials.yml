@@ -7,6 +7,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: map-materials-pr-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
 jobs:
   materials:
     name: Map textures and wall filtering
@@ -20,5 +24,7 @@ jobs:
         with:
           node-version: 22
       - run: npm ci --ignore-scripts --registry=https://registry.npmjs.org --replace-registry-host=always --no-audit --no-fund
+      - name: Check preview reuse rules
+        run: node --test scripts/test-preview-map-gate.mjs
       - name: Visual comfort on every map, then material checks
         run: npm run gate:map-art

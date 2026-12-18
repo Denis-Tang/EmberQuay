@@ -19,7 +19,7 @@ function blade(){
   return new T.ExtrudeGeometry(s,{depth:.09,bevelEnabled:true,bevelSegments:1,bevelSize:.027,bevelThickness:.025,curveSegments:5});
 }
 
-function turbine(kit,x,y,z,yaw,scale,rotor){
+function turbine(kit,x,y,z,yaw,scale,rotor,plateDepth=.11){
   const {k,line,scatter}=kit,f=frontage(k,x,z,yaw);
   const wheel=new T.InstancedMesh(rotor.geometry,rotor.material,21);
   wheel.name='Tideworks / impeller';
@@ -42,7 +42,7 @@ function turbine(kit,x,y,z,yaw,scale,rotor){
   k.withArt('turbine',()=>{
     disk(5.77,-1.43,1.58,iron,64);
     disk(5.32,.16,.14,gunmetal,64);
-    disk(4.79,.31,.11,recess,64);
+    disk(4.79,.31,plateDepth,recess,64);
     for(let i=0;i<wheel.count;i++){
       wheel.setMatrixAt(i,new T.Matrix4().makeRotationFromEuler(new T.Euler(.38,0,i*tau/wheel.count,'YZX')));
       wheel.setColorAt(i,new T.Color(i%3?0x3d5360:0x48596a));
@@ -316,7 +316,8 @@ export function buildTurbineHall(kit,layout){
   const rotor={geometry:blade(),material:new T.MeshStandardMaterial({roughness:.51,metalness:.37})};
   atmosphere(rotor.material,'cameraPosition+(vec4(-vViewPosition,0.)*viewMatrix).xyz',false);
   const south=turbine(kit,.9,11.42,-.24,0,1,rotor);
-  const north=turbine(kit,.9,11.42,-3.06,pi,1,rotor);
+  // The north pier ends at z=-3.48. Keep the exposed cap 2 cm proud of it.
+  const north=turbine(kit,.9,11.42,-3.06,pi,1,rotor,.13);
   k.withArt('pressure-lines',()=>{
     for(const s of [-1,1]){
       const x=.9+s*4.7;

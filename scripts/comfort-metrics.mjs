@@ -66,24 +66,9 @@ function fineLineArea(luma, width, height) {
   return count / ((width - 2 * r) * (height - 2 * r));
 }
 
-function warpColumns(relativeYaw, width, focal, cx) {
-  const cos = Math.cos(relativeYaw), sin = Math.sin(relativeYaw);
-  const xs = new Int32Array(width).fill(-1), yScales = new Float64Array(width);
-  for (let x = 0; x < width; x++) {
-    // Three.js looks along -Z. Rotate the reference ray into the target
-    // camera, then divide by its new depth (also changes its projected Y).
-    const rayX = (x - cx) / focal;
-    const depth = cos + sin * rayX;
-    if (depth <= 0) continue;
-    xs[x] = Math.round(cx + focal * (cos * rayX - sin) / depth);
-    yScales[x] = 1 / depth;
-  }
-  return {xs, yScales};
-}
-
 // Opaque sRGB RGBA8 frames, fixed camera origin/pitch, same vertical FOV.
 // A leftward (+yaw) turn sends the same world ray to the right in the image.
-export function measureComfort({frames, width, height, fov, yaws}) {
+export function measureComfort({frames, width, height, fov, yaws, pitch = 0}) {
   if (!Number.isInteger(width) || !Number.isInteger(height) || width < 5 || height < 5) {
     throw new RangeError('comfort capture requires integer dimensions of at least 5 × 5');
   }
@@ -108,14 +93,25 @@ export function measureComfort({frames, width, height, fov, yaws}) {
   const margin = rotating ? 1 : 0;
   const cx = (width - 1) / 2, cy = (height - 1) / 2;
   const focal = height / (2 * Math.tan(fov * Math.PI / 360));
-  const warps = lumas.map((_, i) => warpColumns(reference - yaws[i], width, focal, cx));
+  if (!Number.isFinite(pitch)) throw new RangeError('invalid pitch');
+  const cp = Math.cos(pitch), sp = Math.sin(pitch);
+  const warps = yaws.map(yaw => ({cos: Math.cos(reference - yaw), sin: Math.sin(reference - yaw)}));
   const indices = new Int32Array(n), unstable = new Uint32Array(n);
   let commonArea = 0, flashArea = 0;
   for (let y = margin; y < height - margin; y++) {
+    // WebGL +Y is up. Undo the reference pitch, rotate around world Y,
+    // then return to the target camera frame (Three.js YXZ).
+    const ry = (y - cy) / focal;
+    const up = cp * ry + sp, forward = cp - sp * ry;
     rays: for (let x = margin; x < width - margin; x++) {
+      const rx = (x - cx) / focal;
       for (let i = 0; i < n; i++) {
-        const {xs, yScales} = warps[i];
-        const tx = xs[x], ty = Math.round(cy + (y - cy) * yScales[x]);
+        const {cos, sin} = warps[i];
+        const z = cos * forward + sin * rx;
+        const depth = cp * z + sp * up;
+        if (depth <= 0) continue rays;
+        const tx = Math.round(cx + focal * (cos * rx - sin * forward) / depth);
+        const ty = Math.round(cy + focal * (cp * up - sp * z) / depth);
         if (tx < margin || tx >= width - margin || ty < margin || ty >= height - margin) continue rays;
         indices[i] = ty * width + tx;
       }

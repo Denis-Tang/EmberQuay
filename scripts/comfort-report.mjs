@@ -5,7 +5,7 @@ import {GATE_MAPS} from './gate-maps.mjs';
 // No averages, per-map allowances or previous run's evidence.
 export function reportFailures(rows) {
   if (!GATE_MAPS.length) throw Error('empty map registry');
-  const missing = new Set(GATE_MAPS.flatMap(map => ['spawn', 'lane', 'facade'].flatMap(view =>
+  const missing = new Set(GATE_MAPS.flatMap(map => (map === 'cyber' ? ['spawn', 'lane', 'facade', 'turbine'] : ['spawn', 'lane', 'facade']).flatMap(view =>
     ['still', 'pan', 'turn'].map(motion => `${map}/${view}/${motion}`))));
   const failures = [];
   for (const {map, view, motion, metrics} of rows) {

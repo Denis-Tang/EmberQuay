@@ -15,6 +15,9 @@ on:
         type: string
 
 permissions:
+  actions: read
+  checks: read
+  pull-requests: read
   contents: write
 
 concurrency:
@@ -44,6 +47,8 @@ jobs:
 
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
 
       - name: Setup Node.js 22
         uses: actions/setup-node@v4
@@ -59,14 +64,15 @@ jobs:
           npm ci --registry=https://registry.npmjs.org --no-audit --no-fund
           git checkout -- package-lock.json
 
-      - name: Run desktop, pose, replay, and build gates
+      # Build while the PR renders the maps. test:poses already includes test:jump.
+      - name: Test and build the preview client
         shell: pwsh
         run: |
-          node --test scripts/test-desktop.mjs scripts/test-desktop-package-graph.mjs scripts/test-update-policy.mjs
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          npm run test:poses
-          npm run test:replay
-          npm run build
+          node --test scripts/test-desktop.mjs scripts/test-desktop-package-graph.mjs scripts/test-update-policy.mjs &&
+            npm run gate:notes &&
+            npm run test:poses &&
+            npm run test:replay &&
+            npm run build:client
 
       - name: Package isolated Windows Preview installer & portable zip
         shell: pwsh
@@ -131,6 +137,18 @@ jobs:
             ];
             fs.writeFileSync("release/preview/RELEASE_NOTES.tmp.md", lines.join("\n"), "utf8");
           '
+
+      - name: Require a passing map check for the packaged code
+        shell: pwsh
+        run: |
+          $run = node scripts/preview-map-gate.mjs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if ($run) {
+            Write-Host "Reusing map checks from https://github.com/$env:GITHUB_REPOSITORY/actions/runs/$run"
+            gh run watch $run --exit-status --interval 30 --compact
+          } else {
+            npm run gate:map-art
+          }
 
       - name: Publish GitHub Pre-release
         shell: pwsh

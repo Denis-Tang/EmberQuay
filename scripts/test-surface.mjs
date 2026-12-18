@@ -41,3 +41,20 @@ test('all maps and both industrial maps on every auto preset are required', () =
   for (const map of ['arcade','cyber'])
     assert.deepEqual(runs.filter(r=>r.map===map).map(r=>r.quality),['high','balanced','fast']);
 });
+
+test('first-person gate preserves interpolated detail and rejects isolated or clustered glints', async () => {
+  const { measure, unstable } = await import('./sample-viewmodels.mjs');
+  const a = new Uint8Array(384*216), b = new Uint8Array(a.length);
+  for (let i = 0; i < a.length; i++) a[i] = i % 2 ? 190 : 10;
+  b.fill(100);
+  const swatch = () => measure(a,b,0,0,40,40,true);
+  const pose = () => measure(a,b,0,0,384,216,false);
+  assert.equal(unstable(swatch()), false);
+  b[5*384+5] = 255;
+  assert.equal(unstable(swatch()), true);
+  assert.equal(unstable(pose()), false);
+  for (let y=4; y<9; y++) b.fill(255, y*384+4, y*384+9);
+  assert.equal(unstable(pose()), true);
+  a.fill(0); b.fill(0);
+  assert.equal(unstable(pose()), true);
+});

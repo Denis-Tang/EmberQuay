@@ -1,5 +1,18 @@
 import * as THREE from 'three';
 
+// A hard warp/weft switch puts a height step under dFdx/dFdy. Blend the
+// diagonal crossover continuously and fade the relief before it undersamples.
+export const carbonTwillGLSL = `
+  vec2 eqCarbonTwill2D(vec2 p) {
+    float footprint = length(fwidth(p));
+    float warp = sin((p.x + p.y) * 1.5707963);
+    vec2 tow = -cos(p * 6.2831853);
+    float relief = mix(tow.y, tow.x, 0.5 + 0.5 * warp);
+    return vec2(0.16 * relief * (1.0 - smoothstep(0.12, 0.50, footprint)),
+                warp * (1.0 - smoothstep(0.25, 0.85, footprint)));
+  }
+`;
+
 const UP = new THREE.Vector3(0, 1, 0);
 
 // Procedural AAA studio-lit viewmodel surface shader:
@@ -87,20 +100,7 @@ export function studioFinish(color, roughness, metalness = 0, {
           return 0.38 * (w.x + w.y) + 0.24 * w.x * w.y;
         }
 
-        vec2 eqCarbonTwill2D(vec2 p) {
-          float aa = 1.0 - smoothstep(0.25, 0.85, length(fwidth(p)));
-          vec2 cell = floor(p);
-          vec2 f = fract(p);
-          float diag = mod(cell.x + cell.y, 4.0);
-          float isWarp = step(diag, 1.5);
-          float tow = isWarp > 0.5
-            ? sin(f.x * 3.14159) * (0.86 + 0.14 * sin(f.y * 3.14159))
-            : sin(f.y * 3.14159) * (0.86 + 0.14 * sin(f.x * 3.14159));
-          float h = (tow - 0.62) * aa;
-          float orient = (isWarp * 2.0 - 1.0) * aa;
-          return vec2(h, orient);
-        }
-
+        ${carbonTwillGLSL}
         float eqDiamondGrip2D(vec2 p) {
           float aa = 1.0 - smoothstep(0.25, 0.80, length(fwidth(p)));
           vec2 q = vec2(p.x + p.y, p.x - p.y);

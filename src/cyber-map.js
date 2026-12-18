@@ -104,5 +104,5 @@ function dress(kit){
 }
 
 export function createMap(scene,options){
-  return industrialDistrict(scene,options,{name:'Tideworks',bounds,spawns,layout,dress,openAir:false});
+  return industrialDistrict(scene,options,{name:'Tideworks',bounds,spawns,layout,dress,openAir:false,groundSurface:'wet'});
 }

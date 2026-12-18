@@ -6,8 +6,9 @@ import {loadDistrict} from '../src/districts.js';
 import {loadLanWorld} from '../server/lan-world.mjs';
 import {layoutVersion} from '../src/lan-world.js';
 import {BODY_RADIUS,playerFits} from '../src/player-collision.js';
+import {stepSurface} from '../src/footsteps.js';
 
-const layout = ({bounds,blocks,spawnPoints}) => ({bounds,blocks,spawnPoints});
+const layout = ({bounds,blocks,spawnPoints,groundSurface}) => ({bounds,blocks,spawnPoints,groundSurface});
 
 for(const id of GATE_MAPS) {
   test(`${id}: real map builder agrees with DOM-free LAN layout and wall collision`,async t=>{
@@ -30,6 +31,14 @@ for(const id of GATE_MAPS) {
     assert.ok(graphical.stat.triangles>0);
     assert.deepEqual(layout(world),layout(graphical));
     assert.equal(world.layoutVersion,layoutVersion(graphical));
+    const ground = {cyber:'wet', ridge:'snow', ruins:'grit'}[id] ?? 'stone';
+    assert.equal(stepSurface(world,{...world.spawnPoints[0],y:0}),ground);
+    // Include only hulls low enough to jump onto from the floor.
+    const raised = {harbor:'wood', ruins:'stone'}[id] ?? 'metal';
+    assert.ok(world.blocks.some(b => {
+      const x=(b.minX+b.maxX)/2, z=(b.minZ+b.maxZ)/2;
+      return b.top<.888 && playerFits(world,x,b.top,z) && stepSurface(world,{x,z,y:b.top})===raised;
+    }),id+' must keep a '+raised+' support');
     assert.ok(world.blocks.length>0&&world.spawnPoints.length>=4);
     assert.ok(world.spawnPoints.every(({x,z})=>!world.blocked(x,z,BODY_RADIUS)&&playerFits(world,x,0,z)));
     assert.ok(world.blocked(world.bounds.maxX,0));
@@ -70,6 +79,7 @@ test('layout version fingerprints ordered bounds, hulls and spawns, not render d
   assert.match(version,/^eq-layout-v1-[0-9a-f]{16}$/);
   const reordered=Object.fromEntries(Object.entries(fixture.bounds).reverse());
   assert.equal(layoutVersion({...fixture,bounds:reordered,stat:{triangles:200}}),version);
+  assert.equal(layoutVersion({...fixture,groundSurface:'wet',blocks:fixture.blocks.map(b=>({...b,surface:'metal'}))}),version);
   const floatNoise=structuredClone(fixture);
   floatNoise.spawnPoints[0].yaw+=Number.EPSILON;
   assert.equal(layoutVersion(floatNoise),version);

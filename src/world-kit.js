@@ -461,7 +461,11 @@ export function worldKit(scene,{paintTexture=paintMapTexture,batchGeometry=true}
       face([lo[i],lo[j],hi[j],hi[i]],true);
     }
   }
-  function block(minX,maxX,minZ,maxZ,top,bottom=0) {blocks.push({minX,maxX,minZ,maxZ,top,bottom});}
+  function block(minX,maxX,minZ,maxZ,top,bottom=0,surface) {
+    const box={minX,maxX,minZ,maxZ,top,bottom};
+    if(surface)box.surface=surface;
+    blocks.push(box);
+  }
   function flush() {
     if(!batchGeometry)return {batches:0,triangles:0};
     const ao=groundContact(blocks);

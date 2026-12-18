@@ -11,12 +11,12 @@ const half=Math.PI/2;
 
 // A single set of structural dimensions for movement, hitscan and the visible
 // hull. Recessed machinery, cable racks and trim are built only by the client.
-export function industrialDistrict(scene,options,{name,bounds,spawns,layout,dress,openAir}){
+export function industrialDistrict(scene,options,{name,bounds,spawns,layout,dress,openAir,groundSurface}){
   const k=worldKit(scene,options);
   k.world.name=name;
   function hull(id,[x,z,w,d,top,bottom=0],paint,material='stone'){
     k.withArt(id,()=>{
-      k.block(x-w/2,x+w/2,z-d/2,z+d/2,top,bottom);
+      k.block(x-w/2,x+w/2,z-d/2,z+d/2,top,bottom,material);
       k.box(x,(top+bottom)/2,z,w,top-bottom,d,paint,material);
     });
   }
@@ -42,7 +42,7 @@ export function industrialDistrict(scene,options,{name,bounds,spawns,layout,dres
     stat.batches+=item.batches;
     stat.triangles+=item.triangles;
   }
-  return {bounds,blocks:k.blocks,spawnPoints:spawns,stat,landscape,...collisionWorld(k.blocks,bounds)};
+  return {bounds,blocks:k.blocks,groundSurface,spawnPoints:spawns,stat,landscape,...collisionWorld(k.blocks,bounds)};
 }
 
 // Narrow drainage channels run to the sumps. Large uninterrupted surfaces

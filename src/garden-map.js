@@ -399,7 +399,7 @@ export function createMap(scene, options) {
     ? signPainter(k.world, k.paintTexture) : null;
   // Keep the server collision layout independent of decorative random draws.
   const art = (id, fn) => { if (options?.batchGeometry !== false) k.withArt('garden/' + id, fn); };
-  const solid = (x, z, w, d, h) => k.block(x - w / 2, x + w / 2, z - d / 2, z + d / 2, h);
+  const solid = (x, z, w, d, h, surface) => k.block(x - w / 2, x + w / 2, z - d / 2, z + d / 2, h, 0, surface);
 
   art('deck', () => floor(k, rng));
   art('skyline', () => skyline(k, rng));
@@ -422,7 +422,7 @@ export function createMap(scene, options) {
   });
 
   terraces.forEach((item, i) => {
-    solid(...item.box);
+    solid(...item.box, 'metal');
     art('terrace/' + i, () => terrace(k, item));
   });
 

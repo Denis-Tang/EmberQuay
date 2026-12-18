@@ -443,5 +443,5 @@ export function createMap(scene,options={}){
   const stat=k.flush();
   if(wallStat){stat.batches+=wallStat.batches;stat.triangles+=wallStat.triangles;}
   const collision=collisionWorld(k.blocks,bounds);
-  return {bounds,blocks:k.blocks,stat,ready:wallStat?.ready,spawnPoints:spawns.filter(p=>!collision.blocked(p.x,p.z,.42)),...collision};
+  return {bounds,blocks:k.blocks,groundSurface:'grit',stat,ready:wallStat?.ready,spawnPoints:spawns.filter(p=>!collision.blocked(p.x,p.z,.42)),...collision};
 }

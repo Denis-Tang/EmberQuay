@@ -7,7 +7,7 @@ export const eyeHeight = (crouch = 0) => 1.626 - crouch * .60;
 const EPS = 1e-7, GRAVITY = 17.1, MAX_STEP = 1/120;
 const radiusSq = BODY_RADIUS * BODY_RADIUS;
 
-function overlapsFootprint(x, z, box) {
+export function overlapsFootprint(x, z, box) {
   const dx = Math.max(box.minX - x, x - box.maxX, 0);
   const dz = Math.max(box.minZ - z, z - box.maxZ, 0);
   return dx*dx + dz*dz < radiusSq - EPS;

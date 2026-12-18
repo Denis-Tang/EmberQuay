@@ -89,9 +89,10 @@ function dress(kit){
     for(const box of freight)cover(kit,box,box[0]<0?pink:cyan);
     for(const box of pylons)plinth(kit,box,box[0]<0?pink:cyan);
   });
-  buildUndercity(kit,towers,halls,pylons,stack);
+  return buildUndercity(kit,towers,halls,pylons,stack);
 }
 
 export function createMap(scene,options){
+  scene.userData.wallLightBounds=[bounds.maxX,bounds.maxZ];
   return industrialDistrict(scene,options,{name:'Arc Undercity',bounds,spawns,layout,dress,openAir:true});
 }

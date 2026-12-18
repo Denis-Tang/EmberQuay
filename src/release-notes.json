@@ -23,6 +23,18 @@
       "thanks": "Thanks for joining us at Ember Quay. Have fun out there!"
     }
   },
+  "1.4.1-preview.5": {
+    "zh": {
+      "title": "转身时，墙面纹理更稳了",
+      "items": ["修复了弧光下城和夜汐机厅转动视角时，墙面水渍、颗粒和接缝跳动的问题。"],
+      "thanks": "谢谢你们拍下问题画面，帮我们找到了原因！"
+    },
+    "en": {
+      "title": "Steadier walls as you turn",
+      "items": ["Fixed stains, grain and seams shifting on walls as you turn in Arc Undercity and Tideworks."],
+      "thanks": "Thanks for sharing footage that helped us track this down!"
+    }
+  },
   "1.4.1-preview.4": {
     "zh": {
       "title": "雨夜下城见，还是机厅桥上见？",

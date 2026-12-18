@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import test from 'node:test';
 import {Script} from 'node:vm';
-import {MathUtils, PerspectiveCamera, Vector3} from 'three';
+import {MathUtils, PerspectiveCamera, Raycaster, Scene, Texture, Vector3} from 'three';
 import {DISTRICT_IDS, loadDistrict} from '../src/districts.js';
 import {createKnifeViewmodel} from '../src/knife-viewmodel.js';
 import {guestLook} from '../src/lan-cameras.js';
@@ -255,6 +255,34 @@ for (const [weapon, lan] of [['rifle', false], ['sniper', false], ['knife', true
       const actual = run(sensitivity, turn, stop);
       actual.forEach((pair, sample) => pair.forEach((amount, axis) =>
         near(amount, baseline[sample][axis], `${weapon}, ${sensitivity}, sample ${sample}, axis ${axis}`)));
+    }
+  }
+});
+
+test('both turbine backplates clear the piers behind the blades', async () => {
+  const {createMap} = await loadDistrict('cyber');
+  const scene = new Scene();
+  createMap(scene, {paintTexture: (width, height) => new Texture({width, height})});
+  scene.updateMatrixWorld();
+  const wheels = scene.getObjectsByProperty('name', 'Tideworks / impeller');
+  assert.equal(wheels.length, 2);
+  const solids = [];
+  scene.traverse(o => {
+    if (o.isMesh && !o.isInstancedMesh && !o.material.transparent) solids.push(o);
+  });
+  // Start behind the moving blades and sample both pier overlaps. A tied
+  // depth is already a failure even if the renderer always picks one face.
+  for (const wheel of wheels) {
+    const direction = wheel.getWorldDirection(new Vector3()).negate();
+    const ray = new Raycaster(new Vector3(), direction, 0, .25);
+    for (const dx of [-3.7, -3.45, 3.45, 3.7]) for (const dy of [-1.2, .35, 1.2]) {
+      ray.ray.origin.copy(wheel.position).add(new Vector3(dx, dy, 0));
+      const hits = ray.intersectObjects(solids, false);
+      const where = ray.ray.origin.toArray().join(',');
+      assert.ok(hits.length >= 2, 'missing backplate or backing at ' + where);
+      const gap = hits[1].distance - hits[0].distance;
+      assert.ok(gap >= .01, `backplate clearance ${gap} at ${where}, expected at least 0.01`);
+      assert.equal(hits[0].object.material.name, 'World / metal', 'exposed pier at ' + where);
     }
   }
 });

@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import {Euler, Vector3} from 'three';
 import {comfortFailures, LIMITS, measureComfort} from './comfort-metrics.mjs';
 import {reportFailures} from './comfort-report.mjs';
 import {DISTRICT_IDS} from '../src/districts.js';
@@ -49,6 +50,25 @@ test('static and rotating architecture is stable despite normal sharp edges', ()
     assert.ok(a.fineLineArea < .025, `normal edge false positives at ${step}°: ${a.fineLineArea}`);
     assert.deepEqual(failed(a), []);
   }
+});
+
+test('upward pan tracks a fixed surface and still catches changes on it', () => {
+  const pitch = .91;
+  const input = capture(() => 0, 3);
+  const ray = new Vector3();
+  input.frames.forEach((frame, i) => {
+    const rotation = new Euler(pitch, input.yaws[i], 0, 'YXZ');
+    for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) {
+      ray.set(x - cx, y - cy, -focal).normalize().applyEuler(rotation);
+      const v = ray.x + ray.y > .7 ? 158 : 48;
+      const p = 4 * (y * width + x);
+      frame.fill(v, p, p + 3);
+    }
+  });
+  const score = () => measureComfort({...input, pitch}).unstableLumaArea;
+  assert.equal(score(), 0);
+  input.frames[4].fill(210);
+  assert.ok(score() > LIMITS.unstableLumaArea);
 });
 
 test('a stationary high-contrast pattern can strobe on screen only during a fast turn', () => {
@@ -108,6 +128,8 @@ test('moderate brightness changes on a fixed world patch during a turn fail with
 test('one missing, repeated or over-budget sequence blocks the entire map set', () => {
   const rows = DISTRICT_IDS.flatMap(map => ['spawn', 'lane', 'facade'].flatMap(view =>
     ['still', 'pan', 'turn'].map(motion => ({map, view, motion, metrics: LIMITS}))));
+  assert.ok(reportFailures(rows).includes('cyber/turbine/pan: missing sample'));
+  for (const motion of ['still', 'pan', 'turn']) rows.unshift({map:'cyber', view:'turbine', motion, metrics:LIMITS});
   assert.deepEqual(reportFailures(rows), []);
   const last = rows.pop();
   const key = `${last.map}/facade/turn`;

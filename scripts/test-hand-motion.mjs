@@ -121,6 +121,63 @@ test('reset immediately restores the initial hand pose and clears in-flight reco
   }
 });
 
+test('support glove: thumb seats on the side and cradling fingers meet the underside', t => {
+  const ray = new Raycaster(), vertex = new Vector3(), hits = [], bounds = new Box3();
+  let count = 0, worstThumb = 0, worstCradle = 0;
+  for (const kind of Object.keys(times)) {
+    const model = createViewmodel(kind);
+    for (const weapon of STYLE_IDS) for (const hand of STYLE_IDS) {
+      model.setStyles({weapon,hand});
+      model.reset();
+      model.update(1/60);
+      model.scene.updateMatrixWorld(true);
+      const part = name => model.rig.getObjectByName('Left'+name);
+      const body = model.rig.getObjectByName('Reload cell').parent;
+      const solids = solidMeshes(body).map(mesh => ({mesh, box:new Box3().setFromObject(mesh)}));
+      const label = `${kind}/${weapon}/${hand}`;
+      function contact(pads, axis, name) {
+        const dir = ray.ray.direction.copy(axis).transformDirection(body.matrixWorld);
+        let gap = Infinity;
+        for (const pad of pads) {
+          bounds.setFromObject(pad).expandByScalar(.003);
+          const near = solids.filter(s => s.box.intersectsBox(bounds)).map(s => s.mesh);
+          if (!near.length) continue;
+          const pos = pad.geometry.attributes.position;
+          for (let i=0; i<pos.count; i++) {
+            vertex.fromBufferAttribute(pos,i).applyMatrix4(pad.matrixWorld);
+            ray.ray.origin.copy(vertex).addScaledVector(dir,-.25);
+            hits.length = 0;
+            ray.intersectObjects(near,false,hits);
+            if (hits.length) gap = Math.min(gap, hits[0].distance-.25);
+          }
+        }
+        count++;
+        assert.ok(Math.abs(gap) < .001, `${label} ${name}: ${gap*1000} mm`);
+        return Math.abs(gap)*1000;
+      }
+      // EQ-17 wraps both flanks; test-rifle-craft measures that solid separately.
+      if (kind === 'sniper') {
+        const tip = part('ThumbIP').children.find(o=>o.isMesh);
+        worstThumb = Math.max(worstThumb,contact([tip],new Vector3(1,0,0),'thumb'));
+        for (const name of ['PalmPads','IndexMCP','MiddleMCP','RingMCP','PinkyMCP']) {
+          worstCradle = Math.max(worstCradle,contact(solidMeshes(part(name)),new Vector3(0,1,0),name));
+        }
+      }
+      // The moving end of the continuous thenar loft must cover the knuckle,
+      // including while the fingers open. A rigid extra stump cannot follow it.
+      const bridge = part('ThenarEminence'), mcp = part('ThumbMCP');
+      for (const reload of [0, .12, .35, .66, .92, 1]) {
+        model.update(1/120,{reload});
+        model.scene.updateMatrixWorld(true);
+        const end = vertex.fromBufferAttribute(bridge.geometry.attributes.position,bridge.geometry.attributes.position.count-1);
+        mcp.parent.worldToLocal(bridge.localToWorld(end));
+        assert.ok(end.sub(mcp.position).distanceTo(new Vector3(0,.007,0)) < .00001, `${label} detached thumb at ${reload}`);
+      }
+    }
+  }
+  t.diagnostic(`${count} surface checks: max thumb ${worstThumb.toFixed(3)} mm, cradle ${worstCradle.toFixed(3)} mm`);
+});
+
 // Probe the actual soft fingertip surface, including the thumb on the side.
 // Distances are signed along the local normal of the cell, in scene units.
 // Decorative transparent strips must never substitute for the solid surface.

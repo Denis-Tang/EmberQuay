@@ -14,13 +14,13 @@ test('material packs: every scan directory belongs to a registered map and match
   for(const id of packs.keys())assert.ok(GATE_MAPS.includes(id),`unknown map ${id}`);
   for(const id of GATE_MAPS){
     const dir=new URL(`../public/art/${id}/pbr/`,import.meta.url);
-    const keys=Object.keys(packs.get(id)?.profiles??{});
+    const keys=packs.get(id)?.procedural?[]:Object.keys(packs.get(id)?.profiles??{});
     const files=keys.flatMap(k=>[`${k}-tone.webp`,`${k}-surface.webp`]);
     assert.deepEqual(existsSync(dir)?readdirSync(dir).filter(f=>f.endsWith('.webp')).sort():[],files.sort(),id);
   }
 });
 
-for(const [id,{profiles,probes}] of packs)test(`${id}: actual receivers bind every scanned surface`,async()=>{
+for(const [id,{profiles,probes,procedural}] of packs)test(`${id}: actual receivers bind every scanned surface`,async()=>{
   const scene=new Scene();
   const {createMap}=await loadDistrict(id);
   createMap(scene,{paintTexture});
@@ -29,10 +29,39 @@ for(const [id,{profiles,probes}] of packs)test(`${id}: actual receivers bind eve
   scene.traverse(mesh=>{
     if(mesh.material?.userData.scanPlane)painted.push([mesh,mesh.material]);
   });
-  const pilot=createMapMaterials(scene,id,profiles,{loadAsync:async()=>new Texture()});
+  const industrial=id==='arcade'||id==='cyber';
+  assert.equal(!!procedural,industrial);
+  const originals=new Map();
+  if(industrial)scene.traverse(mesh=>{
+    if(mesh.material?.userData.worldSurface)originals.set(mesh,mesh.material);
+  });
+  const pilot=createMapMaterials(scene,id,profiles,{loadAsync:async()=>{
+    assert.ok(!industrial,'no external images on industrial maps');
+    return new Texture();
+  }},procedural);
   await pilot.load();
   pilot.setEnabled(true);
   assert.equal(pilot.active,true);
+  if(industrial){
+    const checked=new Set();
+    for(const [mesh,base] of originals){
+      const key=base.userData.worldSurface;
+      if(checked.has(key)||!Object.hasOwn(profiles,key))continue;
+      checked.add(key);
+      assert.notEqual(mesh.material,base);
+      assert.equal(mesh.material.map,null);
+      const shader={...ShaderLib.standard,uniforms:{}};
+      mesh.material.onBeforeCompile(shader);
+      assert.match(shader.fragmentShader,/industrialDetail/);
+      assert.match(shader.fragmentShader,/smoothstep/);
+      if(key==='pave'){
+        assert.equal(shader.uniforms.ntReflection,base.userData.streetMirror.texture);
+        assert.equal(mesh.material.userData.streetMirror,base.userData.streetMirror);
+        assert.match(shader.fragmentShader,/mirrorWet/);
+      }
+    }
+    assert.deepEqual([...checked].sort(),['metal','pave','stone']);
+  }
   if(id==='ridge')assert.equal(painted.length,1);
   for(const [mesh,base] of painted){
     assert.ok(base.map);
@@ -43,7 +72,7 @@ for(const [id,{profiles,probes}] of packs)test(`${id}: actual receivers bind eve
     assert.match(shader.fragmentShader,/vMapUv\*vec2[^]*textureGrad\(scanSurface/);
   }
   pilot.dispose();
-  for(const [mesh,base] of painted)assert.equal(mesh.material,base);
+  for(const [mesh,base] of [...painted,...originals])assert.equal(mesh.material,base);
 });
 
 test('material packs: lazy loading, original shader, atomic failure, disposal and replacement during an in-flight load',async()=>{

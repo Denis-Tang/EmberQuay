@@ -5,7 +5,7 @@ import {tmpdir} from 'node:os';
 import {join, sep} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {aligned,surfaceRuns,surfaceFailures} from './sample-surface.mjs';
-import {checkMaterialCapture, discoverMaterialPacks} from './material-packs.mjs';
+import {checkMaterialCapture, discoverMaterialPacks, isMaterialRequest} from './material-packs.mjs';
 import {captureMaterialLab} from './capture-material-lab.mjs';
 import {GATE_MAPS} from './gate-maps.mjs';
 
@@ -90,10 +90,11 @@ test('discovered packs add only their own full Ultra runs and missing probes fai
   await writeFile(new URL('ridge.js',dir), profile + `export const probes = {
     face: {x:1,y:2,z:3,yaw:0}, ground: {x:2,y:1,z:0,yaw:1,pitch:-.7}
   };`);
-  await writeFile(new URL('arcade.js',dir), profile + `export const probes = {floor: {x:-1,y:1,z:0,yaw:1,pitch:-.5}};`);
+  await writeFile(new URL('arcade.js',dir), profile + `export const procedural = true; export const probes = {floor: {x:-1,y:1,z:0,yaw:1,pitch:-.5}};`);
   await writeFile(new URL('notes.md',dir),'not an ESM module');
   const packs = await discoverMaterialPacks(dir);
   assert.deepEqual([...packs.keys()],['arcade','ridge']);
+  assert.equal(packs.get('arcade').procedural,true);
   const runs = surfaceRuns(GATE_MAPS, packs);
   assert.deepEqual(runs.filter(r=>r.quality!=='ultra'), originals);
   assert.deepEqual(runs.filter(r=>r.quality==='ultra'),[
@@ -117,6 +118,31 @@ test('game captures require the exact texture pairs in Ultra and none in High', 
   requests.delete('/art/ridge/pbr/wood-surface.webp');
   requests.add('/art/ridge/pbr/extra-surface.webp');
   assert.throws(() => checkMaterialCapture('ridge','ultra',pack,true,requests), /unexpected scanned materials/);
+});
+
+test('procedural packs are active only in Ultra and do not request external images', () => {
+  const pack = {procedural:true, profiles:{pave:{},stone:{},metal:{}}};
+  const empty = new Set();
+  checkMaterialCapture('cyber','ultra',pack,true,empty);
+  assert.throws(() => checkMaterialCapture('cyber','ultra',pack,false,empty), /unexpected scanned materials/);
+  for (const preset of ['high','balanced','fast']) {
+    checkMaterialCapture('cyber',preset,pack,false,empty);
+    assert.throws(() => checkMaterialCapture('cyber',preset,pack,true,empty), /unexpected scanned materials/);
+  }
+  const requests = [
+    ['http://localhost/art/cyber/pbr/stone-tone.webp','fetch'],
+    ['http://localhost/assets/other.webp?x=1','fetch'],
+    ['https://example.invalid/extensionless','image'],
+  ];
+  for (const [url,type] of requests) {
+    assert.ok(isMaterialRequest('cyber',pack,url,type));
+    assert.throws(() => checkMaterialCapture('cyber','ultra',pack,true,new Set([url])), /unexpected scanned materials/);
+  }
+  assert.ok(!isMaterialRequest('cyber',pack,'http://localhost/icon.svg','image','http://localhost'));
+  assert.ok(isMaterialRequest('cyber',pack,'https://example.invalid/icon.svg','image','http://localhost'));
+  assert.ok(!isMaterialRequest('cyber',pack,'data:image/png;base64,abc','image'));
+  assert.ok(!isMaterialRequest('cyber',pack,'http://localhost/src/main.js','script'));
+  assert.ok(!isMaterialRequest('ridge',{profiles:{}},'http://localhost/art/ridge/sign.jpg','image'));
 });
 
 test('browser module imports without Node discovery and rejects Ultra without probes or scans', async () => {

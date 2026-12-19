@@ -1,4 +1,4 @@
-// Read the real high-preset framebuffer and depth-tested art IDs in the same
+// Read the real framebuffer and depth-tested art IDs in the same
 // fixed tick. This art direction applies only to these two districts.
 export const cyberStages = {
   arcade: {
@@ -11,6 +11,14 @@ export const cyberStages = {
   },
 };
 const shots = [['arrival', 'street', 0], ['near', 'street', 3.6], ['mid', 'street', 11.6], ['far', 'flank', 18]];
+const viewports = {high:'960x540',ultra:'640x360'};
+export function cyberArtRuns(quality) {
+  const qualities = quality === undefined ? Object.keys(viewports) : [quality];
+  return qualities.flatMap(preset => {
+    if (!Object.hasOwn(viewports,preset)) throw Error(`Unknown cyber art preset: ${preset}`);
+    return Object.keys(cyberStages).map(map => ({map,quality:preset,size:viewports[preset]}));
+  });
+}
 const luma = (p, i) => .2126*p[i] + .7152*p[i+1] + .0722*p[i+2];
 
 // Glare in the fighting lane and palette in the upper architecture are
@@ -61,18 +69,21 @@ export function actorContrast(pixels, plate, mask, code, width, height, distance
     bodyContrast:distinct/visible, headContrast:headDistinct/head};
 }
 
-export function sampleCyberArt(map) {
+export function sampleCyberArt(map, quality='high') {
   const api=window.__ember, stage=cyberStages[map];
-  const canvas=document.querySelector('canvas.game-canvas');
-  const {width,height}=canvas;
-  if(width!==960 || height!==540 || !/SwiftShader/i.test(api.gpu())) throw Error('Wrong cyber art renderer or size');
+  const canvas=document.querySelector('canvas.game-canvas'), gl=canvas.getContext('webgl2');
+  const width=960, height=540;
+  const correctSize=()=>canvas.width===width && canvas.height===height && gl?.drawingBufferWidth===width && gl.drawingBufferHeight===height;
+  if(!stage || !Object.hasOwn(viewports,quality) || !correctSize() || !/SwiftShader/i.test(api.gpu()))
+    throw Error('Wrong cyber art renderer or size');
   const copy=document.createElement('canvas');
   copy.width=width; copy.height=height;
   const ctx=copy.getContext('2d',{willReadFrequently:true});
   const read=ticks=>{
     api.step(ticks);
     const s=api.snapshot();
-    if(s.district!==map || s.fov!==65 || s.quality!=='high' || !(s.stats.triangles>0))
+    if(s.district!==map || s.fov!==65 || s.quality!==quality || !correctSize() || !(s.stats.triangles>0) ||
+        (quality==='ultra' && s.scannedMaterials!==true))
       throw Error('Invalid cyber art frame '+[s.district,s.fov,s.quality,s.stats.triangles]);
     ctx.drawImage(canvas,0,0);
     return ctx.getImageData(0,0,width,height).data;
@@ -88,6 +99,7 @@ export function sampleCyberArt(map) {
     const pixels=distance?read(0):plate;
     const png=copy.toDataURL('image/png').split(',')[1];
     const mask=api.art.worldPixels(), entries=api.art.idTable();
+    if(mask.length!==width*height*4) throw Error(map+'/'+quality+'/'+view+': wrong art mask size');
     let metrics;
     if(distance) {
       const actors=new Set(entries.filter(e=>e.category==='actor').map(e=>e.code));
@@ -108,15 +120,15 @@ export function sampleCyberArt(map) {
       }
       for(const name of Object.keys(stage.landmarks)) metrics[name]/=width*height;
     }
-    return {view,metrics,png};
+    return {quality,view,metrics,png};
   });
 }
 
-export function checkCyberArt(rows) {
-  const missing=new Set(Object.keys(cyberStages).flatMap(map=>shots.map(([view])=>map+'/'+view)));
+export function checkCyberArt(rows, runs=cyberArtRuns()) {
+  const missing=new Set(runs.flatMap(({map,quality})=>shots.map(([view])=>map+'/'+quality+'/'+view)));
   const errors=[];
-  for(const {map,view,metrics} of rows) {
-    const key=map+'/'+view;
+  for(const {map,quality,view,metrics} of rows) {
+    const key=map+'/'+quality+'/'+view;
     if(!missing.delete(key)) { errors.push(key+' unexpected or duplicate'); continue; }
     function range(name,lo,hi=1) {
       const value=metrics?.[name];

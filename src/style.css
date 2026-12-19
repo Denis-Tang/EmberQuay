@@ -323,7 +323,7 @@ video.game-canvas { object-fit: contain; background: #060a11; pointer-events: no
 }
 .eq-section-title > span { color: var(--eq-amber); }
 
-/* 6 SVG Skyline Map Cards */
+/* Six illustrated map cards. Full-bleed artwork, title outside the image. */
 .eq-district { width: min(100%, 600px); margin-top: 16px; }
 .eq-district-compact { width: 100%; margin-top: 0; }
 .eq-district > strong {
@@ -358,9 +358,27 @@ video.game-canvas { object-fit: contain; background: #060a11; pointer-events: no
   border-color: var(--eq-amber);
   box-shadow: 0 0 0 1px var(--eq-amber), 0 8px 20px #0006;
 }
-.eq-mcard-art { position: relative; height: 52px; overflow: hidden; background: #0a1018; }
+.eq-mcard-art { position: relative; width: 100%; height: 52px; overflow: hidden; background: #0a1018; }
+.eq-mcard-art::before {
+  content: ''; position: absolute; inset: 0; pointer-events: none; z-index: 1;
+  background: radial-gradient(ellipse at left top, #05112880, transparent 35%),
+    linear-gradient(0deg, #06153130, transparent 28%, #fff2d90c);
+}
+.eq-mcard-art > span { z-index: 2; }
 .eq-district-compact .eq-mcard-art { height: 44px; }
-.eq-mcard-art svg { width: 100%; height: 100%; display: block; opacity: .88; transition: opacity 140ms; }
+@media (min-height: 840px) {
+  .eq-solo-stage .eq-mcard-art { height: 70px; }
+}
+.eq-mcard-art svg {
+  width: 100%; height: 120%; position: relative; top: -10%; transform: scaleY(.834);
+  display: block; pointer-events: none; opacity: .96; filter: saturate(1.24) contrast(1.05); transition: opacity 140ms;
+}
+@media (max-height: 600px) {
+  .eq-mcard-art svg { height: 145%; top: -22.5%; transform: scaleY(.69); }
+}
+.eq-district-options :is([data-map="arcade"], [data-map="cyber"], [data-lan-map="arcade"], [data-lan-map="cyber"]) svg {
+  filter: saturate(1.55) brightness(1.15);
+}
 .eq-district-options button:is(:hover, [aria-pressed="true"]) .eq-mcard-art svg { opacity: 1; }
 .eq-mcard-num {
   position: absolute;
@@ -368,7 +386,7 @@ video.game-canvas { object-fit: contain; background: #060a11; pointer-events: no
   left: 6px;
   font: 700 11px/1.2 var(--eq-mono);
   color: #fff;
-  text-shadow: 0 1px 4px #000c;
+  text-shadow: 0 1px 3px #000, 0 0 5px #0008;
 }
 .eq-mcard-cur {
   position: absolute;

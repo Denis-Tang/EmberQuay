@@ -15,7 +15,8 @@ export async function discoverMaterialPacks(dir = new URL('../src/material-packs
   for (const file of files.sort()) {
     if (!file.endsWith('.js')) continue;
     const id = file.slice(0, -3);
-    const {profiles, probes} = await import(new URL(encodeURIComponent(file), dir).href);
+    const {profiles, probes, procedural = false} = await import(new URL(encodeURIComponent(file), dir).href);
+    if (typeof procedural !== 'boolean') throw Error(`${file}: procedural must be a boolean`);
     const materials = entries(profiles), cameras = entries(probes);
     if (!materials.length || materials.some(([key, profile]) => !key || !profile ||
         ![profile.span, profile.relief, profile.contrast].every(Number.isFinite) || profile.span <= 0))
@@ -24,15 +25,25 @@ export async function discoverMaterialPacks(dir = new URL('../src/material-packs
         ![cam.x, cam.y, cam.z, cam.yaw].every(Number.isFinite) ||
         (cam.pitch !== undefined && !Number.isFinite(cam.pitch))))
       throw Error(`${file}: export nonempty probes with numeric x, y, z, yaw and optional pitch`);
-    packs.set(id, {profiles, probes});
+    packs.set(id, {profiles, probes, procedural});
   }
   return packs;
+}
+
+export function isMaterialRequest(map, pack, url, type, appOrigin) {
+  const {pathname, protocol, origin, search} = new URL(url);
+  if (pathname.startsWith(`/art/${map}/pbr/`)) return true;
+  // Procedural packs may use generated textures, but cannot fetch image assets.
+  // The host page's own favicon is not a scene asset.
+  return pack.procedural === true && protocol !== 'data:' && protocol !== 'blob:' &&
+    !(origin === appOrigin && pathname === '/icon.svg' && !search) &&
+    (type === 'image' || /\.(?:avif|bmp|gif|ico|jpe?g|png|svg|webp|ktx2?|dds)$/i.test(pathname));
 }
 
 export function checkMaterialCapture(map, quality, pack, active, requests) {
   const prefix = `/art/${map}/pbr/`;
   const ultra = quality === 'ultra';
-  const expected = ultra ? Object.keys(pack.profiles).flatMap(key =>
+  const expected = ultra && pack.procedural !== true ? Object.keys(pack.profiles).flatMap(key =>
     ['tone', 'surface'].map(part => `${prefix}${encodeURIComponent(key)}-${part}.webp`)).sort() : [];
   const actual = [...requests].sort();
   if (active !== ultra || expected.length !== actual.length || expected.some((path, i) => path !== actual[i]))

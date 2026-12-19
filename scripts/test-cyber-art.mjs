@@ -1,27 +1,56 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {actorContrast, checkCyberArt, streetscape} from './cyber-art.mjs';
+import {actorContrast, checkCyberArt, cyberArtRuns, sampleCyberArt, streetscape} from './cyber-art.mjs';
 
-function good() {
+function good(quality='high') {
   return ['arcade','cyber'].flatMap(map=>[
-    {map,view:'arrival',metrics:{glare:.01,edges:.03,glow:.06,shadow:.48,...(map==='arcade'
+    {map,quality,view:'arrival',metrics:{glare:.01,edges:.03,glow:.06,shadow:.48,...(map==='arcade'
       ? {pink:.12,blue:.10,'arc-stack':.05,'power-bus':.004,'skyway':.03}
       : {amber:.13,teal:.18,magenta:.02,'turbine':.08,'turbine-rim':.008,'tide-platform':.02})}},
-    ...['near','mid','far'].map(view=>({map,view,metrics:{area:.62,headArea:.09,bodyContrast:.66,headContrast:.72}})),
+    ...['near','mid','far'].map(view=>({map,quality,view,metrics:{area:.62,headArea:.09,bodyContrast:.66,headContrast:.72}})),
   ]);
 }
 
 test('only Arc Undercity and Tideworks, each landmark and every target must pass independently',()=>{
-  const rows=good();
-  assert.deepEqual(checkCyberArt(rows),[]);
-  for(const invalid of [rows.slice(1),[...rows,rows[2]],[...rows,{map:'harbor',view:'arrival'}]])
-    assert.ok(checkCyberArt(invalid).length);
+  const rows=good(), high=cyberArtRuns('high');
+  assert.deepEqual(checkCyberArt(rows,high),[]);
+  for(const invalid of [rows.slice(1),[...rows,rows[2]],[...rows,{map:'harbor',quality:'high',view:'arrival'}]])
+    assert.ok(checkCyberArt(invalid,high).length);
   for(const [i,key,value] of [[0,'arc-stack',0],[0,'power-bus',0],[0,'glare',.3],[0,'blue',0],
     [2,'bodyContrast',.1],[4,'turbine',0],[4,'amber',0],[4,'shadow',0],[0,'glow',.8],[4,'edges',NaN],[5,'area',0],[7,'headContrast',.1]]) {
     const bad=good();
     bad[i].metrics[key]=value;
-    assert.ok(checkCyberArt(bad).some(s=>s.includes(key)),key);
+    assert.ok(checkCyberArt(bad,high).some(s=>s.includes(key)),key);
   }
+});
+
+test('Ultra uses both full sequences with the same thresholds and a 640x360 viewport',()=>{
+  assert.deepEqual(cyberArtRuns(),['high','ultra'].flatMap(quality=>['arcade','cyber'].map(map=>
+    ({map,quality,size:quality==='high'?'960x540':'640x360'}))));
+  const high=good(), ultra=good('ultra');
+  assert.deepEqual(checkCyberArt([...high,...ultra]),[]);
+  assert.equal(checkCyberArt(high).length,8);
+  assert.ok(checkCyberArt([...high,...ultra.slice(1),high[0]]).some(e=>e.includes('arcade/ultra/arrival missing')));
+  for (const quality of ['high','ultra']) {
+    const rows=good(quality);
+    rows[0].metrics.glare=.019;
+    rows[4].metrics['turbine-rim']=.0029;
+    rows[6].metrics.headContrast=.499;
+    const errors=checkCyberArt(rows,cyberArtRuns(quality));
+    assert.equal(errors.length,3);
+    assert.ok(errors.every(e=>e.includes(`/${quality}/`)));
+  }
+});
+
+test('Ultra art requires the real framebuffer, not just matching canvas dimensions', t=>{
+  const gl={drawingBufferWidth:640,drawingBufferHeight:360};
+  const canvas={width:960,height:540,getContext:()=>gl};
+  globalThis.window={__ember:{gpu:()=> 'SwiftShader'}};
+  globalThis.document={querySelector:()=>canvas,createElement:()=>{ throw Error('framebuffer accepted'); }};
+  t.after(()=>{delete globalThis.window; delete globalThis.document;});
+  assert.throws(()=>sampleCyberArt('cyber','ultra'), /Wrong cyber art renderer or size/);
+  Object.assign(gl,{drawingBufferWidth:960,drawingBufferHeight:540});
+  assert.throws(()=>sampleCyberArt('cyber','ultra'), /framebuffer accepted/);
 });
 
 test('visible silhouette alone cannot pass for a low-contrast target or a head lost in the background',()=>{

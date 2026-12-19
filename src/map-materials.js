@@ -1,4 +1,5 @@
 import * as T from 'three';
+import {industrialMaterial} from './cyber-detail.js';
 
 // Only data modules are eager. No scan is requested by the map registry or
 // by the DOM-free server. Node gate tooling reads the same files directly.
@@ -7,7 +8,7 @@ const packs=import.meta.env ? import.meta.glob('./material-packs/*.js',{eager:tr
 export function installMapMaterials(scene,map,id){
   const pack=packs[`./material-packs/${id}.js`];
   if(!pack)return;
-  map.materialPilot=createMapMaterials(scene,id,pack.profiles);
+  map.materialPilot=createMapMaterials(scene,id,pack.profiles,undefined,pack.procedural);
   if(pack.artLab)map.artLab=pack.artLab;
 }
 
@@ -65,7 +66,7 @@ function scannedMaterial(base,id,key,profile,tone,surface){
 
 // One pack per scene. Match only opt-in worldKit surfaces; the mirror, glass,
 // signs, custom pavement, characters and weapons keep their original shaders.
-export function createMapMaterials(root,id,profiles,loader=new T.TextureLoader()){
+export function createMapMaterials(root,id,profiles,loader=new T.TextureLoader(),procedural=false){
   const receivers=[];
   root.traverse(mesh=>{
     const base=mesh.material, key=base?.userData?.worldSurface;
@@ -87,6 +88,10 @@ export function createMapMaterials(root,id,profiles,loader=new T.TextureLoader()
     current.ready=Promise.all(Object.entries(profiles).map(async ([key,profile])=>{
       const bases=new Set(receivers.filter(r=>r.key===key).map(r=>r.base));
       if(!bases.size)throw Error(`${id}: no worldKit receiver for ${key}`);
+      if(procedural){
+        for(const base of bases)current.materials.set(base,industrialMaterial(base,id,key,profile));
+        return;
+      }
       const [tone,surface]=await Promise.all([get(key,'tone'),get(key,'surface')]);
       if(pack!==current)return;
       for(const base of bases)current.materials.set(base,scannedMaterial(base,id,key,profile,tone,surface));

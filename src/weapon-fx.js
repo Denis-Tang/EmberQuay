@@ -1167,6 +1167,7 @@ export function cfGuideLineMaterial(clock, overload, {
 // Stage-3 bore detachment & turbulent dissolve + 10 velocity-stretched coaxial sparks +
 // anti-repeat full-auto morphological variation (zero copy-paste during spray).
 export function createConicalMuzzleFlash({
+  compact = false,
   flashTime,
   flashEnergy,
   flashSeed,
@@ -1211,6 +1212,7 @@ export function createConicalMuzzleFlash({
 
   function makeConeMat(layerMode, gain) {
     return new THREE.ShaderMaterial({
+      defines: compact ? { COMPACT_PLUME: 1 } : {},
       uniforms: {
         age: flashTime,
         energy: flashEnergy,
@@ -1248,6 +1250,13 @@ export function createConicalMuzzleFlash({
                             + 0.055 * flutter * t);
 
           float agePinch = mix(1.06, 0.54, smoothstep(0.08, 0.85, age));
+          #ifdef COMPACT_PLUME
+            // Short, broken pressure lobes rather than a continuous taper.
+            float curl = sin(ang * 3.0 + seed + t * 7.0 - age * 4.0);
+            float collar = smoothstep(0.0, 0.36, t);
+            radialMod *= (0.36 + collar * 1.12) * (1.0 + 0.15 * curl + 0.10 * subWave);
+            p.z *= 0.88 + 0.055 * curl + 0.045 * petalWave;
+          #endif
           p.xy *= radialMod * agePinch;
           vLobe = 0.5 + 0.5 * petalWave;
 
@@ -1291,6 +1300,11 @@ export function createConicalMuzzleFlash({
 
           float alpha = baseFade * tipFade * facing * dissolve * machGain * sideEnv * energy * gain;
           alpha *= (0.68 + 0.42 * fineStreaks);
+          #ifdef COMPACT_PLUME
+            float wisps = smoothstep(0.18, 0.7, turb + 0.15 * fineStreaks - 0.24 * t);
+            float feather = 1.0 - smoothstep(0.30, 0.84, t);
+            alpha *= mix(0.62, 0.86 * wisps, step(0.5, layerMode)) * feather * smoothstep(0.06, 0.6, facing);
+          #endif
           if (alpha < 0.008) discard;
 
           float heatBase = (1.0 - t * 0.92) * (layerMode < 0.5 ? 1.05 : 0.44) * (1.0 - age * 0.58);
@@ -1335,6 +1349,7 @@ export function createConicalMuzzleFlash({
   }
 
   const finMat = new THREE.ShaderMaterial({
+    defines: compact ? { COMPACT_PLUME: 1 } : {},
     uniforms: {
       age: flashTime,
       energy: flashEnergy,
@@ -1379,6 +1394,9 @@ export function createConicalMuzzleFlash({
         float dissolve = smoothstep(erode, erode + 0.26, turb * 0.70 + (1.0 - radial) * 0.45);
 
         float alpha = baseFade * tipFade * (serratedEdge * 0.78 + spine * (0.85 + 0.42 * machNode)) * dissolve * energy;
+        #ifdef COMPACT_PLUME
+          alpha *= .46 * (1.0 - smoothstep(.24, .54 + turb * .35, t));
+        #endif
         if (alpha < 0.008) discard;
 
         float heat = clamp((1.0 - radial * 0.95) * (1.0 - t * 0.80) * (1.0 - age * 0.52) + machNode * 0.20 + uSprayHeat * 0.08, 0.0, 1.0);

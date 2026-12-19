@@ -11,6 +11,11 @@ export const STYLE_CATALOG = Object.freeze({
     { id: 'luminous', index: 2, name: '冰蓝脉冲能量刀', tag: '英雄级光刃', desc: '珍珠白镀铬双柄嵌发光主轴环，晶透冰蓝能量刃缘配高速炫彩光轨。' },
     { id: 'shadow', index: 3, name: '暗影绯红反曲刀', tag: '暗影爆发', desc: '黑曜碳纤柄内嵌绯红导光槽，大马士革反曲钩刃配炽热刃光，爆发感拉满。' },
   ],
+  pistol: [
+    { id: 'tactical', index: 1, name: 'T-03 游隼', tag: '紧凑战术', desc: '短切陶瓷套筒配沙钛握把，斜向防滑槽与铜质铭牌贯穿两侧。' },
+    { id: 'luminous', index: 2, name: 'L-01 星环', tag: '高能流光', desc: '珍珠白装甲向前分开，三道冰蓝磁环环绕外露的能量芯。' },
+    { id: 'shadow', index: 3, name: 'S-02 夜幕', tag: '暗影潜行', desc: '低矮的黑曜机匣通过古铜锁环衔接长消音器，暗红微光藏在散热孔里。' },
+  ],
   rifle: [
     { id: 'tactical', index: 1, name: 'EQ-17 战术近未来步枪', tag: '军工科幻', desc: '陶瓷白与枪灰多层切削机匣，外露铜质散热线圈、无框青绿全息镜与尾部数字弹量屏。' },
     { id: 'luminous', index: 2, name: 'EQ-17 等离子脉冲步枪', tag: '英雄级流光', desc: '珍珠白分裂装甲包裹旋转冰蓝等离子核心、三道悬浮枪口能量环与悬浮全息瞄具。' },
@@ -24,14 +29,15 @@ export const STYLE_CATALOG = Object.freeze({
 });
 
 export const STYLE_PRESETS = Object.freeze([
-  { id: 'tactical', name: '写实近未来套装', styles: { hand: 'tactical', knife: 'tactical', rifle: 'tactical', sniper: 'tactical' } },
-  { id: 'luminous', name: '高能流光套装', styles: { hand: 'luminous', knife: 'luminous', rifle: 'luminous', sniper: 'luminous' } },
-  { id: 'shadow', name: '暗影机能套装', styles: { hand: 'shadow', knife: 'shadow', rifle: 'shadow', sniper: 'shadow' } },
+  { id: 'tactical', name: '写实近未来套装', styles: { hand: 'tactical', knife: 'tactical', rifle: 'tactical', pistol: 'tactical', sniper: 'tactical' } },
+  { id: 'luminous', name: '高能流光套装', styles: { hand: 'luminous', knife: 'luminous', rifle: 'luminous', pistol: 'luminous', sniper: 'luminous' } },
+  { id: 'shadow', name: '暗影机能套装', styles: { hand: 'shadow', knife: 'shadow', rifle: 'shadow', pistol: 'shadow', sniper: 'shadow' } },
 ]);
 
 export const DEFAULT_STYLES = Object.freeze({
   hand: 'shadow',
   knife: 'luminous',
+  pistol: 'tactical',
   rifle: 'luminous',
   sniper: 'luminous',
 });
@@ -43,6 +49,7 @@ export function normalizeStyles(input = {}) {
   return {
     hand: validStyle(input?.hand, DEFAULT_STYLES.hand),
     knife: validStyle(input?.knife, DEFAULT_STYLES.knife),
+    pistol: validStyle(input?.pistol, DEFAULT_STYLES.pistol),
     rifle: validStyle(input?.rifle, DEFAULT_STYLES.rifle),
     sniper: validStyle(input?.sniper, DEFAULT_STYLES.sniper),
   };

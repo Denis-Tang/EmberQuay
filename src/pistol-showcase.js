@@ -1,0 +1,269 @@
+import * as THREE from 'three';
+import { buildPistolModel } from './pistol-models.js';
+import { createArticulatedHand, HAND_POSES } from './viewmodel-hands.js';
+import { createConicalMuzzleFlash, disposeObject3D } from './weapon-fx.js';
+
+const shots = {
+  tactical: { color: 0xff6514, core: 0xffefba, duration: .062, fpsDuration: .112, scale: .23, light: .0032, sparks: 3 },
+  luminous: { color: 0x218aff, core: 0xe5faff, duration: .067, fpsDuration: .116, scale: .22, light: .0036, sparks: 2 },
+  shadow: { color: 0xf67b36, core: 0xffddab, duration: .040, fpsDuration: .082, scale: .085, light: .00048, sparks: 0 },
+};
+const SHOT_FRAME = 1 / 120;
+const SMOKE_LIFE = .24;
+
+// A soft cross-section facing the viewer keeps the hot gas visible when the
+// barrel hides the axial plume. It is depth-tested against the front sight.
+function createGasBloom(age, energy, seed, tint) {
+  const bloom = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.ShaderMaterial({
+    uniforms: { age, energy, seed, tint, radius: { value: 0 } },
+    transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, toneMapped: false,
+    vertexShader: `varying vec2 plume;
+      uniform float radius;
+      void main() {
+        plume = uv * 2. - 1.;
+        vec4 center = modelViewMatrix * vec4(0., 0., 0., 1.);
+        center.xy += plume * radius;
+        gl_Position = projectionMatrix * center;
+      }`,
+    fragmentShader: `varying vec2 plume;
+      uniform float age, energy, seed;
+      uniform vec3 tint;
+      void main() {
+        vec2 p = plume;
+        float r = length(p);
+        float a = atan(p.y, p.x + .00001) + seed;
+        float edge = .51 + .11*sin(5.*a + 4.*age) + .09*sin(3.*a - 6.*age)
+                   + .04*sin(11.*a + 13.*r - 5.*age);
+        float gas = 1. - smoothstep(.06, edge, r);
+        float halo = (1. - smoothstep(.08, 1., r)) * .18;
+        float hot = 1. - smoothstep(.03, .32, r);
+        vec3 color = mix(tint, vec3(1.,.95,.81), hot);
+        gl_FragColor = vec4(color, energy * (gas + halo));
+        #include <colorspace_fragment>
+      }`,
+  }));
+  bloom.name = 'PistolGasBloom';
+  bloom.visible = false;
+  bloom.renderOrder = 5;
+  return bloom;
+}
+
+function createAfterSmoke(seed) {
+  const smoke = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.ShaderMaterial({
+    uniforms: { age: { value: 0 }, seed }, transparent: true, depthWrite: false,
+    vertexShader: `varying vec2 field;
+      uniform float age;
+      void main() {
+        field = uv * 2.0 - 1.0;
+        vec4 center = modelViewMatrix * vec4(0., 0., 0., 1.);
+        center.xy += position.xy * vec2(.035 + age * .066, .042 + age * .082);
+        gl_Position = projectionMatrix * center;
+      }`,
+    fragmentShader: `varying vec2 field;
+      uniform float age, seed;
+      void main() {
+        vec2 p = field;
+        p.x += .16 * sin(p.y * 6.0 - age * 4.0 + seed) + .09 * sin(p.y * 13.0 + seed);
+        float plume = exp(-dot(p * vec2(5., 2.), p));
+        float wisp = .6 + .4 * sin(12. * p.x + 3. * p.y - 4. * age);
+        float fade = smoothstep(.04, .23, age) * (1. - smoothstep(.25, 1., age));
+        float edge = 1. - smoothstep(.6, 1., length(field));
+        gl_FragColor = vec4(vec3(.46,.50,.53), .28 * edge * fade * wisp * plume);
+        #include <colorspace_fragment>
+      }`,
+  }));
+  smoke.name = 'PistolAfterSmoke';
+  smoke.visible = false;
+  return smoke;
+}
+
+// Armory only: the turntable shows the bare prop; the FPS camera uses a one-handed grip.
+export function createPistolShowcase(styles) {
+  const scene = new THREE.Scene();
+  const camera = new THREE.PerspectiveCamera(52, 1, .015, 14);
+  const rig = new THREE.Group();
+  const glove = new THREE.Group();
+  rig.add(glove);
+  const sky = new THREE.HemisphereLight(0xd8ecff, 0x62566e, 1.65);
+  const key = new THREE.DirectionalLight(0xfff0dc, 2.3);
+  key.position.set(-2, 3, 1);
+  const rim = new THREE.DirectionalLight(0x79dfff, 1.65);
+  rim.position.set(2, 1, -2);
+  scene.add(rig, sky, key, rim);
+  const clock = { value: 0 };
+  const flowClock = { value: 0 };
+  let flowSpeed = 1;
+  const center = new THREE.Vector3();
+  const gripCenter = new THREE.Vector3(0, -.047, -.039);
+  const magRest = new THREE.Vector3();
+  let body, slide, magazine, muzzle, slideRest, weaponStyle, handStyle;
+  let shot = 1, aimWeight = 0, inspectWeight = 0, inspecting = false;
+  let shotSpeed = 1, advance = 0, shotIndex = 0;
+  const flashTime = { value: 1 }, flashEnergy = { value: 0 }, flashSeed = { value: 0 };
+  const flashInnerColor = { value: new THREE.Color() }, flashOuterColor = { value: new THREE.Color() };
+  const flash = createConicalMuzzleFlash({ compact: true, flashTime, flashEnergy, flashSeed, flashInnerColor, flashOuterColor });
+  const bloom = createGasBloom(flashTime, flashEnergy, flashSeed, flashOuterColor);
+  const spill = new THREE.PointLight(0xffffff, 0, .19);
+  spill.position.set(0, .012, -.022);
+  const smoke = createAfterSmoke(flashSeed);
+  const origin = new THREE.Vector3(), direction = new THREE.Vector3();
+  scene.add(smoke);
+
+  function clearShot() {
+    shot = 1;
+    advance = 0;
+    flash.resetSparks();
+    flash.group.visible = smoke.visible = bloom.visible = false;
+    spill.intensity = 0;
+    slide.position.z = slideRest;
+  }
+
+  function fire() {
+    shot = 0;
+    advance = 0;
+    inspecting = false;
+    flashSeed.value = (++shotIndex * 2.39996323) % (2 * Math.PI);
+    flash.ignite({ style: weaponStyle });
+    flash.setCoaxialRoll();
+    if (!shots[weaponStyle].sparks) flash.resetSparks();
+    // Let smoke drift from the actual shot position rather than following recoil.
+    muzzle.getWorldPosition(origin);
+    muzzle.getWorldDirection(direction).negate();
+  }
+
+  function updateShot(dt, isOrbit, aim) {
+    if (shot >= SMOKE_LIFE) return;
+    const spec = shots[weaponStyle];
+    // Always show the ignition even on a long first frame.
+    const delta = advance || (shot === 0 ? Math.min(dt * shotSpeed, 1 / 60) : dt * shotSpeed);
+    advance = 0;
+    shot += delta;
+    // Looking down the bore foreshortens the flame. Spread it radially, not just
+    // lengthwise, and keep a colored body through the recoil peak. ADS stays compact.
+    const boost = isOrbit ? 0 : 1 - .64 * Math.max(aimWeight, Number(aim));
+    const radius = spec.scale * (1 + boost * (weaponStyle === 'shadow' ? 2.8 : 1.25));
+    flash.group.scale.set(radius, radius, spec.scale * (1 + .85 * boost));
+    const progress = Math.min(shot / (isOrbit ? spec.duration : spec.fpsDuration), 1);
+    const age = flashTime.value = isOrbit ? progress : progress * (.38 + .62 * progress);
+    const energy = flashEnergy.value = .8 * (1 - THREE.MathUtils.smoothstep(age, .08 + .22 * boost, 1));
+    flash.updateVisual(age, energy, delta, { baseLength: .42, baseRadius: 1.45 });
+    // In FPS the stretched sparks read as white floating lines after the plume dies.
+    flash.sparkMesh.visible = isOrbit && flash.sparkMesh.visible;
+    if (!isOrbit) {
+      // Replace the shell seen edge-on with soft gas, retaining the hot axial core.
+      flash.group.visible = energy > .002;
+      flash.outerCone.visible = false;
+      for (const jet of flash.sideCones) jet.visible = false;
+    }
+    bloom.visible = !isOrbit && energy > .002;
+    bloom.material.uniforms.radius.value = (weaponStyle === 'shadow' ? .047 : .079) * boost *
+      (.78 + .3 * Math.sin(age * Math.PI));
+    flash.shockRing.visible = false;
+    spill.intensity = spec.light * (1 + boost) * energy * energy;
+    const t = shot / SMOKE_LIFE;
+    smoke.visible = t > .04 && t < 1;
+    smoke.material.uniforms.age.value = t;
+    smoke.position.copy(origin).addScaledVector(direction, .009 + .04 * t);
+    smoke.position.y += .042 * t * t;
+  }
+
+  function setStyles({ pistol, hand }) {
+    if (weaponStyle !== pistol) {
+      if (body) {
+        muzzle.remove(flash.group, spill, bloom);
+        rig.remove(body);
+        disposeObject3D(body);
+      }
+      body = buildPistolModel(pistol, flowClock);
+      // Measure before parenting: the previous style may still be tilted or in FPS pose.
+      new THREE.Box3().setFromObject(body).getCenter(center);
+      rig.add(body);
+      slide = body.getObjectByName('Slide');
+      slideRest = slide.position.z;
+      magazine = body.getObjectByName('Magazine');
+      magRest.copy(magazine.position);
+      const spec = shots[pistol];
+      flashOuterColor.value.setHex(spec.color);
+      flashInnerColor.value.setHex(spec.core);
+      flash.group.scale.setScalar(spec.scale);
+      flash.sparkMesh.count = spec.sparks;
+      spill.color.setHex(spec.color);
+      muzzle = body.getObjectByName('Muzzle');
+      bloom.position.z = weaponStyle === 'shadow' ? -.014 : -.035;
+      muzzle.add(flash.group, spill, bloom);
+      weaponStyle = pistol;
+      clearShot();
+    }
+    if (handStyle !== hand) {
+      disposeObject3D(glove);
+      glove.clear();
+      const palm = createArticulatedHand({ side: 'right', style: hand, clock, sleeveParent: glove, extendForearm: true });
+      // A shorter reach than the rifle: the index wraps inside the guard while
+      // the middle finger braces below it, not through the same opening.
+      palm.setPose({ ...HAND_POSES.gunRight, Index: { mcp: -.20, pip: 1.316, dip: .493, splay: .153 } });
+      const mount = new THREE.Group();
+      mount.scale.setScalar(.88);
+      mount.position.set(.034, -.087, .032);
+      const forward = new THREE.Vector3(-.16, .10, -.97).normalize();
+      const side = new THREE.Vector3().crossVectors(forward, new THREE.Vector3(.95, .04, .30)).normalize();
+      const dorsal = new THREE.Vector3().crossVectors(side, forward);
+      mount.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(side, forward, dorsal));
+      mount.add(palm.root);
+      glove.add(mount);
+      const wrist = palm.wristMarker.getWorldPosition(new THREE.Vector3());
+      palm.updateSleeve(glove.worldToLocal(wrist), new THREE.Vector3(.16, -.22, .32), dorsal);
+      handStyle = hand;
+    }
+  }
+  setStyles(styles);
+
+  function update(dt, { isOrbit = false, showGrip = false, aim = false, reload = 0, lookX = 0, lookY = 0, inspecting: active = inspecting } = {}) {
+    clock.value += dt;
+    flowClock.value += dt * flowSpeed;
+    if ((reload || active) && shot < SMOKE_LIFE) clearShot();
+    updateShot(dt, isOrbit, aim);
+    inspecting = active;
+    const kick = THREE.MathUtils.smoothstep(shot, 0, .035) * (1 - THREE.MathUtils.smoothstep(shot, .035, .16));
+    const swap = Math.sin(Math.PI * reload) ** 2;
+    slide.position.z = slideRest + .018 * kick;
+    magazine.position.copy(magRest);
+    magazine.position.y -= .114 * swap;
+    magazine.position.z += .027 * swap;
+    aimWeight = THREE.MathUtils.damp(aimWeight, Number(aim), 17, dt);
+    inspectWeight = THREE.MathUtils.damp(inspectWeight, Number(inspecting), 9, dt);
+    glove.visible = !isOrbit || showGrip;
+    if (isOrbit) {
+      rig.rotation.set(.09 * kick, -.68 * aimWeight, -.32 * swap + .6 * inspectWeight);
+      rig.position.copy(showGrip ? gripCenter : center).negate().applyQuaternion(rig.quaternion);
+      return;
+    }
+    const hip = 1 - aimWeight;
+    const sight = { tactical: .035, luminous: .038, shadow: .025 }[weaponStyle];
+    const narrow = Math.min(1, camera.aspect / 1.2);
+    rig.position.set((.103 * hip - .025 * inspectWeight) * narrow,
+      -.093 * hip - sight * aimWeight + .064 * inspectWeight + .021 * swap,
+      -.326 + .025 * kick - .042 * swap);
+    rig.rotation.set(.085 * hip + .15 * kick + .23 * swap - .002 * lookY * hip,
+      .19 * hip + 1.02 * inspectWeight - .002 * lookX * hip,
+      -.055 * hip - .55 * swap + .31 * inspectWeight, 'YXZ');
+  }
+  return {
+    scene, camera, setStyles, update,
+    setFlowSpeed(speed) { flowSpeed = speed; },
+    resize(aspect) { camera.aspect = aspect; camera.updateProjectionMatrix(); },
+    setLighting(mode) {
+      const warm = mode === 'harbor';
+      sky.groundColor.setHex(warm ? 0xa78f76 : 0x62566e);
+      rim.color.setHex(warm ? 0xffd7a8 : 0x79dfff);
+    },
+    reset() { clearShot(); aimWeight = inspectWeight = 0; inspecting = false; },
+    inspect() { inspecting = !inspecting; return inspecting; },
+    fire,
+    setShotSpeed(speed) { shotSpeed = speed; },
+    stepShot() {
+      shotSpeed = 0;
+      if (shot >= SMOKE_LIFE) fire();
+      advance += SHOT_FRAME;
+    },
+  };
+}

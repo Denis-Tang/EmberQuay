@@ -10,7 +10,7 @@ import { launchSilent } from './silent-browser.mjs';
 import { createServer } from 'vite';
 import { gateMaps } from './gate-maps.mjs';
 import { planShards, renderer, revision, sizes } from './gate-shards.mjs';
-import { coverViews } from './cover-views.mjs';
+import { coverViews, gardenTour } from './cover-views.mjs';
 import { surfaceFailures, surfaceRuns } from './sample-surface.mjs';
 import { reportFailures } from './comfort-report.mjs';
 import { cyberStages, checkCyberArt } from './cyber-art.mjs';
@@ -18,7 +18,7 @@ import { cyberStages, checkCyberArt } from './cyber-art.mjs';
 
 const { values: opt } = parseArgs({ options: {
   out: { type: 'string' }, quality: { type: 'string' },
-  size: { type: 'string' }, maps: { type: 'string' },
+  size: { type: 'string' }, maps: { type: 'string' }, 'garden-tour': { type: 'boolean' },
   shard: { type: 'string' }, evidence: { type: 'string' },
   viewmodel: { type: 'boolean' }, surface: { type: 'boolean' }, cover: { type: 'boolean' }, comfort: { type: 'boolean' }, 'cyber-art': { type: 'boolean' },
 } });
@@ -33,6 +33,8 @@ opt.quality ??= 'high';
 opt.size ??= '1920x1080';
 const gate = ['viewmodel','surface','cyber-art','comfort'].find(key => opt[key]);
 const fixedRenderer = Boolean(gate || shard);
+if (opt['garden-tour'] && (fixedRenderer || opt.cover || opt.maps !== 'garden'))
+  throw Error('--garden-tour requires --maps garden and cannot be used with cover or gates');
 if (opt.viewmodel) {
   if (process.argv.length !== 3) throw Error('viewmodel requires fixed settings');
 } else if (opt.surface) {
@@ -120,7 +122,7 @@ try {
       }, map);
       shots.push(...rows);
       for (const row of rows) console.log(`${map}/${row.view}/${row.motion}`, JSON.stringify(row.metrics));
-    } else if (mode !== 'viewmodel') for (const [name, weapon, camera] of opt.cover ? coverViews(map) : views) {
+    } else if (mode !== 'viewmodel') for (const [name, weapon, camera] of opt.cover ? coverViews(map) : opt['garden-tour'] ? gardenTour() : views) {
       const snap = await page.evaluate(([n, w, cam]) => {
         if (cam) __ember.lookAt(cam);
         else __ember.inspect(n, w);

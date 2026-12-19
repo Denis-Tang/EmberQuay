@@ -9,7 +9,24 @@ import {loadLanLayout} from '../src/lan-layout.js';
 import {eyeHeight,playerFits} from '../src/player-collision.js';
 import {worldKit} from '../src/world-kit.js';
 import {GATE_MAPS} from './gate-maps.mjs';
-import {coverViews} from './cover-views.mjs';
+import {coverViews,gardenTour} from './cover-views.mjs';
+
+test('garden tour frames four distinct directions and four landmarks at standing height',async()=>{
+  const map=await loadLanLayout('garden');
+  const views=gardenTour();
+  assert.equal(views.length,8);
+  assert.equal(new Set(views.map(([name])=>name)).size,8);
+  const directions={north:0,south:Math.PI,east:-Math.PI/2,west:Math.PI/2};
+  for (const [name,,cam] of views) {
+    assert.equal(cam.y,eyeHeight(0));
+    assert.ok(playerFits(map,cam.x,0,cam.z,0),name);
+    if (name in directions) {
+      assert.ok(Math.cos(cam.yaw-directions[name])>.97,name);
+      delete directions[name];
+    }
+  }
+  assert.deepEqual(directions,{});
+});
 
 test('wall inlays face the lane, seat their bevels in the wall and reuse one painted design',()=>{
   let painted=0;

@@ -46,9 +46,9 @@ const districts = [
   {
     id: 'garden', name: '云端温室', en: 'SKY BLOOM', code: 'SB', number: '05',
     chapter: '温室 / SKY BLOOM', radar: '温室图',
-    description: '在云海之上，穿行于弧形穹顶与繁花之间。',
+    description: '北看水母，南望日轮。西边是树海，东边是拱桥，巨莲就在正中央。',
     enName: 'Sky Bloom', enChapter: 'SECTOR 05 / SKY BLOOM', enRadar: 'DOME',
-    enDescription: 'Fight above the clouds through glass domes, curved walkways, and towering blooms.',
+    enDescription: 'Jellyfish north, sunwheels south. Forest to the west, aqueduct to the east. The giant lotus marks the center.',
     load: () => import('./garden-map.js'),
   },
 ];

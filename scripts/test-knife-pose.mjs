@@ -571,7 +571,7 @@ test('light combo sweeps in opposite directions while visibly extending into the
   for (const aspect of [4 / 3, 16 / 10, 16 / 9]) {
     vm.resize(aspect);
     vm.update(0, { equip: 1 });
-    for (const direction of [-1, 1]) {
+    for (const direction of [1, -1]) {
       const points = [], wrists = [], depth = [];
       const startZ = worldPos(wrist).z;
       const startWidth = projectedWidth(vm, cuff);
@@ -588,7 +588,18 @@ test('light combo sweeps in opposite directions while visibly extending into the
       assert.ok(points.every(visible) && wrists.every(visible), 'The action should fit within the viewport');
       const a = points[7], b = points[25];
       assert.ok((b.x - a.x) * direction > .56, 'The arc should cover most of the frame');
-      assert.ok((a.y - b.y) * direction > .26, 'The wider, flatter arc should retain a diagonal');
+      assert.ok(depth[7] - depth[contact] > .30, 'Keep the arm close until the downswing');
+      if (direction === 1) {
+        assert.ok(wrists[7].y < .27 && a.y < .18 && b.y - a.y > .42,
+          'Lift the whole arm high left before cutting down to the right');
+      } else {
+        assert.ok(wrists[7].x > .78 && wrists[7].y > .68, 'Load the return cut low on the right');
+        assert.ok(wrists[7].x - wrists[25].x > .60 && wrists[29].x < .24,
+          'Carry the wrist across to the far left before recovering');
+        assert.ok(Math.abs(a.y - b.y) < .14, 'Return cut must be flatter than the diagonal');
+        assert.ok(points[contact].y < Math.min(a.y, b.y) - .07, 'Return cut must crest near center');
+        assert.ok(wrists[7].x < a.x - .10, 'Turn the point to the right before sweeping left');
+      }
       assert.ok((wrists[25].x - wrists[7].x) * direction > .44, 'The arm must travel with the prop');
       if (aspect === 1.6) {
         t.diagnostic(`Wrist span ${Math.abs(wrists[25].x - wrists[7].x).toFixed(3)} of frame, cuff width ${ratio.toFixed(3)} of idle`);
@@ -602,6 +613,23 @@ test('light combo sweeps in opposite directions while visibly extending into the
         assert.ok(points[i].distanceTo(points[i - 1]) < .14, 'The sweep jumped between frames');
       }
     }
+  }
+  vm.dispose();
+});
+
+test('a pause or heavy attack resets the light combo to the diagonal opener', () => {
+  const vm = createKnifeViewmodel();
+  vm.resize(1.6);
+  vm.update(0, { equip: 1 });
+  for (const heavy of [false, true]) {
+    vm.reset();
+    vm.update(0, { equip: 1 });
+    vm.slash();
+    for (let i = 0; i < (heavy ? 51 : 66); i++) vm.update(1 / 120);
+    if (heavy) vm.heavySlash();
+    vm.slash();
+    for (let i = 0; i < 8; i++) vm.update(1 / 120);
+    assert.ok(screen(vm, findNode(vm, 'BladeTip')).x < .2);
   }
   vm.dispose();
 });
@@ -703,7 +731,7 @@ test('residual sprint and look motion do not clip the prop on the next gesture',
         vm.update(1 / 60, motion);
         for (const [node, offset] of points) {
           const { x, y } = screen(vm, node, offset);
-          assert.ok(x > 0 && x < 1 && y > 0 && y < 1, `${action} frame ${i} clips ${node.name} after running`);
+          assert.ok(x > 0 && x < 1 && y > 0 && y < 1, `${action} frame ${i} clips ${node.name} at ${x},${y} after running`);
         }
       }
     }

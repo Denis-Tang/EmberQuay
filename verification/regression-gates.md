@@ -130,6 +130,10 @@
 
 Bot 脚步调度由 Node 回归覆盖；[远近混音和真人听辨](footstep-depth.md)单独验收。
 
+**对局隔墙门禁（体验服 .15 起）**：`node --test scripts/test-gameplay-audio.mjs` 已在 PR 逻辑回归内。每张地图固定一对同距、可站立的开阔与楼后点位，经过 `main.js` 的实际脚步回调。开阔必须发声，完全封闭时脚步和落地零调度、不得压低辅助声。另验墙角、多层墙、接缝、反射与三种枪声。
+
+`npm run verify:audio-levels -- --out .cache/wall-check --baseline 5f9182a`（输出目录须不存在）在静音离线混音器测 [港区 9 米四组点位](footstep-wall-demo.md#9-米厚墙与楼体)，旧混音器忽略几何路径，作为失败对照。`audio-levels.json` 的 `walls` 检查脚步、落地、步枪、狙击枪、手枪：8 个种子的前 120 ms 双声道 RMS，空地到普通墙至少降 4 dB，普通墙到厚掩体再降至少 5 dB；楼后单次 1.5 秒双声道逐样本全零。`wall5` 是旧的无几何布尔遮挡对照，不用于判断墙厚。
+
 已知未覆盖：蹲姿采集只有夜汐有"仅蹲姿可进入"的点位，其余四图会报 blocked；`verify:visual` 中余烬港中景 Bot 的原有站位不合法，为保留截图基线暂未修改。
 
 ## 宿主机 GPU 测速（无窗口，不锁鼠标）

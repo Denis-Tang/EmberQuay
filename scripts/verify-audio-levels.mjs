@@ -8,6 +8,9 @@ import { parseArgs } from 'node:util';
 import { blindWav, checkAudioLevels, checkCombatMix, distances, limits, wav } from './audio-levels.mjs';
 import { audioPreview, footstepPreview } from './audio-preview.mjs';
 import { LAN_WEAPONS } from '../src/lan-movement.js';
+import { loadLanLayout } from '../src/lan-layout.js';
+import { eyeHeight, playerFits } from '../src/player-collision.js';
+import { stepSpatial, stepSurface, shotSpatial } from '../src/footsteps.js';
 import { random } from '../src/world-kit.js';
 
 const { values: { out, compare, seed, baseline } } = parseArgs({ options: {
@@ -37,7 +40,17 @@ const listening = {
 };
 
 const settings = { rate: 48000, windowMs: 120, renderMs: 320, seeds: 8, listeningSeed: Number(seed), distances, cadence: LAN_WEAPONS.rifle.cadence };
-async function render({ rate, windowMs, renderMs, seeds, distances, cadence }) {
+// Real Harbor collision geometry, same listener heading, stone and 9 m range.
+const harbor = await loadLanLayout('harbor');
+const lanes = [[1,16.7],[-.8,-15.2],[-1.6,16.7],[-5.8,8.1]].map(([x,z]) => {
+  const ear = {x,y:0,z,yaw:0}, bot = {x,y:0,z:z-9}, muzzle = {...bot,y:eyeHeight()};
+  if (![ear,bot].every(p=>playerFits(harbor,p.x,p.y,p.z)) || stepSurface(harbor,bot)!=='stone')
+    throw Error(`Invalid Harbor listening lane at ${x},${z}`);
+  const step = stepSpatial(ear,bot,harbor);
+  const shot = weapon => shotSpatial(ear,muzzle,{...muzzle,x:x+1},harbor,false,weapon);
+  return {step,land:{...step,contact:'land'},rifle:shot('rifle'),sniper:shot('sniper'),pistol:shot('pistol')};
+});
+async function render({ rate, windowMs, renderMs, seeds, distances, cadence, lanes }) {
   const { createAudio } = await import('/src/audio.js');
   const frames = rate * windowMs / 1000;
   const offline = (length, hz=rate) => new OfflineAudioContext(2, length, hz);
@@ -98,6 +111,20 @@ async function render({ rate, windowMs, renderMs, seeds, distances, cadence }) {
       rightMinusLeftDb: 10 * Math.log10(right / left) };
   }
 
+  const walls = {};
+  for (const kind of Object.keys(lanes[0])) {
+    const rows = [];
+    for (const lane of lanes) {
+      const path = lane[kind];
+      const play = a => kind==='step' || kind==='land' ? a.enemyStep(path.distance,path.pan,5.35,path)
+        : a.enemyShot(path.distance,path.pan,kind,path);
+      if (lane === lanes.at(-1)) {
+        const pcm = await synth(play,48,1.5);
+        const silent = [0,1].every(ch => pcm.getChannelData(ch).every(x=>x===0));
+        walls[kind] = {open:rows[0], thin:rows[1], thick:rows[2], silent};
+      } else rows.push((await measure(play)).rmsDbfs);
+    }
+  }
   const levels = { player: await measure(a => a.step(1)) };
   for (const d of distances) {
     levels[`step${d}`] = await measure(a => a.enemyStep(d, 0, 5.35));
@@ -368,7 +395,7 @@ async function render({ rate, windowMs, renderMs, seeds, distances, cadence }) {
       }
     });
   },48,2*trials.length,.65));
-  return {levels, mix, chunks:encode(reel)};
+  return {levels, mix, walls, chunks:encode(reel)};
 }
 
 function samples(chunks) {
@@ -460,6 +487,7 @@ async function capture(browser, code, name) {
       if (url === origin + '/src/audio.js') return route.fulfill({ contentType: 'text/javascript', body: code });
       if (url === origin + '/src/action-audio.js') return route.fulfill({ path: 'src/action-audio.js', contentType: 'text/javascript' });
       if (url === origin + '/src/footsteps.js') return route.fulfill({ path: 'src/footsteps.js', contentType: 'text/javascript' });
+      if (url === origin + '/src/acoustic-paths.js') return route.fulfill({ path: 'src/acoustic-paths.js', contentType: 'text/javascript' });
       if (url === origin + '/src/player-collision.js') return route.fulfill({ path: 'src/player-collision.js', contentType: 'text/javascript' });
       if (url === origin + '/audio/footfalls.wav') return route.fulfill({ path: 'public/audio/footfalls.wav', contentType: 'audio/wav' });
       if (url === origin + '/audio/weapons.wav') return route.fulfill({ path: 'public/audio/weapons.wav', contentType: 'audio/wav' });
@@ -470,7 +498,7 @@ async function capture(browser, code, name) {
     const page = await context.newPage();
     page.on('pageerror', e => errors.push(e.message));
     await page.goto(origin);
-    const {levels,mix,chunks} = await page.evaluate(render, settings);
+    const {levels,mix,walls,chunks} = await page.evaluate(render, {...settings,lanes});
     if (name==='audio-levels') await saveListeningTests(page);
     else if (baseline) await saveTrials(page, null);
     const pointerLockAttempts = await page.evaluate(() => window.__pointerLockAttempts);
@@ -478,12 +506,17 @@ async function capture(browser, code, name) {
     if (errors.length) throw Error(errors.join(' | '));
     const result = checkAudioLevels(levels);
     result.failures.push(...checkCombatMix(levels, mix));
+    for (const [kind,{open,thin,thick,silent}] of Object.entries(walls)) {
+      if (![open,thin,thick].every(Number.isFinite) || open-thin<4 || thin-thick<5 || !silent)
+        result.failures.push(`${kind}: Harbor wall separation or full silence failed`);
+    }
     result.pass = !result.failures.length;
-    const report = { settings, baseline, browser:browser.version(), limits, pointerLockAttempts, levels, mix, ...result };
+    const report = { settings, baseline, browser:browser.version(), limits, pointerLockAttempts, levels, mix, walls, ...result };
     await saveTrack(`${out}/${name}.wav`,chunks);
     await writeFile(`${out}/${name}.json`, JSON.stringify(report, null, 2) + '\n');
     console.table(levels);
     console.table(mix);
+    console.table(walls);
     console.log(`${out}/${name}.json`, result.pass ? 'PASS' : 'FAIL', ...result.failures);
     return result.pass;
   } finally { await context.close(); }

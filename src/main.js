@@ -1747,7 +1747,7 @@ async function boot({
   function enemyStep(actor,speed,contact) {
     if(mode!=='playing'||!player?.alive||lanSelf?.staged)return;
     const path=stepSpatial(player,actor,map);
-    if(path)audio.enemyStep(path.distance,path.pan,speed,{...path,id:actor.id,surface:stepSurface(map,actor),contact});
+    if(path && path.routes?.length!==0)audio.enemyStep(path.distance,path.pan,speed,{...path,id:actor.id,surface:stepSurface(map,actor),contact});
   }
   function localStep(actor,moved,dt,contact,origin=actor) {
     const step=advanceFootstep(stepDist,moved,dt,actor,true);
@@ -1759,7 +1759,7 @@ async function boot({
   }
   function botShot({x,z,target,hit,damage,from,to,actor,wall}) {
     const path=shotSpatial(player,from,to,map,target===player);
-    audio.enemyShot(path.distance,path.pan,'rifle',{...path,id:actor.id});
+    if(path.routes?.length!==0)audio.enemyShot(path.distance,path.pan,'rifle',{...path,id:actor.id});
     if(wall)audio.impact(impactSpatial(player,to,map),'rifle');
     if(path.distance<61&&(path.distance<24||seq%3===0))fx.tracer(from,to,false);
     if(!hit||target!==player||!player.alive||player.invulnerable)return;
@@ -2222,9 +2222,9 @@ async function boot({
       if(muzzle.distanceToSquared(lanTo)>1.45**2)fx?.tracer(muzzle,lanTo,false);
     }
     if(mode==='playing'){
-      const path=shotSpatial(player,lanFrom,lanTo,map,e.hit===session.id);
+      const path=shotSpatial(player,lanFrom,lanTo,map,e.hit===session.id,e.weapon);
       if(e.weapon==='knife')audio.remoteSlash(path.distance,path.pan);
-      else audio.enemyShot(path.distance,path.pan,e.weapon,{...path,id:e.shooter});
+      else if(path.routes?.length!==0)audio.enemyShot(path.distance,path.pan,e.weapon,{...path,id:e.shooter});
       if(e.wall)audio.impact(impactSpatial(player,lanTo,map),e.weapon);
     }
     if(e.hit&&!e.protected)fx?.impact(lanTo,side.subVectors(lanFrom,lanTo).normalize(),true);

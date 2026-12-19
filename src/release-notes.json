@@ -23,6 +23,18 @@
       "thanks": "Thanks for joining us at Ember Quay. Have fun out there!"
     }
   },
+  "1.4.1-preview.15": {
+    "zh": {
+      "title": "隔着一栋楼，终于能安静些了",
+      "items": ["墙越厚，脚步和枪声越闷。隔着整栋楼、声音绕不过来时，就听不见了。", "靠近墙角时，留意从拐角传来的脚步。对手走出掩体后，声音会重新清晰起来。"],
+      "thanks": "谢谢你提醒我们墙后听得太清楚了。祝你下次绕后悄无声息！"
+    },
+    "en": {
+      "title": "A little more quiet behind cover",
+      "items": ["Thick walls muffle footsteps and gunfire. A whole building can block them entirely.", "Listen for footsteps coming around a corner. They get clearer as your opponent steps out of cover."],
+      "thanks": "Thanks for telling us how much you could hear through walls. Good luck on your next flank!"
+    }
+  },
   "1.4.1-preview.14": {
     "zh": {
       "title": "六张地图，换个角度再出发",

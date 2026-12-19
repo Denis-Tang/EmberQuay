@@ -23,6 +23,18 @@
       "thanks": "Thanks for joining us at Ember Quay. Have fun out there!"
     }
   },
+  "1.4.1-preview.12": {
+    "zh": {
+      "title": "听脚步，猜猜对手还有多远",
+      "items": ["近处轻走和远处快跑的声音更好分辨了。听到脚步越来越清晰，就得留心拐角了。", "自己跑动或开火时，附近对手的脚步不容易被盖住了。"],
+      "thanks": "谢谢你陪我们一遍遍试听，祝你下次转角先人一步！"
+    },
+    "en": {
+      "title": "How close are those footsteps?",
+      "items": ["It's easier to tell a nearby walk from a distant sprint. If those steps get clearer, watch the corner!", "Your own footsteps and gunfire are less likely to drown out a nearby opponent's steps."],
+      "thanks": "Thanks for listening with us. May you be one step ahead around the next corner!"
+    }
+  },
   "1.4.1-preview.11": {
     "zh": {
       "title": "三把步枪换新装，来挑你的心头好！",

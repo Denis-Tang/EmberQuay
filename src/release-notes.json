@@ -23,6 +23,18 @@
       "thanks": "Thanks for joining us at Ember Quay. Have fun out there!"
     }
   },
+  "1.4.1-preview.17": {
+    "zh": {
+      "title": "步枪更扎实，狙击更有分量",
+      "items": ["自己用步枪点射时，枪声更饱满。按住连发，每一枪也有起落。", "狙击枪响后，能听见回声向两侧散开，接着是清脆的拉栓声。"],
+      "thanks": "谢谢你陪我们一枪一枪地试，祝你下局首发命中！"
+    },
+    "en": {
+      "title": "A punchier rifle and a deeper sniper boom",
+      "items": ["Your rifle sounds fuller on a single tap. Each shot still stands out in a burst.", "Fire the sniper rifle and hear the echo spread out before the bolt clicks into place."],
+      "thanks": "Thanks for listening so closely. May your first shot land!"
+    }
+  },
   "1.4.1-preview.16": {
     "zh": {
       "title": "冰晶照样闪，黑框不再挡视野",

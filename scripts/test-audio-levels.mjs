@@ -1,6 +1,17 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { checkAudioLevels, checkCombatMix } from './audio-levels.mjs';
+import { blindWav, checkAudioLevels, checkCombatMix } from './audio-levels.mjs';
+
+test('blind tracks share a fixed boost without changing the mix or clipping', () => {
+  const data = Float32Array.of(.08,-.02);
+  const clip = blindWav(data,48000);
+  assert.deepEqual(data,Float32Array.of(.08,-.02));
+  for (const [i,x] of data.entries()) {
+    const ratio = clip.readInt16LE(44+2*i)/32767/x;
+    assert.ok(Math.abs(20*Math.log10(ratio)-16)<.01);
+  }
+  assert.throws(()=>blindWav(Float32Array.of(-.13),48000),/-2 dBFS/);
+});
 
 function fixture() {
   const row = (rmsDbfs, bandDbfs, rightMinusLeftDb = 0) =>
@@ -97,7 +108,9 @@ test('the combat gate checks both cold and warm guns, material variants, masking
     liveStep18:row(-54), liveAim:row(-45),
   };
   const mix = {entryGunOverWalk:6, gunOverWalk44100:6.3, gunOverWalk96000:6.2,
-    onShot:-15, betweenShots:-11, crossfire:-18, airPeak:-60, reloadPeak:-39, takes:36, maxSimilarity:.84,
+    onShot:-10, betweenShots:-9, crossfire:-12, airPeak:-63, reloadPeak:-39, takes:36, maxSimilarity:.84,
+    sniperOnset:-14, sniperTail:-10, minStepRetention:-2,
+    depthTakes:36, slow2OverFast5:1, slow3OverFast9:5, slow9OverFast16:4.5, tilt3Over16:2,
     quietest:-42, spread:1, attack:1, tail:-75, stepDecay:10, heelOverScuff:18, peak:-1, muted:-120};
   assert.deepEqual(checkCombatMix(levels,mix),[]);
   for (const [name,value] of Object.entries({
@@ -105,9 +118,11 @@ test('the combat gate checks both cold and warm guns, material variants, masking
     sniper8:row(-34,-10), right40:row(-41), wall5:row(-44), rear5:row(-52), walk:row(NaN), hurtLeft:row(-32,2),
   })) assert.ok(checkCombatMix({...levels,[name]:value},mix).length, name);
   for (const [name,value] of Object.entries({
-    entryGunOverWalk:5.9, gunOverWalk96000:5.84, onShot:-15.1, betweenShots:undefined, takes:35, maxSimilarity:1,
+    entryGunOverWalk:5.9, gunOverWalk96000:5.84, onShot:-10.1, betweenShots:undefined, takes:35, maxSimilarity:1,
+    sniperOnset:-14.01, sniperTail:undefined, minStepRetention:-2.01,
     stepDecay:9.99, heelOverScuff:17.99,
-    crossfire:-18.1, airPeak:-59.9, reloadPeak:-36, quietest:-150, spread:5, attack:-10, tail:-60, peak:-.6, muted:-119,
+    depthTakes:35, slow2OverFast5:-1.73, slow3OverFast9:4.99, slow9OverFast16:undefined, tilt3Over16:1.99,
+    crossfire:-12.1, airPeak:-62.9, reloadPeak:-36, quietest:-150, spread:5, attack:-10, tail:-60, peak:-.6, muted:-119,
   })) assert.ok(checkCombatMix(levels,{...mix,[name]:value}).length, name);
   assert.ok(checkCombatMix(levels).length);
 });

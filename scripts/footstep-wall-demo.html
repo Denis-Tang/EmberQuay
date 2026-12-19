@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; media-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<title>余烬港 · 一墙之隔</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#0e161b;color:#eef4ef;font:15px/1.6 system-ui,'Microsoft YaHei',sans-serif}main{width:min(880px,94%);margin:4vh auto 8vh}header,.line{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}header{font-size:12px;color:#80dfcb;letter-spacing:.14em;border-bottom:1px solid #324449;padding:8px 0}h1{font-size:clamp(29px,6vw,44px);letter-spacing:.04em;margin:18px 0 2px}p,small{color:#b6c6ca}p{margin:4px 0 16px}h2{font-size:17px;margin:20px 0 8px}section{padding:clamp(14px,3vw,26px);background:#152328;border:1px solid #30464e;border-radius:18px}button{color:inherit;font:inherit;background:#1d3037;border:1px solid #41555b;border-radius:10px;padding:13px 16px;cursor:pointer;text-align:left}button:hover,button:focus-visible{border-color:#88e9d4}button.active{border-color:#ffc482;background:#39312b}button:disabled{opacity:.45;cursor:default}.row{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}.duo{grid-template-columns:repeat(2,1fr)}button small{display:block;font-size:13px;margin-top:4px}b{font-weight:600}.primary{background:#95e6d3;color:#0b2624;font-weight:700;text-align:center}.primary.active{color:#ffcb90}.player{margin:14px 0;display:flex;gap:14px;align-items:center}.player button{font-size:13px;padding:7px 16px}#now{flex:1;font-weight:600;color:#ffcb90}.meter{height:5px;border-radius:6px;background:#354b52;overflow:hidden;margin:0 0 16px}#bar{height:100%;width:0;background:#ffc482}.volume{display:flex;align-items:center;gap:10px}input{width:130px;accent-color:#95e6d3}output{font-variant-numeric:tabular-nums;min-width:54px}#readout{font-size:12px;color:#96b0b9}footer{margin-top:16px;color:#94a9ad;font-size:13px}em{color:#ffcb90;font-style:normal}.index{color:#86dac9;display:block;font-size:12px;letter-spacing:.1em;margin-bottom:5px}button.active .index{color:#ffcb90}@media(max-width:600px){.row{gap:6px}.duo{grid-template-columns:1fr}button{font-size:14px;padding:12px 8px}button small{font-size:12px}.player{gap:8px}.player button{padding:6px 10px}.line{gap:6px}main{margin-top:12px}}
+</style>
+<main>
+<header><b>EMBER QUAY　/　声音实验室</b><span>石面　·　立体声</span></header>
+<h1>一墙之隔</h1>
+<p>同一双靴子、同一组六步。听鞋底的脆响是不是被墙挡住，低沉的落脚声还在不在。</p>
+<section>
+<div class="line"><label class="volume">试听增益 <input id="volume" type="range" min="0" max="16" value="12"><output id="db" for="volume">+12 dB</output></label><small>仅有脚步 · 建议戴耳机，从舒适音量开始</small></div>
+<div class="player"><span id="now" role="status">建议先听厚墙与楼体</span><span id="readout"></span><button id="stop" disabled>■ 停止</button></div>
+<div class="meter"><div id="bar"></div></div>
+<button class="primary" style="width:100%" data-key="depth">▶　9 米 · 无遮挡 → 普通墙 → 厚掩体 → 整栋楼 → 无遮挡</button>
+<p>每段 1.8 秒。第 4 段整栋楼阻断、无有效绕行路径，<em>完全静音</em>。请保持音量，最后会恢复原声。</p>
+<h2>5 米 · 原有遮挡与新版对照</h2>
+<div class="row duo">
+<button data-key="compare">▶　连续听：无墙 → 现版 → 新版</button>
+<button data-key="tone">▶　拉齐音量，只比音色</button>
+</div>
+<h2>单独重听</h2>
+<div class="row">
+<button data-key="open"><span class="index">A　/　直达</span><b>无墙</b><small>鞋跟与鞋底纹理</small></button>
+<button data-key="old"><span class="index">B　/　现版</span><b>原有隔墙</b><small>游戏当前的遮挡滤波</small></button>
+<button data-key="wall"><span class="index">C　/　新版</span><b>实体墙</b><small>穿墙闷响与短反射</small></button>
+</div>
+<small>第二个连续对照按整组六步的 RMS 拉齐，不代表主观响度完全相同。单独重听保留衰减。</small>
+</section>
+<h2>从掩体后面跑过</h2>
+<div class="row"><button data-key="wood">▶　轻遮挡<small>较弱的滤波对照</small></button><button data-key="edge">▶　右侧墙角<small>绕行声偏向右耳</small></button><button data-key="crossing">▶　余烬港 · 横穿<small>左侧 → 掩体后 → 右侧</small></button></div>
+<h2>拆开反射听</h2>
+<div class="row"><button data-key="through">▶　只听穿墙声</button><button data-key="bounce">▶　只听反射声</button><button data-key="reflect">▶　穿墙 → 加反射</button></div>
+<footer>声学样机 · 使用游戏实际混音片段，离线模拟固定掩体和墙角。<em>未修改游戏。</em> 点击才播放，可随时停止，不录音、不联网。</footer>
+</main>
+<script>
+const clips = /*CLIPS*/{};
+const $ = id => document.getElementById(id);
+const names = {open:'A　无墙',old:'B　现版隔墙',wall:'C　新版实体墙',wood:'轻遮挡',edge:'右侧墙角',through:'仅穿墙声',bounce:'仅早期反射'};
+const parts = {compare:['open','old','wall'],tone:['open','old','wall'],reflect:['through','wall']};
+const buttons = [...document.querySelectorAll('[data-key]')];
+let active, frame;
+function gain() {
+  $('db').textContent = '+'+$('volume').value+' dB';
+  if(active) active.volume = 10**(($('volume').value-16)/20);
+}
+$('volume').oninput = gain;
+function stop(message) {
+  cancelAnimationFrame(frame);
+  if(active) { active.pause(); active = null; }
+  for(const b of buttons) b.classList.remove('active');
+  $('bar').style.width='0'; $('readout').textContent=''; $('now').textContent=message;
+  $('stop').disabled=true;
+}
+$('stop').onclick=()=>stop('已停止');
+function play(button) {
+  const key=button.dataset.key;
+  stop('准备播放…');
+  const a = active = new Audio();
+  gain(); button.classList.add('active'); $('stop').disabled=false;
+  function tick() {
+    if(active!==a) return;
+    const t=a.currentTime;
+    let text=names[key];
+    if(parts[key]) {
+      const seq=parts[key], index=Math.min(seq.length-1,Math.floor(t/1.8));
+      text=(key==='tone'?'等能量 · ':'')+names[seq[index]];
+      for(const b of buttons) b.classList.toggle('active',b===button||b.dataset.key===seq[index]);
+    }
+    if(key==='depth') text=['无墙 · 9 米','普通墙 · 0.44 米','厚掩体 · 1.6 米','楼体阻断 · 静音','无墙 · 恢复原声'][Math.min(4,Math.floor(t/1.8))];
+    if(key==='crossing') text=t<.54?'左侧 · 无遮挡':t<1.89?'经过固定掩体后方':'右侧 · 离开掩体';
+    $('now').textContent=text;
+    if(Number.isFinite(a.duration)) {
+      $('bar').style.width=(100*t/a.duration)+'%';
+      $('readout').textContent=t.toFixed(1)+' / '+a.duration.toFixed(1)+' s';
+    }
+    frame=requestAnimationFrame(tick);
+  }
+  a.onended=()=>{if(active===a)stop('播放完成 · 可单独重听')};
+  const failed=()=>{if(active===a)stop('播放失败，请用浏览器打开导出的试听页')};
+  a.onerror=failed;
+  a.src='data:audio/wav;base64,'+clips[key];
+  a.play().then(tick,failed);
+}
+for(const b of buttons) b.onclick=()=>play(b);
+</script>
+</html>

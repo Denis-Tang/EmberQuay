@@ -36,6 +36,52 @@ export function measure(a, b, x0, y0, w, h, flat) {
   return { flat, spikes, samples, local: Math.max(...blocks), peak: Math.round(peak) };
 }
 
+const angles = [0, 15];
+function* loadouts() {
+  const kinds = ['knife', 'rifle', 'sniper'];
+  for (const key of [...kinds, 'hand']) {
+    const ids = new Set(STYLE_CATALOG[key].map(s => s.id));
+    if (!ids.size || ids.size !== STYLE_CATALOG[key].length || STYLE_IDS.some(id => !ids.has(id)))
+      throw Error('Incomplete style catalog: ' + key);
+  }
+  for (const lighting of ['cyber', 'harbor']) for (const kind of kinds)
+    for (const {id:style} of STYLE_CATALOG[kind]) for (const {id:handStyle} of STYLE_CATALOG.hand) {
+      const knife = kind === 'knife', label = kind + '/' + style + '/' + handStyle;
+      const model = knife ? createKnifeViewmodel({knifeStyle: style, handStyle})
+        : createViewmodel(kind, {weaponStyle: style, handStyle});
+      yield {lighting, knife, label, style, handStyle, model};
+    }
+}
+
+function materialNames(scene) {
+  const materials = new Map();
+  scene.traverse(o => {
+    if (!o.material) return;
+    for (const mat of [o.material].flat()) materials.set(mat, o.name || o.parent.name || o.geometry.type);
+  });
+  return materials;
+}
+
+// Rebuild the expected poses and material identities in Node without a renderer.
+// Two distinct materials can share the same descriptive name and colour.
+export function viewmodelSamples() {
+  const rows = [];
+  for (const {lighting, knife, label, model} of loadouts()) {
+    const actions = knife ? ['slash','heavy'] : ['fire','reload','aim'];
+    for (const name of ['equip','turn','inspect',...actions,'wide'])
+      rows.push({label, lighting, name, flat:false});
+    let patch = 0;
+    for (const [m, name] of materialNames(model.scene)) {
+      if (!m.isMeshStandardMaterial) continue;
+      for (const angle of angles)
+        rows.push({label, lighting, name:name+'/'+m.color.getHexString()+'/'+angle, flat:true, patch});
+      patch++;
+    }
+    if (!patch) throw Error(label + ' missing materials');
+  }
+  return rows;
+}
+
 export function sampleViewmodels() {
   const renderer = new T.WebGLRenderer();
   renderer.setSize(width, height);
@@ -61,29 +107,15 @@ export function sampleViewmodels() {
     return frames;
   }
 
-  const kinds = ['knife', 'rifle', 'sniper'];
-  for (const key of [...kinds, 'hand']) {
-    const ids = new Set(STYLE_CATALOG[key].map(s => s.id));
-    if (!ids.size || ids.size !== STYLE_CATALOG[key].length || STYLE_IDS.some(id => !ids.has(id)))
-      throw Error('Incomplete style catalog: ' + key);
-  }
-  const loadouts = kinds.flatMap(kind =>
-    STYLE_CATALOG[kind].flatMap(({id: style}) =>
-      STYLE_CATALOG.hand.map(({id: handStyle}) => ({kind, style, handStyle}))));
-  for (const lighting of ['cyber', 'harbor']) for (const {kind, style, handStyle} of loadouts) {
-    const knife = kind === 'knife', label = kind + '/' + style + '/' + handStyle;
-    const model = knife ? createKnifeViewmodel({knifeStyle: style, handStyle})
-      : createViewmodel(kind, {weaponStyle: style, handStyle});
+  for (const {lighting, knife, label, style, handStyle, model} of loadouts()) {
     const {scene, camera} = model;
     const styles = model.getStyles();
     if (styles.hand !== handStyle || (knife ? styles.knife : styles.weapon) !== style) throw Error('Wrong loadout: ' + label);
     model.resize(width / height);
     model.setLighting(lighting);
-    const materials = new Map(), drawn = new Set(), active = new Set();
+    const materials = materialNames(scene), drawn = new Set(), active = new Set();
     scene.traverse(o => {
       if (!o.material) return;
-      for (const mat of [o.material].flat()) materials.set(mat, o.name || o.parent.name || o.geometry.type);
-
       const before = o.onBeforeRender;
       o.onBeforeRender = function (...args) { drawn.add(args[4]); before.apply(this, args); };
     });
@@ -137,12 +169,12 @@ export function sampleViewmodels() {
         atlas.add(mesh);
         return mesh;
       });
-      for (const angle of [0,15]) {
+      for (const angle of angles) {
         for (const mesh of patches) mesh.rotation.set(-angle*Math.PI/180,-angle*Math.PI/180,0);
         const [a,b] = pair(atlas,lens);
         patches.forEach(({material:m},i) => {
           const x = i%cols*tile, y = Math.floor(i/cols)*tile;
-          rows.push({label, lighting, name:materials.get(m)+'/'+m.color.getHexString()+'/'+angle,
+          rows.push({label, lighting, patch:start+i, name:materials.get(m)+'/'+m.color.getHexString()+'/'+angle,
             ...measure(a,b,x+4,y+4,tile-8,tile-8,true)});
         });
       }

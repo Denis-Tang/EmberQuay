@@ -119,10 +119,11 @@ gh release create v1.1.0 release/EmberQuay-Setup-1.1.0.exe release/EmberQuay-Set
 
 ### 体验服怎样复用 PR 检查
 
-确认要发体验服后，可以在 PR 开始地图检查时手动触发同一提交的 Preview Release。云端先构建安装包，上传前由 `scripts/preview-map-gate.mjs` 核对 PR。工作流不会自动发布每个 PR。同一 PR 推送新提交时会取消旧的地图检查，正在等旧检查的发布也会停止。
+先合并 PR，再从 `main` 手动触发 Preview Release。云端构建安装包，同时由 `scripts/preview-map-gate.mjs` 核对 PR。只有构建和地图检查都通过后，发布任务才会下载本次构建的产物并以写权限创建预发布。
 
 - 仅复用本仓库面向 `main` 的 `map-materials.yml` 最新一次对应检查。PR 的目标提交须已包含在分支中，避免把合并测试里额外的改动算进来。合并提交还须与 PR 分支有完全相同的文件树，才可使用分支的结果。
-- 检查已通过就沿用，正在跑就等它完成。失败或取消会停止发布。没有对应检查、代码不一致或无法查询时，在发布任务中完整运行一次 `npm run gate:map-art`。
+- 检查已通过就沿用，正在跑就等它完成。失败或取消会停止发布。没有对应检查、代码不一致或无法查询时，直接对打包提交调用 `map-materials.yml`，并行运行完整矩阵。
+- 勾选 `dry_run` 是演练：任何分支都可触发，构建、打包和地图检查照常执行，但发布任务一定跳过，不会推送给玩家。改发布流程后先用它验证。
 - `test:poses` 已包含跳跃测试。预构建与常规构建共用 `build:client` 执行对局模拟、Vite 和打包图片校验。单独运行这一步不能作为发布依据。常规 `npm run build`、本地打包与正式版的全图检查保持不变。
 - 本地体验包通过 `npm run build -- --mode local-preview` 选择大厅说明。`build` 末尾的 `--` 将参数转发给 Vite，图片校验由 `postbuild:client` 单独执行。
 

@@ -1,6 +1,9 @@
 // Host regression gate. Every stage runs even when an earlier one fails, so a
 // single red test cannot hide the results of the others; exit is non-zero if any failed.
 import { spawnSync } from 'node:child_process';
+import { parseArgs } from 'node:util';
+
+const { values } = parseArgs({ options: { 'without-ffa': { type: 'boolean' } } });
 
 const tests = [
   // poses
@@ -34,8 +37,8 @@ const stages = [
   ['node --test', ['--test', ...tests]],
   ['map art', ['scripts/gate-map-art.mjs']],
   ['shot fixtures', ['scripts/verify-gameplay-feel.mjs', '--fixtures-only']],
-  ['FFA maps', ['scripts/gate-ffa.mjs']],
 ];
+if (!values['without-ffa']) stages.push(['FFA maps', ['scripts/gate-ffa.mjs']]);
 const results = stages.map(([name, args]) => {
   console.log(`\n=== ${name} ===`);
   const { status, error } = spawnSync(process.execPath, args, { stdio: 'inherit' });

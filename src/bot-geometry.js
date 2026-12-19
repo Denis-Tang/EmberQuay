@@ -97,11 +97,21 @@ export function createBotGeometry() {
   complexion.minFilter=THREE.LinearMipmapLinearFilter;complexion.magFilter=THREE.LinearFilter;complexion.generateMipmaps=true;complexion.anisotropy=8;complexion.wrapS=THREE.RepeatWrapping;complexion.needsUpdate=true;
   const material = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .90, metalness: .02, shadowSide: THREE.BackSide });
   material.userData.anisoTextures = [complexion];
+  // The same material pool can be reused on a different district next round.
+  const wallBounds = {value:new THREE.Vector2()};
+  material.onBeforeRender = (_,scene) => {
+    const bounds=scene.userData.wallLightBounds;
+    if(bounds) wallBounds.value.fromArray(bounds);
+    else wallBounds.value.set(0,0);
+  };
   const invFaceScale = (1 / FACE_SCALE).toFixed(5);
   material.onBeforeCompile = shader => {
+    shader.uniforms.wallLightBounds=wallBounds;
     shader.uniforms.botFaceAtlas={value:complexion};
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', `#include <common>
+        uniform vec2 wallLightBounds;
+        varying float vWallFill;
         attribute vec4 botFinish;
         attribute float botPanel;
         attribute float botZone;
@@ -116,6 +126,10 @@ export function createBotGeometry() {
         vBotZone = botZone;
         vBotPosition = position;`)
       .replace('#include <worldpos_vertex>', `#include <worldpos_vertex>
+        vec3 wp = (modelMatrix * vec4(transformed,1.)).xyz;
+        vec2 gap = wallLightBounds - abs(wp.xz);
+        vWallFill = wallLightBounds.x > 0. ? (1.-smoothstep(.35,1.7,min(gap.x,gap.y)))
+          * (1.-smoothstep(2.4,3.1,wp.y)) : 0.;
         vBotWorldNormal = normalize(mat3(modelMatrix) * objectNormal);`)
       .replace('#include <shadowmap_vertex>', `#include <shadowmap_vertex>
         // Moving bots travel 18-62cm between tick=3/5/8 shadow updates; clear their own
@@ -135,6 +149,7 @@ export function createBotGeometry() {
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <common>', `#include <common>
         uniform sampler2D botFaceAtlas;
+        varying float vWallFill;
         varying float vBotPanel;
         varying float vBotZone;
         varying vec4 vBotFinish;
@@ -358,6 +373,8 @@ export function createBotGeometry() {
         // 1) Solid diffuse shadow lift in dark urban alleys (keeps close-range blacks crisp & deep).
         float fillAmt = darkLit * mix(0.011, 0.058, rimDistT) * (0.55 + 0.45 * vBotZone) * (1.0 - botLensMask);
         gl_FragColor.rgb += (gl_FragColor.rgb * 0.76 + vec3(0.58, 0.66, 0.74) * 0.24) * fillAmt;
+        gl_FragColor.rgb += vec3(.040,.058,.070) * vWallFill * darkLit
+          * mix(.45,1.,rimDistT) * (.65+.35*rimWN.y) * (1.-botLensMask);
         // 2) Restrained outer grazing catchlight strictly capped <= 0.195.
         float rimF = pow(1.0 - rimNdotV, mix(3.85, 2.70, rimDistT));
         float rimAA = 1.0 - 0.55 * smoothstep(0.18, 0.65, fwidth(rimNdotV));

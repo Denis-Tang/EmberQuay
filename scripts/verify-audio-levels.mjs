@@ -167,6 +167,26 @@ async function render({ rate, windowMs, renderMs, seeds, distances, cadence, lan
   const entryWalk = await measure(a => a.step(.89),.06,.65,1);
   const entryShot = await measure(a => a.enemyShot(8,.8),.06,.65,1);
   const mix = { entryGunOverWalk: entryShot.rmsDbfs-entryWalk.rmsDbfs };
+  // Compare against the same shot's first 40 ms, not its peak or the volume
+  // setting. Align to audible onset after compressor lookahead. A mono file or
+  // out-of-phase widening cannot pass the early side/mid check.
+  for (const [weapon,delay,length] of [['rifle',.04,.04],['sniper',.26,.14]]) {
+    let head=0, body=0, side=0, mid=0;
+    for (let i=0;i<seeds;i++) {
+      const pcm=await synth((a,at)=>{ at(.2); a.shot(weapon); },48+i,.7,.65);
+      const l=pcm.getChannelData(0), r=pcm.getChannelData(1);
+      const first=l.findIndex(x=>Math.abs(x)>.0001);
+      if (first<0) throw Error(`Missing ${weapon} report`);
+      head+=10**(energy(pcm,first/rate,.04)/10);
+      body+=10**(energy(pcm,first/rate+delay,length)/10);
+      for (let j=first+.015*rate;j<first+.08*rate;j++) {
+        side+=(l[j]-r[j])**2;
+        mid+=(l[j]+r[j])**2;
+      }
+    }
+    mix[weapon+'BodyDb']=10*Math.log10(body/head);
+    mix[weapon+'SideDb']=10*Math.log10(side/mid);
+  }
   // Sweep 120 ms windows every 20 ms. Check the loudest passage on any map,
   // not the average over the long spaces between two ambience cues.
   const maps=['harbor','cyber','ridge','ruins','garden','arcade'];
@@ -491,6 +511,7 @@ async function capture(browser, code, name) {
       if (url === origin + '/src/player-collision.js') return route.fulfill({ path: 'src/player-collision.js', contentType: 'text/javascript' });
       if (url === origin + '/audio/footfalls.wav') return route.fulfill({ path: 'public/audio/footfalls.wav', contentType: 'audio/wav' });
       if (url === origin + '/audio/weapons.wav') return route.fulfill({ path: 'public/audio/weapons.wav', contentType: 'audio/wav' });
+      if (url === origin + '/audio/reports.wav') return route.fulfill({ path: 'public/audio/reports.wav', contentType: 'audio/wav' });
       if (url === origin + '/src/kill-fx-audio.js') return route.fulfill({ path: 'src/kill-fx-audio.js', contentType: 'text/javascript' });
       errors.push('Unexpected request blocked');
       return route.abort();

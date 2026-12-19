@@ -55,6 +55,9 @@ export function checkCombatMix(levels, mix = {}) {
   range('warm rifle over walk',diff('liveNear','liveWalk'),limits.minGunOverWalkDb,14);
   range('warm local rifle over remote',diff('liveRifle','liveNear'),2,9);
   range('warm sniper over rifle',diff('liveSniper','liveRifle'),2,9);
+  range('rifle 40–80 ms body',mix.rifleBodyDb,-4,2);
+  range('sniper 260–400 ms body',mix.sniperBodyDb,-10,-3);
+  for (const gun of ['rifle','sniper']) range(gun+' early side/mid',mix[gun+'SideDb'],-22,-8);
   range('warm step vs walk',diff('liveStep5','liveWalk','bandDbfs'),-3,1);
   range('5 m presence at default volume',levels.liveStep5.bandDbfs,-42.5,-38);
   range('18 m step over scenery',levels.liveStep18.bandDbfs-mix.airPeak,5,18);

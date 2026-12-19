@@ -23,6 +23,18 @@
       "thanks": "Thanks for joining us at Ember Quay. Have fun out there!"
     }
   },
+  "1.4.1-preview.16": {
+    "zh": {
+      "title": "冰晶照样闪，黑框不再挡视野",
+      "items": ["高画质和超高画质下，击败对手时特效背后不再冒出黑框。","蓝白步枪的冰晶和闪光都还在。"],
+      "thanks": "谢谢你帮我们抓到黑框，祝你下局连胜！"
+    },
+    "en": {
+      "title": "All the sparkle, none of the black box",
+      "items": ["Fixed a black rectangle that could appear behind elimination effects on High and Ultra.", "Your blue-and-white rifle still sends ice crystals flying."],
+      "thanks": "Thanks for spotting that split-second glitch. Good luck on your next streak!"
+    }
+  },
   "1.4.1-preview.15": {
     "zh": {
       "title": "隔着一栋楼，终于能安静些了",

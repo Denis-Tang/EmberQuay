@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { ACESFilmicToneMapping, HalfFloatType, PerspectiveCamera, Scene, SRGBColorSpace } from 'three';
 import { GTAOPass } from 'three/addons/postprocessing/GTAOPass.js';
+import { createKillFinisherSystem } from '../src/kill-fx.js';
 import { createHighQualityComposite } from '../src/high-quality-composite.js';
 
 function draw(reference) {
@@ -9,16 +10,24 @@ function draw(reference) {
   const ao = new GTAOPass(scene, camera, 1, 1, undefined, { samples: 14 }, { samples: 12 });
   ao.blendIntensity = .67;
   const composite = createHighQualityComposite(scene, camera, ao, { reference });
+  const fx = createKillFinisherSystem(scene);
+  const visibility = [];
   let target = null;
   const renderer = {
     autoClear: true, outputColorSpace: SRGBColorSpace, toneMapping: ACESFilmicToneMapping, toneMappingExposure: 1.08,
     getClearColor: color => color.set(0), getClearAlpha: () => 1,
     setClearColor() {}, setClearAlpha() {}, clear() {},
     setRenderTarget: value => { target = value; },
-    render(object) { calls.push({ object, target, override: object.overrideMaterial, material: object.material }); },
+    render(object) {
+      if (object === scene) visibility.push(fx.group.visible);
+      calls.push({ object, target, override: object.overrideMaterial, material: object.material });
+    },
   };
   composite.setSize(2560, 1440, .78);
-  composite.render(renderer);
+  composite.render(renderer, undefined, fx.group);
+  assert.deepEqual(visibility, [true, false], 'render flashes in color but never as solid GTAO geometry');
+  assert.equal(fx.group.visible, true, 'restore finishers for the next frame');
+  fx.dispose();
   return { ao, calls, renderer, scene };
 }
 

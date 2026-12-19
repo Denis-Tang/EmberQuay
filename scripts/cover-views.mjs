@@ -39,8 +39,26 @@ const views = {
   ],
 };
 
-export function coverViews(id) {
-  return views[id].map(([name, x, z, targetX, targetZ]) => [name, false, {
-    x, z, y: 1.626, yaw: Math.atan2(x - targetX, z - targetZ), pitch: .015, fov: 65,
+function streetViews(poses) {
+  return poses.map(([name, x, z, targetX, targetZ, pitch = .015]) => [name, false, {
+    x, z, y: 1.626, yaw: Math.atan2(x - targetX, z - targetZ), pitch, fov: 65,
   }]);
+}
+
+export function coverViews(id) {
+  return streetViews(views[id]);
+}
+
+// Extra art comparisons, independent of the fixed gameplay and gate cameras.
+export function gardenTour() {
+  return streetViews([
+    ['north', -2.9, -3.6, 0, -26, .13],
+    ['south', 2.9, 3.6, 0, 26, .13],
+    ['east', 5, 2, 26, 0, .085],
+    ['west', -5, -2, -26, 0, .085],
+    ['fern-bed', -2.7, -6.2, -4.8, -9.8],
+    ['lotus', -2.6, 13.2, 0, 0, .31],
+    ['sunwheel', 10.7, 2, 11.6, 12.2, .40],
+    ['jelly', -11.2, .2, -11.6, -12.2, .39],
+  ]);
 }

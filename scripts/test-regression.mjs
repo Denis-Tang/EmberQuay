@@ -24,7 +24,7 @@ const tests = [
   'scripts/test-controls.mjs', 'scripts/test-solo-sidearm.mjs', 'scripts/test-i18n.mjs',
   'scripts/test-character-archetypes.mjs', 'scripts/test-map-demo.mjs', 'scripts/test-map-art.mjs',
   'scripts/test-equip-motion.mjs', 'scripts/test-art-score.mjs', 'scripts/test-character-detail.mjs',
-  'scripts/test-map-surfaces.mjs', 'scripts/test-hand-art.mjs', 'scripts/test-hand-motion.mjs', 'scripts/test-districts.mjs', 'scripts/test-gate-maps.mjs', 'scripts/test-host-gates.mjs', 'scripts/test-visual-staging.mjs', 'scripts/test-isolated-gates.mjs', 'scripts/test-style-rewarm.mjs', 'scripts/test-lan-protocol.mjs',
+  'scripts/test-map-surfaces.mjs', 'scripts/test-map-materials.mjs', 'scripts/test-hand-art.mjs', 'scripts/test-hand-motion.mjs', 'scripts/test-districts.mjs', 'scripts/test-gate-maps.mjs', 'scripts/test-host-gates.mjs', 'scripts/test-visual-staging.mjs', 'scripts/test-isolated-gates.mjs', 'scripts/test-style-rewarm.mjs', 'scripts/test-lan-protocol.mjs',
   // gameplay and rendering budgets
   'scripts/test-kill-fx.mjs', 'scripts/test-combat-kill-fx.mjs', 'scripts/test-kill-feedback.mjs',
   'scripts/test-finisher-soak.mjs',

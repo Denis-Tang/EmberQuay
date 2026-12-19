@@ -4,7 +4,10 @@
 //   node scripts/capture-quality-shots.mjs --out DIR [--quality high] [--size 1920x1080] [--maps all] [--cover]
 //   npm run shots -- --pistols --out DIR --size 1280x720  (armory, no map comparison)
 //   npm run shots -- --sidearms --maps cyber --out DIR --size 1280x720  (solo, fixed 120 Hz)
+//   npm run shots -- --lab --maps ruins --out DIR  (--mesa keeps the legacy filenames)
+//   npm run shots -- --cyber-art [--quality high|ultra] [--out DIR]  (both presets by default)
 //   npm run shots -- --support-hands --out DIR --size 1280x720  (six armory FPS loadouts)
+//   npm run shots -- --cards --size 1440x900 --out DIR
 // Then: python scripts/compare-shots.py BASE_DIR CANDIDATE_DIR
 import { existsSync } from 'node:fs';
 import { mkdir, writeFile } from 'node:fs/promises';
@@ -13,16 +16,19 @@ import { launchSilent } from './silent-browser.mjs';
 import { createServer } from 'vite';
 import { gateMaps } from './gate-maps.mjs';
 import { planShards, renderer, revision, sizes } from './gate-shards.mjs';
-import { coverViews } from './cover-views.mjs';
-import { surfaceFailures, surfaceRuns } from './sample-surface.mjs';
+import { coverViews, gardenTour } from './cover-views.mjs';
+import { materialPacks, surfaceFailures, surfaceRuns } from './sample-surface.mjs';
+import { checkMaterialCapture, isMaterialRequest } from './material-packs.mjs';
+import { captureMaterialLab } from './capture-material-lab.mjs';
 import { reportFailures } from './comfort-report.mjs';
-import { cyberStages, checkCyberArt } from './cyber-art.mjs';
+import { cyberArtRuns, checkCyberArt } from './cyber-art.mjs';
 
 
 const { values: opt } = parseArgs({ options: {
+  lab: {type:'boolean'}, mesa: {type:'boolean'}, cards: {type:'boolean'},
   pistols: {type:'boolean'}, sidearms: {type:'boolean'}, rifles: {type:'boolean'}, 'support-hands': {type:'boolean'},
   out: { type: 'string' }, quality: { type: 'string' },
-  size: { type: 'string' }, maps: { type: 'string' },
+  size: { type: 'string' }, maps: { type: 'string' }, 'garden-tour': { type: 'boolean' },
   shard: { type: 'string' }, evidence: { type: 'string' },
   viewmodel: { type: 'boolean' }, surface: { type: 'boolean' }, cover: { type: 'boolean' }, comfort: { type: 'boolean' }, 'cyber-art': { type: 'boolean' },
 } });
@@ -33,26 +39,46 @@ if (opt.shard !== undefined || opt.evidence !== undefined) {
     throw Error('Use only --shard <planned id> --evidence <new file>');
   if (existsSync(opt.evidence)) throw Error('Refusing to overwrite ' + opt.evidence);
 }
+if (opt.cards) {
+  if (Object.keys(opt).some(k => !['cards','out','size'].includes(k))) throw Error('Use --cards --out DIR [--size WxH]');
+  opt.maps = 'arcade'; // One real solo lobby contains all six illustrations.
+}
+const requestedPreset = opt.quality;
 opt.quality ??= 'high';
 opt.size ??= '1920x1080';
 const gate = ['viewmodel','surface','cyber-art','comfort'].find(key => opt[key]);
 if (opt.rifles && (gate || shard || opt.maps || opt.cover || !opt.out)) throw Error('Use --rifles --out DIR');
 const fixedRenderer = Boolean(gate || shard || opt.rifles);
+if (opt.mesa) {
+  if (opt.lab || opt.maps !== undefined) throw Error('Use --mesa as a standalone alias for --lab --maps ruins');
+  opt.lab = true;
+  opt.maps = 'ruins';
+}
+if (opt.lab && (fixedRenderer || opt.cover || opt.pistols || opt.sidearms || opt.quality !== 'high'))
+  throw Error('Use --lab --out DIR [--maps MAPS] [--size WxH] with the high preset');
+if (opt['garden-tour'] && (fixedRenderer || opt.lab || opt.pistols || opt.sidearms || opt.cover || opt.maps !== 'garden'))
+  throw Error('--garden-tour requires --maps garden and cannot be used with other capture modes');
 if (opt.viewmodel) {
   if (process.argv.length !== 3) throw Error('viewmodel requires fixed settings');
 } else if (opt.surface) {
   if (opt.maps || opt.comfort || opt['cyber-art'] || opt.cover || opt.out || opt.quality !== 'high') throw Error('surface requires fixed views and preset');
 } else if (opt['cyber-art']) {
-  if (opt.maps || opt.comfort || opt.cover || opt.quality !== 'high') throw Error('cyber-art has fixed maps, views and preset');
+  if (opt.maps || opt.comfort || opt.cover) throw Error('cyber-art has fixed maps and views');
 } else if (opt.comfort) {
   if (opt.maps || opt.cover || opt.out || opt.quality !== 'high') throw Error('comfort requires all maps and the standard preset');
 } else if (!opt.out && !shard) throw new Error('--out is required');
 if (gate) opt.size = sizes[gate];
 const supportHands = opt['support-hands'];
 const armory = opt.pistols || supportHands;
-const specialtyModes = [opt.pistols, opt.sidearms, supportHands].filter(Boolean).length;
+const specialtyModes = [opt.pistols, opt.sidearms, supportHands, opt.lab, opt['garden-tour']].filter(Boolean).length;
 if (specialtyModes && (fixedRenderer || opt.cover || specialtyModes > 1)) throw Error('Use one standalone capture mode');
-const selectedMaps = armory ? ['armory'] : gateMaps(opt['cyber-art'] ? Object.keys(cyberStages).join(',') : opt.maps ?? (opt.sidearms ? 'cyber' : undefined));
+const selectedMaps = armory ? ['armory'] : gateMaps(opt.maps ?? (opt.sidearms ? 'cyber' : undefined));
+const artRuns = opt['cyber-art'] ? cyberArtRuns(requestedPreset) : undefined;
+const runs = shard?.runs ?? artRuns ?? (opt.viewmodel || opt.rifles ? [{quality:opt.quality}] : opt.surface ? surfaceRuns(selectedMaps) : selectedMaps.map(map => ({map, quality:opt.quality})));
+for (const {map, quality, gate:mode = gate} of runs) {
+  if (mode === 'cyber-art' && quality === 'ultra' && materialPacks.get(map)?.procedural !== true)
+    throw Error(`${map}: Ultra cyber art requires a procedural material pack`);
+}
 if (opt.out && existsSync(opt.out)) throw new Error(`refusing to overwrite existing evidence: ${opt.out}`);
 const [width, height] = opt.size.split('x').map(Number);
 const executablePath = [process.env.BROWSER_PATH, 'C:/Program Files/Google/Chrome/Application/chrome.exe',
@@ -73,7 +99,6 @@ try {
     ...(fixedRenderer && { args: renderer.args }) });
   if (opt.comfort) console.log(`Visual comfort: Chromium ${browser.version()}, SwiftShader, ${width}x${height}, ${opt.quality}`);
   if (opt.out) await mkdir(opt.out, { recursive: true });
-  const runs = shard?.runs ?? (opt.viewmodel || opt.rifles ? [{quality:opt.quality}] : opt.surface ? surfaceRuns(selectedMaps) : selectedMaps.map(map => ({map, quality:opt.quality})));
   const evidence = shard && {id:shard.id, ...revision(), chromium:browser.version(), renderer, runs:[]};
   for (const run of runs) {
     const {map, quality, gate:mode = gate, size = opt.size} = run;
@@ -89,12 +114,21 @@ try {
     }, [quality, renderer.seed]);
     await context.route('**/*', r => new URL(r.request().url()).origin === url ? r.continue() : r.abort());
     const page = await context.newPage();
-    const errors = [];
+    const pack = materialPacks.get(map);
+    const errors = [], scans = new Set();
+    const checkScans = pack && !opt.lab && (!mode || mode === 'surface' || mode === 'cyber-art');
+    if (checkScans) page.on('request', request => {
+      const asset = request.url();
+      if (isMaterialRequest(map, pack, asset, request.resourceType(), url))
+        scans.add(pack.procedural ? asset : new URL(asset).pathname);
+    });
     page.on('pageerror', e => errors.push(e.message));
-    if (fixedRenderer || specialtyModes) page.on('console', message => {
+    if (fixedRenderer || specialtyModes || pack) page.on('console', message => {
       if (message.type() === 'error' && /WebGL|THREE\.WebGLProgram/i.test(message.text())) errors.push(message.text());
     });
-    if (opt.pistols) {
+    if (opt.lab) {
+      await captureMaterialLab(page, {url, map, prefix:opt.mesa ? 'mesa' : map, packed:!!pack, out:opt.out, shots});
+    } else if (opt.pistols) {
       await page.goto(`${url}/armory.html?category=pistol&view=orbit`);
       await page.waitForFunction(() => window.__ARMORY__?.getState().category === 'pistol');
       await page.addStyleTag({ content: '.armory-ui { display: none !important }' });
@@ -165,7 +199,12 @@ try {
     } else {
       await page.goto(`${url}/?map=${map}&verify&stepped${mode === 'cyber-art' ? '&art' : ''}`, { waitUntil: 'domcontentloaded' });
       await page.waitForFunction(() => window.__ember?.snapshot().ready, undefined, { timeout: fixedRenderer ? 300000 : 120000 });
-      await page.addStyleTag({ content: '#app > :not(canvas){visibility:hidden!important}' });
+      if (checkScans) {
+        const active = await page.evaluate(() => __ember.snapshot().scannedMaterials);
+        checkMaterialCapture(map, quality, pack, active, scans);
+        console.log(`${map} ${quality}: scanned=${active}, textures=${scans.size}`);
+      }
+      if (!opt.cards) await page.addStyleTag({ content: '#app > :not(canvas){visibility:hidden!important}' });
     }
     if (opt.sidearms) {
         for (const style of ['tactical', 'luminous', 'shadow']) {
@@ -192,22 +231,22 @@ try {
           }
         }
     } else if (mode === 'surface') {
-      const rows = await page.evaluate(async ([id, preset]) => {
+      const rows = await page.evaluate(async ([id, preset, probes]) => {
         const { sampleSurface } = await import('/scripts/sample-surface.mjs');
-        return sampleSurface(id, preset);
-      }, [map, quality]);
+        return sampleSurface(id, preset, probes);
+      }, [map, quality, quality === 'ultra' ? pack?.probes : null]);
       shots.push(...rows);
       console.table(rows.map(row => Object.fromEntries(Object.entries(row).map(([k,v]) =>
         [k, typeof v === 'number' ? +v.toFixed(4) : v]))));
     } else if (mode === 'cyber-art') {
-      const rows = await page.evaluate(async id => {
+      const rows = await page.evaluate(async ([id, preset]) => {
         const { sampleCyberArt } = await import('/scripts/cyber-art.mjs');
-        return sampleCyberArt(id);
-      }, map);
-      for (const {view, metrics, png} of rows) {
-        console.log(map + '/' + view, JSON.stringify(metrics));
-        shots.push({map, view, metrics});
-        if (opt.out) await writeFile(`${opt.out}/${map}-${view}.png`, Buffer.from(png, 'base64'));
+        return sampleCyberArt(id, preset);
+      }, [map, quality]);
+      for (const {quality:preset, view, metrics, png} of rows) {
+        console.log(`${map}/${preset}/${view}`, JSON.stringify(metrics));
+        shots.push({map, quality:preset, view, metrics});
+        if (opt.out) await writeFile(`${opt.out}/${map}-${view}${preset==='ultra'?'-ultra':''}.png`, Buffer.from(png, 'base64'));
       }
     } else if (mode === 'comfort') {
       const rows = await page.evaluate(async id => {
@@ -216,7 +255,21 @@ try {
       }, map);
       shots.push(...rows);
       for (const row of rows) console.log(`${map}/${row.view}/${row.motion}`, JSON.stringify(row.metrics));
-    } else if (!armory && !opt.rifles && mode !== 'viewmodel') for (const [name, weapon, camera] of opt.cover ? coverViews(map) : views) {
+    } else if (opt.cards) {
+      const grid = page.locator('[data-eq="solo-stage"] .eq-district-options');
+      await grid.waitFor({state:'visible',timeout:15000});
+      await page.evaluate(() => document.fonts.ready);
+      const ids = await grid.locator('[data-map]').evaluateAll(buttons => buttons.map(button => {
+        const art = button.querySelector('.eq-mcard-art svg');
+        if (!art || art.clientWidth < 50 || art.clientHeight < 30 || !art.getBBox().width || art.querySelector('image,script'))
+          throw Error(`Invalid map card ${button.dataset.map}`);
+        return button.dataset.map;
+      }));
+      if (ids.sort().join() !== [...gateMaps('all')].sort().join()) throw Error('Incomplete map picker');
+      await grid.screenshot({path:`${opt.out}/cards.png`});
+      shots.push({name:'solo',file:'cards.png',ids});
+      console.log('Lobby cards:',ids.join(', '));
+    } else if (!opt.lab && !armory && !opt.rifles && mode !== 'viewmodel') for (const [name, weapon, camera] of opt.cover ? coverViews(map) : opt['garden-tour'] ? gardenTour() : views) {
       const snap = await page.evaluate(([n, w, cam]) => {
         if (cam) __ember.lookAt(cam);
         else __ember.inspect(n, w);
@@ -230,6 +283,22 @@ try {
       await page.locator('canvas.game-canvas').screenshot({ path: `${opt.out}/${file}`, animations: 'disabled', timeout: 180000 });
       index.shots.push({ map, name, camera, file, quality: snap.quality, viewport: snap.viewport, stats: snap.stats });
       console.log(`${file} ${snap.quality} ${snap.viewport.join('x')} calls ${snap.stats.calls} tris ${snap.stats.triangles}`);
+    }
+    if (checkScans && pack.procedural) {
+      const active = await page.evaluate(() => __ember.snapshot().scannedMaterials);
+      checkMaterialCapture(map, quality, pack, active, scans);
+    }
+    if (checkScans && !mode && quality === 'ultra') {
+      const restored = await page.evaluate(() => {
+        const selector = document.querySelector('#eq-quality');
+        selector.value = 'high';
+        selector.dispatchEvent(new Event('change'));
+        __ember.step(1);
+        const snap = __ember.snapshot();
+        return snap.quality === 'high' && snap.scannedMaterials === false;
+      });
+      if (!restored) throw Error(`${map}: expected original surfaces after switching from Ultra to high`);
+      console.log(`${map} ultra → high: original surfaces restored`);
     }
     if (await page.evaluate(() => window.__pointerLockAttempts)) throw new Error('pointer lock requested');
     if (errors.length) throw new Error(errors.join(' | '));
@@ -258,9 +327,9 @@ try {
   } else if (opt.surface) {
     console.log(`Surface stability PASS: ${selectedMaps.length} maps, ${index.shots.length} sequences; no pointer lock`);
   } else if (opt['cyber-art']) {
-    const failures = checkCyberArt(index.shots);
+    const failures = checkCyberArt(index.shots, artRuns);
     if (failures.length) throw Error('Cyber art failed:\n' + failures.join('\n'));
-    console.log('Cyber art PASS: arcade + cyber, landmarks and actor contrast; no pointer lock');
+    console.log(`Cyber art PASS: arcade + cyber (${requestedPreset ?? 'high + ultra'}), landmarks and actor contrast; no pointer lock`);
   } else if (opt.comfort) {
     const failures = reportFailures(index.shots);
     if (failures.length) throw Error(`Visual comfort failed:\n${failures.join('\n')}`);

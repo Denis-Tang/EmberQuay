@@ -40,6 +40,22 @@ function fixture(aspect=16/9) {
   return {scene,camera,renderer,material,wet,draws,slab,start};
 }
 
+test('the raised lily pool mirrors the eye about the water, not the street',()=>{
+  const {scene,camera,renderer,slab,draws}=fixture();
+  const waterY=1.46;
+  slab().position.y=waterY;
+  const render=renderer.render;
+  renderer.render=(world,eye)=>{
+    assert.ok(Math.abs(eye.position.y-(2*waterY-camera.position.y))<1e-6);
+    render(world,eye);
+  };
+  const pass=createStreetReflection(scene,waterY);
+  try {
+    pass.update(renderer,camera,'high',0);
+    assert.equal(draws.length,1);
+  } finally { pass.dispose(); }
+});
+
 test('an off-frustum slab skips the draw; reference mode still runs the old schedule',()=>{
   const {wet,draws,slab,start}=fixture();
   slab(40);

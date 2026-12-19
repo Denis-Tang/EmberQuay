@@ -30,9 +30,9 @@ const districts = [
   {
     id: 'ridge', name: '雪岭观测站', en: 'FROST PEAK', code: 'FP', number: '03',
     chapter: '雪岭 / FROST PEAK', radar: '雪岭图',
-    description: '踏上雪线，穿过观测站的橙色舱群。',
+    description: '西看红屋与缆车，东看青色穹顶上的星环。穿过中央天线下方，绕到对手身后。',
     enName: 'Frost Peak', enChapter: 'SECTOR 03 / FROST PEAK', enRadar: 'PEAK',
-    enDescription: 'Climb above the snowline and fight between orange observatory modules and radio dishes.',
+    enDescription: 'Red lodges to the west, bronze sky rings to the east. Cut under the central dish to flank your rivals.',
     load: () => import('./ridge-map.js'),
   },
   {
@@ -46,9 +46,9 @@ const districts = [
   {
     id: 'garden', name: '云端温室', en: 'SKY BLOOM', code: 'SB', number: '05',
     chapter: '温室 / SKY BLOOM', radar: '温室图',
-    description: '在云海之上，穿行于弧形穹顶与繁花之间。',
+    description: '北看水母，南望日轮。西边是树海，东边是拱桥，巨莲就在正中央。',
     enName: 'Sky Bloom', enChapter: 'SECTOR 05 / SKY BLOOM', enRadar: 'DOME',
-    enDescription: 'Fight above the clouds through glass domes, curved walkways, and towering blooms.',
+    enDescription: 'Jellyfish north, sunwheels south. Forest to the west, aqueduct to the east. The giant lotus marks the center.',
     load: () => import('./garden-map.js'),
   },
 ];

@@ -5,9 +5,9 @@ import { artCatalogFor } from './art-catalog.js';
 // are authored per valley so the horizon blends into the distant silhouettes.
 export const highlands = {
   ridge: {
-    fog: 0xbacfe2, density: .0064, direction: [-.63, .69, .41],
-    sun: [0xffecd7, 3.2], hemi: [0xc7e4ff, 0xadbed0, 1.85], bounce: [0xffe7cc, .36],
-    sky: 0x1c548d, low: 0x82b1d5, cloud: 0xfffaf1, cover: .51, stretch: 2.7, seed: 7551,
+    fog: 0xe3c8cc, density: .0078, direction: [-.63, .69, .41],
+    sun: [0xffd6ac, 3.2], hemi: [0xbccfff, 0xb1adc6, 1.85], bounce: [0xffd4b8, .36],
+    sky: 0x303875, low: 0xf3a78d, cloud: 0xffdebd, cover: .51, stretch: 2.7, seed: 7551,
   },
   ruins: {
     fog: 0xffd2ad, near: 37, far: 135, direction: [-38, 52, 24],
@@ -15,9 +15,9 @@ export const highlands = {
     sky: 0x316fae, low: 0x89bbd4, cloud: 0xffe4c8, cover: .56, stretch: 3.6, seed: 13312,
   },
   garden: {
-    fog: 0xfff1db, near: 32, far: 132, direction: [-25, 40, 22],
-    sun: [0xffefce, 3.28], hemi: [0xc0eeff, 0x739a92, 2.12], bounce: [0xffdfb3, .48],
-    sky: 0x2991b4, low: 0x96dce4, cloud: 0xfffcf2, cover: .432, stretch: 1.28, seed: 9402,
+    fog: 0xc4e6fb, near: 39, far: 145, direction: [-25, 40, 22],
+    sun: [0xfff3df, 3.45], hemi: [0xc4e4ff, 0x8a9da6, 1.93], bounce: [0xffeacf, .36],
+    sky: 0x075aba, low: 0x379df0, cloud: 0xfffefd, cover: .485, stretch: 1.12, seed: 9402,
   },
 };
 
@@ -80,6 +80,10 @@ export function createHighlandSky(scene, id, sunDirection) {
         float elevation = max(v.y, 0.);
         vec3 sky = mix(horizon, middle, smoothstep(-.02, .23, elevation));
         sky = mix(sky, zenith, smoothstep(.08, .79, elevation));
+        if (cloudSea) {
+          sky = mix(horizon, middle, smoothstep(-.045,.19,elevation));
+          sky = mix(sky, zenith, smoothstep(.06,.72,elevation));
+        }
         float angle = max(0., 1. - dot(sunDir, v));
         float glow = exp(-angle * 12.);
         sky = mix(sky, cloud, .29 * glow + .40 * exp(-angle * 185.));
@@ -88,7 +92,14 @@ export function createHighlandSky(scene, id, sunDirection) {
         float tuft = texture2D(vapor, uv.yx * 3.4 + vec2(.33,clock)).r;
         float shape = body * .77 + tuft * .23;
         float opacity = smoothstep(cover, cover + .23, shape) * smoothstep(.025, .22, elevation);
-        sky = mix(sky, mix(middle, cloud, .65 + tuft * .35), opacity);
+        if (cloudSea) {
+          float bank = smoothstep(cover,cover+.105,shape)*smoothstep(.0,.12,elevation);
+          float lit = smoothstep(-.055,.045,body-texture2D(vapor,uv+.018*sunDir.xz).r);
+          vec3 shade = mix(vec3(.52,.73,.94),cloud,lit*.72+tuft*.28);
+          sky = mix(sky,shade,bank);
+        } else {
+          sky = mix(sky, mix(middle, cloud, .65 + tuft * .35), opacity);
+        }
         if (cloudSea && v.y < 0.) {
           vec3 underside = mix(middle, cloud, smoothstep(.20, .66, shape));
           sky = mix(horizon, underside, smoothstep(0., .12, -v.y));

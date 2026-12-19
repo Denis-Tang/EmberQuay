@@ -23,6 +23,18 @@
       "thanks": "Thanks for joining us at Ember Quay. Have fun out there!"
     }
   },
+  "1.4.1-preview.14": {
+    "zh": {
+      "title": "六张地图，换个角度再出发",
+      "items": ["大厅换上了六张手绘风地图卡，选图时就能认出招牌地标。", "在余烬港找鲸门，在赤岩遗迹找石王，拐过街角也能认出方向。", "雪岭架起了巨型天线，云端温室的四座花馆里藏着十一种主景植物。", "打开极清 2K 超采样，近看雪地脚印、雨街涟漪和机厅墙脚的水痕。"],
+      "thanks": "谢谢你陪我们打磨每条街巷，祝你在新风景里打出好枪！"
+    },
+    "en": {
+      "title": "Six maps, a fresh view",
+      "items": ["Pick your next map by its landmarks on six new illustrated cards in the lobby.", "Find your bearings by the whale gate in Ember Quay or the fallen stone king in Red Mesa.", "Look for the giant dish on Frost Peak and eleven featured plants across Sky Bloom’s four galleries.", "Switch to Ultra 2K to see powdery snow, ripples on rain-soaked streets and tide marks on concrete."],
+      "thanks": "Thanks for helping us shape these streets. Enjoy the new sights and good luck out there!"
+    }
+  },
   "1.4.1-preview.13": {
     "zh": {
       "title": "握得自然，细节也经得起看",

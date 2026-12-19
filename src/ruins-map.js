@@ -2,7 +2,15 @@ import * as T from 'three';
 import {worldKit,collisionWorld,random} from './world-kit.js';
 import {frontage} from './facades.js';
 import {wallArt} from './wall-art.js';
-import {calendar,carving,masonryTints} from './mesa-carvings.js';
+import {lintel,eclipse} from './mesa-temples.js';
+import {fallenKing} from './mesa-king.js';
+import {dyehouse,dyeVat} from './mesa-dyehouse.js';
+import {brokenAqueduct} from './mesa-aqueduct.js';
+import {cistern} from './mesa-cistern.js';
+import {lilyPool} from './mesa-pool.js';
+import {excavation} from './mesa-excavation.js';
+import {districtCover} from './mesa-cover.js';
+import {starCourt,marketShades,streetLife} from './mesa-streets.js';
 
 const PI=Math.PI, TAU=PI*2, half=PI/2;
 const sand=0xd6a771, ochre=0xb76d48, russet=0x92533c, cream=0xe4c493;
@@ -26,11 +34,11 @@ const perimeterWalls=[
 ];
 
 const temples=[
-  [-12.6,10.6,7.2,5.8,5.6],  // SW Sanctuary
-  [-13.0,-10.4,7.0,7.6,6.0], // NW Temple
-  [12.8,10.0,6.0,7.8,4.8],   // SE Gallery Hall
-  [13.0,-10.6,7.6,7.4,6.4],  // NE Inner Temple
-  [0,-14.2,5.6,3.0,4.4],     // North Sun Shrine
+  [-12.6,10.6,7.2,5.8,5.6,'dyehouse'],  // SW dye workshop
+  [-13.0,-10.4,7.0,7.6,6.0,'cistern'],
+  [12.8,10.0,6.0,7.8,4.8,'camp'],
+  [13.0,-10.6,7.6,7.4,6.4,'tomb'],
+  [0,-14.2,5.6,3.0,4.4,'stars'],
 ];
 
 // [x, z, yaw, r, main]
@@ -75,15 +83,14 @@ const lowCover=[
   [4.8,-10.8,2.8,1.8,.76],   // Jumpable NE plinth
   [-4.4,-11.6,2.8,1.8,1.22],
   [12.4,2.4,2.4,1.8,1.22],
-  [-19.2,16.6,3.0,1.8,1.22],
+  [-19.2,16.6,3.0,1.8,1.22,'vat'],
   [19.2,-16.8,3.0,1.8,1.22],
 ];
 
 // Exterior oasis palms surrounding the canyon courtyard (strictly outside play bounds -> 0 vision/collision mismatch).
 const rimPalms=[
-  [-28.5,16.5,6.2],[-28.8,4.0,7.0],[-28.4,-4.8,6.0],[-28.6,-16.2,6.8],
-  [28.5,16.2,6.4],[28.8,3.2,5.8],[28.4,-6.5,6.6],[28.6,-17.0,7.2],
-  [-16.0,-26.8,6.5],[16.0,-26.8,6.8],[-14.5,26.6,5.8],[15.2,26.6,6.0],
+  [-32,16.5,8.2],[-32.8,13.7,6.4],[-32,-6.8,9.4],[-32.6,-16.2,7.8],
+  [-16.0,-26.8,7.5],[-18.4,-27.6,5.8],[-14.5,26.6,6.8],
 ];
 
 const spawns=[
@@ -105,13 +112,17 @@ const spawns=[
   {x:18.8,z:10.0,yaw:PI},
 ];
 
-function band(f,y,z,w,base=jade){
+// Carry the terrace cues up to the skyline: oasis diamonds, gallery steps, central indigo.
+const districtColor=x=>x<0?jade:x>0?brick:indigo;
+
+function band(f,y,z,w,base){
   f.box(0,y,z,w,.42,.04,base);
   for(const s of [-1,1])f.box(0,y+s*.22,z,w,.05,.06,cream);
   const n=Math.max(2,Math.ceil(w/.72));
   for(let i=0;i<n;i++){
     const u=(i+.5-n/2)*w/n;
-    f.tilt(u,y,z+.024,.20,.20,.02,i%3===0?gold:sand,'stone',0,PI/4);
+    if(base===brick)f.box(u,y,z+.024,.36,i%2?.12:.26,.02,i%2?sand:gold);
+    else f.tilt(u,y,z+.024,.20,.20,.02,i%3===0?gold:sand,'stone',0,PI/4);
   }
 }
 
@@ -121,27 +132,15 @@ function seal(f,y,z,scale){
   f.ball(0,y,z+.042,.17*scale,.17*scale,.016,gold,'stone',1);
 }
 
-function shrine(f){
-  f.box(0,1.38,.03,2.5,2.72,.03,0x4b2e2a);
-  for(let i=-3;i<=3;i++){
-    f.box(i*.30,1.29,.045,.27,2.48,.04,i%2?0x455654:0x354844);
-    for(const y of [.63,1.95])f.ball(i*.30,y,.07,.032,.032,.015,gold,'stone',0);
-  }
-  for(const s of [-1,1]){
-    f.box(s*1.22,1.30,.06,.30,2.60,.12,sand);
-    f.box(s*1.22,1.30,.125,.08,2.46,.025,brick);
-  }
-  f.box(0,2.74,.08,3.1,.28,.16,sand);
-  f.box(0,2.92,.09,3.3,.10,.20,cream);
-  seal(f,1.31,.072,1.18);
-}
+const districtBuildings={cistern,camp:excavation,tomb:excavation,stars:starCourt,vat:dyeVat};
 
 // Flush ashlar masonry matching collision box bounds so vision-solid agreement stays near 100%.
-function masonry(k,[x,z,w,d,h,kind,variant],rng){
+function masonry(k,[x,z,w,d,h,kind],rng){
+  const workshop=kind==='dyehouse';
   k.box(x,(h-.08)/2,z,w-.06,h-.08,d-.06,russet);
   const bodyH=h-.21, rows=Math.max(1,Math.ceil(bodyH/.70));
-  const tint=kind?masonryTints(kind):[ochre,0xbf8259,0xc0855e,0xb77851,0xb47654];
-  const recess=kind?.036:.012;
+  const tint=workshop?[0xc79c6f,0xd5ad80,0xcfa576,0xcda072]:[ochre,0xbf8259,0xc0855e,0xb77851,0xb47654];
+  const recess=.012;
   for(let i=0;i<rows;i++){
     const dh=bodyH/rows;
     for(const side of [-1,1])for(const cross of [true,false]){
@@ -150,38 +149,13 @@ function masonry(k,[x,z,w,d,h,kind,variant],rng){
       const n=Math.max(1,Math.ceil(length/1.75)+(i%2));
       for(let j=0;j<n;j++){
         const u=(j+.5-n/2)*length/n, b=side*(off-recess);
-        k.box(x+(cross?u:b),(i+.5)*dh,z+(cross?b:u),length/n-.02,dh-.016,.042+rng()*.016,
-          tint[Math.floor(rng()*tint.length)],'stone',cross?0:half);
+        const thickness=.042+rng()*.016, color=tint[Math.floor(rng()*tint.length)];
+        if(!workshop||i<2||(cross&&side===1&&i<4))k.box(x+(cross?u:b),(i+.5)*dh,z+(cross?b:u),length/n-.02,dh-.016,thickness,color,'stone',cross?0:half);
       }
     }
   }
+  if(workshop)return dyehouse(k,x,z,w,d,h);
   k.box(x,h-.10,z,w+(h>2.2?.14:.04),.22,d+(h>2.2?.14:.04),sand);
-  if(h>3.5){
-    k.box(x,h-.44,z,w+.10,.12,d+.10,russet);
-    for(const s of [-1,1]){
-      band(frontage(k,x,z,s<0?PI:0),h-.88,d/2+.024,w-.2);
-      band(frontage(k,x,z,s*half),h-.88,w/2+.024,d-.2);
-    }
-    for(const a of [-1,1])for(const b of [-1,1]){
-      const u=x+a*(w/2-.38), v=z+b*(d/2-.38);
-      k.box(u,(h-1.1)/2,v,.82,h-1.1,.82,0xc28959);
-      k.box(u,.28,v,.88,.56,.88,sand);
-    }
-    const tiers=Math.min(3,Math.floor(h-2));
-    for(let i=0;i<tiers;i++){
-      k.box(x,h+.23+i*.44,z,Math.max(1.2,w-.5-i*.6),.44,Math.max(1.2,d-.5-i*.6),i%2?ochre:0xb77f5e);
-    }
-  }else if(kind){
-    carving(k,[x,z,w,d,h],kind,variant);
-  }else if(h<2&&w<5){
-    if(h<1)calendar(k,[x,z,w,d,h]);
-    for(const angle of [0,half,PI,PI*1.5]){
-      const f=frontage(k,x,z,angle), side=Boolean(angle%PI), length=side?d-.02:w+.04, depth=(side?w:d)*.5+.020;
-      f.box(0,.10,depth,length,.20,.03,sand);
-      f.box(0,h-.28,depth,length,.09,.03,h<1?gold:x<0?jade:brick);
-      if(h>1)seal(f,(h-.16)/2,depth+.006,.42);
-    }
-  }
 }
 
 function relief(f,points,depth,c){
@@ -192,6 +166,7 @@ function relief(f,points,depth,c){
 
 function gate(k,[x,z,yaw,r,main]){
   const f=frontage(k,x,z,yaw), rise=main?3.1:2.62;
+  const accent=main?jade:districtColor(x);
   for(const s of [-1,1]){
     const u=s*(r+.57);
     f.box(u,rise/2,0,1.08,rise,1.26,ochre);
@@ -201,10 +176,11 @@ function gate(k,[x,z,yaw,r,main]){
       for(const y of [.66,rise-.68])side.box(0,y,.545,1.22,.06,.03,sand);
       seal(side,rise/2,.555,.78);
     }
-    for(const y of [.14,.38,rise-.38,rise-.12])f.box(u,y,0,1.14,.22,1.32,y===.38?jade:cream);
+    for(const y of [.14,.38,rise-.38,rise-.12])f.box(u,y,0,1.14,.22,1.32,y===.38?accent:cream);
   }
+  if(!main)return lintel(k,x,z,yaw,r,rise);
   const n=15, pt=(a,R)=>[R*Math.cos(a),rise+R*Math.sin(a)];
-  if(main){
+  {
     const fill=[[-3.76,rise],[-3.76,7.2],[3.76,7.2],[3.76,rise]];
     for(let i=0;i<=n;i++)fill.push(pt(PI*i/n,r+.42));
     relief(f,fill,1.24,russet);
@@ -220,10 +196,10 @@ function gate(k,[x,z,yaw,r,main]){
       i===7?gold:i%2?0xc68d5e:sand);
     if(i!==7){
       const ia=a+.016, ib=b-.016;
-      relief(f,[pt(ia,r+.62),pt(ib,r+.62),pt(ib,r+.75),pt(ia,r+.75)],1.42,i%3===1?jade:cream);
+      relief(f,[pt(ia,r+.62),pt(ib,r+.62),pt(ib,r+.75),pt(ia,r+.75)],1.42,i%3===1?accent:cream);
     }
   }
-  if(main){
+  {
     for(const s of [-1,1])f.box(3.56*s,5.1,0,.52,4.35,1.34,ochre);
     f.box(0,7.32,0,8.5,.56,1.72,cream);
     for(const s of [-1,1]){
@@ -231,18 +207,7 @@ function gate(k,[x,z,yaw,r,main]){
       band(side,7.28,.88,8.3,indigo);
       for(const t of [-1,1])side.ball(t*2.96,6.31,.64,.32,.32,.08,gold,'stone',1);
     }
-    const cy=9.95;
-    for(const [radius,tube,c] of [[2.28,.18,gold],[2.00,.10,jade],[1.32,.085,gold]]){
-      const torus=new T.TorusGeometry(radius,tube,8,44);
-      f.geo(torus,0,cy,0,c);torus.dispose();
-    }
-    f.ball(0,cy,0,1.0,1.0,.44,gold,'metal',2);
-    for(let i=0;i<24;i++){
-      const a=i*TAU/24;
-      const ray=(a,R)=>[R*Math.cos(a),cy+R*Math.sin(a)];
-      relief(f,[ray(a-.087,1),ray(a+.087,1),ray(a+.034,2.30),ray(a-.034,2.30)],.28,i%2?ochre:gold);
-      relief(f,[ray(a-.073,2.22),ray(a+.073,2.22),ray(a,i%2?2.88:3.60)],.34,gold);
-    }
+    eclipse(f);
   }
 }
 
@@ -255,8 +220,7 @@ function buildTerrace(k,[x,z,w,d,h,kind]){
     if(h>1.1)band(f,h-.36,depth+.006,len-.1,kind==='oasis'?jade:brick);
   }
   if(kind==='oasis'){
-    // Recessed turquoise oasis basin inlaid cleanly on the West Reservoir Terrace deck.
-    k.box(x,h+.014,z,w-.65,.012,d-.85,0x25968d,'water');
+    // The reflecting water is a separate mesh, not part of the stone batch.
     for(const s of [-1,1]){
       k.box(x+s*(w/2-.24),h+.025,z,.24,.03,d-.35,cream);
       k.box(x,h+.025,z+s*(d/2-.28),w-.52,.03,.24,cream);
@@ -264,7 +228,7 @@ function buildTerrace(k,[x,z,w,d,h,kind]){
   }else if(kind==='gallery'){
     // Inlaid sun-stone paving border on the East Gallery Terrace.
     k.box(x,h+.015,z,w-.55,.014,d-.65,cream,'pave');
-    k.box(x,h+.026,z,w-1.2,.012,d-1.4,jade,'pave');
+    k.box(x,h+.026,z,w-1.2,.012,d-1.4,brick,'pave');
   }
 }
 
@@ -273,7 +237,7 @@ function horizon(k,rng){
     [.51,.8,0x974032],[.77,.67,0xb2583c],[.81,.7,0xc67851],[.84,.58,0x873729],
     [.93,.59,0xac5039],[.97,.63,0xce7145],[1,.60,0xd68953]];
   for(let i=0;i<54;i++){
-    const a=i*TAU/54, d=46+rng()*34, x=Math.sin(a)*d, z=Math.cos(a)*d;
+    const a=i*TAU/54, d=46+rng()*34+14*Math.abs(Math.sin(a)), x=Math.sin(a)*d, z=Math.cos(a)*d;
     const h=9+rng()*24, w=i%4?6+rng()*9:1.5+rng()*2, sz=.63+rng()*.76;
     const outline=Array.from({length:15},(_,j)=>{
       const t=j*TAU/15, r=w*(.73+.41*rng());
@@ -346,7 +310,7 @@ function oasis(k,rng){
       if(pebbles.some(([px,pz,pr])=>Math.hypot(u-px,v-pz)<r+pr+.04))continue;
       pebbles.push([u,v,r]);
       k.sphere(u,.012,v,r,r*.75,r*1.2,i%3?ochre:sand,'stone',0);
-      if(i%4===1)leaves(k,u,.014,v,.26+rng()*.34,rng,false);
+      if(x<0&&i%4===1)leaves(k,u,.014,v,.26+rng()*.34,rng,false);
     }
   }
 }
@@ -360,8 +324,14 @@ function paving(k,rng){
     const c=flags[Math.floor(rng()*flags.length)];
     k.groundStone(x,z,[[x-.7,z-.5],[x-.7,z+.5],[x+.7,z+.5],[x+.7,z-.5]],c,.003+rng()*.005,.025,rng()*80);
   }
-  // Processional avenue border inlays
-  for(const s of [-1,1])for(let i=0;i<44;i++)k.box(s*3.4,.01,18.5-i*.68,.36,.016,.64,i%4?jade:cream,'pave');
+  // The northern approach is bare stone; the two brass rails end at the sundial.
+  for(const s of [-1,1])for(let i=0;i<12;i++)k.box(s*3.4,.013,18.5-i*1.14,.18,.018,1.11,i%4?0xb77d46:cream,'pave');
+  // West: a shallow mineral runnel from the reservoir to the plaza, broken at the dry end.
+  for(let i=0;i<13;i++){
+    const x=-15.03+i*.9;
+    k.box(x,.013,-.56,.884,.018,.53,i<8?0x477c70:0x967457,'pave');
+    for(const s of [-1,1])k.box(x,.015,-.56+s*.35,.88,.02,.15,cream,'pave');
+  }
   // Tessellated Solar Calendar mosaic centered in the inner court south of the Sun Arch.
   const point=(a,r)=>[Math.sin(a)*r,2.2+Math.cos(a)*r];
   const tile=(points,c)=>{
@@ -401,7 +371,12 @@ export function createMap(scene,options={}){
   for(const [i,wall] of masonryList.entries()){
     solid(...wall.slice(0,5));
     const vis=i===2||i===3?[wall[0],wall[1],wall[2],47.96,wall[4]]:wall;
-    if(draw)k.withArt('ruins/masonry/'+i,()=>masonry(k,vis,rng));
+    if(draw)k.withArt('ruins/masonry/'+i,()=>{
+      const build=districtBuildings[wall[5]];
+      if(build)build(k,...wall.slice(0,5));
+      else if(i<perimeterWalls.length+temples.length)masonry(k,vis,rng);
+      else districtCover(k,wall);
+    });
   }
   for(const [i,arch] of arches.entries()){
     const [x,z,yaw,r,main]=arch, base=main?3.1:2.62;
@@ -412,28 +387,30 @@ export function createMap(scene,options={}){
     solid(x,z,yaw?1.26:2*(r+1.1),yaw?2*(r+1.1):1.26,main?7.4:base+r+.9,base+r*.65);
     if(draw)k.withArt('ruins/arch/'+i,()=>gate(k,arch));
   }
+  let reflectionY;
   for(const [i,t] of terraces.entries()){
     solid(t[0],t[1],t[2],t[3],t[4]);
-    if(draw)k.withArt('ruins/terrace/'+i,()=>buildTerrace(k,t));
+    if(draw){
+      k.withArt('ruins/terrace/'+i,()=>buildTerrace(k,t));
+      if(t[5]==='oasis')reflectionY=lilyPool(k.world,t);
+    }
   }
   for(const p of galleryPiers)solid(...p);
   solid(...galleryRoof);
   let wallStat=null;
   if(draw){
     k.withArt('ruins/eastern-gallery',()=>easternGallery(k));
-    for(const [x,z,yaw] of [
-      [0,-12.7,0],[0,-15.7,PI],[-13.0,-6.6,0],[13.0,-6.9,0],[-9.0,10.6,half],[9.8,10.0,-half],
-    ]){
-      k.withArt('ruins/sealed-portal',()=>shrine(frontage(k,x,z,yaw)));
-    }
+    k.withArt('ruins/fallen-king',()=>fallenKing(k));
+    k.withArt('ruins/broken-aqueduct',()=>brokenAqueduct(k));
+    k.withArt('ruins/market-shades',()=>marketShades(k));
+    k.withArt('ruins/street-life',()=>streetLife(k));
     const wa=wallArt(k,'Red Mesa');
     k.withArt('ruins/wall-art',()=>{
       // The expedition poster, sun mural and serpent each mark a single site.
-      const f=frontage(k,-16.26,10.6,-half);
-      f.box(0,1.88,0,1.34,1.76,.032,0x5a3a28,'wood');
-      wa.poster('/art/ruins/poster-mesa.jpg',f.px(0,.024),1.88,f.pz(0,.024),-half,1.26,1.68,{roughness:.84});
-      wa.decal('/art/ruins/mural-sun.png',9.165,2.35,-10.6,-half,3.48,2.20,{opacity:.92,roughness:.94});
-      wa.decal('/art/ruins/graffiti-canyon.png',-4.595,1.13,4.8,half,2.22,1.60,{opacity:.95,roughness:.90});
+      k.box(16,1.69,-23.955,1.34,1.76,.032,0x5a3a28,'wood');
+      wa.poster('/art/ruins/poster-mesa.jpg',16,1.69,-23.931,0,1.26,1.68,{roughness:.84});
+      wa.decal('/art/ruins/mural-sun.png',0,1.64,-23.96,0,3.48,2.20,{opacity:.92,roughness:.94});
+      wa.decal('/art/ruins/graffiti-canyon.png',-15,1.13,-23.96,0,2.22,1.60,{opacity:.95,roughness:.90});
     });
     wallStat=wa.flush();
     k.withArt('ruins/oasis',()=>oasis(k,rng));
@@ -442,6 +419,7 @@ export function createMap(scene,options={}){
   }
   const stat=k.flush();
   if(wallStat){stat.batches+=wallStat.batches;stat.triangles+=wallStat.triangles;}
+  if(reflectionY!=null){stat.batches++;stat.triangles+=2;}
   const collision=collisionWorld(k.blocks,bounds);
-  return {bounds,blocks:k.blocks,groundSurface:'grit',stat,ready:wallStat?.ready,spawnPoints:spawns.filter(p=>!collision.blocked(p.x,p.z,.42)),...collision};
+  return {bounds,blocks:k.blocks,groundSurface:'grit',stat,reflectionY,ready:wallStat?.ready,spawnPoints:spawns.filter(p=>!collision.blocked(p.x,p.z,.42)),...collision};
 }

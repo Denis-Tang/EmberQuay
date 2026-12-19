@@ -212,6 +212,8 @@ function makeMaterials(ao,runoff) {
     const mat = new T.MeshStandardMaterial({vertexColors:true,roughness,metalness,
       ...(name==='emissive' ? {emissive:0xffb462,emissiveIntensity:.92} : {})});
     mat.name=`World / ${name}`;
+    // Only bumped materials expose the seam mask and derivative-based fade.
+    if(bump>0)mat.userData.worldSurface=name;
     mat.userData.anisoTextures = name==='plaster' ? [grain, ao, runoff.texture] : [grain, ao];
     mat.customProgramCacheKey=()=>`quay-${name}-2k`;
     mat.onBeforeCompile=(shader)=>{
@@ -315,6 +317,7 @@ function makeMaterials(ao,runoff) {
           if(qLen>.45) qSurf *= (.45 / qLen);
           normal = normalize(normal - qSurf);
         }` : ''}
+        // world-detail-before-specular-aa
         vec3 qNdx = dFdx(normal), qNdy = dFdy(normal);
         float qSpecAA = clamp(.25 * (dot(qNdx, qNdx) + dot(qNdy, qNdy)), .0, .18);
         roughnessFactor = sqrt(clamp(roughnessFactor * roughnessFactor + qSpecAA, .0256, .9801));`);

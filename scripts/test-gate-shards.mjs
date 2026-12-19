@@ -4,8 +4,8 @@ import { dirname, join } from 'node:path';
 import test from 'node:test';
 import { setImmediate } from 'node:timers/promises';
 import { GATE_MAPS } from './gate-maps.mjs';
-import { surfaceRuns } from './sample-surface.mjs';
-import { cyberStages } from './cyber-art.mjs';
+import { materialPacks, surfaceRuns } from './sample-surface.mjs';
+import { cyberArtRuns, cyberStages } from './cyber-art.mjs';
 import { LIMITS } from './comfort-metrics.mjs';
 import { planShards, renderer, revision as currentRevision } from './gate-shards.mjs';
 import { localPlan, runLocal } from './gate-local.mjs';
@@ -16,7 +16,7 @@ test('balanced plan covers each full run once, including a new district', () => 
   for (const maps of [GATE_MAPS, [...GATE_MAPS, 'new-map']]) {
     const plan = planShards(maps);
     assert.deepEqual(plan, planShards(maps));
-    assert.ok(plan.length + 4 <= 15);
+    assert.ok(plan.length + 2 <= 15); // Only logic and FFA overlap render.
     assert.equal(new Set(plan.map(s => s.id)).size, plan.length);
     assert.ok(plan.every(s => s.minutes > 0 && s.runs.length));
     // Budget per shard, warm-up included. The largest single run (arcade high
@@ -25,10 +25,62 @@ test('balanced plan covers each full run once, including a new district', () => 
     const runs = plan.flatMap(s => s.runs);
     const byGate = gate => runs.filter(r => r.gate === gate);
     assert.deepEqual(byGate('comfort').map(r => r.map).sort(), [...maps].sort());
-    assert.deepEqual(byGate('cyber-art').map(r => r.map).sort(), Object.keys(cyberStages).sort());
+    assert.deepEqual(byGate('cyber-art').map(({map,quality,size})=>({map,quality,size}))
+      .sort((a,b)=>a.quality.localeCompare(b.quality) || a.map.localeCompare(b.map)),cyberArtRuns());
     assert.equal(byGate('viewmodel').length, 1);
     const key = r => [r.map, r.quality, ...r.views].join('/');
     assert.deepEqual(byGate('surface').map(key).sort(), surfaceRuns(maps).map(key).sort());
+  }
+});
+
+test('four scan packs fit the same shard budget without dropping or splitting any run', () => {
+  const original = new Map(materialPacks);
+  const probes = Object.fromEntries(['wall','paving','trim','ground'].map(x => [x,{x:0,y:1,z:0,yaw:0}]));
+  try {
+    materialPacks.clear();
+    for (const id of ['harbor','ridge','ruins']) materialPacks.set(id,{probes});
+    const before = planShards();
+    materialPacks.set('garden',{probes});
+    const plan = planShards();
+    assert.equal(plan.length, 11);
+    assert.ok(plan.every(s => s.runs.length && s.minutes <= 6));
+    assert.deepEqual(plan, planShards());
+    const keys = runs => runs.map(run => JSON.stringify(run)).sort();
+    const garden = {gate:'surface',size:'640x360',quality:'ultra',map:'garden',views:Object.keys(probes)};
+    assert.deepEqual(keys(plan.flatMap(s => s.runs)), keys([...before.flatMap(s => s.runs), garden]));
+  } finally {
+    materialPacks.clear();
+    for (const [id, pack] of original) materialPacks.set(id,pack);
+  }
+});
+
+test('six Ultra packs require only 12 render shards and both cyber art presets are mandatory', () => {
+  const original = new Map(materialPacks);
+  const probes = {pave:{},stone:{},metal:{}};
+  try {
+    materialPacks.clear();
+    for (const id of GATE_MAPS) materialPacks.set(id,{probes,procedural:id==='arcade'||id==='cyber'});
+    const plan = planShards();
+    assert.equal(plan.length,12);
+    assert.ok(plan.every(s=>s.runs.length && s.minutes<=6));
+    assert.equal(Math.round(plan.reduce((sum,s)=>sum+s.minutes,0)*10),697);
+    for (const quality of ['high','ultra']) {
+      const shards=plan.filter(s=>s.runs.some(r=>r.gate==='cyber-art' && r.quality===quality));
+      assert.equal(shards.length,1);
+      assert.deepEqual(shards[0].runs.filter(r=>r.gate==='cyber-art' && r.quality===quality).map(r=>r.map),['arcade','cyber']);
+    }
+    const files=evidence();
+    assert.equal(verifyShards(files,revision)['cyber-art'],16);
+    const shard=files.find(s=>s.runs.some(r=>r.gate==='cyber-art' && r.quality==='ultra'));
+    assert.ok(verifyShards([shard],revision,{partial:[shard.id]})['cyber-art']>=8);
+    const run=shard.runs.find(r=>r.gate==='cyber-art' && r.quality==='ultra');
+    const gone=run.rows.pop();
+    assert.throws(()=>verifyShards([shard],revision,{partial:[shard.id]}),new RegExp(`${run.map}/ultra/${gone.view} missing`));
+    run.rows.push({...gone,quality:'high'});
+    assert.throws(()=>verifyShards(files,revision),/misplaced samples for cyber-art/);
+  } finally {
+    materialPacks.clear();
+    for (const [id,pack] of original) materialPacks.set(id,pack);
   }
 });
 
@@ -43,9 +95,9 @@ function fixture({gate, map, quality, views}) {
     ['still','pan','turn'].map(motion => ({map, view, motion, metrics:{...LIMITS}})));
   if (gate === 'viewmodel') return poses.map(p => ({...p, spikes:0, samples:p.flat ? 1296 : 500, local:0, peak:1}));
   return [
-    {map, view:'arrival', metrics:{glare:.01, edges:.02, glow:.05, shadow:.4, pink:.1, blue:.1,
+    {map, quality, view:'arrival', metrics:{glare:.01, edges:.02, glow:.05, shadow:.4, pink:.1, blue:.1,
       amber:.1, teal:.1, magenta:0, ...cyberStages[map].landmarks}},
-    ...['near','mid','far'].map(view => ({map, view, metrics:{area:.6, headArea:.1, bodyContrast:.6, headContrast:.6}})),
+    ...['near','mid','far'].map(view => ({map, quality, view, metrics:{area:.6, headArea:.1, bodyContrast:.6, headContrast:.6}})),
   ];
 }
 function evidence() {

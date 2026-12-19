@@ -49,7 +49,7 @@ export function verifyShards(files, current, {partial} = {}) {
       throw Error(id + ': missing or unexpected runs or settings');
     for (const {gate, map, quality, rows} of runs) {
       if (!Array.isArray(rows) || !rows.length || rows.some(r => r.map !== map ||
-          (gate === 'surface' && r.quality !== quality)))
+          ((gate === 'surface' || gate === 'cyber-art') && r.quality !== quality)))
         throw Error(id + ': empty or misplaced samples for ' + gate);
       samples[gate].push(...rows);
       covered.push({gate, map, quality});
@@ -64,7 +64,7 @@ export function verifyShards(files, current, {partial} = {}) {
   const onMap = gate => failure => has(gate, failure.split('/')[0]);
   const failures = [
     ...(partial !== undefined && !samples.comfort.length ? [] : reportFailures(samples.comfort).filter(onMap('comfort'))),
-    ...(partial !== undefined && !samples['cyber-art'].length ? [] : checkCyberArt(samples['cyber-art']).filter(onMap('cyber-art'))),
+    ...checkCyberArt(samples['cyber-art'], partial === undefined ? undefined : covered.filter(c=>c.gate==='cyber-art')),
   ];
   for (const run of surfaceRuns(GATE_MAPS)) {
     if (partial !== undefined && !covered.some(c => c.gate === 'surface' && c.map === run.map && c.quality === run.quality)) continue;

@@ -141,6 +141,7 @@ export function finishPavement({world,paintTexture},rain){
   const grit=new T.DataTexture(bytes,n,n);grit.wrapS=grit.wrapT=T.RepeatWrapping;
   grit.magFilter=T.LinearFilter;grit.minFilter=T.LinearMipmapLinearFilter;grit.generateMipmaps=true;grit.anisotropy=16;grit.needsUpdate=true;
   const mat=new T.MeshStandardMaterial({name:'Night Tide / rain-polished station paving',vertexColors:true,roughness:.82,metalness:.08});
+  mat.userData.worldSurface='pave';
   mat.userData.anisoTextures=[grit];
   const mirror=mat.userData.streetMirror={texture:{value:null},matrix:{value:new T.Matrix4()},active:{value:0},time:{value:0}};
   mat.onBeforeCompile=s=>{
@@ -199,6 +200,8 @@ export function finishPavement({world,paintTexture},rain){
           normal=normalize(pScale*normal-pGrad);
         }`)
       .replace('#include <opaque_fragment>',`
+        vec2 flowOffset=vec2(0.);
+        // industrial-water-before-reflection
         if(wet>0.){
           vec3 viewRay=normalize(streetP-cameraPosition);
           float fres=pow(1.-abs(viewRay.y),2.4), valid=0.;
@@ -206,7 +209,7 @@ export function finishPavement({world,paintTexture},rain){
             vec4 proj=ntProject*vec4(streetP,1.);
             float rip=sin(5.4*p.y+3.4*runoff+ntTime*1.05)*sin(2.2*p.x+ntTime*.56);
             vec2 disp=vec2(.0043*(runoff-.5)+.00092*rip,.0125*(fleck.g-.5)+.0019*rip)*(1.+1.35*deposit);
-            vec2 u=proj.xy/max(.0001,proj.w)+disp;
+            vec2 u=proj.xy/max(.0001,proj.w)+disp+flowOffset;
             vec3 reflected=texture2D(ntReflection,clamp(u,vec2(.002),vec2(.998))).rgb;
             // Fade the displaced sample before it reaches the clamped border.
             valid=step(.0001,proj.w)*smoothstep(.002,.014,min(min(u.x,1.-u.x),min(u.y,1.-u.y)));
@@ -237,6 +240,7 @@ export function finishPavement({world,paintTexture},rain){
   // Precast service facades age at panel joints and close to the ground. Keep
   // their pigment and edge wear distinct from the harbor's carved, mottled stone.
   const concrete=new T.MeshStandardMaterial({name:'Night Tide / precast panels',vertexColors:true,roughness:.85});
+  concrete.userData.worldSurface='stone';
   concrete.userData.anisoTextures=[grit,pour];
   concrete.onBeforeCompile=s=>{
     s.uniforms.ntConcrete={value:grit};s.uniforms.ntPour={value:pour};

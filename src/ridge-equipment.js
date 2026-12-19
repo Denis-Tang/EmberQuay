@@ -162,17 +162,34 @@ export function equipment(k,atlas,[x,z,w,d,h,kind,site='glacier']){
   }
   coverFaces(k,[x,z,w,d,h],(f,len,top,long)=>{
     f.box(0,h-.17,0,len-.34,.119,.02,accent,'metal');
+    // Folded flashing and latches give the service bays a real edge in profile.
+    f.box(0,h-.095,.019,len-.32,.053,.056,steel,'metal');
+    f.box(0,.211,.012,len-.33,.064,.057,steel,'metal');
+    for(const side of [-1,1]){
+      const u=side*(len/2-.078);
+      for(const y of [.31,h-.32]){
+        f.box(u,y,.021,.121,.167,.055,edge,'metal');
+        f.rod(u,y,.044,u,y,.065,.034,white,'metal',6);
+      }
+      if(long){
+        const latch=side*(len/2-.275);
+        f.box(latch,1.19,.002,.118,.38,.029,steel,'metal');
+        f.box(latch,1.17,.021,.074,.225,.024,edge,'metal');
+        f.box(latch,1.28,.036,.096,.055,.019,amber,'metal');
+      }
+    }
     if(long)moduleFace(f,atlas,kind,accent,len,h,site);
     else if(kind==='receiver'){
       atlas.panel(f,0,1.42,.009,1.81,.91,'weather',gauges,{tw:448,th:224,bevel:.009});
-      for(let i=0;i<4;i++)f.box(0,.52+i*.095,0,1.53,.04,.022,steel,'metal');
+      for(let i=0;i<4;i++)f.tilt(0,.52+i*.095,.019,1.53,.048,.081,steel,'metal',.34);
+      for(const s of [-1,1])f.box(0,1.42+s*.47,.014,1.81,.042,.049,steel,'metal');
     }else{
       f.box(0,1.38,.001,1.56,1.44,.012,edge,'metal');
       if(kind==='sampler'){
         for(let i=-2;i<=2;i++)f.box(i*.28,1.38,.008,.23,1.32,.012,white,'metal');
         f.box(0,1.03,.016,1.56,.12,.008,accent,'metal');
       }else{
-        for(let i=-4;i<=4;i++)f.box(0,1.38+i*.145,.009,1.46,.094,.014,kind==='stores'?0x9aafbc:0xb5744a,'metal');
+        for(let i=-4;i<=4;i++)f.tilt(0,1.38+i*.145,.029,1.46,.089,.081,kind==='stores'?0x9aafbc:0xb5744a,'metal',.39);
       }
     }
   });

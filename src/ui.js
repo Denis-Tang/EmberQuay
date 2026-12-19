@@ -1,3 +1,4 @@
+import { districtSvg } from './district-cards.js';
 import { BINDING_LABELS, DEFAULT_BINDINGS, bindingLabel, isBindingCode, keyLabel, loadSettings, saveSettings } from './controls.js';
 import { createScopeOverlay } from './scope-designs.js';
 import { shouldTriggerScopeFire } from './sniper-scope.js';
@@ -64,50 +65,6 @@ const reticle = `<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d
 const sidearmGlyph = `<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="${SIDEARM_ICON_PATH}" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></svg>`;
 const iconPack = `<svg viewBox="0 0 20 20" fill="none" aria-hidden="true"><path d="M6 7V5a4 4 0 0 1 8 0v2m-9 0h10l1 10H4L5 7Z" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></svg>`;
 const iconGear = `<svg viewBox="0 0 20 20" fill="none" aria-hidden="true"><circle cx="10" cy="10" r="3" stroke="currentColor" stroke-width="1.6"/><path d="M10 2.5v2m0 11v2M2.5 10h2m11 0h2m-12.3-5.3 1.4 1.4m7.8 7.8 1.4 1.4m0-10.6-1.4 1.4m-7.8 7.8-1.4 1.4" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>`;
-
-// Small skyline prints keep all choices visible without loading extra scenes or textures.
-const districtPrints = {
-  arcade: `<path fill="#333058" d="M0 0h120v50H0z"/><circle cx="60" cy="21" r="17" fill="#ff6979"/>
-    <path fill="#161835" d="M0 10h16v10h14v8h13v10h34V19h16V8h12v12h15v30H0z"/>
-    <path fill="none" stroke="#ffba66" stroke-width="3" d="M0 25h28v8H0m4 5h24m59-9h33"/>
-    <path fill="none" stroke="#3de6dc" stroke-width="3" d="M88 23h24V12H88zm3 12h29M34 50l20-11h12l20 11"/>
-    <circle cx="60" cy="23" r="13" stroke="#ffe7ac" stroke-width="2" fill="#211938"/>
-    <path stroke="#7bf6ef" stroke-width="2" d="M52 20v6m4-11v16m4-13v10m4-12v14m4-10v6"/>`,
-  cyber: `<path fill="#245072" d="M0 0h120v50H0z"/><circle cx="62" cy="29" r="24" fill="#357b93"/>
-    <path fill="#122845" d="M0 6h17v16h8V9h6v21h8v-9h11v14h22V19h21V0h15v27h12v23H0z"/>
-    <path fill="#081729" d="M0 19h13v9h17v7h16v10h31V32h12V9h11v7h20v34H0z"/>
-    <path fill="none" stroke="#53e9ef" d="M6 21h18m-18 4h6m18-13v13m70-6h18m-17 3h10M43 50l17-22 18 22m-30-21h24"/>
-    <circle cx="60" cy="28" r="14" fill="#0a465b" stroke="#64ffff" stroke-width="3"/>
-    <path d="M60 18v20M50 28h20m-17-7 14 14m-14 0 14-14" stroke="#88fdff"/>
-    <path stroke="#ff6bae" stroke-width="3" d="M16 12v15m19 5h11M85 20v8m9-16v20m12-4h11"/>`,
-  harbor: `<path fill="#e79e67" d="M0 0h120v50H0z"/><circle cx="83" cy="19" r="13" fill="#ffe9ab"/>
-    <path fill="#b26749" d="M0 31 22 19l29 14 21-6 10 4 26-13 12 5v27H0z"/>
-    <path fill="#56343a" d="M0 21l14-6 13 6v11l14-8 6 3v-9h-3l9-13 10 13h-3v13h11l12 6 27-11 10 8v16H0z"/>
-    <path fill="#ffce8d" d="M47 18h7v20h-7zM6 24h4v6H6zm10 0h4v6h-4zm13 8h9v3h-9z"/>
-    <circle cx="51" cy="23" r="2.2" fill="#7e5842"/><path fill="#2f3441" d="M0 35h29l11 4h41l15-4h24v15H0z"/>
-    <path stroke="#eba36e" d="M35 42h45m-64 2h29m12 1h38m-69 3h43"/>`,
-  ridge: `<path fill="#89c5e5" d="M0 0h120v50H0z"/><path fill="#d6f6ff" d="M0 30 30 12l9 5 18-14 19 19 21-14 23 18v24H0z"/>
-    <path fill="#5081aa" d="m0 37 30-25-3 11 8-4 9 6L57 3l-2 19 8-4 8 9L97 8l-2 8 7 1 18 10v23H0z"/>
-    <path fill="#233e5a" d="m0 24 29 8 15 6 37-7 39-10v29H0z"/><path fill="#eeffff" d="M0 31l32 5 31 7 57-10v17H0z"/>
-    <path fill="#f06e2e" d="M59 27h28v14H59z"/><path fill="#132d42" d="M59 30h28v4H59zm10-4a8 8 0 0 1 16 0zM63 25V10h1v15z"/>
-    <path fill="#fff" d="M68 24a8 8 0 0 1 16 0z"/><path stroke="#f16d24" stroke-width="2" d="M63 11h7"/>`,
-  ruins: `<path fill="#79c6c5" d="M0 0h120v50H0z"/><circle cx="77" cy="14" r="10" fill="#fff0c0"/>
-    <path fill="#c57147" d="m0 10 15 1 3 17 16 6 7-15 20-1 6 10 18 1 7-13 19 1 9 6v27H0z"/>
-    <path fill="#773735" d="M0 4h17v16h9l5 10 12 7V10h25v27l21-7 4-9 14-1 2-11h11v41H0z"/>
-    <path fill="#e78b50" d="M37 11h26v6H37zm4 7h6v22h-6zm16 0h6v22h-6z"/>
-    <path fill="#f9c78c" d="M35 8h28v3H35zm6 8h6v3h-6zm15 0h7v3h-7zM0 49l36-11h24l25 11z"/>
-    <path fill="#271d28" d="M48 17h8v21h-8zM0 33l33 10 13 7H0zm65 17 24-12 31-9v21z"/><path stroke="#61e8d8" stroke-width="2" d="M37 13h24"/>`,
-  garden: `<path fill="#8ed1b6" d="M0 0h120v50H0z"/><circle cx="82" cy="13" r="9" fill="#fffaca"/>
-    <path fill="#579572" d="M0 8q15 0 20 17 10-8 25 8h37q7-20 16-10 4-12 22-16v43H0z"/>
-    <path fill="#2f7366" stroke="#ddffed" stroke-width="2" d="M27 44V32a32 24 0 0 1 64 0v12z"/>
-    <path fill="none" stroke="#ddffed" d="M29 29h62M59 9v35M59 9Q42 14 42 32v12M59 9q17 5 17 23v12M35 18h48"/>
-    <path fill="#113e39" d="M0 17q20 0 23 20 8-9 22 4l14 9H0zm59 33q18-22 28-11 2-15 13-12 2-18 20-14v37z"/>
-    <path fill="#a4db70" d="M25 44Q6 43 4 31q14-2 21 13zm2-3q2-14 14-16 0 10-14 16zm53 6q1-13 17-15-4 12-17 15z"/>`,
-};
-
-function districtSvg(id, cls = '') {
-  return `<svg${cls ? ` class="${cls}"` : ''} aria-hidden="true" viewBox="0 0 120 50" preserveAspectRatio="none">${districtPrints[id] ?? districtPrints.arcade}</svg>`;
-}
 
 function districtOption(id, attr = 'data-map', testPrefix = '') {
   const info = localizedDistrict(id);

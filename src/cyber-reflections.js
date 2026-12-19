@@ -5,9 +5,9 @@ import {QUALITY_PRESETS} from './render-budget.js';
 // One planar view for all puddles. It renders only the city, never the
 // first-person model, HUD, AO pass, or the pavement reading this target.
 // Its size and MSAA come from the quality preset's `reflection` budget (null = off).
-export function createStreetReflection(scene){
+export function createStreetReflection(scene,surfaceY=.021){
   const plane=new Reflector(new T.BufferGeometry(),{textureWidth:512,textureHeight:288,multisample:0,clipBias:.0008});
-  plane.rotation.x=-Math.PI/2;plane.position.y=.021;plane.updateMatrixWorld();
+  plane.rotation.x=-Math.PI/2;plane.position.y=surfaceY;plane.updateMatrixWorld();
   const inverse=plane.matrixWorld.clone().invert(), pavement=[], mirrors=new Set();
   // The map installs its pavement materials and static geometry before this pass is created.
   scene.traverse(object=>{

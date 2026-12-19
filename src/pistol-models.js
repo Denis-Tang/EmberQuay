@@ -92,6 +92,15 @@ function shell(parent, material, outline, width, bevel, x = 0, y = 0, z = 0) {
   return part(parent, shellGeometry(outline, width, bevel), material, x, y, z);
 }
 
+export const PISTOL_SIGHT_HEIGHT = { tactical: .037, luminous: .038, shadow: .027 };
+
+// The rear notch must frame a physical, stationary dot when the HUD reticle is hidden.
+function frontSight(slide, style, z, base, metal, color) {
+  const y = PISTOL_SIGHT_HEIGHT[style];
+  shell(slide, metal, [[z-.014,base],[z-.008,y+.002],[z,y+.002],[z,base]], .005, .00045);
+  part(slide, new THREE.SphereGeometry(.00155, 12, 8), signal(color, 1.15), 0, y, z+.0007).name = 'FrontSight';
+}
+
 function cheeks(parent, material, outline, x, width, bevel, y = 0, z = 0) {
   const geometry = shellGeometry(outline, width, bevel);
   for (const side of [-1, 1]) part(parent, geometry, material, side * x, y, z);
@@ -293,7 +302,7 @@ function tactical(root, slide, muzzleZ, clock) {
   for (let i = 0; i < 5; i++) {
     part(slide, new THREE.BoxGeometry(.014,.0012,.0023), socket, 0,.03135,-.013+i*.006);
   }
-  shell(slide, teal, [[-0.127, 0.022], [-0.123, 0.027], [-0.114, 0.027], [-0.112, 0.022]], 0.004, 0.0007);
+  frontSight(slide, 'tactical', -.113, .021, black, 0x5ceac8);
   nose(root, muzzleZ, 0.0108, titanium, socket);
 
   shell(root, black, [[-0.129, -0.015], [-0.119, -0.010], [0.036, -0.009], [0.042, -0.015],
@@ -419,6 +428,7 @@ function luminous(root, slide, muzzleZ, clock) {
   cheeks(slide, gold, [[0.012, 0.032], [0.018, 0.040], [0.028, 0.036], [0.031, 0.032]],
     0.009, 0.005, 0.001);
 
+  frontSight(slide, 'luminous', -.032, .026, slate, 0x78dfff);
   rearCap(slide, alloy, recess, gold, .008, .020, 'luminous');
   stamp(root, 'L-01', .01482,-.028,-.018);
   cheeks(slide, alloy, [[-.058,.019],[-.043,.030],[-.015,.032],[-.005,.029],[-.045,.025]], .0048,.004,.0008);
@@ -575,7 +585,7 @@ function shadow(root, slide, muzzleZ, clock) {
     [-0.014, -0.063]], 0.0155, 0.0019, 0.0007);
   pivot(root, bronze, black, -.023, -.027, .029);
   cheeks(root, black, [[-.018, -.025], [-.010, -.019], [.017, -.019], [.012, -.025]], .0138, .002, .0005);
-  shell(slide, sightRed, [[-.069, .018], [-.065, .022], [-.059, .022], [-.056, .018]], .003, .0006);
+  frontSight(slide, 'shadow', -.057, .017, black, 0xff6262);
   gripWrap(root, rubber, black, -.001);
   cheeks(root, iron, [[-.105,-.025],[-.082,-.019],[-.047,-.019],[-.056,-.025],[-.092,-.028]], .0135,.0016,.0005);
   cheeks(root, black, [[-.095,-.024],[-.078,-.021],[-.054,-.021],[-.060,-.024]], .0144,.0014,.0004);

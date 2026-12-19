@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { buildPistolModel } from './pistol-models.js';
+import { buildPistolModel, PISTOL_SIGHT_HEIGHT } from './pistol-models.js';
 import { createArticulatedHand, HAND_POSES } from './viewmodel-hands.js';
 import { normalizeStyles, STYLE_IDS } from './viewmodel-styles.js';
 import { createConicalMuzzleFlash, disposeObject3D } from './weapon-fx.js';
@@ -19,7 +19,7 @@ const SMOKE_LIFE = .24;
 // barrel hides the axial plume. It is depth-tested against the front sight.
 function createGasBloom(age, energy, seed, tint) {
   const bloom = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.ShaderMaterial({
-    uniforms: { age, energy, seed, tint, radius: { value: 0 } },
+    uniforms: { age, energy, seed, tint, radius: { value: 0 }, ads: { value: 0 } },
     transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, toneMapped: false,
     vertexShader: `varying vec2 plume;
       uniform float radius;
@@ -30,7 +30,7 @@ function createGasBloom(age, energy, seed, tint) {
         gl_Position = projectionMatrix * center;
       }`,
     fragmentShader: `varying vec2 plume;
-      uniform float age, energy, seed;
+      uniform float age, energy, seed, ads;
       uniform vec3 tint;
       void main() {
         vec2 p = plume;
@@ -40,7 +40,11 @@ function createGasBloom(age, energy, seed, tint) {
                    + .04*sin(11.*a + 13.*r - 5.*age);
         float gas = 1. - smoothstep(.06, edge, r);
         float halo = (1. - smoothstep(.08, 1., r)) * .18;
-        float hot = 1. - smoothstep(.03, .32, r);
+        // Short lateral gas jets stay visible beside the sight, not over the target.
+        vec2 lateral = vec2(abs(p.x), p.y - .17 * abs(p.x) + .04 * sin(seed + 9. * p.x));
+        float jet = ads * (1. - smoothstep(.28, .92, length(lateral * vec2(1., 4.))));
+        gas = max(gas, jet);
+        float hot = max(1. - smoothstep(.03, .32, r), .68 * jet);
         vec3 color = mix(tint, vec3(1.,.95,.81), hot);
         gl_FragColor = vec4(color, energy * (gas + halo));
         #include <colorspace_fragment>
@@ -178,7 +182,10 @@ export function createPistolShowcase(styles) {
       for (const jet of flash.sideCones) jet.visible = false;
     }
     bloom.visible = !isOrbit && energy > .002;
-    bloom.material.uniforms.radius.value = (weaponStyle === 'shadow' ? .047 : .079) * boost *
+    // The sight occludes the center of the gas disc in ADS. Keep a narrow rim
+    // beyond the slide instead of pushing the flare above the point of aim.
+    bloom.material.uniforms.ads.value = Math.max(aimWeight, Number(aim));
+    bloom.material.uniforms.radius.value = (weaponStyle === 'shadow' ? .047 : .079) * (.76 + .24 * boost) *
       (.78 + .3 * Math.sin(age * Math.PI));
     flash.shockRing.visible = false;
     spill.intensity = spec.light * (1 + boost) * energy * energy;
@@ -295,7 +302,7 @@ export function createPistolShowcase(styles) {
     const draw = (1 - drawProgress) ** 2.4;
     const belowFrame = (1 - clamp(drawProgress / .24, 0, 1)) ** 2;
     const drop = 1 - raised;
-    const sight = { tactical: .035, luminous: .038, shadow: .025 }[weaponStyle];
+    const sight = PISTOL_SIGHT_HEIGHT[weaponStyle];
     const narrow = Math.min(1, camera.aspect / 1.2);
     rig.position.set((.103 * hip - .025 * inspectWeight + .007 * step + .034 * run + .061 * draw + .075 * stow) * narrow,
       -.093 * hip - sight * aimWeight + .064 * inspectWeight + .021 * swap + .005 * bob

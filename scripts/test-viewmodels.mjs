@@ -453,6 +453,52 @@ for (const pistol of STYLE_IDS) {
   });
 }
 
+for (const pistol of STYLE_IDS) test(`pistol ${pistol}: ADS sight and moving FPS depth`, () => {
+  const vm = createPistolShowcase({pistol, hand:pistol});
+  vm.resize(16/9);
+  const ray = new THREE.Raycaster(), hits = [], point = new THREE.Vector2();
+  const worldNormal = hit => hit.face.normal.clone().transformDirection(hit.object.matrixWorld);
+  const solid = [];
+  vm.rig.traverse(obj => { if (obj.isMesh && !obj.material.transparent) solid.push(obj); });
+  function sample(label) {
+    vm.scene.updateMatrixWorld(true);
+    vm.camera.updateMatrixWorld(true);
+    const visible = solid.filter(mesh => {
+      for (let node = mesh; node; node = node.parent) if (!node.visible) return false;
+      return true;
+    });
+    let count = 0;
+    for (let y = -.98; y < .28; y += .061) for (let x = -.27; x < .93; x += .038) {
+      ray.setFromCamera(point.set(x, y), vm.camera);
+      hits.length = 0;
+      ray.intersectObjects(visible, false, hits);
+      if (!hits.length) continue;
+      count++;
+      const front = hits[0], other = hits.find(h => h.object.material !== front.object.material);
+      // Exclude genuine crossing edges, not two parallel finishes sharing a depth.
+      if (other && other.distance-front.distance < .000002 && worldNormal(front).dot(worldNormal(other)) > .9999) {
+        assert.fail(`${pistol} ${label}: overlapping finishes at ${front.point.toArray()}`);
+      }
+    }
+    assert.ok(count > 5, `${pistol} ${label}: empty projected rig`);
+  }
+  for (let frame=0; frame<120; frame++) {
+    vm.update(1/120, {moving:1, sprinting:frame<50, grounded:frame<60 || frame>80,
+      lookX:frame<60 ? 36 : -36, lookY:frame<60 ? -32 : 32});
+    if (frame%20===19) sample(`turn ${frame}`);
+  }
+  for (let i=0; i<120; i++) vm.update(1/120,{aim:true});
+  sample('aim');
+  ray.setFromCamera(point.set(0,0), vm.camera);
+  const sight = ray.intersectObject(vm.rig,true)[0];
+  assert.equal(sight?.object.name, 'FrontSight', 'the physical sight must be visible on the shot axis');
+  vm.fire();
+  for (let i=0;i<4;i++) vm.update(1/120,{aim:true});
+  sample('recoil');
+  vm.update(1/120,{reload:.5});
+  sample('reload');
+});
+
 test('pistol FPS VM: movement, ADS, inspection, reload, death and muzzle projection', () => {
   const vm = createPistolShowcase({ ...DEFAULT_STYLES, pistol: 'luminous' });
   const hip = vm.rig.position.clone();

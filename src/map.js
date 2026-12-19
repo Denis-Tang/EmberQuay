@@ -5,6 +5,8 @@ import {fountain,crateStack,wineBarrels,wineBarrelLayout,cafeTable,terracottaPla
 import {wallArt} from './wall-art.js';
 import {coverAtlas,coverFaces} from './cover-art.js';
 import {dressQuay,finishes,tileCourse} from './quay-craft.js';
+import {homecoming} from './quay-festival.js';
+import {portQuarter} from './quay-quarter.js';
 
 const PI=Math.PI;
 const sand=0xc1af93, granite=0x9b9180, rope=0x776750, iron=0x3a3d37;
@@ -141,7 +143,7 @@ function seawall(k,x,z,length,yaw){
 function boundary(k){
   const n=frontage(k,1,-26.75,0), west=frontage(k,-28.75,.8,PI*.5), r=random(111);
   for(const [id,f,len,h] of [['north',n,60.6,3.67],['west',west,56.2,4.12]])k.withArt(`harbor/boundary/${id}-curtain-wall`,()=>{
-    f.box(0,h*.5,-.08,len,h,.48,0xb4a58d,'plaster');
+    f.box(0,h*.5,-.08,len,h,.48,id==='west'?0xd49368:0xc8b696,'plaster');
     f.box(0,h+.072,-.03,len+.11,.15,.64,0x9d8772);
     f.box(0,.32,.105,len+.04,.67,.25,0xa69782);
     for(let u=-len*.5+.60;u<len*.5-.24;u+=4.8){
@@ -181,7 +183,7 @@ function awning(k,x,z,yaw,width,{seed=1,reach=1.45,height=3.08,drop=.38,striped=
     for(let j=0;j<4;j++)for(let a=0;a<2;a++){
       const b=j*3+a; idx.push(b,b+3,b+1,b+1,b+3,b+4,b,b+1,b+3,b+1,b+4,b+3);
     }
-    const g=shape(pts,idx), col=striped?(i%2?0x5d766e:0xc0b49a):(r()<.28?0xa48b66:0xaf9872);
+    const g=shape(pts,idx), col=striped?(i%2?0x226379:0xe4d5af):(r()<.28?0xbc4933:0xcb5536);
     f.geo(g,0,0,0,col,'fabric'); g.dispose();
   }
   for(const s of [-1,1]){
@@ -206,7 +208,7 @@ function strings(k,x1,y1,z1,x2,y2,z2,sag,n,light=true){
 
 function laundry(k,xa,ya,za,xb,yb,zb){
   const p=strings(k,xa,ya,za,xb,yb,zb,.42,12,false);
-  for(const [a,w,l,col,wind] of [[.17,.14,.92,0xa16053,.22],[.35,.08,.68,0xd0bd9d,.16],[.48,.18,1.15,0xc7b99f,.26],[.70,.12,.86,0x7e9992,.21]]){
+  for(const [a,w,l,col,wind] of [[.17,.14,.92,0xca5946,.22],[.35,.08,.68,0xf2bf69,.16],[.48,.18,1.15,0xe8dbbc,.26],[.70,.12,.86,0x488e9c,.21]]){
     const pts=[], ids=[], N=10, rows=6;
     for(let i=0;i<=N;i++)for(let j=0;j<=rows;j++){
       const t=i/N, v=j/rows, [x,y,z]=p(a+w*t);
@@ -353,26 +355,26 @@ export function createMap(scene,options){
   const r=random(47297);
   const buildHouse=(id,...args)=>k.withArt(`harbor/house/${id}`,()=>house(k,...args));
   // Ten compact Mediterranean townhouses (4 with shop signs + 2 numbered = 10 applique plates).
-  buildHouse('osteria-del-molo',-11.4,15.8,7.8,6.6,{yaw:PI*.5,wall:0xba9376,shutter:0x59665b,seed:14,sign:['OSTERIA DEL MOLO','CUCINA  ·  DAL  1928','dark'],shop:true});
-  buildHouse('west-market-terrace',-21.8,16.4,6.8,5.6,{yaw:-PI*.5,wall:0xb2a28b,shutter:0x666b5d,tiers:1,seed:95,roofType:'terrace'});
-  buildHouse('emporio-marino',10.6,16.4,7.8,7.0,{yaw:-PI*.5,wall:0xb2a487,shutter:0x51716b,seed:55,sign:['EMPORIO MARINO','RETI  ·  CORDE  ·  SALE','dark'],shop:true,terrace:true});
-  buildHouse('east-quay-rowhouse',21.8,16.2,6.0,7.2,{wall:0xcaaf8e,shutter:0x4f6d72,seed:41,tiers:2,number:true});
-  buildHouse('forno-di-rocca',-16.2,2.2,7.2,6.2,{wall:0xc4ae8a,shutter:0x697986,seed:33,sign:['FORNO DI ROCCA','PANE E FOCACCIA','rust'],shop:true});
-  buildHouse('vico-balcony-house',-5.8,3.6,5.2,5.4,{wall:0xbc8d78,shutter:0x687871,seed:24,tiers:2,terrace:true,sideDoor:true});
-  buildHouse('northwest-numbered-house',-17.8,-14.8,7.4,8.4,{wall:0xbea382,shutter:0x577071,seed:12,tiers:2,number:true});
-  buildHouse('vico-north-rowhouse',-9.2,-14.8,4.8,7.2,{wall:0xc0a685,shutter:0x75694f,seed:45,tiers:2});
-  buildHouse('casa-del-sale',25.4,-16.0,5.6,8.4,{wall:0xc4927c,shutter:0x647567,seed:65,shop:'warehouse',sign:['CASA DEL SALE','MAGAZZINO  No.  07','cream']});
-  buildHouse('east-piazza-rowhouse',23.6,2.2,8.2,6.2,{yaw:-PI*.5,wall:0xbea489,shutter:0x657e78,seed:74,tiers:2,doorColor:0x6e7163});
+  buildHouse('osteria-del-molo',-11.4,15.8,7.8,6.6,{yaw:PI*.5,wall:0xcf6344,shutter:0x285749,seed:14,sign:['OSTERIA DEL MOLO','CUCINA  ·  DAL  1928','dark'],shop:true});
+  buildHouse('west-market-terrace',-21.8,16.4,6.8,5.6,{yaw:-PI*.5,wall:0xd68797,shutter:0x435773,tiers:1,seed:95,roofType:'terrace'});
+  buildHouse('emporio-marino',10.6,16.4,7.8,7.0,{yaw:-PI*.5,wall:0x41a89e,shutter:0x244967,seed:55,sign:['EMPORIO MARINO','RETI  ·  CORDE  ·  SALE','dark'],shop:true,terrace:true});
+  buildHouse('east-quay-rowhouse',21.8,16.2,6.0,7.2,{wall:0xe2b456,shutter:0x246c76,seed:41,tiers:2,number:true});
+  buildHouse('forno-di-rocca',-16.2,2.2,7.2,6.2,{wall:0xefa83c,shutter:0x285578,seed:33,sign:['FORNO DI ROCCA','PANE E FOCACCIA','rust'],shop:true});
+  buildHouse('vico-balcony-house',-5.8,3.6,5.2,5.4,{wall:0xdf5740,shutter:0x245b54,seed:24,tiers:2,terrace:true,sideDoor:true});
+  buildHouse('northwest-numbered-house',-17.8,-14.8,7.4,8.4,{wall:0xe59165,shutter:0x366875,seed:12,tiers:2,number:true});
+  buildHouse('vico-north-rowhouse',-9.2,-14.8,4.8,7.2,{wall:0xd57788,shutter:0x503e59,seed:45,tiers:2});
+  buildHouse('casa-del-sale',25.4,-16.0,5.6,8.4,{wall:0x598cbc,shutter:0x233f60,seed:65,shop:'warehouse',sign:['CASA DEL SALE','MAGAZZINO  No.  07','cream']});
+  buildHouse('east-piazza-rowhouse',23.6,2.2,8.2,6.2,{yaw:-PI*.5,wall:0x449baf,shutter:0x254364,seed:74,tiers:2,doorColor:0x6e7163});
   // Iconic North Piazza landmarks with a full northern back-alley loop behind them and 3.55m chapel-east passage.
   k.withArt('harbor/landmark/san-vero-chapel',()=>chapel(k,14.2,-16.0,56));
   k.withArt('harbor/landmark/san-vero-bell-tower',()=>bellTower(k,7.425,-15.4,34));
   k.withArt('harbor/landmark/salt-loggia',()=>loggia(k,-.8,-18.0));
   // Vico del Sale & East Lane arches
-  k.withArt('harbor/arch/vico-del-sale',()=>portal(k,-10.5,3.0,{span:3.2,total:4.2,wall:0xad9a81,trim:0xc9b89a,depth:1.12,topExtra:.76}));
-  k.withArt('harbor/arch/east-lane',()=>portal(k,23.6,-7.2,{span:4.0,total:6.4,wall:0xb2a086,trim:0xc1b296,depth:1.25}));
+  k.withArt('harbor/arch/vico-del-sale',()=>portal(k,-10.5,3.0,{span:3.2,total:4.2,wall:0xbb583c,trim:0xd9af78,depth:1.12,topExtra:.76}));
+  k.withArt('harbor/arch/east-lane',()=>portal(k,23.6,-7.2,{span:4.0,total:6.4,wall:0x357988,trim:0xcac8b3,depth:1.25}));
   k.withArt('harbor/house/vico-bridge-room',()=>{
     const bridge=frontage(k,-10.5,2.95,0);
-    bridge.box(0,5.65,0,4.24,1.81,1.80,0xbb9a80,'plaster');
+    bridge.box(0,5.65,0,4.24,1.81,1.80,0xba593c,'plaster');
     bridge.box(0,6.59,0,4.46,.18,2.04,sand);
     bridge.box(0,5.62,.93,1.50,.86,.14,0xa59782);
     bridge.box(0,5.61,1.02,1.30,.70,.05,0x4c5757,'dark');
@@ -388,6 +390,7 @@ export function createMap(scene,options){
   k.withArt('harbor/detail/market-laundry',()=>laundry(k,-8.1,6.65,14.8,7.1,6.65,14.2));
   k.withArt('harbor/detail/vico-laundry',()=>laundry(k,-12.6,5.45,2.4,-8.4,5.30,1.6));
   k.withArt('harbor/detail/emporio-awning',()=>awning(k,7.08,16.4,-PI*.5,4.2,{seed:15,height:3.08,reach:1.40}));
+  k.withArt('harbor/detail/fioraio-awning',()=>awning(k,-28.57,-12.5,PI*.5,3.9,{height:3.22,reach:1.04,drop:.36}));
   k.withArt('harbor/detail/forno-awning',()=>awning(k,-16.2,5.32,0,3.0,{seed:24,height:3.00,drop:.30,reach:1.15,striped:false}));
   // 4 Street signs + 4 Framed artworks (+ 10 house plates = 18 painted planes for test-districts.mjs).
   k.withArt('harbor/sign/via-del-faro',()=>streetSign(k,-8.08,1.94,18.4,PI*.5,'VIA DEL FARO','PORTO DI ROCCA','cream',1.01,.308));
@@ -411,6 +414,10 @@ export function createMap(scene,options){
   k.withArt('harbor/detail/east-mooring-line',()=>k.rod(30.6,.13,12.2,35.2,-.64,13.2,.027,rope,'wood'));
   cover(k,atlas);
   harborDetails(k);
+  if(atlas){
+    homecoming(k,atlas);
+    portQuarter(k,atlas);
+  }
   pave(k,r);
   if(options?.batchGeometry!==false){
     const murals=wallArt(k,'Ember Quay');

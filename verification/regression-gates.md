@@ -24,7 +24,12 @@
 
 ## 转向纹理稳定性门禁
 
-GitHub 的 PR 运行 `map-materials.yml`。两个独立的 Windows 运行器分别执行 `gate:surface` 和 `gate:visuals` 加 `gate:materials`，全部通过才可放行。体验服按[预览发布规则](../desktop/README.md)复用相同代码的完整工作流结果，无法确认匹配时重跑全图门禁。单个矩阵任务不能代替完整检查。
+向 `main` 提交 PR 时，`map-materials.yml` 每次全图全测。体验服按[预览发布规则](../desktop/README.md)复用相同代码的完整工作流结果，无法确认匹配时重跑全图门禁。单个矩阵任务不能代替完整检查。
+
+- `plan` 用 `scripts/gate-shards.mjs` 从 `GATE_MAPS`、`surfaceRuns` 和 `cyberStages` 生成矩阵。按估算耗时从长到短分配给当前负载最轻的 Windows 运行器，最多 11 片。新增地图自动进入纹理和舒缓检查。耗时只影响分组，保留每个地图与画质组合的全部机位、帧和顺序。
+- `logic` 独立运行 `node scripts/test-regression.mjs`、门禁单测、预览复用规则和 `npm run gate:materials`。手部和 Bot 测试要读取历史源码，检出时保留完整历史。直接运行 Node 入口可避免重复启动渲染。
+- `render` 并行执行 `npm run shots -- --shard <id> --evidence <新文件>`，只上传本片原始采样，不给出放行结论。每个制品单独解包。`aggregate` 始终运行，用 `node scripts/verify-shards.mjs <证据目录>` 核对本次检出的提交、目录树、本次运行及重跑序号、Chromium 版本和各项固定渲染参数。拒绝旧报告，重跑时须重跑全部任务。
+- 汇总按全矩阵判定。舒缓用 `reportFailures`（目前含叶轮共 57 段），纹理按每个地图与画质组合调用 `surfaceFailures`，第一人称核对全套姿态、材质样片并逐行调用 `unstable`，赛博美术用 `checkCyberArt`。任一上游任务失败、取消或跳过，分片或样本缺失、重复、计划外或超限，均不可放行。
 
 `npm run gate:surface` 通过 `gate:cyber-art` 纳入 `gate:map-art`、正式版和体验服构建、离线 Demo 与主回归。任何机位失败即停止构建。单独复现地图部分用相同 Chromium 版本及 `npm run shots -- --surface`，沿用无输入、静音、固定随机种子与 SwiftShader。开发预览不能代替门禁。
 
@@ -44,7 +49,7 @@ GitHub 的 PR 运行 `map-materials.yml`。两个独立的 Windows 运行器分�
 
 ## 视觉舒缓门禁
 
-`npm run gate:comfort` 是硬门槛，优先于美术。`gate:map-art`（包括 PR、`test:art`、生产构建和安装包）、`demo:build` 和 `test:regression` 均先执行它。以 `src/districts.js` 为准，全图执行，不接受单图豁免。**任何一个样本超限、缺失、重复、数值非法或未取得有效画面即失败**，不能用美术评分、其他机位的平均值或旧报告抵扣。开发预览和单独的底层诊断不代表放行。
+`npm run gate:comfort` 是硬门槛，优先于美术。`gate:map-art`（包括 `test:art`、生产构建和安装包）、`demo:build` 和 `test:regression` 均包含它，PR 并行采样后执行同一判定。以 `src/districts.js` 为准，全图执行，不接受单图豁免。**任何一个样本超限、缺失、重复、数值非法或未取得有效画面即失败**，不能用美术评分、其他机位的平均值或旧报告抵扣。开发预览和单独的底层诊断不代表放行。
 
 1. `scripts/test-comfort-camera.mjs` 用生产帧函数、真实地图碰撞和 Three 相机跑每图走路、开始疾跑、结束疾跑。普通视场固定 65°，地平线不倾斜，眼高只随真实高度和蹲姿改变；检查本地、联机预测及房主代绘。测试直接转向无拖尾、前景随动对相同角速度在不同帧率、灵敏度及不均匀时间步下一致，保留主动瞄准、蹲跳等动作。
 2. `npm run shots -- --comfort` 复用无输入截图入口，固定软件渲染器 SwiftShader、随机种子、480×270、高画质、垂直视场 65°。每图以俯仰 0° 取首个出生点、街巷 `lane`、立面 `facade`，每处 3 段各 9 帧：静止每帧推进 10/120 秒；慢转、快转每帧推进 2/120 秒，分别转 0.25° 和 3°，相当于 15°/s 和 180°/s。从世界场景直接读取像素，不混入界面、前景或真实输入。固定步进不以机器运行耗时评分。
@@ -97,7 +102,7 @@ GitHub 的 PR 运行 `map-materials.yml`。两个独立的 Windows 运行器分�
 
 ## 地图材质门禁
 
-`npm run gate:map-art` 在全图舒缓通过后执行 Node.js 22 材质检查，`-- --maps ridge,garden` 仅缩小材质检查范围。向 `main` 提交 PR 时运行同一条命令。`npm run build` 在跳跃、竞技模拟和 Vite 之前检查全部地图，打包后再用 `node scripts/gate-map-art.mjs --dist` 核对本次 `public` 与 `dist` 的图片字节。正式版和体验服打包沿用这个构建入口。主回归和 `test:art` 也覆盖材质检查。
+`npm run gate:map-art` 在全图舒缓通过后执行 Node.js 22 材质检查，`-- --maps ridge,garden` 仅缩小材质检查范围。向 `main` 提交 PR 时由逻辑任务执行全图材质检查。`npm run build` 在跳跃、竞技模拟和 Vite 之前检查全部地图，打包后再用 `node scripts/gate-map-art.mjs --dist` 核对本次 `public` 与 `dist` 的图片字节。正式版和体验服打包沿用这个构建入口。主回归和 `test:art` 也覆盖材质检查。
 
 - **墙贴防闪烁**　用真实的 `wallArt` 创建透明贴花、普通海报和背光海报。开启深度测试及多边形偏移。贴花的系数和单位分别为 −2 和 −4，关闭深度写入，启用透明混合，默认透明度阈值为 0.01，绘制顺序为 1。单幅贴花允许提高阈值，须低于自身不透明度。两种海报的偏移系数均为 −1，偏移单位均为 −2，保留深度写入。墙贴采用 sRGB、边缘钳制、三线性缩小、线性放大和 mipmap，初始各向异性为 16。其他绘制贴图和登记的表面纹理初始至少 4 倍。换画质时按预设与硬件上限的较小值生效。
 - **贴图可用性**　从地图实际请求的本地路径读取和解码图片。用开发依赖 `@napi-rs/canvas` 执行绘制，按实际 UV 范围读取墙面图块。引用缺图、解码失败、完全透明、近乎全黑、材质关闭显色和过滤失效都会报错。两张赛博图另查立面，禁止用广告和贴花装饰柱面。

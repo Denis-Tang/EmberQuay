@@ -12,26 +12,85 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  materials:
-    strategy:
-      fail-fast: false
-      matrix:
-        gate: [surface, visuals]
-    name: Map textures and wall filtering (${{ matrix.gate }})
+  plan:
     runs-on: windows-latest
-    timeout-minutes: 50
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+    steps:
+      - &checkout
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - &node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - id: plan
+        run: |
+          $matrix = node scripts/gate-shards.mjs
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          "matrix=$matrix" >> $env:GITHUB_OUTPUT
+
+  logic:
+    runs-on: windows-latest
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-      - run: npm ci --ignore-scripts --registry=https://registry.npmjs.org --replace-registry-host=always --no-audit --no-fund
-      - name: Check preview reuse rules
-        run: node --test scripts/test-preview-map-gate.mjs
-      - name: Run map gate
-        run: npm run gate:${{ matrix.gate }}
-      - name: Check materials
-        if: matrix.gate == 'visuals'
+          # Hand and bot regressions compare against historical source files.
+          fetch-depth: 0
+      - *node
+      - &install
+        run: npm ci --ignore-scripts --registry=https://registry.npmjs.org --replace-registry-host=always --no-audit --no-fund
+      - run: node scripts/test-regression.mjs
+      - name: Check gate contracts and preview reuse
+        if: ${{ !cancelled() }}
+        run: >-
+          node --test scripts/test-gate-shards.mjs scripts/test-preview-map-gate.mjs
+          scripts/test-surface.mjs scripts/test-comfort-camera.mjs
+          scripts/test-comfort-metrics.mjs scripts/test-cyber-art.mjs
+      - name: Check materials on every map
+        if: ${{ !cancelled() }}
         run: npm run gate:materials
+
+  render:
+    needs: plan
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - *checkout
+      - *node
+      - *install
+      - name: Collect raw samples
+        env:
+          SHARD: ${{ matrix.shard }}
+        run: npm run shots -- --shard "$env:SHARD" --evidence evidence.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: render-${{ github.run_attempt }}-${{ matrix.shard }}
+          path: evidence.json
+          if-no-files-found: error
+
+  aggregate:
+    needs: [plan, logic, render]
+    # Runs after failures too, but not after a newer push cancels this run.
+    if: ${{ !cancelled() }}
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - *checkout
+      - *node
+      - *install
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: render-${{ github.run_attempt }}-*
+          path: evidence
+          merge-multiple: false
+      - run: node scripts/verify-shards.mjs evidence
+      - name: Require all upstream jobs to succeed
+        if: ${{ !cancelled() && (needs.plan.result != 'success' || needs.logic.result != 'success' || needs.render.result != 'success') }}
+        run: throw 'A required job failed, was cancelled or was skipped'

@@ -32,7 +32,15 @@ export const probes = Object.fromEntries(Object.entries(materialViews).map(([key
   return [key, { x, y, z, yaw: Math.atan2(-dx, -dz), pitch: Math.atan2(dy, Math.hypot(dx, dz)) }];
 }));
 
-const views = [...streetViews, fernWindow, ...Object.values(materialViews)];
+// Match the four standing collection shots without moving the material probes.
+const exhibits = [
+  ['兰花馆展柜', '沿弧窗找蝴蝶兰、倒挂金钟与西番莲。', -.4, 24.8, -5.2, 20.2],
+  ['柑橘馆展柜', '从莲台侧看两排果树，比较甜橙和柠檬的轮廓。', 1.35, 15.4, 4.8, 9.8],
+  ['蕨类馆展柜', '看捕蝇草两侧的嫩蕨与猪笼草，窗下铭牌标出主景。', -10.7, -4.4, -13.6, -12.3],
+  ['棕榈馆展柜', '沿木格和玻璃看热带花序，辨别上举与下垂的枝条。', 18.4, -10.7, 21.2, -5.6],
+].map(([name,detail,x,z,tx,tz]) => ({name,detail,eye:[x,1.626,z],
+  target:[tx,1.626+Math.hypot(tx-x,tz-z)*Math.tan(.015),tz],fov:65}));
+const views = [...streetViews, fernWindow, ...Object.values(materialViews), ...exhibits];
 export const artLab = {
   views,
   firstMaterialView: streetViews.length,

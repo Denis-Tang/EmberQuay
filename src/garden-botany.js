@@ -2,6 +2,7 @@ import * as T from 'three';
 import { artCatalogFor } from './art-catalog.js';
 import { paintMapTexture } from './map-texture.js';
 import { coverAtlas } from './cover-art.js';
+import { specimens } from './garden-specimens.js';
 
 // Each quarter holds one botanical element, never a photograph of a planting.
 // Fold the blade along the midrib and curl the tip in depth. Keep a single
@@ -89,7 +90,7 @@ export function botanicalAtlas(k) {
 // A continuous bed, with one off-centre flowering stem rather than one
 // identical potted specimen per pane. Positive Z faces the glass.
 export function plantBed(atlas,f,key,rng,w,lo,h,depth) {
-  const fern = key==='FERNS', palm = key==='PALMS', citrus = key==='CITRUS';
+  const fern = key==='FERNS', palm = key==='PALMS';
   const focus = (rng()>.5 ? 1 : -1)*w*(.12+rng()*.19);
   const bed = {...f,limit:w*.5-.012,top:lo+h-.025,front:-.03,soil:lo,height:h,sun:focus+.48*(lo+h*.6)};
   const leaf = (...args)=>atlas.leaf(bed,...args);
@@ -118,34 +119,5 @@ export function plantBed(atlas,f,key,rng,w,lo,h,depth) {
         h*(.12+rng()*.34),Math.PI+(rng()-.5)*1.7,.12,0xb8ed9a,.72);
     }
   }
-  const palette = fern ? [0xffeee2,0xffc886] : palm ? [0xff8655,0xf45225] : citrus ? [0xfff5cc,0xffcf75] : [0xffa6cc,0xe75995];
-  const sprays = Math.max(1,Math.ceil(w/1.25));
-  for (let i=0;i<sprays;i++) {
-    const root = i===0 ? focus : (rng()-.5)*w*.68;
-    const rise = h*(i===0 ? .83 : .42+rng()*.31), dir = root>0 ? -1 : 1;
-    const reach = Math.min(w*.34,rise*.62);
-    const at = t=>[root+dir*reach*t*t,lo+.05+rise*(1.6*t-.65*t*t),-depth*(.44-.18*t)];
-    for (let j=1;j<=9;j++) {
-      f.rod(...at((j-1)/9),...at(j/9),.009,0x687435,'leaf',5);
-      if (j<4) continue;
-      const [x,y,z] = at(j/9), sign = j%2 ? 1 : -1;
-      const r = Math.min(.155,h*.105)*(1.36-j*.068)*(.87+rng()*.22);
-      const u = x+sign*r*.68, b = y+r*.22;
-      f.rod(x,y,z,u,b,z+.02,.007,0x6f803d,'leaf',4);
-      if (citrus && j%2) {
-        f.ball(u,b,z+.018,r*.74,r*.79,r*.74,0xf99216,'leaf',1);
-        leaf(2,u,b+r*.6,z,r*.67,r*1.25,sign*1.24,.04,0xceef92,1);
-      } else {
-        const twist = rng()*.74-.37;
-        for (let p=0;p<5;p++) {
-          const broad = p>=3;
-          const a = twist+(broad ? (p===3 ? 1.18 : -1.18) : p*2.094);
-          leaf(3,u,b,z+.02+(broad ? .012 : 0),r*(broad ? 1.18 : .74),r*(broad ? 1.04 : .91),a,
-            r*(broad ? .3 : .13),palette[broad ? 0 : 1],.98);
-        }
-        leaf(3,u,b,z+.045,r*.55,r*.58,Math.PI+twist,r*.28,0xc32d4d,1);
-        f.ball(u,b,z+.056,r*.135,r*.11,r*.1,0xffb328,'leaf',0);
-      }
-    }
-  }
+  return specimens(f,key,leaf,rng,w,lo,h,depth);
 }

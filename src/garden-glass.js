@@ -3,10 +3,10 @@ import {random} from './world-kit.js';
 import {plantBed} from './garden-botany.js';
 
 const collections = {
-  ORCHIDS: {seed:21, label:'Phalaenopsis', trim:0xc96086, panel:'#713953', tint:'#ffdcca', petals:[0xb3326c,0xe45185,0xf98b98,0xffdac5]},
-  FERNS: {seed:72, label:'Nephrolepis', trim:0x5f9443, panel:'#28543b', tint:'#dfffab', petals:[0x648831,0x84bc31,0xcbe37d,0xe3e98c]},
-  CITRUS: {seed:119, label:'Citrus sinensis', trim:0xe59936, panel:'#7b4d24', tint:'#fff0ad', petals:[0xeb591d,0xff802e,0xffae27,0xffdc57]},
-  PALMS: {seed:55, label:'Chamaedorea', trim:0x178e96, panel:'#185568', tint:'#b8f5f4', petals:[0x108773,0x37bd8b,0xffbc44,0xffec9f]},
+  ORCHIDS: {seed:21, trim:0xc96086, panel:'#713953', tint:'#ffdcca', petals:[0xb3326c,0xe45185,0xf98b98,0xffdac5]},
+  FERNS: {seed:72, trim:0x5f9443, panel:'#28543b', tint:'#dfffab', petals:[0x648831,0x84bc31,0xcbe37d,0xe3e98c]},
+  CITRUS: {seed:119, trim:0xe59936, panel:'#7b4d24', tint:'#fff0ad', petals:[0xeb591d,0xff802e,0xffae27,0xffdc57]},
+  PALMS: {seed:55, trim:0x178e96, panel:'#185568', tint:'#b8f5f4', petals:[0x108773,0x37bd8b,0xffbc44,0xffec9f]},
 };
 
 export function gallery(x,z) {
@@ -88,7 +88,7 @@ export function lantern(k,[x,z,w,d,h]) {
 }
 
 export function glasshouse(atlas,f,key,len,lo,hi,depth,bays,showLabel=true) {
-  const {seed,trim,label} = collection(key);
+  const {seed,trim} = collection(key);
   const rng = random(seed+Math.round(10*f.x+47*f.z));
   const w = len-2*depth, h = hi-lo, bay = w/bays, mid = (hi+lo)/2;
   // Shade below the sill and a pool of diffuse daylight near the clerestory.
@@ -101,10 +101,10 @@ export function glasshouse(atlas,f,key,len,lo,hi,depth,bays,showLabel=true) {
   f.box(0,lo+.045,-depth*.5,w,.09,depth*.88,0x543d30,'stone');
   f.box(0,lo+.055,.012,w+.05,.11,.045,0x80502e,'wood');
   f.box(0,hi-.045,-depth*.53,w,.07,depth*.24,0x9b8967,'metal');
-  plantBed(atlas,f,key,rng,w,lo,h,depth);
+  const label = plantBed(atlas,f,key,rng,w,lo,h,depth);
   if (showLabel && len>=3.4) {
     f.box(0,.51,.044,1.06,.32,.045,0xc89047,'metal');
-    atlas.panel(f,0,.51,.071,1,.27,'label-'+key,ctx=>{
+    atlas.panel(f,0,.51,.071,1,.27,'label-'+label,ctx=>{
       ctx.fillStyle='#153936'; ctx.fillRect(0,0,640,320);
       ctx.fillStyle='#ffe5a6'; ctx.textAlign='center';
       ctx.font='bold 54px sans-serif'; ctx.fillText('S B   /   0'+seed,320,96);

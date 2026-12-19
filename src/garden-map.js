@@ -101,8 +101,12 @@ function rosette(atlas, rng, x, y, z, scale, ceiling = scale, petals) {
     const f = {...bed,px:(u,v)=>x+Math.cos(a)*u+Math.sin(a)*v,pz:(u,v)=>z-Math.sin(a)*u+Math.cos(a)*v};
     atlas.leaf(f,j%3 ? 0 : 2,0,y,0,size*.42,size*.8,.36+rng()*.94,size*.41,0xb0eec6,1.05);
     if (petals && j<3) {
-      const center = y+Math.min(ceiling*.72,size*.57);
-      for (let i=0;i<5;i++) atlas.leaf(f,3,0,center,0,size*.19,size*.24,i*TAU/5,.036,petals[j+1],1.22);
+      const center = y+Math.min(ceiling*.68,size*.56);
+      const rays = [5,9,6][Math.floor(offset*3/TAU)];
+      for (let i=0;i<rays;i++) {
+        const a = rays===6 ? (i-2.5)*.52 : i*TAU/rays;
+        atlas.leaf(f,3,0,center,0,size*(rays===9 ? .095 : .19),size*.25,a,.036,petals[j+1],1.22);
+      }
     }
   }
 }

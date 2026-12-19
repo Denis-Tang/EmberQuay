@@ -95,3 +95,28 @@ test('starting fully crouched cannot gain a second foot lift', () => {
   }
   assert.ok(Math.abs(peak-.888)<.003);
 });
+
+test('arcade: service belt, crate jumps and insulator cover', async () => {
+  const world = await loadLanLayout('arcade');
+  for (const fps of [30,60,120,144]) {
+    for (const [x,y,z,speed,tuck,top] of [
+      [-15,1.4,5.9,0,Infinity,1.4],
+      [-20.72,1.22,12.8,5.35,.22,2.35],
+      [-10.05,1.24,-18.6,5.35,.15,2.2],
+    ]) {
+      const p = {x,y,z,vx:speed,vy:0,vz:0,yaw:-Math.PI/2,crouch:0,grounded:true};
+      for (let i=0;i<fps;i++) {
+        moveActor(world,p,1/fps,{forward:speed>0 && i/fps<.55,crouch:i/fps>=tuck},i?0:JUMP);
+        if (!speed) assert.ok(p.y+1.76<=3.285001);
+        assert.ok(playerFits(world,p.x,p.y,p.z,p.crouch));
+      }
+      assert.ok(p.grounded);
+      assert.equal(p.y,top);
+    }
+  }
+  for (const x of [-17.735,-16.8,-15.865]) {
+    assert.ok(!playerFits(world,x,2.35,13.3));
+    assert.ok(playerFits(world,x,3.6,13.3));
+    assert.ok(Math.abs(world.raycast({x,y:3,z:12},{x:0,y:0,z:1})-.94)<.001);
+  }
+});

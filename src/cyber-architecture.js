@@ -20,7 +20,7 @@ export function industrialDistrict(scene,options,{name,bounds,spawns,layout,dres
       k.box(x,(top+bottom)/2,z,w,top-bottom,d,paint,material);
     });
   }
-  layout(hull);
+  layout(hull,k.block);
   const extras=[];
   let landscape;
   if(options?.batchGeometry!==false){

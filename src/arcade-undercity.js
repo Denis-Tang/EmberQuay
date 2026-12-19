@@ -1,3 +1,4 @@
+import {districtEffects} from './arcade-effects.js';
 import {random} from './world-kit.js';
 import {frontage} from './facades.js';
 import {towers} from './cyber-metropolis.js';
@@ -54,7 +55,9 @@ function skyline(kit,city){
     for(let u=-span/2+2;u<span/2;u+=4){
       face.box(u,2.1,.026,.19,2.84,.076,iron,'metal');
       face.box(u+1.71,3.03,.06,2.7,.32,.13,0x1c2c3c,'metal');
-      bar(kit,face,u+1.71,3.03,.141,2.3,.061,u<0?0xee5780:0x619dc1,.063);
+      const tint=u<0?0xee5780:0x619dc1;
+      bar(kit,face,u+1.71,3.03,.141,2.3,.061,tint,.063);
+      kit.effects.wash(face,u+1.71,tint);
     }
   }
 }
@@ -120,6 +123,8 @@ function riser(kit,city,box,wings,i){
         cooler(kit,f,u,v,face,tint);
       }else if(module===3||module===2&&i%2){
         const copper=0xa66b47;
+        if(side && ((x<0)===(angle===-half)) && module===3)
+          kit.effects.steam(f,u-.159*face,v+.76);
         for(let a=-2;a<=2;a++){
           const p=u+.159*face*a;
           f.cyl(p,5.19,v+.59,.10,.11,2.71,a===-1?copper:0x4c6074,'metal',8);
@@ -136,6 +141,7 @@ function riser(kit,city,box,wings,i){
     rail(kit,f,span,6.87,v+1.08);
     if(side){
       const a=span*.47;
+      if((x<0)===(angle===half))kit.effects.arc(f,a,v+1.25);
       for(const [o,dip,r] of [[0,1.1,.057],[.15,1.94,.034],[.31,1.47,.041]]){
         cable(kit,point(f,-a,6.7,v+.86+o),point(f,a,6.72,v+.79+o),dip,r,0x171725);
       }
@@ -251,21 +257,27 @@ function arcStack(kit,box){
   });
 }
 
+export function insulators([x,z,w,,h]){
+  return [-1,0,1].map(t=>[x+t*w*.246,h,z]);
+}
+
 export function buildUndercity(kit,blocks,halls,pylons,stack){
   const {k,light,extras}=kit,city=towers(k);
+  kit.effects=districtEffects(k.world);
   k.withArt('city',()=>skyline(kit,city));
   blocks.forEach((b,i)=>k.withArt('substation-'+i,()=>riser(kit,city,b,halls[i],i)));
   k.withArt('distribution',()=>{
-    for(const [x,z,w,d,h] of pylons){
+    for(const box of pylons){
+      const [x,z,w,d,h]=box;
       const f=frontage(k,x,z);
-      k.box(x,h+.13,z,w+.21,.31,d+.23,iron,'metal');
-      for(let t=-1;t<=1;t++){
-        const u=t*w*.246;
-        f.cyl(u,h+.83,0,.36,.36,1.25,edge,'metal',10);
-        for(const dy of [.54,.66,1.29])f.cyl(u,h+dy,0,.421,.421,.068,recess,'metal',10);
+      k.box(x,h-.155,z,w+.02,.31,d+.02,iron,'metal');
+      for(const [cx] of insulators(box)){
+        const u=cx-x;
+        f.cyl(u,h+.625,0,.36,.36,1.25,edge,'metal',10);
+        for(const dy of [.335,.455,1.085])f.cyl(u,h+dy,0,.421,.421,.068,recess,'metal',10);
         const a=Math.sign(x);
         const target=blocks[(z>0?2:0)+(a>0?1:0)];
-        cable(kit,[x+u,h+1.41,z],[target[0]+u,9.61+u,target[1]],1.2,.059,iron);
+        cable(kit,[cx,h+1.22,z],[target[0]+u,9.61+u,target[1]],1.2,.059,iron);
       }
     }
   });
@@ -292,5 +304,6 @@ export function buildUndercity(kit,blocks,halls,pylons,stack){
     [24.03,3.57,8.43,0x72e8ff,102,15],[11.84,2.69,9.97,0xff6426,30,7],[-11,2.57,-10.86,0x399aff,37,7],
     [-19,5.41,1.89,cyan,92,14],[18.81,4.78,-3.5,pink,55,11],
   ])light(...args);
-  extras.push(city.flush());
+  extras.push(city.flush(),kit.effects.finish());
+  return {update:kit.effects.update};
 }

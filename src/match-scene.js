@@ -173,6 +173,10 @@ export async function createMapScene(district) {
     :createHighlandSky(scene,district,sunDirection);
   if(cyber)createCyberSky(scene,district);
   const map=createMap(scene);
+  if(district==='arcade'){
+    const transit=landscape.update;
+    landscape.update=t=>{transit(t);map.landscape.update(t);};
+  }
   if(map.ready){
     try { await map.ready; }
     catch(error){ disposeMapScene(scene); throw error; }

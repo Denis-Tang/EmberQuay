@@ -23,6 +23,30 @@
       "thanks": "Thanks for joining us at Ember Quay. Have fun out there!"
     }
   },
+  "1.4.1-preview.8": {
+    "zh": {
+      "title": "抬头看风扇，画面更稳了",
+      "items": ["修复了在夜汐机厅转动视角时，北侧大风扇叶片后方的闪烁。"],
+      "thanks": "谢谢你把闪烁的位置拍给我们，祝你玩得开心！"
+    },
+    "en": {
+      "title": "A steadier view of the turbine",
+      "items": ["Fixed flickering behind the north turbine blades in Tideworks when you turn the camera."],
+      "thanks": "Thanks for showing us where the flicker was. Enjoy the next round!"
+    }
+  },
+  "1.4.1-preview.7": {
+    "zh": {
+      "title": "弧光下城试点，箱顶多一条路",
+      "items": ["围墙灯光柔和地向下铺开，远处贴墙的对手更容易看清。", "西北角从矮箱起跳后下蹲，就能跳上高箱。西南配电台上的设备能挡人和子弹。", "修复了贴着挑檐起跳时穿进建筑的问题。高处偶尔能看到蒸汽和电弧。", "联机前请和朋友更新到同一体验版。"],
+      "thanks": "欢迎告诉我们，哪里看不清，哪一步跳起来不顺手。"
+    },
+    "en": {
+      "title": "Arc Undercity playtest brings a new crate jump",
+      "items": ["Soft perimeter lights help you spot distant opponents along the walls.", "Crouch-jump between the northwest crates. Use the southwest power equipment for cover.", "Fixed clipping under ledges. Look up for occasional wisps of steam and small sparks.", "Update to the same preview as your friends before playing together."],
+      "thanks": "Thanks for letting us know where visibility or jumps still feel off."
+    }
+  },
   "1.4.1-preview.6": {
     "zh": {
       "title": "转身时，刀柄上的亮点少闪了",

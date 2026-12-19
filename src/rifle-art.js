@@ -30,7 +30,7 @@ const styles = {
   shadow: {
     cellRest: [0, -0.115, 0.240], nozzle: [0, 0.018, -0.9725],
     optic: { y: 0.154, z: -0.050, glassTint: 0x280c14, rimTint: 0xff4656, opacity: 0.24, tint: 0xff3b4a, mode: 'stealth' },
-    boltSlapTarget: [-0.113, 0.036, -0.284],
+    boltSlapTarget: [-0.117, 0.036, -0.284],
     gripZ: -0.11,
     leftSocket: {
       mode: 'foregrip', palmTarget: [-0.02206, -0.15194, -0.44663], thumbRest: [0.0172, -0.0917, -0.4592],

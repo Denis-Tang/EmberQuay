@@ -317,7 +317,7 @@ export function buildTurbineHall(kit,layout){
   atmosphere(rotor.material,'cameraPosition+(vec4(-vViewPosition,0.)*viewMatrix).xyz',false);
   const south=turbine(kit,.9,11.42,-.24,0,1,rotor);
   // The north pier ends at z=-3.48. Keep the exposed cap 2 cm proud of it.
-  const north=turbine(kit,.9,11.42,-3.06,pi,1,rotor,.13);
+  const north=turbine(kit,.9,11.42,-3.06,pi,1,rotor,.11);
   k.withArt('pressure-lines',()=>{
     for(const s of [-1,1]){
       const x=.9+s*4.7;

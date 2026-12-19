@@ -181,7 +181,7 @@ export async function createMapScene(district) {
     try { await map.ready; }
     catch(error){ disposeMapScene(scene); throw error; }
   }
-  const streetMirror=cyber?createStreetReflection(scene):null;
+  const streetMirror=cyber||map.reflectionY!=null?createStreetReflection(scene,map.reflectionY):null;
   return {scene,camera,sun,landscape:landscape??map.landscape,map,defaultSpawn,shots,streetMirror,cyber};
 }
 
@@ -235,6 +235,7 @@ export async function createMatchScene(district, {renderReference, effectsRoot, 
   function dispose(){
     effectsRoot.removeFromParent();
     detachBots();
+    map.materialPilot?.dispose();
     streetMirror?.dispose();
     highComposite.dispose();
     disposeMapScene(scene);

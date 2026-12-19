@@ -345,7 +345,7 @@ async function boot({
       match.highComposite.setSize(bw,bh,config.ao.scale);
     }
   }
-  let autoTune=null;
+  let autoTune=null, materialReady=null;
   function applyQuality(value){
     if(!QUALITY_PRESETS[value]||!renderer||!match)return;
     quality=value;config=QUALITY_PRESETS[quality];
@@ -356,12 +356,27 @@ async function boot({
     applyAnisotropy(scene,config.anisotropy,maxAnisotropy);
     for(const model of Object.values(models))applyAnisotropy(model.scene,config.anisotropy,maxAnisotropy);
     resize();
+    const pilot=map?.materialPilot;
+    if(pilot&&value==='ultra'){
+      const pending=pilot.load().then(()=>{
+        if(materialReady!==pending||map?.materialPilot!==pilot)return;
+        pilot.setEnabled(true);
+        applyAnisotropy(scene,config.anisotropy,maxAnisotropy);
+        return warmScene?.request();
+      },error=>console.warn('Red Mesa: using original surfaces',error)).finally(()=>{
+        if(materialReady===pending)materialReady=null;
+      });
+      materialReady=pending;
+      return pending;
+    }
+    materialReady=null;
+    pilot?.dispose();
     warmScene?.request();
   }
   changeQuality=(setting)=>{
     if(stream)return localFallback();
     if(!renderer||!match)return;
-    if(setting!=='auto'){if(autoTune&&!autoTune.pick)autoTune.cancelled=true;applyQuality(setting);return;}
+    if(setting!=='auto'){if(autoTune&&!autoTune.pick)autoTune.cancelled=true;return applyQuality(setting);}
     if(!autoTune||autoTune.cancelled){
       const tuneProbe=createGpuProbe(renderer.getContext());
       autoTune={probe:tuneProbe,samples:[],pick:tuneProbe.supported?null:'high',cancelled:false};
@@ -455,6 +470,7 @@ async function boot({
     if(stream){bindMatch(null);return;}
     fx?.reset();
     remote?.detach();
+    materialReady=null;
     match.dispose();
     bindMatch(null);
     if(vm?.scene.environment)modelList=Object.values(models);
@@ -2480,7 +2496,7 @@ async function boot({
         for(let i=0;i<count;i++)tick(1/120,1/120);
         render();
       },
-      snapshot:()=>!match?{mode,ready,district}:({mode,ready,district,seq,cameraY:camera.position.y,cameraAngles:[camera.rotation.x,camera.rotation.y,camera.rotation.z],x:player.x,y:player.y,z:player.z,yaw:player.yaw,pitch:player.pitch,hp:player.hp,weapon,primary,scoped:scoped(),equipFor,ammo,reserve,reloadFor,respawnFor,
+      snapshot:()=>!match?{mode,ready,district}:({mode,ready:ready&&!materialReady,scannedMaterials:map.materialPilot?.active??false,district,seq,cameraY:camera.position.y,cameraAngles:[camera.rotation.x,camera.rotation.y,camera.rotation.z],x:player.x,y:player.y,z:player.z,yaw:player.yaw,pitch:player.pitch,hp:player.hp,weapon,primary,scoped:scoped(),equipFor,ammo,reserve,reloadFor,respawnFor,
         crouched:player.crouch>0,grounded,sprinting:sprint,kills:player.kills,deaths:player.deaths,time:duration,fps,quality,fov:camera.fov,photo:inspection?.hold===true,viewport:[surface.width,surface.height],
         map:map.stat,stats,renderReference,spawnCount:map.spawnPoints.length,actors:bots.actors.map(({x,z,hp,alive,kills,deaths})=>({x,z,hp,alive,kills,deaths}))}),
       inspect:(name,weapon=false)=>{inspection=name?{...match.shots[name],weapon}:null;if(inspection&&weapon)view().update(.05,{raise:1});},
@@ -2515,7 +2531,7 @@ async function boot({
     };
   }
   if(bench)window.__emberBench={start:(...args)=>bench.start(...args),collect:()=>bench.collect(),quality:value=>changeQuality(value),
-    ready:()=>ready,get turnDone(){return bench.turn?.done;},get district(){return district;}};
+    ready:()=>ready&&!materialReady,get turnDone(){return bench.turn?.done;},get district(){return district;}};
   if(benchMode&&navigator.webdriver===true&&query.has('switchprobe')){
     window.__emberSwitch={memory:()=>({...renderer.info.memory})};
   }
@@ -2565,6 +2581,8 @@ async function boot({
   let countPrograms;
   async function prepareMatch(initial=false,cache){
     const {shots,ao}=match;
+    if(materialReady)await materialReady;
+    if(cache&&cache!==activeCache)return;
     if(verifyMode&&query.has('art')){
       const {createArtProbe}=await import('./art-probe.js');
       window.__ember.art=createArtProbe({scene,camera,renderer,map,getView:()=>view(),getActors:()=>bots.actors,render});

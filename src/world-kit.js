@@ -315,6 +315,7 @@ function makeMaterials(ao,runoff) {
           if(qLen>.45) qSurf *= (.45 / qLen);
           normal = normalize(normal - qSurf);
         }` : ''}
+        // world-detail-before-specular-aa
         vec3 qNdx = dFdx(normal), qNdy = dFdy(normal);
         float qSpecAA = clamp(.25 * (dot(qNdx, qNdx) + dot(qNdy, qNdy)), .0, .18);
         roughnessFactor = sqrt(clamp(roughnessFactor * roughnessFactor + qSpecAA, .0256, .9801));`);

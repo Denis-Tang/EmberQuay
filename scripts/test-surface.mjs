@@ -42,6 +42,13 @@ test('all maps and both industrial maps on every auto preset are required', () =
     assert.deepEqual(runs.filter(r=>r.map===map).map(r=>r.quality),['high','balanced','fast']);
 });
 
+test('Red Mesa requires all four scanned surfaces at 1.5x Ultra resolution',()=>{
+  const pilot=surfaceRuns(GATE_MAPS).find(r=>r.map==='ruins'&&r.quality==='ultra');
+  assert.deepEqual(pilot.views,['sandstone','plaster','wood','sand']);
+  assert.equal(pilot.size,'640x360');
+  assert.equal(surfaceFailures([],pilot).length,4);
+});
+
 test('first-person gate preserves interpolated detail and rejects isolated or clustered glints', async () => {
   const { measure, unstable } = await import('./sample-viewmodels.mjs');
   const a = new Uint8Array(384*216), b = new Uint8Array(a.length);

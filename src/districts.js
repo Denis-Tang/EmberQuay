@@ -30,9 +30,9 @@ const districts = [
   {
     id: 'ridge', name: '雪岭观测站', en: 'FROST PEAK', code: 'FP', number: '03',
     chapter: '雪岭 / FROST PEAK', radar: '雪岭图',
-    description: '踏上雪线，穿过观测站的橙色舱群。',
+    description: '西看红屋与缆车，东看青色穹顶上的星环。穿过中央天线下方，绕到对手身后。',
     enName: 'Frost Peak', enChapter: 'SECTOR 03 / FROST PEAK', enRadar: 'PEAK',
-    enDescription: 'Climb above the snowline and fight between orange observatory modules and radio dishes.',
+    enDescription: 'Red lodges to the west, bronze sky rings to the east. Cut under the central dish to flank your rivals.',
     load: () => import('./ridge-map.js'),
   },
   {

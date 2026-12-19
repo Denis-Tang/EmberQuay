@@ -369,17 +369,18 @@ export function createViewmodel(kind = 'rifle', {
     if (!rig.visible) {
       flare.visible = false;
       muzzleLight.intensity = 0;
-      return;
+      return false;
     }
     const age = Math.min(1, flashAge / flashLife);
     const energy = age < 1 ? Math.pow(1 - age, falloff) : 0;
     flashTime.value = age;
     flashEnergy.value = energy;
-    coneFlash.updateVisual(age, energy, dt, {
+    const { flameAlive } = coneFlash.updateVisual(age, energy, dt, {
       baseLength: sniper ? 1.30 : 1.14,
       baseRadius: sniper ? 1.04 : 0.94,
     });
     muzzleLight.intensity = age < 1 ? Math.pow(1 - age, 2.2) * (sniper ? 3.8 : 3.2 + sprayHeat * 0.5) : 0;
+    return flameAlive;
   }
 
   function flash() {
@@ -588,16 +589,17 @@ export function createViewmodel(kind = 'rifle', {
     // A reload or weapon change swings the gun far within the flame's life (the rifle reload
     // needs ~0.54 rad to stay on centre): end the main flame there; sparks carry on.
     if (reload > 0 || stow > 0 || equip < 0.98) flashAge = Math.max(flashAge, flashLife);
-    // Those, inspection, sprinting and death move the rig away from the firing pose:
-    // keep the lock while the main flame burns, then release.
     if (reload > 0 || inspectTimer > 0 || stow > 0 || equip < 0.98 || raise < 0.5 || sprinting) {
       boreLock = Math.min(boreLock, BORE_RELEASE + Math.max(0, flashLife - flashAge));
     }
     boreLock = Math.max(0, boreLock - dt);
-    aimBore(boreLock >= BORE_RELEASE ? 1 : smoothstep01(boreLock / BORE_RELEASE));
 
     rig.visible = raised > 0.035 && equip > 0 && stow < 1;
-    drawFlash(sparkDt);
+    const flameAlive = drawFlash(sparkDt);
+    // The release clock can cross its threshold during the last visible frame.
+    // Hold the firing bore for that frame without shifting the subsequent easing.
+    const hold = boreLock >= BORE_RELEASE || (boreLock > 0 && flameAlive);
+    aimBore(hold ? 1 : smoothstep01(boreLock / BORE_RELEASE));
     drawSmoke(dt, stow >= 1, 1 - ramp(0.05, 0.88, stow));
   }
 

@@ -9,6 +9,17 @@ import { createViewmodel } from '../src/viewmodel.js';
 
 const WIDTH = 1920, DT = 1 / 144;
 
+// At a given frame the shortest still-visible life leaves the least bore lock.
+// Slowest falloff maximises visibility: (1 - t / life)^1.12 > 0.002.
+// Probe just inside every such boundary, plus both ends of the life range.
+const visibleFraction = 1 - 0.002 ** (1 / 1.12);
+const lastFrame = life => Math.floor(life * visibleFraction / DT);
+const lives = [0.068];
+for (let frame = lastFrame(0.068) + 1; frame <= lastFrame(0.088); frame++) {
+  lives.push(frame * DT / visibleFraction + 1e-12);
+}
+lives.push(0.088);
+
 const flame = model => model.scene.getObjectByName('MainFlameCone');
 // The cone is visible only while its parent group is: both must be on for the flame to show.
 const flameShown = model => flame(model).visible && flame(model).parent.visible;
@@ -91,14 +102,18 @@ for (const kind of ['rifle', 'sniper']) {
     }
   });
 
-  test(`${kind}: reload, inspection, stow, sprint or death right after a shot keep the flame on centre and never flip`, () => {
+  for (const action of ['reload', 'inspect', 'stow', 'sprint', 'death']) {
     const reloadTime = kind === 'sniper' ? 2 : 1.2;
-    for (const action of ['reload', 'inspect', 'stow', 'sprint', 'death']) {
+    for (const life of lives) test(`${kind}: ${action} after a ${(life * 1000).toFixed(3)} ms shot keeps the flame on centre and never flips`, context => {
       // Twin never fires: the difference is the bore turn (<= 0.55 rad) plus the kick (<= 0.105 rad).
       // Reload and stow end the main flame at once; the others keep it, on centre.
       const cut = action === 'reload' || action === 'stow';
       const fired = settled(kind), twin = settled(kind);
+      // First draw sets life, then minimum falloff and cosmetic draws only.
+      const rng = context.mock.method(Math, 'random', () => 0);
+      rng.mock.mockImplementationOnce(() => Math.min(1 - Number.EPSILON, (life - 0.068) / 0.020));
       fired.fire();
+      rng.mock.restore();
       fired.update(DT, { raise: 1 }); twin.update(DT, { raise: 1 });
       if (action === 'inspect') { fired.inspect(); twin.inspect(); }
       let worst = 0, frames = 0;
@@ -114,9 +129,10 @@ for (const kind of ['rifle', 'sniper']) {
         if (flameShown(fired)) { assertOnCentre(fired, 16 / 9, `${kind} ${action} t=${t.toFixed(3)}`); frames++; }
       }
       assert.ok(cut ? frames <= 1 : frames >= 7, `${kind} ${action}: flame shown on ${frames} frames`);
+      if (!cut) assert.equal(frames, lastFrame(life), `${kind} ${action}: last visible frame`);
       assert.ok(worst <= 0.66, `${kind} ${action}: turned ${worst.toFixed(3)} rad away from the never-fired pose`);
-    }
-  });
+    });
+  }
 
   test(`${kind}: firing out of an inspection adds no large single-frame turn`, () => {
     for (const hold of [0.5, 1, 1.5]) {

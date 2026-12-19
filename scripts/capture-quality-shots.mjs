@@ -4,6 +4,7 @@
 //   node scripts/capture-quality-shots.mjs --out DIR [--quality high] [--size 1920x1080] [--maps all] [--cover]
 //   npm run shots -- --pistols --out DIR --size 1280x720  (armory, no map comparison)
 //   npm run shots -- --sidearms --maps cyber --out DIR --size 1280x720  (solo, fixed 120 Hz)
+//   npm run shots -- --support-hands --out DIR --size 1280x720  (six armory FPS loadouts)
 // Then: python scripts/compare-shots.py BASE_DIR CANDIDATE_DIR
 import { existsSync } from 'node:fs';
 import { mkdir, writeFile } from 'node:fs/promises';
@@ -19,7 +20,7 @@ import { cyberStages, checkCyberArt } from './cyber-art.mjs';
 
 
 const { values: opt } = parseArgs({ options: {
-  pistols: {type:'boolean'}, sidearms: {type:'boolean'}, rifles: {type:'boolean'},
+  pistols: {type:'boolean'}, sidearms: {type:'boolean'}, rifles: {type:'boolean'}, 'support-hands': {type:'boolean'},
   out: { type: 'string' }, quality: { type: 'string' },
   size: { type: 'string' }, maps: { type: 'string' },
   shard: { type: 'string' }, evidence: { type: 'string' },
@@ -47,8 +48,11 @@ if (opt.viewmodel) {
   if (opt.maps || opt.cover || opt.out || opt.quality !== 'high') throw Error('comfort requires all maps and the standard preset');
 } else if (!opt.out && !shard) throw new Error('--out is required');
 if (gate) opt.size = sizes[gate];
-if ((opt.pistols || opt.sidearms) && (fixedRenderer || opt.cover || (opt.pistols && opt.sidearms))) throw Error('Use one standalone pistol capture mode');
-const selectedMaps = opt.pistols ? ['armory'] : gateMaps(opt['cyber-art'] ? Object.keys(cyberStages).join(',') : opt.maps ?? (opt.sidearms ? 'cyber' : undefined));
+const supportHands = opt['support-hands'];
+const armory = opt.pistols || supportHands;
+const specialtyModes = [opt.pistols, opt.sidearms, supportHands].filter(Boolean).length;
+if (specialtyModes && (fixedRenderer || opt.cover || specialtyModes > 1)) throw Error('Use one standalone capture mode');
+const selectedMaps = armory ? ['armory'] : gateMaps(opt['cyber-art'] ? Object.keys(cyberStages).join(',') : opt.maps ?? (opt.sidearms ? 'cyber' : undefined));
 if (opt.out && existsSync(opt.out)) throw new Error(`refusing to overwrite existing evidence: ${opt.out}`);
 const [width, height] = opt.size.split('x').map(Number);
 const executablePath = [process.env.BROWSER_PATH, 'C:/Program Files/Google/Chrome/Application/chrome.exe',
@@ -87,7 +91,7 @@ try {
     const page = await context.newPage();
     const errors = [];
     page.on('pageerror', e => errors.push(e.message));
-    if (fixedRenderer || opt.pistols || opt.sidearms) page.on('console', message => {
+    if (fixedRenderer || specialtyModes) page.on('console', message => {
       if (message.type() === 'error' && /WebGL|THREE\.WebGLProgram/i.test(message.text())) errors.push(message.text());
     });
     if (opt.pistols) {
@@ -116,6 +120,35 @@ try {
             index.shots.push({ view, style, file });
             console.log(file);
           }
+        }
+      }
+    } else if (supportHands) {
+      for (const category of ['rifle', 'sniper']) {
+        for (const style of ['tactical', 'luminous', 'shadow']) {
+          const query = new URLSearchParams({ category, view: 'fps', [category]: style, hand: style });
+          await page.goto(`${url}/armory.html?${query}`);
+          await page.waitForSelector('html[data-armory-ready="1"]', { state: 'attached' });
+          const state = await page.evaluate(() => window.__ARMORY__.getState());
+          if (state.category !== category || state.viewMode !== 'fps' || state.styles[category] !== style ||
+              state.styles.hand !== style || state.aiming || state.scopePreview) {
+            throw new Error(`Unexpected FPS loadout: ${JSON.stringify(state)}`);
+          }
+          // Keep the gameplay viewmodel and its FPS projection; strip all DOM overlays.
+          await page.addStyleTag({ content: '#armory-app > :not(canvas) { display: none !important }' });
+          const file = `${category}-${style}-fps.png`;
+          await page.locator('#armory-canvas').screenshot({ path: `${opt.out}/${file}`, timeout: 180000 });
+          if (await page.evaluate(() => window.__pointerLockAttempts)) throw new Error('pointer lock requested');
+          index.shots.push({ category, view: 'fps', style, handStyle: style, file });
+          console.log(file);
+          await page.evaluate(async () => {
+            __ARMORY__.setViewMode('orbit');
+            __ARMORY__.setGrip(true);
+            await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+          });
+          const close = `${category}-${style}-grip.png`;
+          await page.locator('#armory-canvas').screenshot({ path: `${opt.out}/${close}`, timeout: 180000 });
+          if (await page.evaluate(() => window.__pointerLockAttempts)) throw new Error('pointer lock requested');
+          index.shots.push({ category, view: 'grip', style, handStyle: style, file: close });
         }
       }
     } else if (mode === 'viewmodel' || opt.rifles) {
@@ -183,7 +216,7 @@ try {
       }, map);
       shots.push(...rows);
       for (const row of rows) console.log(`${map}/${row.view}/${row.motion}`, JSON.stringify(row.metrics));
-    } else if (!opt.pistols && !opt.rifles && mode !== 'viewmodel') for (const [name, weapon, camera] of opt.cover ? coverViews(map) : views) {
+    } else if (!armory && !opt.rifles && mode !== 'viewmodel') for (const [name, weapon, camera] of opt.cover ? coverViews(map) : views) {
       const snap = await page.evaluate(([n, w, cam]) => {
         if (cam) __ember.lookAt(cam);
         else __ember.inspect(n, w);

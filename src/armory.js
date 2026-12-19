@@ -748,8 +748,11 @@ function initArmory() {
   const paramLight = params.get('lighting');
   const paramScope = params.get('scope') === '1';
   const styles = loadStyles();
-  const pistol = params.get('pistol');
-  if (paramCat === 'pistol' && STYLE_CATALOG.pistol.some(item => item.id === pistol)) styles.pistol = pistol;
+  for (const key of ['hand', 'rifle', 'sniper', 'pistol']) {
+    if (key !== 'hand' && key !== paramCat) continue;
+    const style = params.get(key);
+    if (STYLE_CATALOG[key].some(item => item.id === style)) styles[key] = style;
+  }
 
   const initialCategory = CATEGORY_IDS.includes(paramCat) ? paramCat : 'knife';
   const state = {
@@ -866,14 +869,18 @@ function initArmory() {
   const autoSpinBtn = document.getElementById('orbit-autospin-btn');
   const gripBtn = document.getElementById('orbit-grip-btn');
   let showGrip = params.get('grip') === '1';
+  const longGun = () => state.category === 'rifle' || state.category === 'sniper';
+  const gripPreset = { yaw: -1.22, pitch: .06, dist: .38, minDist: .22, maxDist: 1.45 };
   function paintGrip() {
     gripBtn.setAttribute('aria-pressed', String(showGrip));
-    gripBtn.textContent = t(showGrip ? 'armory.pistol.gripOff' : 'armory.pistol.gripOn');
+    gripBtn.textContent = longGun()
+      ? t(showGrip ? 'armory.support.full' : 'armory.support.close')
+      : t(showGrip ? 'armory.pistol.gripOff' : 'armory.pistol.gripOn');
   }
   function setGrip(on) {
     showGrip = Boolean(on);
     paintGrip();
-    if (state.category === 'pistol' && state.viewMode === 'orbit') resetOrbitToCategory(true);
+    if (guns[state.category] && state.viewMode === 'orbit') resetOrbitToCategory(true);
   }
   gripBtn.addEventListener('click', () => setGrip(!showGrip));
   const orbitResetBtn = document.getElementById('orbit-reset-btn');
@@ -949,7 +956,7 @@ function initArmory() {
   function resetOrbitToCategory(snap = false) {
     const preset = state.category === 'pistol' && showGrip
       ? { yaw: 1.77, pitch: -.10, dist: .29 }
-      : ORBIT_PRESETS[state.category];
+      : showGrip && longGun() ? gripPreset : ORBIT_PRESETS[state.category];
     orbit.targetYaw = preset.yaw;
     orbit.targetPitch = preset.pitch;
     orbit.targetDist = preset.dist;
@@ -1001,7 +1008,8 @@ function initArmory() {
     document.body.dataset.category = cat;
     document.getElementById('pistol-flow-controls').hidden = cat !== 'pistol';
     shotControls.hidden = cat !== 'pistol';
-    gripBtn.hidden = cat !== 'pistol';
+    gripBtn.hidden = !guns[cat];
+    paintGrip();
 
     for (const btn of categoryButtons) {
       const active = btn.dataset.category === cat;
@@ -1415,7 +1423,7 @@ function initArmory() {
     (e) => {
       if (state.viewMode !== 'orbit') return;
       e.preventDefault();
-      const preset = ORBIT_PRESETS[state.category];
+      const preset = showGrip && longGun() ? gripPreset : ORBIT_PRESETS[state.category];
       const factor = Math.exp(e.deltaY * 0.0011);
       orbit.targetDist = clamp(orbit.targetDist * factor, preset.minDist, preset.maxDist);
       orbit.overrideTargetY = null;
@@ -1531,6 +1539,9 @@ function initArmory() {
   const orbitOffset = new THREE.Vector3();
 
   function computeOrbitTarget(out) {
+    if (showGrip && longGun()) {
+      return guns[state.category].rig.getObjectByName('LeftThumbMCP').getWorldPosition(out);
+    }
     const aspect = viewportW / Math.max(1, viewportH);
     if (state.category === 'knife') {
       const safeHandle = knifeVM.scene?.getObjectByName('RightGripRail');
@@ -1640,7 +1651,7 @@ function initArmory() {
       syncPresetHighlight();
     },
     setOrbit: ({ yaw, pitch, dist, targetY, snap = true } = {}) => {
-      const preset = ORBIT_PRESETS[state.category];
+      const preset = showGrip && longGun() ? gripPreset : ORBIT_PRESETS[state.category];
       if (Number.isFinite(yaw)) orbit.targetYaw = yaw;
       if (Number.isFinite(pitch)) orbit.targetPitch = clamp(pitch, -1.02, 1.16);
       if (Number.isFinite(dist)) orbit.targetDist = clamp(dist, preset.minDist, preset.maxDist);

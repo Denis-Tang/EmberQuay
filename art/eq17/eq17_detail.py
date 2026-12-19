@@ -302,7 +302,8 @@ for s in (-1, 1):
     for x in (945, 979, 1013):
         slab("Port shadow", s, 27, 28.3, x, 20, 12, 9, 3, 0.3, 2)
 # --lights produces a separate look-development file; the unlit study stays intact.
-lit = "--lights" in sys.argv
+sealed = "--sealed" in sys.argv
+lit = sealed or "--lights" in sys.argv
 if lit:
     group("06 | Light guides - steady inserts")
     for i, name, color, power in [
@@ -389,6 +390,48 @@ if lit:
         light.location = pos
         light.rotation_euler = (Vector((0.25, 0, 0)) - light.location).to_track_quat("-Z", "Y").to_euler()
 
+if sealed:
+    group("08 | Magazine - closed side panels")
+    # Remove both window assemblies, including the cartridges and glass proxies.
+    for index in (*range(119, 139), *range(141, 161)):
+        obj = base[index]
+        assert obj.name.startswith("Reload cell")
+        bpy.data.objects.remove(obj, do_unlink=True)
+    for s in (-1, 1):
+
+        def cover(name, start, end, width, depth, face, material, edge):
+            def point(t, offset):
+                return (218 + 0.22 * t + offset, -157 - t + 0.22 * offset)
+
+            profile = [
+                point(start + edge, -width),
+                point(end - edge, -width),
+                point(end, -width + edge),
+                point(end, width - edge),
+                point(end - edge, width),
+                point(start + edge, width),
+                point(start, width - edge),
+                point(start, -width + edge),
+            ]
+            plate(name, s, depth, face, profile, material, min(0.65, (face - depth) * 0.32))
+
+        cover("Magazine | seam", 0, 147, 22, 34, 37.6, 3, 5)
+        cover("Magazine | textured polymer", 2, 145, 20, 37, 39.4, 10, 4)
+        cover("Magazine | smoked slot", 26, 119, 5, 39, 39.9, 3, 2)
+        for t in (35, 58, 81):
+            cover("Magazine | level mark", t, t + 12, 2.25, 39.65, 40.12, 16, 1)
+    sc.use_nodes = True
+    tree = sc.node_tree
+    glow = tree.nodes.new("CompositorNodeGlare")
+    glow.glare_type = "FOG_GLOW"
+    glow.inputs["Threshold"].default_value = 1.25
+    glow.inputs["Size"].default_value = 0.16
+    glow.inputs["Strength"].default_value = 0.48
+    source = next(n for n in tree.nodes if n.type == "R_LAYERS")
+    target = next(n for n in tree.nodes if n.type == "COMPOSITE")
+    tree.links.new(source.outputs["Image"], glow.inputs["Image"])
+    tree.links.new(glow.outputs["Image"], target.inputs["Image"])
+
 bpy.context.view_layer.update()
 assert bounds() == original
 print("BOUNDS", original, bounds())
@@ -426,9 +469,19 @@ if lit:
     sc.eevee.taa_render_samples = 12
     sc.eevee.taa_samples = 8
 style(sc.display.shading)
+if sealed:
+    for area in bpy.context.screen.areas:
+        if area.type == "VIEW_3D":
+            sh = area.spaces.active.shading
+            sh.type = "MATERIAL"
+            sh.use_scene_lights = True
+            sh.use_scene_world = True
+            sh.use_compositor = "ALWAYS"
 sc.display.matcap_ssao_distance = 0.012
 if "--save" in sys.argv:
     out = D / ("EQ-17-Tactical-Light.blend" if lit else "EQ-17-Tactical-Detail.blend")
+    if sealed:
+        out = D / "EQ-17-Tactical-Sealed.blend"
     assert not out.exists()
     bpy.ops.wm.save_as_mainfile(filepath=str(out))
 else:
@@ -446,4 +499,6 @@ else:
     sc.world = sc.world or bpy.data.worlds.new("Review")
     sc.world.color = (0.14, 0.15, 0.16)
     sc.render.filepath = str(D / ("EQ17-light.png" if lit else "EQ17-review.png"))
+    if sealed:
+        sc.render.filepath = str(D / "EQ17-sealed.png")
     bpy.ops.render.render(write_still=True)

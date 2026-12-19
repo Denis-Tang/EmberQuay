@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { createKnifeViewmodel } from './knife-viewmodel.js';
 import { createPistolShowcase } from './pistol-showcase.js';
+import { LAN_WEAPONS } from './lan-movement.js';
 import { createViewmodel } from './viewmodel.js';
 import { createArticulatedHand, HAND_POSES, lerpHandPose } from './viewmodel-hands.js';
 import {
@@ -17,7 +18,7 @@ const { clamp, damp } = THREE.MathUtils;
 
 const CATEGORY_LABELS = {
   knife: '蝴蝶刀',
-  pistol: '手枪样枪',
+  pistol: '副武器 · 手枪',
   rifle: '未来步枪',
   sniper: '未来狙击枪',
   hands: '双手特写',
@@ -900,7 +901,9 @@ function initArmory() {
     infoHandTag.textContent = `搭配：${handMeta.name}`;
     infoTitle.textContent = weaponMeta.name;
     infoDesc.textContent = weaponMeta.desc;
-    infoHandNote.textContent = `手部护臂 · ${handMeta.desc}`;
+    infoHandNote.textContent = state.category === 'pistol'
+      ? `半自动 · ${LAN_WEAPONS.pistol.capacity} 发弹匣 / ${LAN_WEAPONS.pistol.spare} 发备弹 · 按住右键瞄准。三款外观共用实战属性。`
+      : `手部护臂 · ${handMeta.desc}`;
   }
 
   function pulseActionButton(actionId) {
@@ -1356,8 +1359,9 @@ function initArmory() {
     // Gun reload timer progression (0 -> 1 -> 0).
     let reloadProgress = 0;
     if (state.reloading) {
+      const duration = state.category === 'pistol' ? LAN_WEAPONS.pistol.reload : state.reloadDuration;
       state.reloadElapsed += dt;
-      if (state.reloadElapsed >= state.reloadDuration) {
+      if (state.reloadElapsed >= duration) {
         state.reloading = false;
         state.reloadElapsed = 0;
         if (state.category === 'sniper') {
@@ -1367,7 +1371,7 @@ function initArmory() {
         }
         syncActionButtonStates();
       } else {
-        reloadProgress = clamp(state.reloadElapsed / state.reloadDuration, 0.001, 1);
+        reloadProgress = clamp(state.reloadElapsed / duration, 0.001, 1);
       }
     }
 

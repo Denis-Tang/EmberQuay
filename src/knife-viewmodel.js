@@ -133,25 +133,25 @@ const SLASH_B = [
   [1.000,  .000,  .000,  .000,  .00,  .00,  .00,  .00,  .00,  .00,  .00],
 ];
 
-// A near, high anticipation followed by a low, distant hold. Animate the
-// actual wrist in camera space throughout, including the contact frames.
-// [t, x, y, z, pitch, yaw, roll, glove, leftSwing, blade, rail, open, trail, camera, flash]
+// Turn the locked knife into an icepick grip before lifting it. Keep that grip
+// through the downward strike and hold; only then roll back into ready.
+// [t, x, y, z, pitch, yaw, roll, grip, leftSwing, reverse, trail, camera, flash]
 const HEAVY_THRUST = [
-  [0.000,  .000,  .000,  .000,  .00,  .00,  .00,  .00,  .00,  .00,  .00,  .00,  .00,  .00,  .00],
-  [0.063,  .049,  .101,  .012, -.13, -.16, -.07,  .05,  .45,  .00,  .00,  .00,  .00, -.19,  .00],
-  [0.122,  .054,  .236,  .013, -.38, -.08,  .17,  .08,  .83,  .00,  .00,  .00,  .00, -.32,  .00],
-  [0.177,  .014,  .293,  .046, -.34, -.43,  .43,  .20,  1.04,  .00,  .00,  .00,  .00, -.38,  .00],
-  [0.208,  .021,  .295,  .029, -.38, -.41,  .48,  .29,  .88,  .00,  .00,  .00,  .03, -.32,  .00],
-  [0.262,  .068,  .251, -.179, -.70, -.22,  .56,  .73, -.15,  .00,  .00,  .00,  .23,  .25,  .00],
-  [0.320,  .005,  .089, -.426, -.74, -.38,  .79,  1.00, -1.26,  .00,  .00,  .00,  .59,  1.12,  .83],
-  [0.360, -.020,  .057, -.440, -.77, -.38,  .81,  1.00, -1.29,  .00,  .00,  .00,  .21,  1.05,  .38],
-  [0.412, -.024,  .063, -.422, -.76, -.41,  .81,  .93, -1.16,  .00,  .00,  .00,  .01,  .91,  .03],
-  [0.480, -.034,  .033, -.336, -.73, -.15,  .74,  .69, -.87, -.02,  .04,  .02,  .00,  .49,  .00],
-  [0.570, -.023, -.007, -.180, -.54,  .09,  .48,  .34, -.54, -.11,  .53,  .21,  .00,  .06,  .00],
-  [0.690,  .017, -.004, -.028, -.14,  .05,  .03,  .06,  .03, -.24,  1.87,  .66,  .00, -.09,  .00],
-  [0.772,  .026,  .031,  .029,  .04, -.15, -.15,  .00,  .21,  .05,  .71,  .32,  .00, -.05,  .00],
-  [0.890, -.002, -.013, -.007,  .01,  .04,  .02,  .00, -.09,  .00, -.02,  .03,  .00,  .01,  .00],
-  [1.000,  .000,  .000,  .000,  .00,  .00,  .00,  .00,  .00,  .00,  .00,  .00,  .00,  .00,  .00],
+  [0.000,  .000,  .000,  .000,  .00,  .00,  .00,  .00,  .00,  .00,  .00,  .00,  .00],
+  [0.063, -.049,  .068, -.090,  .06,  .99, -.09,  .05,  .45,  .45,  .00, -.19,  .00],
+  [0.122,  .012,  .151, -.065,  .85, 2.48, -.08,  .16,  .83,  .96,  .00, -.32,  .00],
+  [0.177,  .059,  .290,  .014, 1.76, 2.58, -.11,  .36, 1.04, 1.00,  .00, -.38,  .00],
+  [0.222,  .061,  .293,  .014, 1.76, 2.58, -.11,  .57,  .95, 1.00,  .03, -.32,  .00],
+  [0.262,  .046,  .232, -.179,  .80, 2.73, -.20,  .83, -.15, 1.00,  .23,  .25,  .00],
+  [0.320,  .005,  .112, -.426,  .03, 2.84, -.34, 1.00,-1.26, 1.00,  .59, 1.12,  .83],
+  [0.360, -.020,  .081, -.440,  .03, 2.84, -.36, 1.00,-1.29, 1.00,  .21, 1.05,  .38],
+  [0.412, -.024,  .087, -.422,  .03, 2.84, -.34,  .93,-1.16, 1.00,  .01,  .91,  .03],
+  [0.560, -.039,  .078, -.395,  .03, 2.84, -.32,  .85,-1.08, 1.00,  .00,  .32,  .00],
+  [0.640, -.031,  .062, -.245,  .06, 2.62, -.20,  .46, -.82,  .98,  .00,  .06,  .00],
+  [0.738, -.045,  .068, -.105,  .06, 1.33, -.09,  .06, -.27,  .52,  .00, -.09,  .00],
+  [0.820,  .026,  .031,  .015,  .04, -.13, -.61,  .00,  .07,  .00,  .00, -.05,  .00],
+  [0.890, -.002, -.013, -.007,  .01,  .04,  .02,  .00, -.09,  .00,  .00,  .01,  .00],
+  [1.000,  .000,  .000,  .000,  .00,  .00,  .00,  .00,  .00,  .00,  .00,  .00,  .00],
 ];
 
 // Sculpted multi-bevel slimmed CS2/Benchmade balisong blade geometry (~24% slimmer, longer tapered clip-point).
@@ -1097,7 +1097,7 @@ export function createKnifeViewmodel({
 
   const drawSample = new Float32Array(12);
   const slashSample = new Float32Array(10);
-  const heavySample = new Float32Array(14);
+  const heavySample = new Float32Array(12);
 
   function resize(aspect) {
     if (!Number.isFinite(aspect) || aspect <= 0) return;
@@ -1193,7 +1193,7 @@ export function createKnifeViewmodel({
     const [sx, sy, sz, sp, syaw, sroll, sLeftLift, sGrip, sTrail, sCamPunch] = slashSample;
     const [
       hx, hy, hz, hp, hyaw, hroll,
-      hGrip, hLeftSwing, hBladeFlip, hBiteFlip, hGripOpen, hTrail, hCamLunge, hFlash,
+      hGrip, hLeftSwing, hReverse, hTrail, hCamLunge, hFlash,
     ] = heavySample;
 
     // Suspend the inspect clock while equipping or finishing a previous action.
@@ -1219,10 +1219,11 @@ export function createKnifeViewmodel({
     const offsetZ = lerp(sz + hz, iz, weight) - .065 * 4 * weight * (1 - weight);
     const palm = turn * weight;
     rightHand.root.quaternion.copy(rightHandRestQuat).slerp(displayQuat, palm);
-    knife.bladeAxis.rotation.z = dBlade + hBladeFlip + blade * weight;
-    knife.biteAxis.rotation.z = dBite + hBiteFlip + fan * weight;
+    knife.bladeAxis.rotation.z = dBlade + blade * weight;
+    knife.biteAxis.rotation.z = dBite + fan * weight;
 
-    const openAmt = Math.max(dOpen, hGripOpen * .48);
+    const reverse = clamp(hReverse, 0, 1) * (1 - weight);
+    const openAmt = Math.max(dOpen, 2.4 * reverse * (1 - reverse));
     let glove = HAND_POSES.knifeGrip;
     if (openAmt > 0) glove = lerpHandPose(glove, HAND_POSES.knifePinch, openAmt, poseBuf);
     const tension = Math.max(hGrip, sGrip);
@@ -1258,8 +1259,11 @@ export function createKnifeViewmodel({
     // Keep full turns continuous while playing. On exit take the shortest
     // rotation from the sampled frame, even if interrupted after a full turn.
     const spin = weight === 1 ? roll : Math.atan2(Math.sin(roll), Math.cos(roll)) * weight;
-    knifeMount.rotation.set(.02 + .026 * palm, -.02 + .32 * palm * (1 - .65 * spread), 1.24 + .885 * palm + spin + .33 * dExt, 'ZXY');
-    knifeMount.position.lerpVectors(restContact, displayContact, palm).applyQuaternion(knifeMount.quaternion).negate();
+    knifeMount.rotation.set(.02 + .026 * palm, -.02 + .32 * palm * (1 - .65 * spread), 1.24 + .885 * palm + spin + .33 * dExt - Math.PI * reverse, 'ZXY');
+    // The thumb slides along the gripped rail, never away from the metal.
+    knifeMount.position.lerpVectors(restContact, displayContact, palm);
+    knifeMount.position.y -= .116 * reverse;
+    knifeMount.position.applyQuaternion(knifeMount.quaternion).negate();
 
     // Tactile impact micro-tremor during the 50ms heavy hit-stop window (t = 0.31..0.39).
     const hitStopWindow = heavyActive && heavyNorm > 0.31 && heavyNorm < 0.39

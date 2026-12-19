@@ -53,12 +53,19 @@ export function createHighQualityComposite(scene, camera, ao, { reference = fals
       shaded?.setSize(width, height);
       ao.setSize(Math.max(1, Math.round(width * aoScale)), Math.max(1, Math.round(height * aoScale)));
     },
-    render(renderer, probe) {
+    render(renderer, probe, killFinisherGroup) {
       probe?.begin('world');
       renderer.setRenderTarget(hdr);
       renderer.render(scene, camera);
       probe?.end(); probe?.begin('ao');
-      ao.render(renderer, shaded, hdr);
+      // GTAO replaces the transparent flash shader with solid normals, casting a rectangular shadow.
+      const visible = killFinisherGroup?.visible;
+      if (visible) killFinisherGroup.visible = false;
+      try {
+        ao.render(renderer, shaded, hdr);
+      } finally {
+        if (visible) killFinisherGroup.visible = true;
+      }
       probe?.end(); probe?.begin('composite');
       renderer.autoClear = false;
       if (output) output.render(renderer, null, shaded);

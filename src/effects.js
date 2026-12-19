@@ -589,6 +589,7 @@ export function createEffects(scene, { reference = false, killFxQuality = 'full'
   const warmupMeshes = [tracers.mesh, dust.mesh, chips.mesh, casings.mesh, decals.mesh, hitMist[0].cloud,
     ...trail.beamGroup.children, ...trail.shockRings.map(ring => ring.mesh), ...killFinishers.warmupMeshes];
   return { tracer, impact, casing, spawnSniperTrail, update, reset, dispose, warmupMeshes,
+    killFinisherGroup: killFinishers.group,
     spawnKillFinisher: killFinishers.trigger, setKillFxQuality: killFinishers.setQuality,
     clearKillFinishers: killFinishers.clear };
 }

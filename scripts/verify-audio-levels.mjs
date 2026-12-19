@@ -491,6 +491,7 @@ async function capture(browser, code, name) {
       if (url === origin + '/src/player-collision.js') return route.fulfill({ path: 'src/player-collision.js', contentType: 'text/javascript' });
       if (url === origin + '/audio/footfalls.wav') return route.fulfill({ path: 'public/audio/footfalls.wav', contentType: 'audio/wav' });
       if (url === origin + '/audio/weapons.wav') return route.fulfill({ path: 'public/audio/weapons.wav', contentType: 'audio/wav' });
+      if (url === origin + '/audio/reports.wav') return route.fulfill({ path: 'public/audio/reports.wav', contentType: 'audio/wav' });
       if (url === origin + '/src/kill-fx-audio.js') return route.fulfill({ path: 'src/kill-fx-audio.js', contentType: 'text/javascript' });
       errors.push('Unexpected request blocked');
       return route.abort();

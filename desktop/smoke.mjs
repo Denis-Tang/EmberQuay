@@ -70,11 +70,9 @@ async function roomPage(win, url) {
       if (trace.audio && this.context.state === 'running') {
         const seconds = this.buffer?.duration;
         if (Math.abs(seconds - 7.2) < .001) trace.audio.contacts++;
-        if (Math.abs(seconds - 1.6) < .001) {
-          if (args[1]<.4) trace.audio.rifles++;
-          // Only the owner hears ejected brass. Remote reports cannot pass this check.
-          if (Math.abs(args[1]-1.4)<.001) trace.audio.casings++;
-        }
+        // Only the owner plays the stereo report (first four slots) and ejects brass.
+        if (this.buffer?.numberOfChannels === 2 && Math.abs(seconds - 2.8) < .001 && args[1]<1) trace.audio.rifles++;
+        if (Math.abs(seconds - 1.6) < .001 && Math.abs(args[1]-1.4)<.001) trace.audio.casings++;
       }
       return result;
     };

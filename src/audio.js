@@ -20,7 +20,7 @@ function stepLossDb(m) {
 }
 
 const clips = new Map();
-function loadBank(ctx,name,duration) {
+function loadBank(ctx,name,duration,channels=1) {
   // Offline captures use many contexts at the same rate. Decode the bank just once.
   const key = name + ctx.sampleRate;
   if (!clips.has(key)) {
@@ -28,7 +28,7 @@ function loadBank(ctx,name,duration) {
       if (!response.ok) throw Error('Sound bank unavailable');
       return response.arrayBuffer();
     }).then(data => ctx.decodeAudioData(data)).then(buffer => {
-      if (buffer.numberOfChannels !== 1 || Math.abs(buffer.duration - duration) > .001)
+      if (buffer.numberOfChannels !== channels || Math.abs(buffer.duration - duration) > .001)
         throw Error('Wrong sound bank layout');
       return buffer;
     }).catch(() => { clips.delete(key); return null; }));
@@ -42,12 +42,13 @@ const resolutions = [659.26, 739.99, 880, 987.77, 1108.73];
 /** Offline game audio. Volume is normalized 0..1; enemy distance is in scene units. */
 export function createAudio(seed = 0x454d4252) {
   let ctx, bus, enemyFeet, master, sniperBus, sniperMaster, sniperWetSend, crackCurve, noiseBuffer, details, scenery;
-  let footfalls, weapons, loading, blasts;
+  let footfalls, weapons, reports, loading, blasts;
   let volume = 0.58;
   let lastShot = -Infinity, lastStep = -Infinity, lastEmpty = -Infinity;
   const emitters = new Map();
   let lastHurt = -Infinity, lastFeedback = -Infinity;
   let localTake = (seed%3)*2, remoteTake = (seed+1)%takes;
+  let rifleTake = seed & 3, sniperTake = seed & 1;
   let reloadSounds = [], reloadEnd = 0;
   const detailVoices = new Set();
   let parked = null, unlocked = false, resuming = false;
@@ -148,6 +149,7 @@ export function createAudio(seed = 0x454d4252) {
           loading = Promise.all([
             loadBank(ctx,'footfalls',surfaces.length*takes*slot).then(bank => footfalls=bank),
             loadBank(ctx,'weapons',1.6).then(bank => weapons=bank),
+            loadBank(ctx,'reports',2.8,2).then(bank => reports=bank),
           ]).then(banks => banks.every(Boolean));
         }
         // unlock() awaits this, so a click that lands before the suspension settles still ends running.
@@ -482,9 +484,21 @@ export function createAudio(seed = 0x454d4252) {
     const t = time();
     if (!Number.isFinite(t) || (!distinct && t - lastShot < 0.045)) return;
     lastShot = t;
-    const grit = 0.96 + random() * 0.08;
-    if (weapon === 'pistol') return pistolReport(t, 1, 0, grit);
+    if (weapon === 'pistol') return pistolReport(t, 1, 0, .96 + random() * .08);
     const isSniper = weapon === 'sniper' || weapon === true;
+    if (reports) {
+      // First person only. Each stereo take already includes the muzzle,
+      // short returns and action. Do not layer the fallback or pan it twice.
+      const source = ctx.createBufferSource();
+      source.buffer = reports;
+      if (isSniper) sniperTake ^= 1;
+      else rifleTake = (rifleTake + 1 + Math.floor(random()*3)) % 4;
+      const offset = isSniper ? 1 + .9*sniperTake : .25*rifleTake;
+      voice(source, [], t, isSniper ? 1.06 : .36, isSniper ? .9 : .25, 0, .00035,
+        offset, isSniper ? sniperBus : bus);
+      return;
+    }
+    const grit = 0.96 + random() * 0.08;
     if (isSniper) {
       // 4-Layer High-Headroom Anti-Materiel Heavy Sniper Synth (uncompressed sub + crisp crack + bolt + wide canyon tail)
       // Layer 1: Supersonic high-frequency crack & muzzle impulse

@@ -283,8 +283,10 @@ function buildSniperTactical(body, clock, animated, overload) {
 
   const leftSocket = {
     mode: 'handguard',
-    palmTarget: new THREE.Vector3(-0.036, -0.058, -0.64),
-    thumbRest: new THREE.Vector3(-0.056, -0.020, -0.68),
+    palmTarget: new THREE.Vector3(-0.036, -0.0524, -0.64),
+    thumbRest: new THREE.Vector3(-.053, -.019, -.728),
+    thumbPose: { cmcX: -.184, cmcY: 1.304, cmcZ: -.555, mcp: -.297, ip: -.347 },
+    fingerCurl: { Index: .350, Middle: .341, Ring: .467, Pinky: .503 },
     forendWidth: 0.104,
     forendHeight: 0.048,
     shoulderHint: new THREE.Vector3(-0.30, -0.32, 0.12),
@@ -497,8 +499,10 @@ function buildSniperLuminous(body, clock, animated, overload) {
 
   const leftSocket = {
     mode: 'handguard',
-    palmTarget: new THREE.Vector3(-0.036, -0.060, -0.62),
-    thumbRest: new THREE.Vector3(-0.056, -0.026, -0.66),
+    palmTarget: new THREE.Vector3(-0.036, -0.0595, -0.62),
+    thumbRest: new THREE.Vector3(-.052, -.027, -.708),
+    thumbPose: { cmcX: -.162, cmcY: 1.304, cmcZ: -.555, mcp: -.297, ip: -.347 },
+    fingerCurl: { Index: .337, Middle: .356, Ring: .480, Pinky: .503 },
     forendWidth: 0.104,
     forendHeight: 0.042,
     shoulderHint: new THREE.Vector3(-0.30, -0.32, 0.12),
@@ -683,8 +687,10 @@ function buildSniperShadow(body, clock, animated, overload) {
 
   const leftSocket = {
     mode: 'handguard',
-    palmTarget: new THREE.Vector3(-0.038, -0.058, -0.66),
-    thumbRest: new THREE.Vector3(-0.058, -0.022, -0.70),
+    palmTarget: new THREE.Vector3(-0.038, -0.0524, -0.66),
+    thumbRest: new THREE.Vector3(-.057, -.015, -.747),
+    thumbPose: { cmcX: -.174, cmcY: 1.277, cmcZ: -.607, mcp: -.300, ip: -.330 },
+    fingerCurl: { Index: .350, Middle: .322, Ring: .416, Pinky: .503 },
     forendWidth: 0.108,
     forendHeight: 0.044,
     shoulderHint: new THREE.Vector3(-0.30, -0.32, 0.12),

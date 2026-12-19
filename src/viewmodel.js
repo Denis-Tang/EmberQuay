@@ -256,8 +256,10 @@ export function createViewmodel(kind = 'rifle', {
         .addScaledVector(_by, -0.012)
         .addScaledVector(_bx, -0.004);
     } else {
-      leftBasePose = HAND_POSES.gunLeftHandguard;
-      // Return under the wider sniper rail without curling the fingertips through it.
+      leftBasePose = { ...HAND_POSES.gunLeftHandguard, Thumb: ls.thumbPose };
+      for (const [name, mcp] of Object.entries(ls.fingerCurl)) {
+        leftBasePose[name] = { ...leftBasePose[name], mcp };
+      }
       const lFwd = sniper ? new THREE.Vector3(.85, -.27, -.64) : new THREE.Vector3(.85, -.11, -.52);
       const lDors = new THREE.Vector3(-.3, -.93, .0).normalize();
       quatFromForwardAndDorsal(lFwd, lDors, leftRestRotation);
@@ -319,7 +321,7 @@ export function createViewmodel(kind = 'rifle', {
     }
     currentHandStyle = style;
     rightHand = currentHandBuilder({ side: 'right', style, clock, sleeveParent: rig, extendForearm: true });
-    leftHand = currentHandBuilder({ side: 'left', style, clock, sleeveParent: rig, extendForearm: true });
+    leftHand = currentHandBuilder({ side: 'left', style, clock, sleeveParent: rig, extendForearm: true, supportHand: true });
     leftPalmContact = new THREE.Object3D();
     leftPalmContact.name = 'LeftPalmContact';
     // Volar vertex on the mid-palm ring of the articulated left hand.
@@ -696,6 +698,8 @@ export function createViewmodel(kind = 'rifle', {
       leftMount.position.x -= .09 * arc;
       leftMount.position.y -= .092 * arc * (1 - reach);
       if (weaponBuild.leftSocket.mode === 'foregrip') leftMount.position.z -= .11 * arc * (1 - reach);
+      // Keep curled fingertips under the sniper rail until the palm returns.
+      if (sniper) leftMount.position.y -= .037 * Math.sqrt(arc) * (1 - slapWeight) * (1 - reach);
       leftMount.quaternion.slerp(boltSlapRotation, slapWeight);
     }
 

@@ -5,6 +5,7 @@ import { advanceFootstep } from './footsteps.js';
 const { damp, clamp } = MathUtils;
 const turn = (from, to) => Math.atan2(Math.sin(to-from),Math.cos(to-from));
 const BOT_UNIFORMS = 6;
+const PISTOL_RECOVERY = .125;
 // Human uniforms use four fabric dyes; AI keeps the six original workwear cuts.
 const humanDyes = [0x3c8aa8, 0xad5349, 0x7b5bad, 0xc29b48].map(hex => new Color(hex));
 const luma = (r,g,b) => .2126*r+.7152*g+.0722*b;
@@ -77,7 +78,7 @@ export function createLanActors(scene, kit = createBotModelKit(), onStep) {
   function add(peer,style) {
     const model = models.get(style)?.pop() ?? createModel(style);
     scene.add(model.root);
-    const actor = { ...peer, model, style, flash:0, slash:0, stride:0, clock:0, fall:0, gait:0, crouch:0 };
+    const actor = { ...peer, model, style, stride:0, clock:0 };
     byId.set(peer.id,actor);
     reset(actor,peer);
     return actor;
@@ -90,10 +91,10 @@ export function createLanActors(scene, kit = createBotModelKit(), onStep) {
 
   function reset(a,peer) {
     a.stepTravel = 0;
-    Object.assign(a,{x:peer.x,y:peer.y,z:peer.z,yaw:peer.yaw,flash:0,slash:0,gait:0,fall:0,crouch:peer.crouch??0});
+    Object.assign(a,{x:peer.x,y:peer.y,z:peer.z,yaw:peer.yaw,weapon:peer.weapon??'rifle',flash:0,slash:0,pistolKick:0,gait:0,fall:0,crouch:peer.crouch??0});
     a.model.root.scale.set(1,1,1);
     a.model.collapse(null,0);
-    a.model.pose({crouch:a.crouch});
+    a.model.pose({weapon:a.weapon,crouch:a.crouch});
   }
 
   function update(peers,self,dt,shots=[]) {
@@ -121,10 +122,16 @@ export function createLanActors(scene, kit = createBotModelKit(), onStep) {
       a.x=x;a.y=y;a.z=z;a.yaw+=turn(a.yaw,p.yaw)*(1-Math.exp(-dt*22));
       a.hp=p.hp;a.alive=p.alive;a.deaths=p.deaths;
       a.gait=damp(a.gait,targetGait,12,dt);a.crouch=damp(a.crouch,p.crouch??0,14,dt);a.stride+=distance*3.55;a.clock+=dt;
-      a.flash=Math.max(0,a.flash-dt);a.slash=Math.max(0,a.slash-dt);
       const shot=shots.findLast(event=>event.shooter===p.id);
+      // Shot events, not the interpolated weapon field, own the discharge frame.
+      const weapon=shot?.weapon??p.weapon??'rifle';
+      if(weapon!==a.weapon){a.weapon=weapon;a.flash=a.slash=a.pistolKick=0;}
+      a.flash=Math.max(0,a.flash-dt);a.slash=Math.max(0,a.slash-dt);a.pistolKick=Math.max(0,a.pistolKick-dt);
       if(shot?.weapon==='knife')a.slash=.19;
-      else if(shot)a.flash=.065;
+      else if(shot){
+        a.flash=weapon==='pistol'?.045:.065;
+        if(weapon==='pistol')a.pistolKick=PISTOL_RECOVERY;
+      }
       a.model.root.position.set(x,y,z);
       a.model.root.rotation.y=a.yaw+Math.PI;
       a.model.root.scale.set(1,1,1);
@@ -134,7 +141,7 @@ export function createLanActors(scene, kit = createBotModelKit(), onStep) {
         a.model.collapse(null,MathUtils.smoothstep(a.fall,0,.42)*1.36);
       } else {
         a.model.pose({ gait:a.gait,stride:a.stride,aim:p.aim?1:0,pitch:p.pitch,crouch:a.crouch,flashTime:a.flash,idle:a.clock,
-          weapon:p.weapon,slash:a.slash>0?Math.sin(a.slash/.19*Math.PI):0,motion:true,dt });
+          weapon,recoil:(a.pistolKick/PISTOL_RECOVERY)**2,slash:a.slash>0?Math.sin(a.slash/.19*Math.PI):0,motion:true,dt });
       }
       next.push(a);
     }
@@ -143,6 +150,6 @@ export function createLanActors(scene, kit = createBotModelKit(), onStep) {
 
   return { prime, detach, update, flashMeshes:kit.flashMeshes, get actors(){return actors;}, muzzle(id,out){
     const actor=byId.get(id);
-    if(actor?.alive && actor.model.root.visible) return actor.model.visualMuzzle.getWorldPosition(out);
+    if(actor?.alive && actor.weapon!=='knife' && actor.model.root.visible) return actor.model.visualMuzzle.getWorldPosition(out);
   } };
 }

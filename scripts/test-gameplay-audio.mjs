@@ -322,6 +322,27 @@ test('heavy 4-layer sniper shot uses high-headroom bus and remote sniper shot di
   assert.ok(remoteSniperFar.length > 0 && remoteRifleTooFar.length === 0, 'remote sniper carries farther (135u) than rifle (105u cutoff)');
 }));
 
+test('pistol reports are short and dry, with distance, pan and independent footstep scheduling', () => withAudio(async ({audio, at}) => {
+  assert.equal(await audio.unlock(), true);
+  const rifle = at(1, a => a.shot('rifle'));
+  const pistol = at(2, a => a.shot('pistol'));
+  assert.equal(pistol.length, 3);
+  assert.ok(pistol.every(v => v.busThreshold === -20 && v.endAt - 2 < .060));
+  assert.ok(Math.max(...pistol.map(v => v.gain)) < Math.max(...rifle.map(v => v.gain)));
+  assert.deepEqual(at(2, a => a.shot('pistol')), []);
+  assert.equal(at(2, a => a.shot('pistol', true)).length, pistol.length, 'distinct shots can share a clock');
+  assert.equal(at(2, a => a.step(1)).length, 3);
+
+  const near = at(3, a => a.playRemoteShot(4, -.8, 'pistol'));
+  const steps = at(3, a => a.enemyStep(4, -.8, 5.35));
+  const far = at(4, a => a.playRemoteShot(30, .8, 'pistol'));
+  assert.equal(near.length, pistol.length);
+  assert.equal(steps.length, 3);
+  assert.equal(far.length, near.length);
+  assert.ok(near.every((v, i) => v.pan < 0 && v.endAt - 3 < .060 && v.gain > far[i].gain && far[i].pan > 0));
+  assert.deepEqual(at(5, a => a.playRemoteShot(62, 0, 'pistol')), []);
+}));
+
 test('local light/heavy knife audio and the LAN spatial knife cue stay separate', () => withAudio(async ({audio, at}) => {
   assert.equal(await audio.unlock(), true);
   const light = at(1, a => a.slash());

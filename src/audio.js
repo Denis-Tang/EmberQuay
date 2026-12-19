@@ -284,10 +284,19 @@ export function createAudio() {
     return sniperVoice(osc, filters, t, amp, duration, pan, attack, { sendWet });
   }
 
+  function pistolReport(t, gain, pan, color = 1) {
+    // Dry snap, compact mid-bass punch and a quick click. No echo or sustained low end over footsteps.
+    const grit = 0.94 + Math.random() * 0.12;
+    noise(t, 0.245 * gain, 0.046, 'bandpass', 3390 * color * grit, 0.8, pan, 1310 * color, 0.0011);
+    tone(t, 0.087 * gain, 0.038, 238 * grit, 96, 'triangle', pan, 0.002);
+    noise(t + 0.017, 0.048 * gain, 0.028, 'bandpass', 4800 * color, 2.25, pan, 2300 * color);
+  }
+
   function shot(precision = false, distinct = false) {
     const t = time();
     if (!Number.isFinite(t) || (!distinct && t - lastShot < 0.045)) return;
     lastShot = t;
+    if (precision === 'pistol') return pistolReport(t, 1, 0);
     const isSniper = precision === true || precision === 'sniper';
     const grit = 0.94 + Math.random() * 0.12;
     if (isSniper) {
@@ -333,10 +342,15 @@ export function createAudio() {
     distance = Number.isFinite(distance) ? Math.max(0, distance) : 0;
     pan = Number.isFinite(pan) ? clamp(pan, -1, 1) * 0.84 : 0;
     const isSniper = weapon === 'sniper' || weapon === true;
-    const maxDist = isSniper ? 165 : 105;
+    const isPistol = weapon === 'pistol';
+    const maxDist = isSniper ? 165 : isPistol ? 61 : 105;
     if (distance > maxDist) return;
     lastEnemy = t;
 
+    if (isPistol) {
+      const gain = 0.64 / (1 + distance * 0.10 + distance * distance * 0.0018);
+      return pistolReport(t, gain, pan, 1 / (1 + distance * 0.029));
+    }
     if (isSniper) {
       // Heavy distant anti-materiel sniper report: unmistakable deep boom + supersonic crack + canyon echo
       const g = 1 / (1 + distance * 0.052 + distance * distance * 0.00055);

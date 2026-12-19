@@ -1,6 +1,7 @@
 import * as T from 'three';
 import {createLanActors} from './lan-actors.js';
 import {createViewmodel} from './viewmodel.js';
+import {createPistolShowcase} from './pistol-showcase.js';
 import {createKnifeViewmodel} from './knife-viewmodel.js';
 import {disposeObject3D} from './weapon-fx.js';
 import {eyeHeight} from './player-collision.js';
@@ -57,6 +58,7 @@ export function createGuestCameras(session, refreshMs) {
     if (!model) {
       const handStyle=seat.styles.hand;
       model = p.weapon === 'knife' ? createKnifeViewmodel({handStyle,knifeStyle:seat.styles.knife})
+        : p.weapon === 'pistol' ? createPistolShowcase(seat.styles)
         : createViewmodel(p.weapon,{handStyle,weaponStyle:seat.styles[p.weapon]});
       model.resize(camera.aspect);
       model.setLighting?.(session.room.map);
@@ -172,7 +174,7 @@ export function createGuestCameras(session, refreshMs) {
     }else if(message.kind==='styles'){
       seat.styles=message.styles;
       for(const [id,model] of seat.models){
-        model.setStyles({hand:seat.styles.hand,weapon:seat.styles[id],knife:seat.styles.knife});
+        model.setStyles({...seat.styles,weapon:seat.styles[id]});
       }
     }else if(message.kind==='inspect')seat.inspect=true;
     else seat.link.receive(message);

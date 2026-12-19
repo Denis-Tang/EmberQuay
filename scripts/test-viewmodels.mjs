@@ -16,6 +16,9 @@ import { createKnifeViewmodel, KNIFE_DRAW_TIME } from '../src/knife-viewmodel.js
 import { createEquipMotion, createViewmodel } from '../src/viewmodel.js';
 import { buildWeaponModel } from '../src/viewmodel-weapons.js';
 import { createPistolShowcase } from '../src/pistol-showcase.js';
+import { LAN_WEAPONS } from '../src/lan-movement.js';
+import { warmCombatRendering } from '../src/render-warmup.js';
+import { emitLocalTracer } from '../src/weapon-presentation.js';
 
 function assertFiniteVec3(vec, label) {
   assert.ok(
@@ -322,6 +325,16 @@ for (const pistol of STYLE_IDS) {
     const mag = vm.scene.getObjectByName('Magazine');
     const rest = mag.position.clone();
     checkPistolDepth(muzzle.parent);
+    const handRig = vm.scene.getObjectByName('RightWrist');
+    const gripVisible = () => {
+      let visible = false;
+      vm.rig.traverseVisible(o => { if (o === handRig) visible = true; });
+      return visible;
+    };
+    assert.equal(gripVisible(), false, 'bare prop hides the glove on the turntable');
+    vm.update(0, { isOrbit: true, showGrip: true });
+    assert.equal(gripVisible(), true, 'turntable can show the grip');
+    vm.update(0, { isOrbit: true });
     // Exercise the actual Three shader hooks: a missing chunk or a clock detached
     // from the armory update loop must not silently turn the wave into a flat tint.
     const clocks = new Set();
@@ -370,8 +383,12 @@ for (const pistol of STYLE_IDS) {
     vm.update(.05);
     assert.equal(flowClock.value, paused);
     vm.setFlowSpeed(2);
+    vm.artGlow(false);
     vm.update(.05);
-    assert.ok(Math.abs(flowClock.value - paused - .1) < 1e-8);
+    assert.equal(flowClock.value, paused, 'diagnostic toggle also pauses the model clock');
+    vm.artGlow(true);
+    vm.update(.05);
+    assert.ok(Math.abs(flowClock.value - paused - .1) < 1e-8, 'resume at the Armory speed');
     const flame = muzzle.getObjectByName('MainFlameCone');
     const smoke = vm.scene.getObjectByName('PistolAfterSmoke');
     const spill = muzzle.children.find(obj => obj.isPointLight);
@@ -436,13 +453,120 @@ for (const pistol of STYLE_IDS) {
   });
 }
 
-test('createEquipMotion: smoothly transitions between rifle, sniper, and knife', () => {
+test('pistol FPS VM: movement, ADS, inspection, reload, death and muzzle projection', () => {
+  const vm = createPistolShowcase({ ...DEFAULT_STYLES, pistol: 'luminous' });
+  const hip = vm.rig.position.clone();
+  assert.deepEqual(vm.getStyles(), { hand: DEFAULT_STYLES.hand, weapon: 'luminous' });
+  vm.setStyles({ hand: 'tactical' });
+  assert.deepEqual(vm.getStyles(), { hand: 'tactical', weapon: 'luminous' });
+  for (const id of GATE_MAPS) vm.setLighting(id);
+  vm.resize(21 / 9);
+  const tick = 1 / 120;
+  const advance = (state, ticks = 48) => {
+    for (let i = 0; i < ticks; i++) vm.update(tick, state);
+  };
+  advance({ moving: 1 });
+  assert.ok(vm.rig.position.distanceTo(hip) > .003, 'walking bobs the weapon');
+  advance({ moving: 1, sprinting: true, aim: true });
+  assert.ok(vm.rig.position.y < hip.y - .023, 'sprinting lowers the weapon and blocks ADS');
+  advance({ grounded: false });
+  assert.ok(vm.rig.position.y < hip.y - .01, 'airborne lowers the weapon');
+  advance({ aim: true });
+  assert.ok(Math.abs(vm.rig.position.x) < .002, 'ADS brings the pistol onto the centerline');
+  checkTriggerContact(vm, -.047, 'pistol ADS');
+
+  vm.reset();
+  const start = new THREE.Vector3(), direction = new THREE.Vector3(0, 0, -1);
+  const camera = new THREE.PerspectiveCamera(67, vm.camera.aspect, .1, 200);
+  camera.position.set(4, 2, -6);
+  camera.rotation.set(.16, -.5, 0, 'YXZ');
+  camera.updateMatrixWorld(true);
+  const end = direction.clone().applyQuaternion(camera.quaternion).multiplyScalar(20).add(camera.position);
+  const out = new THREE.Vector3();
+  assert.equal(vm.muzzle(out), out);
+  assert.ok(out.z < 0);
+  let traced = false;
+  emitLocalTracer({ weapon: 'pistol', model: vm, camera, direction, start, end, fx: {
+    tracer(from, to, local) {
+      assert.equal(to, end);
+      assert.equal(local, true);
+      const actual = from.clone().project(camera), expected = vm.muzzle().project(vm.camera);
+      assert.ok(Math.hypot(actual.x - expected.x, actual.y - expected.y) < 1e-9);
+      traced = true;
+    },
+  } });
+  assert.ok(traced);
+
+  assert.equal(vm.inspect(), true);
+  advance({});
+  assert.ok(vm.rig.rotation.y > .65);
+  vm.cancelInspect();
+  advance({}, 90);
+  assert.ok(Math.abs(vm.rig.rotation.y - .19) < .002);
+  assert.equal(vm.inspect(), true);
+  advance({}, 320);
+  assert.equal(vm.artPose().inspecting, false, 'main-game inspect ends on its own');
+
+  const reloadTime = LAN_WEAPONS.pistol.reload;
+  assert.equal(reloadTime, 1.1);
+  vm.fire();
+  assert.ok(vm.scene.getObjectByName('PistolGasBloom').visible, 'ignition on fire');
+  vm.update(tick, { reload: tick / reloadTime });
+  assert.ok(!vm.scene.getObjectByName('PistolGasBloom').visible, 'reload cancels muzzle effects');
+  vm.update(tick, { reload: .55 / reloadTime });
+  assert.ok(vm.artPose().cellExtension > .1);
+  checkTriggerContact(vm, -.047, 'pistol reload');
+  vm.update(tick, { reload: 1 });
+  assert.equal(vm.artPose().cellExtension, 0);
+  advance({ raise: 0 });
+  assert.equal(vm.artPose().raised, false);
+  vm.fire();
+  assert.ok(!vm.scene.getObjectByName('PistolGasBloom').visible, 'no plume with the pistol hidden');
+  vm.reset();
+  assert.deepEqual(vm.rig.position.toArray(), hip.toArray());
+  assert.equal(vm.artPose().raised, true);
+});
+
+test('pistol flame, gas bloom and smoke participate in warmup after style changes', () => {
+  const vm = createPistolShowcase({ hand: 'luminous', pistol: 'shadow' });
+  const renderer = {
+    shadowMap: {}, autoClear: true, getScissor: result => result, getScissorTest: () => false,
+    getRenderTarget: () => null, setScissor() {}, setScissorTest() {}, setRenderTarget() {},
+  };
+  const meshes = vm.warmupMeshes;
+  assert.ok(meshes.some(m => m.name === 'MainFlameCone'));
+  assert.ok(meshes.some(m => m.name === 'PistolGasBloom'));
+  assert.ok(meshes.some(m => m.name === 'PistolAfterSmoke'));
+  for (const pistol of STYLE_IDS) {
+    vm.setStyles({ pistol });
+    assert.equal(vm.warmupMeshes, meshes, 'keep the warmup list across rebuilds');
+    vm.update(0, { equip: 0 });
+    let drew = false;
+    renderer.render = (scene, camera) => {
+      if (scene !== vm.scene) return;
+      assert.equal(camera, vm.camera);
+      const visible = new Set();
+      scene.traverseVisible(o => visible.add(o));
+      assert.ok(meshes.every(m => visible.has(m) && !m.frustumCulled));
+      drew = true;
+    };
+    warmCombatRendering(renderer, new THREE.Scene(), vm.camera, [], [vm], { display: true });
+    assert.ok(drew);
+    assert.equal(vm.rig.visible, false, 'warmup does not reveal the holstered rig');
+    for (const name of ['PistolGasBloom', 'PistolAfterSmoke']) {
+      assert.equal(vm.scene.getObjectByName(name).visible, false, `${name} stays dormant`);
+    }
+  }
+});
+
+test('createEquipMotion: smoothly transitions between rifle, sniper, knife and pistol', () => {
   const models = {
     rifle: createViewmodel('rifle'),
     sniper: createViewmodel('sniper'),
     knife: createKnifeViewmodel(),
+    pistol: createPistolShowcase(),
   };
-  const drawTime = { rifle: 0.48, sniper: 0.56, knife: KNIFE_DRAW_TIME };
+  const drawTime = { rifle: 0.48, sniper: 0.56, knife: KNIFE_DRAW_TIME, pistol: LAN_WEAPONS.pistol.draw };
   const equip = createEquipMotion(models, 'rifle', drawTime);
 
   assert.deepEqual(equip.snapshot(), {
@@ -454,8 +578,8 @@ test('createEquipMotion: smoothly transitions between rifle, sniper, and knife',
   });
   assert.equal(equip.view(), models.rifle);
 
-  // Full cycle: rifle -> sniper -> knife -> rifle
-  for (const next of ['sniper', 'knife', 'rifle']) {
+  // Full cycle: rifle -> sniper -> pistol -> knife -> rifle
+  for (const next of ['sniper', 'pistol', 'knife', 'rifle']) {
     equip.select(next);
     let sawHolster = false;
     let sawDraw = false;
@@ -494,6 +618,23 @@ test('createEquipMotion: smoothly transitions between rifle, sniper, and knife',
     });
     assert.equal(equip.view(), models[next]);
   }
+
+  assert.equal(drawTime.pistol, .26);
+  equip.select('pistol');
+  equip.update(.11);
+  assert.deepEqual(equip.snapshot(), { kind: 'pistol', target: 'pistol', phase: 'draw', progress: 0, stow: 0 });
+  assert.equal(models.pistol.rig.visible, false);
+  models.pistol.setStyles({ pistol: 'shadow' });
+  assert.equal(models.pistol.rig.visible, false, 'style changes do not flash a hidden rig');
+  equip.update(.149);
+  assert.equal(models.pistol.rig.visible, true);
+  assert.equal(equip.snapshot().phase, 'draw');
+  equip.update(.001);
+  assert.equal(equip.snapshot().phase, 'ready');
+  equip.select('rifle');
+  equip.update(.10);
+  assert.equal(models.pistol.rig.visible, false);
+  assert.equal(equip.snapshot().kind, 'rifle');
 
   // Immediate reveal when previously hidden (wasHidden = true).
   equip.select('knife', true);

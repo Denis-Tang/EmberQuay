@@ -1,7 +1,11 @@
 import * as THREE from 'three';
 import { buildPistolModel } from './pistol-models.js';
 import { createArticulatedHand, HAND_POSES } from './viewmodel-hands.js';
+import { normalizeStyles, STYLE_IDS } from './viewmodel-styles.js';
 import { createConicalMuzzleFlash, disposeObject3D } from './weapon-fx.js';
+
+const INSPECT_DURATION = 2.6;
+const { clamp, damp, smoothstep } = THREE.MathUtils;
 
 const shots = {
   tactical: { color: 0xff6514, core: 0xffefba, duration: .062, fpsDuration: .112, scale: .23, light: .0032, sparks: 3 },
@@ -77,11 +81,12 @@ function createAfterSmoke(seed) {
   return smoke;
 }
 
-// Armory only: the turntable shows the bare prop; the FPS camera uses a one-handed grip.
+// Shared FPS rig. The Armory can also center it for its external turntable camera.
 export function createPistolShowcase(styles) {
   const scene = new THREE.Scene();
-  const camera = new THREE.PerspectiveCamera(52, 1, .015, 14);
+  const camera = new THREE.PerspectiveCamera(52, 16 / 9, .015, 14);
   const rig = new THREE.Group();
+  rig.name = 'pistol viewmodel';
   const glove = new THREE.Group();
   rig.add(glove);
   const sky = new THREE.HemisphereLight(0xd8ecff, 0x62566e, 1.65);
@@ -92,13 +97,15 @@ export function createPistolShowcase(styles) {
   scene.add(rig, sky, key, rim);
   const clock = { value: 0 };
   const flowClock = { value: 0 };
-  let flowSpeed = 1;
+  let flowSpeed = 1, flowEnabled = true;
   const center = new THREE.Vector3();
   const gripCenter = new THREE.Vector3(0, -.047, -.039);
   const magRest = new THREE.Vector3();
-  let body, slide, magazine, muzzle, slideRest, weaponStyle, handStyle;
-  let shot = 1, aimWeight = 0, inspectWeight = 0, inspecting = false;
-  let shotSpeed = 1, advance = 0, shotIndex = 0;
+  let body, slide, magazine, nozzle, slideRest, wrist, weaponStyle, handStyle;
+  let shot = 1, recoiling = false, shotSpeed = 1, advance = 0, shotIndex = 0;
+  let aimWeight = 0, inspectWeight = 0, inspectTimer = 0;
+  let stride = 0, run = 0, phase = 0, raised = 1, airborne = 0, swayX = 0, swayY = 0;
+  let inOrbit = false, aiming = false;
   const flashTime = { value: 1 }, flashEnergy = { value: 0 }, flashSeed = { value: 0 };
   const flashInnerColor = { value: new THREE.Color() }, flashOuterColor = { value: new THREE.Color() };
   const flash = createConicalMuzzleFlash({ compact: true, flashTime, flashEnergy, flashSeed, flashInnerColor, flashOuterColor });
@@ -108,27 +115,42 @@ export function createPistolShowcase(styles) {
   const smoke = createAfterSmoke(flashSeed);
   const origin = new THREE.Vector3(), direction = new THREE.Vector3();
   scene.add(smoke);
+  const warmupMeshes = [...flash.group.children, bloom, smoke];
 
   function clearShot() {
     shot = 1;
     advance = 0;
+    recoiling = false;
+    flashTime.value = 1;
+    flashEnergy.value = 0;
     flash.resetSparks();
     flash.group.visible = smoke.visible = bloom.visible = false;
     spill.intensity = 0;
     slide.position.z = slideRest;
   }
 
-  function fire() {
+  function muzzle(out = new THREE.Vector3()) {
+    return nozzle.getWorldPosition(out);
+  }
+
+  function startShot(kick) {
+    if (!rig.visible) return;
     shot = 0;
     advance = 0;
-    inspecting = false;
+    recoiling = kick;
     flashSeed.value = (++shotIndex * 2.39996323) % (2 * Math.PI);
     flash.ignite({ style: weaponStyle });
     flash.setCoaxialRoll();
     if (!shots[weaponStyle].sparks) flash.resetSparks();
     // Let smoke drift from the actual shot position rather than following recoil.
-    muzzle.getWorldPosition(origin);
-    muzzle.getWorldDirection(direction).negate();
+    muzzle(origin);
+    nozzle.getWorldDirection(direction).negate();
+    updateShot(0, inOrbit, aiming);
+  }
+
+  function fire() {
+    cancelInspect();
+    startShot(true);
   }
 
   function updateShot(dt, isOrbit, aim) {
@@ -167,10 +189,10 @@ export function createPistolShowcase(styles) {
     smoke.position.y += .042 * t * t;
   }
 
-  function setStyles({ pistol, hand }) {
-    if (weaponStyle !== pistol) {
+  function setStyles({ pistol, hand } = {}) {
+    if (STYLE_IDS.includes(pistol) && weaponStyle !== pistol) {
       if (body) {
-        muzzle.remove(flash.group, spill, bloom);
+        nozzle.remove(flash.group, spill, bloom);
         rig.remove(body);
         disposeObject3D(body);
       }
@@ -188,13 +210,13 @@ export function createPistolShowcase(styles) {
       flash.group.scale.setScalar(spec.scale);
       flash.sparkMesh.count = spec.sparks;
       spill.color.setHex(spec.color);
-      muzzle = body.getObjectByName('Muzzle');
-      bloom.position.z = weaponStyle === 'shadow' ? -.014 : -.035;
-      muzzle.add(flash.group, spill, bloom);
+      nozzle = body.getObjectByName('Muzzle');
+      bloom.position.z = pistol === 'shadow' ? -.014 : -.035;
+      nozzle.add(flash.group, spill, bloom);
       weaponStyle = pistol;
       clearShot();
     }
-    if (handStyle !== hand) {
+    if (STYLE_IDS.includes(hand) && handStyle !== hand) {
       disposeObject3D(glove);
       glove.clear();
       const palm = createArticulatedHand({ side: 'right', style: hand, clock, sleeveParent: glove, extendForearm: true });
@@ -210,55 +232,112 @@ export function createPistolShowcase(styles) {
       mount.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(side, forward, dorsal));
       mount.add(palm.root);
       glove.add(mount);
-      const wrist = palm.wristMarker.getWorldPosition(new THREE.Vector3());
-      palm.updateSleeve(glove.worldToLocal(wrist), new THREE.Vector3(.16, -.22, .32), dorsal);
+      wrist = palm.wristMarker;
+      palm.updateSleeve(glove.worldToLocal(wrist.getWorldPosition(new THREE.Vector3())), new THREE.Vector3(.16, -.22, .32), dorsal);
       handStyle = hand;
     }
   }
-  setStyles(styles);
 
-  function update(dt, { isOrbit = false, showGrip = false, aim = false, reload = 0, lookX = 0, lookY = 0, inspecting: active = inspecting } = {}) {
-    clock.value += dt;
-    flowClock.value += dt * flowSpeed;
-    if ((reload || active) && shot < SMOKE_LIFE) clearShot();
-    updateShot(dt, isOrbit, aim);
-    inspecting = active;
-    const kick = THREE.MathUtils.smoothstep(shot, 0, .035) * (1 - THREE.MathUtils.smoothstep(shot, .035, .16));
-    const swap = Math.sin(Math.PI * reload) ** 2;
+  function cancelInspect() { inspectTimer = 0; }
+
+  function inspect() {
+    inspectTimer = inspectTimer > 0 ? 0 : INSPECT_DURATION;
+    return inspectTimer > 0;
+  }
+
+  function update(dt, {
+    isOrbit = false, showGrip = false, inspecting,
+    moving = 0, sprinting = false, grounded = true, aim = false,
+    lookX = 0, lookY = 0, raise = 1, reload = 0, equip = 1, stow = 0,
+  } = {}) {
+    dt = Number.isFinite(dt) ? Math.max(0, dt) : 0;
+    clock.value = (clock.value + dt) % 60;
+    if (flowEnabled) flowClock.value += dt * flowSpeed;
+    inOrbit = isOrbit;
+    const transitioning = equip < .98 || stow > 0;
+    const lowered = raise < .5;
+    aiming = Boolean(aim && !sprinting && !reload && !transitioning && !lowered);
+    const inspectBlocked = aiming || sprinting || reload > 0 || transitioning || lowered;
+    if (inspectBlocked || inspecting === false) cancelInspect();
+    inspectTimer = Math.max(0, inspectTimer - dt);
+    const active = !inspectBlocked && (inspecting ?? (inspectTimer > 0));
+    if ((reload > 0 || active || transitioning || lowered) && shot < SMOKE_LIFE) clearShot();
+    updateShot(dt, isOrbit, aiming);
+    const kick = recoiling ? smoothstep(shot, 0, .035) * (1 - smoothstep(shot, .035, .16)) : 0;
+    const swap = Math.sin(Math.PI * clamp(reload, 0, 1)) ** 2;
     slide.position.z = slideRest + .018 * kick;
     magazine.position.copy(magRest);
     magazine.position.y -= .114 * swap;
     magazine.position.z += .027 * swap;
-    aimWeight = THREE.MathUtils.damp(aimWeight, Number(aim), 17, dt);
-    inspectWeight = THREE.MathUtils.damp(inspectWeight, Number(inspecting), 9, dt);
+    aimWeight = damp(aimWeight, Number(aiming), 17, dt);
+    inspectWeight = damp(inspectWeight, Number(active), 9, dt);
+    raised = damp(raised, clamp(raise, 0, 1), 11, dt);
+    rig.visible = raised > .035 && equip > 0 && stow < 1;
     glove.visible = !isOrbit || showGrip;
     if (isOrbit) {
       rig.rotation.set(.09 * kick, -.68 * aimWeight, -.32 * swap + .6 * inspectWeight);
       rig.position.copy(showGrip ? gripCenter : center).negate().applyQuaternion(rig.quaternion);
       return;
     }
+
+    const move = grounded ? clamp(moving, 0, 1) : 0;
+    stride = damp(stride, move, 13, dt);
+    run = damp(run, sprinting ? move : 0, 9, dt);
+    airborne = damp(airborne, grounded ? 0 : 1, 8, dt);
+    swayX = damp(swayX, clamp(lookX, -36, 36) * .002, 16, dt);
+    swayY = damp(swayY, clamp(lookY, -32, 32) * .002, 16, dt);
+    phase += dt * (5.2 + run * 3.3);
     const hip = 1 - aimWeight;
+    const motion = stride * (1 - .86 * aimWeight);
+    const step = motion * Math.sin(phase);
+    const bob = motion * Math.cos(phase * 2);
+    const drawProgress = clamp(equip, 0, 1);
+    const draw = (1 - drawProgress) ** 2.4;
+    const belowFrame = (1 - clamp(drawProgress / .24, 0, 1)) ** 2;
+    const drop = 1 - raised;
     const sight = { tactical: .035, luminous: .038, shadow: .025 }[weaponStyle];
     const narrow = Math.min(1, camera.aspect / 1.2);
-    rig.position.set((.103 * hip - .025 * inspectWeight) * narrow,
-      -.093 * hip - sight * aimWeight + .064 * inspectWeight + .021 * swap,
-      -.326 + .025 * kick - .042 * swap);
-    rig.rotation.set(.085 * hip + .15 * kick + .23 * swap - .002 * lookY * hip,
-      .19 * hip + 1.02 * inspectWeight - .002 * lookX * hip,
-      -.055 * hip - .55 * swap + .31 * inspectWeight, 'YXZ');
+    rig.position.set((.103 * hip - .025 * inspectWeight + .007 * step + .034 * run + .061 * draw + .075 * stow) * narrow,
+      -.093 * hip - sight * aimWeight + .064 * inspectWeight + .021 * swap + .005 * bob
+        - .038 * run - .018 * airborne - .17 * draw - .19 * belowFrame - .40 * stow - .38 * drop,
+      -.326 + .025 * kick - .042 * swap + .025 * run + .030 * draw + .028 * stow);
+    rig.rotation.set(.085 * hip + .15 * kick + .23 * swap - swayY * hip
+        + .016 * bob - .20 * run - .30 * draw - .23 * stow - .32 * drop,
+      .19 * hip + 1.02 * inspectWeight - swayX * hip + .21 * run + .24 * draw + .16 * stow,
+      -.055 * hip - .55 * swap + .31 * inspectWeight + .027 * step + .13 * run + .31 * draw + .28 * stow, 'YXZ');
   }
+
+  function reset() {
+    clearShot();
+    cancelInspect();
+    aimWeight = inspectWeight = stride = run = phase = airborne = swayX = swayY = 0;
+    raised = 1;
+    update(0);
+  }
+
+  setStyles(normalizeStyles(styles));
+  reset();
   return {
-    scene, camera, setStyles, update,
+    scene, camera, rig, warmupMeshes, setStyles, update, reset, inspect, cancelInspect, fire, muzzle,
+    flash() { startShot(false); },
+    getStyles() { return { hand: handStyle, weapon: weaponStyle }; },
+    artPose() {
+      return { raised: rig.visible, handStyle, weaponStyle, inspecting: inspectTimer > 0,
+        cellExtension: magRest.y - magazine.position.y, rightWrist: wrist.getWorldPosition(new THREE.Vector3()).toArray() };
+    },
+    // Keep the authored finishes lit, but pause their flow independently of the Armory speed slider.
+    artGlow(enabled) { flowEnabled = Boolean(enabled); },
     setFlowSpeed(speed) { flowSpeed = speed; },
-    resize(aspect) { camera.aspect = aspect; camera.updateProjectionMatrix(); },
-    setLighting(mode) {
-      const warm = mode === 'harbor';
+    resize(aspect) {
+      if (!Number.isFinite(aspect) || aspect <= 0) return;
+      camera.aspect = aspect;
+      camera.updateProjectionMatrix();
+    },
+    setLighting(mode = 'cyber') {
+      const warm = mode !== 'cyber' && mode !== 'arcade';
       sky.groundColor.setHex(warm ? 0xa78f76 : 0x62566e);
       rim.color.setHex(warm ? 0xffd7a8 : 0x79dfff);
     },
-    reset() { clearShot(); aimWeight = inspectWeight = 0; inspecting = false; },
-    inspect() { inspecting = !inspecting; return inspecting; },
-    fire,
     setShotSpeed(speed) { shotSpeed = speed; },
     stepShot() {
       shotSpeed = 0;

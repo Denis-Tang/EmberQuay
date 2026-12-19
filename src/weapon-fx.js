@@ -1205,6 +1205,19 @@ export function createConicalMuzzleFlash({
     }
   `;
 
+  // A narrow throat, hot core and cooler edge. Keep separate colour bands even
+  // when looking down the bore, where both walls of the plume overlap.
+  const FLAME_COLOR = `
+    vec3 flameColor(float heat, float t) {
+      vec3 ember = uStyleMode < 0.5 ? vec3(0.85,0.034,0.002) :
+                   uStyleMode < 1.5 ? vec3(0.055,0.11,1.0) : vec3(0.65,0.004,0.12);
+      vec3 hot = uStyleMode < 0.5 ? vec3(1.0,0.51,0.045) :
+                 uStyleMode < 1.5 ? vec3(0.02,0.88,1.0) : vec3(1.0,0.18,0.018);
+      vec3 edge = mix(cOuter, ember, smoothstep(0.16,0.74,t));
+      return mix(mix(edge, hot, smoothstep(0.22,0.68,heat)), cInner, smoothstep(0.73,0.99,heat));
+    }
+  `;
+
   function makeConeGeometry(rBase, rTip, length = 1, radialSegs = 32, heightSegs = 14) {
     const geo = new THREE.CylinderGeometry(rTip, rBase, length, radialSegs, heightSegs, true);
     geo.translate(0, length * 0.5, 0);
@@ -1242,7 +1255,7 @@ export function createConicalMuzzleFlash({
           float ang = uv.x * 6.2831853;
           vec3 p = position;
 
-          float bulge = 1.0 + 0.16 * sin(clamp(t * 1.5, 0.0, 1.0) * 3.14159) * (1.0 - t);
+          float bulge = mix(0.24, 1.06, smoothstep(0.0, 0.24, t)) * (1.0 - 0.32 * t);
           float petalWave = cos(ang * uPetals + seed * 6.28318 + t * 2.4);
           float subWave = sin(ang * (uPetals * 2.0 + 1.0) - seed * 4.7 - t * 7.2);
           float flutter = sin(t * 19.0 - age * 44.0 + ang * 2.0 + seed * 9.0);
@@ -1252,6 +1265,7 @@ export function createConicalMuzzleFlash({
 
           float agePinch = mix(1.06, 0.54, smoothstep(0.08, 0.85, age));
           p.xy *= radialMod * agePinch;
+          p.z *= 1.0 + t * 0.16 * petalWave;
           vLobe = 0.5 + 0.5 * petalWave;
 
           vec4 mv = modelViewMatrix * vec4(p, 1.0);
@@ -1267,14 +1281,14 @@ export function createConicalMuzzleFlash({
         uniform float age, energy, seed, layerMode, gain, uPetals, uStyleMode, uSprayHeat;
         uniform vec3 cInner, cOuter;
         ${NOISE_GLSL}
+        ${FLAME_COLOR}
         void main() {
           float t = vUv.y;
           float ang = vUv.x * 6.2831853;
           float facing = pow(abs(dot(normalize(vNrm), normalize(vView))), layerMode < 0.5 ? 0.85 : 1.42);
 
-          float detachStart = layerMode > 1.5 ? 0.14 : (layerMode < 0.5 ? 0.22 : 0.28);
-          float detach = smoothstep(detachStart, 0.92, age) * (layerMode > 1.5 ? 0.82 : 0.62);
-          float baseFade = smoothstep(detach, detach + 0.15, t);
+          float detach = smoothstep(0.46, 0.96, age) * 0.46;
+          float baseFade = smoothstep(detach - 0.07, detach + 0.02, t);
 
           vec2 nUv = vec2(vUv.x * uPetals * 1.6 + seed * 3.1, t * 5.2 - age * 6.8);
           float turb = fbm2(nUv);
@@ -1298,9 +1312,8 @@ export function createConicalMuzzleFlash({
 
           float heatBase = (1.0 - t * 0.92) * (layerMode < 0.5 ? 1.05 : 0.44) * (1.0 - age * 0.58);
           float heat = clamp(heatBase + machWave * 0.16 + uSprayHeat * 0.08, 0.0, 1.0);
-          vec3 col = mix(cOuter, cInner, smoothstep(0.25, 0.96, heat));
-          float boost = (layerMode < 0.5 ? 1.65 : 1.38) * (1.0 + uSprayHeat * 0.14);
-          gl_FragColor = vec4(col * boost, clamp(alpha, 0.0, 0.96));
+          vec3 col = flameColor(heat, t);
+          gl_FragColor = vec4(col, min(alpha, 0.48));
           #include <colorspace_fragment>
         }
       `,
@@ -1320,7 +1333,7 @@ export function createConicalMuzzleFlash({
       for (let i = 0; i <= segs; i++) {
         const t = i / segs;
         const z = -t * length;
-        const profileR = maxRadius * Math.pow(1 - t, 1.15) * (0.72 + 0.42 * Math.sin(Math.min(1, t * 1.55) * Math.PI));
+        const profileR = maxRadius * Math.pow(1 - t, 1.15) * (0.3 + 0.7 * Math.sin(Math.min(1, t * 1.35) * Math.PI));
         positions.push(-ca * profileR, -sa * profileR, z, ca * profileR, sa * profileR, z);
         uvs.push(0, t, 1, t);
         if (i < segs) {
@@ -1364,12 +1377,13 @@ export function createConicalMuzzleFlash({
       uniform float age, energy, seed, uStyleMode, uSprayHeat;
       uniform vec3 cInner, cOuter;
       ${NOISE_GLSL}
+      ${FLAME_COLOR}
       void main() {
         float t = vUv.y;
         float radial = abs(vUv.x * 2.0 - 1.0);
 
-        float detach = smoothstep(0.22, 0.90, age) * 0.60;
-        float baseFade = smoothstep(detach, detach + 0.13, t);
+        float detach = smoothstep(0.46, 0.96, age) * 0.46;
+        float baseFade = smoothstep(detach - 0.07, detach + 0.02, t);
 
         float turb = fbm2(vec2(radial * 2.8 + seed * 4.3, t * 6.2 - age * 8.4));
         float serratedEdge = 1.0 - smoothstep(0.14, 0.72 + 0.28 * turb, radial);
@@ -1385,19 +1399,19 @@ export function createConicalMuzzleFlash({
         if (alpha < 0.008) discard;
 
         float heat = clamp((1.0 - radial * 0.95) * (1.0 - t * 0.80) * (1.0 - age * 0.52) + machNode * 0.20 + uSprayHeat * 0.08, 0.0, 1.0);
-        vec3 col = mix(cOuter, cInner, smoothstep(0.28, 0.92, heat));
-        gl_FragColor = vec4(col * 1.48, clamp(alpha * 0.92, 0.0, 0.96));
+        vec3 col = flameColor(heat, t);
+        gl_FragColor = vec4(col, min(alpha * 0.19, 0.28));
         #include <colorspace_fragment>
       }
     `,
   });
 
-  const outerCone = new THREE.Mesh(makeConeGeometry(0.062, 0.002, 1.0, 32, 14), makeConeMat(1, 1.08));
+  const outerCone = new THREE.Mesh(makeConeGeometry(0.062, 0.002, 1.0, 32, 14), makeConeMat(1, 0.64));
   outerCone.name = 'MainFlameCone';
   outerCone.renderOrder = 6;
   group.add(outerCone);
 
-  const innerCone = new THREE.Mesh(makeConeGeometry(0.028, 0.001, 0.82, 20, 8), makeConeMat(0, 1.18));
+  const innerCone = new THREE.Mesh(makeConeGeometry(0.028, 0.001, 0.82, 20, 8), makeConeMat(0, 0.42));
   innerCone.renderOrder = 7;
   group.add(innerCone);
 
@@ -1409,7 +1423,7 @@ export function createConicalMuzzleFlash({
   for (const s of [-1, 1]) {
     const sc = new THREE.Mesh(makeConeGeometry(0.020, 0.002, 0.14, 14, 4), makeConeMat(2, 0.72));
     sc.position.set(s * 0.008, 0, -0.018);
-    sc.rotation.y = s * -0.78;
+    sc.rotation.y = s * -0.30;
     sc.renderOrder = 6;
     group.add(sc);
     sideCones.push(sc);
@@ -1460,17 +1474,17 @@ export function createConicalMuzzleFlash({
       }
     `,
   });
-  const shockRing = new THREE.Mesh(new THREE.PlaneGeometry(0.24, 0.24), crownMat);
-  shockRing.position.set(0, 0, -0.020);
+  const shockRing = new THREE.Mesh(new THREE.PlaneGeometry(0.065, 0.065), crownMat);
+  shockRing.position.set(0, 0, -0.003);
   shockRing.renderOrder = 7;
   group.add(shockRing);
 
   const SPARK_COUNT = 10;
   const sparkGeoCross = (() => {
     const p1 = new THREE.PlaneGeometry(0.0115, 1.0);
-    p1.rotateX(Math.PI * 0.5);
+    p1.rotateX(-Math.PI * 0.5);
     const p2 = new THREE.PlaneGeometry(0.0115, 1.0);
-    p2.rotateX(Math.PI * 0.5);
+    p2.rotateX(-Math.PI * 0.5);
     p2.rotateZ(Math.PI * 0.5);
     const pos1 = p1.attributes.position.array;
     const pos2 = p2.attributes.position.array;
@@ -1529,7 +1543,7 @@ export function createConicalMuzzleFlash({
         float a = core * tail * lifeAlpha;
         if (a < 0.01) discard;
         vec3 col = mix(cOuter, cInner, clamp(along * 0.72 + vSpark.y * 0.42, 0.0, 1.0));
-        gl_FragColor = vec4(col * 2.45, clamp(a, 0.0, 0.98));
+        gl_FragColor = vec4(col, min(a * 0.62, 0.72));
         #include <colorspace_fragment>
       }
     `,
@@ -1632,7 +1646,7 @@ export function createConicalMuzzleFlash({
     shockRing.visible = flameAlive && age < 0.48;
 
     if (flameAlive) {
-      const len = baseLength * shotLenMul * forwardSurge;
+      const len = baseLength * shotLenMul * forwardSurge * 0.68;
       const rad = baseRadius * shotRadMul * radCurve;
       outerCone.scale.set(rad, rad, len);
       innerCone.scale.set(rad * 0.90, rad * 0.90, len * 0.92);
@@ -1677,7 +1691,9 @@ export function createConicalMuzzleFlash({
       else _v.copy(sp.dir);
 
       _q.setFromUnitVectors(_up, _v);
-      const streakLen = THREE.MathUtils.clamp(0.065 + instSpeed * 0.024, 0.045, 0.26);
+      // Quads are centred; keep their trailing ends ahead of the actual muzzle.
+      const streakLen = THREE.MathUtils.clamp(0.018 + instSpeed * 0.008, 0.03, 0.11);
+      _p.addScaledVector(_v, streakLen * 0.5);
       const flicker = 0.76 + 0.24 * Math.sin(t * 95.0 + sp.seed * 31.4);
       const lifeAlpha = (1 - THREE.MathUtils.smoothstep(u, 0.32, 1.0)) * flicker;
       _s.set(1.0 - 0.28 * u, 1.0 - 0.28 * u, streakLen);

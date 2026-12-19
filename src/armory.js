@@ -168,7 +168,8 @@ function createStudioBackdrop() {
         float ringA = exp(-pow((dist - 0.62) * 34.0, 2.0));
         float ringB = exp(-pow((dist - 1.15) * 26.0, 2.0));
         float ringC = exp(-pow((dist - 1.85) * 20.0, 2.0)) * 0.6;
-        float rings = (ringA + ringB * 0.72 + ringC) * (0.45 + 0.55 * uOrbit);
+        // At a shallow rear angle the distant arcs cross the muzzle like a horizontal flare.
+        float rings = (ringA + (ringB * 0.72 + ringC) * mix(1.0, 0.10, uOrbit)) * (0.45 + 0.55 * uOrbit);
 
         // Soft studio light pools reflected on the wet floor.
         float centerPool = exp(-dist * dist * 1.15);

@@ -4,27 +4,39 @@ import { coatedOpticGlass, craftFinish, holoReticleMaterial } from './weapon-cra
 
 const styles = {
   tactical: {
-    cellRest: [0, -0.110, -0.220], nozzle: [0, 0.020, -1.060],
+    cellRest: [0, -0.110, -0.220], nozzle: [0, 0.020, -1.045],
     optic: { y: 0.152, z: -0.040, glassTint: 0x0b3634, rimTint: 0x38f2d8, opacity: 0.25, tint: 0x45ffcf, mode: 'carbine' },
     boltSlapTarget: [-0.082, 0.036, -0.164],
-    leftSocket: { mode: 'foregrip', palmTarget: [-0.020, -0.140, -0.530], thumbRest: [-0.026, -0.094, -0.558], forendWidth: 0.044, forendHeight: 0.125, shoulderHint: [-0.28, -0.35, 0.18] },
+    leftSocket: {
+      mode: 'foregrip', palmTarget: [-0.02480, -0.15110, -0.50432], thumbRest: [0.0163, -0.1233, -0.5193],
+      wristForward: [0.39751, 0.14059, -0.90676], wristDorsal: [-0.91547, -0.00649, -0.40233],
+      forendWidth: 0.044, forendHeight: 0.125, shoulderHint: [-0.28, -0.35, 0.18],
+    },
     reloadSocket: { grabOffset: [-0.052, -0.142, 0.005], palmContact: [-0.038, -0.138, -0.017], dropOffset: [-0.08, -0.26, 0.045], pullTiltZ: -0.36 },
     flashColors: { inner: 0xfff0c0, outer: 0xff6e1e, light: 0xffaa56 },
   },
   luminous: {
-    cellRest: [0, -0.112, -0.210], nozzle: [0, 0.014, -1.080],
+    cellRest: [0, -0.112, -0.210], nozzle: [0, 0.014, -1.062],
     optic: { y: 0.156, z: -0.050, glassTint: 0x0a2c44, rimTint: 0x4ef6ff, opacity: 0.20, tint: 0x4ef6ff, mode: 'plasma' },
     boltSlapTarget: [-0.084, 0.036, -0.164],
-    leftSocket: { mode: 'handguard', palmTarget: [-0.042, -0.092, -0.56], thumbRest: [-0.066, -0.056, -0.60], forendWidth: 0.082, forendHeight: 0.052, shoulderHint: [-0.30, -0.35, 0.16] },
+    leftSocket: {
+      mode: 'handguard', palmTarget: [-0.03102, -0.08722, -0.54744], thumbRest: [-0.0494, -0.0436, -0.6384],
+      wristForward: [0.81027, -0.08305, -0.58014], wristDorsal: [-0.11915, -0.99258, -0.02432],
+      forendWidth: 0.082, forendHeight: 0.052, shoulderHint: [-0.30, -0.35, 0.16],
+    },
     reloadSocket: { grabOffset: [-0.052, -0.144, 0.005], palmContact: [-0.038, -0.142, -0.017], dropOffset: [-0.08, -0.26, 0.045], pullTiltZ: -0.36 },
     flashColors: { inner: 0xf4ffff, outer: 0x24dcff, light: 0x45e8ff },
   },
   shadow: {
-    cellRest: [0, -0.115, 0.240], nozzle: [0, 0.018, -0.985],
+    cellRest: [0, -0.115, 0.240], nozzle: [0, 0.018, -0.9725],
     optic: { y: 0.154, z: -0.050, glassTint: 0x280c14, rimTint: 0xff4656, opacity: 0.24, tint: 0xff3b4a, mode: 'stealth' },
     boltSlapTarget: [-0.113, 0.036, -0.284],
     gripZ: -0.11,
-    leftSocket: { mode: 'foregrip', palmTarget: [-0.020, -0.146, -0.470], thumbRest: [-0.026, -0.100, -0.498], forendWidth: 0.044, forendHeight: 0.125, shoulderHint: [-0.28, -0.36, 0.22] },
+    leftSocket: {
+      mode: 'foregrip', palmTarget: [-0.02206, -0.15194, -0.44663], thumbRest: [0.0172, -0.0917, -0.4592],
+      wristForward: [0.37147, 0.16088, -0.91440], wristDorsal: [-0.92002, -0.06860, -0.38583],
+      forendWidth: 0.044, forendHeight: 0.125, shoulderHint: [-0.28, -0.36, 0.22],
+    },
     reloadSocket: { grabOffset: [-0.052, -0.145, 0.008], palmContact: [-0.038, -0.142, -0.006], dropOffset: [-0.09, -0.25, 0.05], pullTiltZ: -0.34 },
     flashColors: { inner: 0xffecd0, outer: 0xff2838, light: 0xff5a48 },
   },

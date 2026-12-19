@@ -48,6 +48,39 @@ function settled(kind, style = 'tactical', aspect = 16 / 9, frames = 144) {
   return model;
 }
 
+test('rifle ignition starts at the physical muzzle and spark tails stay in front of it', () => {
+  const vertex = new THREE.Vector3(), instance = new THREE.Matrix4();
+  for (const style of STYLE_IDS) {
+    const vm = settled('rifle', style);
+    vm.fire();
+    vm.update(0, { raise: 1 });
+    vm.scene.updateMatrixWorld(true);
+    const flash = flame(vm).parent;
+    const body = vm.rig.children.find(o => o.name.startsWith('EQ-17'));
+    const inverse = flash.matrixWorld.clone().invert();
+    let face = Infinity;
+    body.traverseVisible(mesh => {
+      if (!mesh.isMesh) return;
+      const local = inverse.clone().multiply(mesh.matrixWorld);
+      const positions = mesh.geometry.attributes.position;
+      for (let i = 0; i < positions.count; i++) {
+        face = Math.min(face, vertex.fromBufferAttribute(positions, i).applyMatrix4(local).z);
+      }
+    });
+    assert.ok(Math.abs(face) < .001, `${style}: flame origin offset ${face * 1000} mm`);
+    const sparks = flash.children.find(o => o.isInstancedMesh);
+    const positions = sparks.geometry.attributes.position;
+    for (let i = 0; i < sparks.count; i++) {
+      if (sparks.geometry.attributes.aSpark.getX(i) <= 0) continue;
+      sparks.getMatrixAt(i, instance);
+      for (let j = 0; j < positions.count; j++) {
+        assert.ok(vertex.fromBufferAttribute(positions, j).applyMatrix4(instance).z <= 0,
+          `${style}: spark extends behind the muzzle`);
+      }
+    }
+  }
+});
+
 function assertOnCentre(model, aspect, label) {
   const { miss, heading, forward } = boreMiss(model, aspect);
   assert.ok(forward > 0.5, `${label}: bore must point away from the camera (${forward.toFixed(3)})`);

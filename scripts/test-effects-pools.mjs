@@ -101,6 +101,22 @@ verify('reuse after reset', [1, 7, 8, 1, 1]);
 run('reset');
 verify('second reset', [0, 0, 0, 0, 0]);
 
+// Mixed calibers share the same ring. Rotation must preserve each casing's size.
+run('casing', origin, normal, .16);
+run('casing', origin, normal);
+for (const dt of [0, .033, .1]) {
+  run('update', dt);
+  const scales = [];
+  for (let i = 0; i < 48; i++) {
+    const matrix = new THREE.Matrix4();
+    optimized.meshes[3].getMatrixAt(i, matrix);
+    const scale = new THREE.Vector3().setFromMatrixScale(matrix);
+    if (scale.x) scales.push(scale.toArray().map(x => +x.toFixed(3)));
+  }
+  assert.deepEqual(scales, [[.16,.16,.16],[1,1,1]]);
+}
+run('reset');
+
 // Sniper-exclusive lingering air ballistic trail pool verification (zero-GC, depthTest:true, 3 skin palettes).
 const trailGroupOpt = optimized.group.getObjectByName('SniperBallisticTrails');
 const trailGroupRef = reference.group.getObjectByName('SniperBallisticTrails');

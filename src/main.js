@@ -974,7 +974,7 @@ async function boot({district=defaultDistrict,session=null}={}) {
     side.set(1,0,0).applyQuaternion(camera.quaternion);upper.set(0,1,0).applyQuaternion(camera.quaternion);
     ejection.copy(camera.position).addScaledVector(side,.325).addScaledVector(upper,-.23).addScaledVector(dir,.66);
     velocity.copy(side).multiplyScalar(2.4+Math.random()*.7).addScaledVector(upper,1.44).addScaledVector(dir,-.32);
-    fx.casing(ejection,velocity);
+    fx.casing(ejection,velocity,kind==='pistol'?.16:1);
     if(shotTiming)shotTiming.effectActivationMs=performance.now()-started;
   }
   function discharge(scope) {

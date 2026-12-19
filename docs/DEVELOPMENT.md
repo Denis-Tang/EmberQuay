@@ -59,8 +59,13 @@ npm run preview   # 在本机预览 dist/
 ### 提交 PR 前的预检
 
 - 核心较少的云端开发机和本地日常开发都可运行 `npm run check:quick`。它运行门禁单测和 `node scripts/test-regression.mjs` 的全部阶段（含 FFA），无需启动浏览器。手部和 Bot 回归需要完整 Git 历史。
-- 本机做全量预检时，先跑 `npm run check:quick`，再跑 `npm run gate:local` 检查完整渲染矩阵。后者沿用 PR 的分片计划和 `verify-shards` 判定，调用静音、无窗口、禁止锁鼠的 `shots`。运行期间不要同时测速。
-- 默认每 3 个可用逻辑核心启动一个进程，向下取整，最少 1 个、最多等于分片数。可用 `npm run gate:local -- --jobs 2` 限制并发。每次新建 `.cache/gate-local-<时间戳>/`，按分片保存证据，输出各片和总耗时。某片失败会马上报出编号，停止派发，等在跑的分片结束后失败退出。
+- **画面渲染门禁默认交给 GitHub 的 PR 检查**（约 7 分钟，不占本机）。Agent 不在用户电脑上主动运行全量渲染门禁（`gate:local`、`gate:comfort`、`gate:map-art`、`test:regression` 等），需要本地结果时先征得用户同意。
+- 需要本地画面结果时用 `npm run gate:local`。它沿用 PR 的分片计划和 `verify-shards` 判定，调用静音、无窗口、禁止锁鼠的 `shots`。常用参数：
+  - `--cpu <1–100>`：CPU 上限，默认 `50`。Windows 上由作业对象（Job Object）硬性限制整组进程的 CPU 总量，并把优先级锁定为“低于正常”；Chromium 会自行提高 GPU 进程优先级、重设亲和性，所以不靠继承的优先级或亲和性。非 Windows 只降低 Node 进程优先级。
+  - `--shard s4` 或 `--shard s4,s8`：只跑指定分片（编号见 `node scripts/gate-shards.mjs`），用同样的规则只判定这些地图，输出“Partial render check PASS”，**不等于全量放行**。
+  - `--jobs N`：并发数，默认按上限每 8 个逻辑处理器 1 个。
+- 实测（i9-13900HX，32 线程）：单个分片不限速时约占整机 38%、80–90 秒；`--cpu 25` 时两个分片合计稳定在 24–26%，结果与不限速逐项相同。全量 11 片约需 180 核·分钟，`--cpu 50` 约 11 分钟，`--cpu 25` 约 22 分钟（估算），通常不如直接看 PR 检查。
+- 每次新建 `.cache/gate-local-<时间戳>/`，按分片保存证据，输出各片和总耗时。某片失败会马上报出编号，停止派发，等在跑的分片结束后失败退出。中途按 Ctrl+C 或进程被结束时，作业对象会关掉留下的浏览器。
 
 本地结果仅用于提前发现问题，**放行一律以 GitHub 上的 PR 检查为准**。本机不会注册为 CI 运行机，本地证据不会上传或用于发布复用。体验服从 `main` 发布，无法复用 PR 检查时由 GitHub 执行同一套完整工作流。
 

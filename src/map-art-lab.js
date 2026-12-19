@@ -1,27 +1,8 @@
 import * as T from 'three';
-import { createMapScene } from './match-scene.js';
+import { DISTRICT_IDS, districtInfo } from './districts.js';
+import { createMapScene, disposeMapScene } from './match-scene.js';
+import { eyeHeight } from './player-collision.js';
 import { applyAnisotropy, drawingScale, QUALITY_PRESETS } from './render-budget.js';
-
-// Same world and lighting as a match. The first nine stops are at standing eye level.
-const views = [
-  { name: '日门市集', detail: '从南侧出生点沿市集走向日门。', eye: [-1.4, 1.62, 20.8], target: [0, 4.15, -2], fov: 69 },
-  { name: '穹顶水院', detail: '从西侧水道看蓄水院。', eye: [-7.7, 1.62, .7], target: [-13, 3.95, -9], fov: 70 },
-  { name: '断崖王陵', detail: '从北路斜望岩壁。', eye: [18.6, 1.62, -21.7], target: [12.65, 3.65, -12.6], fov: 68 },
-  { name: '发掘营地', detail: '从南巷看东侧发掘工地。', eye: [6.25, 1.62, 18.7], target: [13.1, 3.2, 11.6], fov: 69 },
-  { name: '北庭星仪', detail: '沿北墙回看星仪与日门背面的月牙。', eye: [-3.8, 1.62, -22.4], target: [.3, 3.7, -14.2], fov: 70 },
-  { name: '染坊街角', detail: '从西南巷口看晾布阳台和转角。', eye: [-19.7, 1.62, 17.9], target: [-13.4, 2.65, 11.6], fov: 68 },
-  { name: '西岸水道', detail: '从巷口望向绿洲和水渠。', eye: [-19.6, 1.62, 5.1], target: [-27, 3.5, -.4], fov: 69 },
-  { name: '猎隼与石王', detail: '从东廊外沿看石隼和远处倒下的王冠。', eye: [21.3, 1.62, 5.15], target: [27.5, 2.35, 3.2], fov: 66 },
-  { name: '花与陶罐', detail: '沿水院墙根近看花丛和陶器。', eye: [-14.17, 1.62, -4.36], target: [-12.17, .38, -6.29], fov: 62 },
-  { name: '遗迹鸟瞰', detail: '从正南上空辨认中央大道和两侧地标。', eye: [0, 54, 27], target: [0, 0, 0], fov: 58 },
-  { name: '睡莲池', detail: '站在南侧石阶，沿池边移动看水中倒影。', eye: [-17.99, 2.34, 2.48], target: [-17.16, 1.44, -.55], fov: 65 },
-  { name: '染坊总览', detail: '从街对面同时看砂岩墙脚、木门、铺地与灰泥。', eye: [-16.85, 1.78, 19.45], target: [-13.25, 2.25, 13.55], fov: 65 },
-  { name: '砂岩近看', detail: '贴近染坊墙脚，看露出的砌石和砂岩表面。', eye: [-15.85, 1.1, 15.15], target: [-15.56, .59, 13.53], fov: 52 },
-  { name: '木材近看', detail: '对准染坊正面的蓝绿木门，看竖向门板和横档。', eye: [-10.4, 1.57, 15.4], target: [-10.76, 1.4, 13.72], fov: 50 },
-  { name: '地面近看', detail: '压低视线，看染坊门前石板的纹理和接缝。', eye: [-13.55, 1.50, 17.15], target: [-13.45, .01, 15.35], fov: 56 },
-  { name: '灰泥近看', detail: '靠近转角的剥蚀处，对比浅色石灰灰泥与露出的底层。', eye: [-15.8, 1.9, 15.0], target: [-15.74, 1.82, 13.58], fov: 52 },
-];
-const firstMaterialView = 11;
 
 const $ = id => document.getElementById(id);
 const canvas = $('scene');
@@ -36,29 +17,78 @@ const modeButtons = [...document.querySelectorAll('[data-material-mode]')];
 const modeNotes = {
   original: '原版表面 · 保留同一机位与光照',
   split: '左：原版　右：半写实 · 拖动分界对比同一画面',
-  realistic: '半写实表面 · 仅替换四类试点材质',
+  realistic: '半写实表面 · 仅替换已接入的试点材质',
 };
 const countFormat = new Intl.NumberFormat('zh-CN');
 const { clamp, degToRad, radToDeg } = T.MathUtils;
 const pitchLimit = Math.PI / 2 - .035;
 const travelKeys = new Set(['KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyQ', 'KeyE']);
 const lookKeys = new Set(['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown']);
+const shotNames = { vista: '全景', facade: '立面', lane: '通道', quay: '地标' };
+const originUrl = new URL(window.location.href);
+const district = districtInfo(originUrl.searchParams.get('map'));
+const qualityParam = originUrl.searchParams.get('quality');
+const preset = Object.hasOwn(QUALITY_PRESETS, qualityParam) ? qualityParam : 'high';
+const quality = QUALITY_PRESETS[preset];
+
+function fillPicker(id, options, selected, param) {
+  const picker = $(id);
+  for (const [value, label] of options) picker.add(new Option(label, value));
+  picker.value = selected;
+  picker.addEventListener('change', () => {
+    const url = new URL(originUrl);
+    url.searchParams.set('map', district.id);
+    url.searchParams.set('quality', preset);
+    url.searchParams.set(param, picker.value);
+    picker.value = selected; // A back/forward-cache restore still shows this page's scene.
+    window.location.assign(url);
+  });
+}
+
+function viewFromShot(name, detail, { x, y = eyeHeight(), z, yaw = 0, pitch = 0, fov = 65 }) {
+  // The match camera takes pitch/yaw as YXZ Euler angles, not world-space offsets.
+  const direction = new T.Vector3(0, 0, -1).applyEuler(new T.Euler(pitch, yaw, 0, 'YXZ'));
+  return { name, detail, eye: [x, y, z], target: direction.add(new T.Vector3(x, y, z)).toArray(), fov };
+}
+function fallbackViews(shots, spawn) {
+  return [
+    viewFromShot('出生点', '从默认出生点开始巡览。', spawn),
+    ...Object.entries(shots).map(([key, shot]) => viewFromShot(shotNames[key] ?? key, '地图预设机位', shot)),
+  ];
+}
+function keyLabel(code) {
+  return code.replace(/^(?:Key|Digit)/, '');
+}
 
 async function openPreview() {
-  const { scene, camera, sun, streetMirror, map } = await createMapScene('ruins');
-  const { materialPilot } = map;
-  let pilotReady = false;
-  try {
-    if (!materialPilot) throw new Error('地图未提供材质试点接口。');
-    await materialPilot.load();
-    pilotReady = true;
-  } catch (error) {
-    const notice = $('material-error');
-    notice.textContent = `半写实材质未能加载，已保留原版。${error?.message || ''}`;
-    notice.hidden = false;
-    console.warn('Red Mesa material pilot unavailable:', error);
+  $('district-number').textContent = `EMBER QUAY / ${district.number}`;
+  $('district-name').textContent = district.name;
+  canvas.setAttribute('aria-label', `可自由移动的${district.name}三维实景`);
+  document.title = `${district.name} · 地图美术实验室`;
+  status.firstElementChild.textContent = `正在载入${district.name}实景…`;
+  fillPicker('map-select', DISTRICT_IDS.map(id => [id, districtInfo(id).name]), district.id, 'map');
+  fillPicker('quality-select', Object.entries(QUALITY_PRESETS).map(([id, { label }]) => [id, label]), preset, 'quality');
+
+  const { scene, camera, sun, landscape, streetMirror, map, shots, defaultSpawn } = await createMapScene(district.id);
+  // An authored tour can add detail stops and key bindings without a page fork.
+  const { artLab } = map;
+  const views = artLab?.views?.length ? artLab.views : fallbackViews(shots, defaultSpawn);
+  const isView = index => Number.isInteger(index) && index >= 0 && index < views.length;
+  const firstMaterialView = isView(artLab?.firstMaterialView) ? artLab.firstMaterialView : views.length;
+  const initialView = firstMaterialView < views.length ? firstMaterialView : 0;
+  const shortcuts = new Map();
+  const digitCount = Math.min(10, views.length);
+  for (let i = 0; i < digitCount; i++) shortcuts.set(`Digit${(i + 1) % 10}`, i);
+  for (const [code, index] of Object.entries(artLab?.shortcuts ?? {})) {
+    if (/^(?:Key[A-Z]|Digit\d)$/.test(code) && !travelKeys.has(code) && code !== 'KeyG' && code !== 'KeyH' && isView(index)) {
+      shortcuts.set(code, index);
+    }
   }
-  materialPilot?.setEnabled(false);
+  const digitGuide = digitCount === 10 ? '1–9 / 0' : digitCount > 1 ? `1–${digitCount}` : '1';
+  const guide = [...shortcuts].filter(([code]) => code.startsWith('Key')).map(([code, index]) => `${keyLabel(code)} ${views[index].name}`);
+  $('guide-key').textContent = [
+    '拖拽或方向键转头', 'WASD 平移', 'Q/E 升降', 'Shift 加速', `${digitGuide} 机位`, ...guide, 'G 灰度', 'H 隐藏',
+  ].join(' · ');
 
   const renderer = new T.WebGLRenderer({ canvas, antialias: true, alpha: false, powerPreference: 'high-performance' });
   renderer.outputColorSpace = T.SRGBColorSpace;
@@ -67,17 +97,38 @@ async function openPreview() {
   renderer.info.autoReset = false;
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = T.PCFShadowMap;
-  const preset = matchMedia('(pointer: coarse)').matches ? 'balanced' : 'high';
-  const quality = QUALITY_PRESETS[preset];
   sun.shadow.mapSize.set(quality.shadow, quality.shadow);
   renderer.shadowMap.autoUpdate = false;
   renderer.shadowMap.needsUpdate = true;
+  // Freeze the map's ambient animation at the match's initial state for repeatable comparisons.
+  landscape?.update(0);
+
+  let materialPilot = map.materialPilot;
+  let pilotNotice = '';
+  if (materialPilot) {
+    try {
+      await materialPilot.load();
+    } catch (error) {
+      materialPilot.dispose();
+      materialPilot = null;
+      pilotNotice = `半写实材质未能加载，已保留原版。${error?.message ?? ''}`;
+      console.warn('Map art material pilot unavailable:', error);
+    }
+  } else {
+    pilotNotice = '此地图尚未接入材质对比，可正常浏览原版。';
+  }
+  if (pilotNotice) {
+    $('material-error').textContent = pilotNotice;
+    $('material-error').hidden = false;
+  }
+
   const anisotropy = renderer.capabilities.getMaxAnisotropy();
+  enablePilot(false);
   applyAnisotropy(scene, quality.anisotropy, anisotropy);
-  if (pilotReady) {
-    materialPilot.setEnabled(true);
+  if (materialPilot) {
+    enablePilot(true);
     applyAnisotropy(scene, quality.anisotropy, anisotropy);
-    materialPilot.setEnabled(false);
+    enablePilot(false);
   }
 
   const keys = new Set();
@@ -85,18 +136,24 @@ async function openPreview() {
   const displacement = new T.Vector3();
   const aim = new T.Vector3();
   const stats = { original: $('stats-original'), realistic: $('stats-realistic') };
-  let viewIndex = firstMaterialView, drag = null, splitDrag = null, frame = 0, previous = 0, lost = false;
-  let running = false, pilotEnabled = false, mode, split = .5;
+  let viewIndex = initialView, drag = null, splitDrag = null, frame = 0, previous = 0, lost = false;
+  let running = false, mode, split = .5;
 
+  $('tour-stops').hidden = firstMaterialView === 0;
+  $('material-stops').hidden = firstMaterialView === views.length;
   const buttons = views.map(({ name }, i) => {
     const button = document.createElement('button');
     button.type = 'button';
     button.className = 'stop';
-    if (i < firstMaterialView) button.setAttribute('aria-keyshortcuts', i === 10 ? 'P' : String((i + 1) % 10));
+    const bindings = [...shortcuts].filter(([, index]) => index === i).map(([code]) => keyLabel(code));
+    if (bindings.length) button.setAttribute('aria-keyshortcuts', bindings.join(' '));
     const label = document.createElement('small');
     label.textContent = String(i + 1).padStart(2, '0');
     label.setAttribute('aria-hidden', 'true');
-    button.append(label, name);
+    const title = document.createElement('span');
+    title.textContent = name;
+    button.title = name;
+    button.append(label, title);
     button.addEventListener('click', () => setView(i));
     $(i < firstMaterialView ? 'tour-stops' : 'material-stops').append(button);
     return button;
@@ -117,7 +174,7 @@ async function openPreview() {
     buttons.forEach((button, i) => button.setAttribute('aria-pressed', String(i === index)));
     $('view-index').textContent = `机位 ${String(index + 1).padStart(2, '0')} / ${String(views.length).padStart(2, '0')}`;
     $('view-name').textContent = view.name;
-    $('view-detail').textContent = view.detail;
+    $('view-detail').textContent = view.detail ?? '';
     invalidate();
   }
   function resize() {
@@ -129,11 +186,11 @@ async function openPreview() {
     invalidate();
   }
   function setMode(next) {
-    if (mode === next || (next !== 'original' && !pilotReady)) return;
+    if (mode === next || (next !== 'original' && !materialPilot)) return;
     mode = next;
     divider.hidden = mode !== 'split';
     if (divider.hidden) splitDrag = null;
-    $('mode-note').textContent = modeNotes[mode];
+    $('mode-note').textContent = materialPilot ? modeNotes[mode] : '';
     for (const button of modeButtons) button.setAttribute('aria-pressed', String(button.dataset.materialMode === mode));
     for (const [variant, row] of Object.entries(stats)) row.hidden = mode !== 'split' && mode !== variant;
     invalidate();
@@ -173,17 +230,14 @@ async function openPreview() {
     if (running && !frame && !lost) frame = requestAnimationFrame(draw);
   }
   function enablePilot(enabled) {
-    if (pilotEnabled === enabled) return;
-    materialPilot.setEnabled(enabled);
-    pilotEnabled = enabled;
+    if (materialPilot && materialPilot.active !== enabled) materialPilot.setEnabled(enabled);
   }
   function renderVariant(variant, x, width) {
     enablePilot(variant === 'realistic');
     const start = performance.now();
     renderer.info.reset();
     renderer.setScissorTest(false);
-    // The reflection target is shared. Render each variant's mirror with the
-    // full camera before scissoring, then consume it before changing materials.
+    // Update the shared reflection target for this variant before clipping either side.
     streetMirror?.update(renderer, camera, quality.reflection, 0);
     if (width !== undefined) {
       const ratio = renderer.getPixelRatio();
@@ -203,15 +257,14 @@ async function openPreview() {
     const moving = touchMoves.size || [...keys].some(code => travelKeys.has(code) || lookKeys.has(code));
     if (moving) motion(previous ? Math.min((now - previous) / 1000, .05) : 1 / 60);
     if (renderer.shadowMap.needsUpdate) {
-      // Bake once from the complete original scene, not from the reflected
-      // camera (which temporarily hides receivers). Both modes reuse the map.
+      // Bake from the complete original scene, not the mirror or a clipped view.
       enablePilot(false);
       renderer.setScissorTest(false);
       renderer.render(scene, camera);
     }
     if (mode === 'split') {
       const cut = Math.round(canvas.width * split);
-      // Leave viewport and projection unchanged: the scissor only clips pixels.
+      // Both variants use one full viewport and projection. Only the scissor changes.
       renderVariant('original', 0, cut);
       renderVariant('realistic', cut, canvas.width - cut);
       renderer.setScissorTest(false);
@@ -234,7 +287,7 @@ async function openPreview() {
     if (focus) (visible ? hide : show).focus();
   }
   for (const button of modeButtons) {
-    button.disabled = !pilotReady && button.dataset.materialMode !== 'original';
+    button.disabled = !materialPilot && button.dataset.materialMode !== 'original';
     button.addEventListener('click', () => setMode(button.dataset.materialMode));
   }
   grip.addEventListener('pointerdown', event => {
@@ -262,16 +315,14 @@ async function openPreview() {
   show.addEventListener('click', () => setUi(true, true));
 
   window.addEventListener('keydown', event => {
-    if (event.ctrlKey || event.metaKey || event.altKey) return;
+    if (event.ctrlKey || event.metaKey || event.altKey || event.target instanceof HTMLSelectElement) return;
     const { code } = event;
     if (travelKeys.has(code) || lookKeys.has(code) || code === 'ShiftLeft' || code === 'ShiftRight') {
       event.preventDefault();
       keys.add(code);
       invalidate();
     } else if (!event.repeat) {
-      const slot = /^Digit([0-9])$/.exec(code);
-      if (slot) setView((Number(slot[1]) + 9) % 10);
-      else if (code === 'KeyP') setView(10);
+      if (shortcuts.has(code)) setView(shortcuts.get(code));
       else if (code === 'KeyG') toggleMono();
       else if (code === 'KeyH' || (code === 'Escape' && hud.hidden)) setUi(hud.hidden, false);
     }
@@ -319,6 +370,16 @@ async function openPreview() {
   window.addEventListener('blur', clearInput);
   document.addEventListener('visibilitychange', () => { if (document.hidden) clearInput(); });
   window.addEventListener('resize', resize);
+  window.addEventListener('pagehide', event => {
+    clearInput();
+    if (event.persisted) return;
+    running = false;
+    cancelAnimationFrame(frame);
+    materialPilot?.dispose();
+    streetMirror?.dispose();
+    disposeMapScene(scene);
+    renderer.dispose();
+  });
   canvas.addEventListener('webglcontextlost', event => {
     event.preventDefault();
     lost = true;
@@ -339,8 +400,8 @@ async function openPreview() {
   });
 
   resize();
-  setView(firstMaterialView);
-  setMode(pilotReady ? 'split' : 'original');
+  setView(initialView);
+  setMode(materialPilot ? 'split' : 'original');
   running = true;
   draw(performance.now());
   hud.hidden = false;
@@ -348,5 +409,5 @@ async function openPreview() {
 
 openPreview().catch(error => {
   console.error(error);
-  status.firstElementChild.textContent = '未能载入赤岩遗迹。请确认浏览器支持 WebGL 2，并通过项目开发服务打开 /mesa.html 后重试。';
+  status.firstElementChild.textContent = `未能载入${district.name}。请确认浏览器支持 WebGL 2，并通过项目开发服务打开 /map-art.html 后重试。`;
 });

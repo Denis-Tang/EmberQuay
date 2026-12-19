@@ -16,10 +16,12 @@ const origin = new Vector3(0, eyeHeight(), 0);
 const forward = new Vector3(0, 0, -1);
 const offTarget = new Vector3(1, 0, 0);
 
-test('rifle ADS hides the HUD immediately, release shows it without waiting for FOV', () => {
-  assert.equal(crosshairMode('rifle', false, false, false), 'hip');
-  assert.equal(crosshairMode('rifle', true, false, false), 'hidden');
-  assert.equal(crosshairMode('rifle', false, false, false), 'hip');
+test('rifle and pistol ADS hide the reticle immediately, release shows it without waiting for FOV', () => {
+  for (const weapon of ['rifle', 'pistol']) {
+    assert.equal(crosshairMode(weapon, false, false, false), 'hip');
+    assert.equal(crosshairMode(weapon, true, false, false), 'hidden');
+    assert.equal(crosshairMode(weapon, false, false, false), 'hip');
+  }
 });
 
 test('sniper, knife and interrupted gameplay keep their visibility rules', () => {
@@ -27,7 +29,7 @@ test('sniper, knife and interrupted gameplay keep their visibility rules', () =>
   assert.equal(crosshairMode('sniper', true, false, false), 'sniper-transition');
   assert.equal(crosshairMode('sniper', false, false, false), 'hip');
   assert.equal(crosshairMode('knife', false, false, false), 'neutral');
-  for (const weapon of ['rifle', 'sniper', 'knife']) {
+  for (const weapon of ['rifle', 'pistol', 'sniper', 'knife']) {
     assert.equal(crosshairMode(weapon, false, false, true), 'hidden');
   }
 });

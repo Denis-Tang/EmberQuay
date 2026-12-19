@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { Color, Raycaster, Scene, Vector3 } from 'three';
 import { createBotModelKit } from '../src/bot-model.js';
+import { point, pivot } from '../src/characters/tailoring.js';
 import { createLanActors } from '../src/lan-actors.js';
 import { createSnapshotBuffer } from '../src/lan-interp.js';
 import { advanceFootstep, createLanFootsteps } from '../src/footsteps.js';
@@ -107,6 +108,64 @@ test('LAN warmup hides real models, then reuses them for entry, late joins and s
   assert.equal(remote.actors[1].model, first);
 });
 
+test('LAN pistol uses a single compact prop with its own muzzle, hand pose and recoil', t => {
+  const kit = createBotModelKit(), remote = createLanActors(new Scene(), kit);
+  t.after(() => kit.dispose());
+  const player = { ...peer('other', 'human', 0), grounded: true, weapon: 'rifle' };
+  const dt = 1/60, update = (weapon, shots = [], elapsed = dt) =>
+    remote.update([{...player, weapon}], 'me', elapsed, shots);
+  const world = o => o.getWorldPosition(new Vector3());
+  const active = root => {
+    const meshes = [];
+    root.traverseVisible(o => { if (o.isMesh) meshes.push(o); });
+    return meshes;
+  };
+
+  update('rifle');
+  const {model} = remote.actors[0], {root, visualMuzzle} = model;
+  const carbine = visualMuzzle.parent, rifleMuzzle = world(visualMuzzle);
+  const forearm = point(...pivot.elbow).distanceTo(point(...pivot.wrist));
+  const handSpan = () => ['left', 'right'].map(side => root.getObjectByName(`${side} elbow`)
+    .localToWorld(new Vector3(0, -forearm, 0))).reduce((a,b) => a.distanceTo(b));
+  const rifleDraws = active(root).length, rifleSpan = handSpan();
+  const rifleIndices = active(carbine)[0].geometry.index.count;
+  update('pistol');
+  const pistol = visualMuzzle.parent, pistolMuzzle = world(visualMuzzle);
+  assert.notEqual(pistol, carbine);
+  assert.ok(!carbine.visible && pistol.visible);
+  assert.equal(active(pistol).length, 1, 'gloves and sidearm have one shared draw');
+  assert.equal(active(root).length, rifleDraws);
+  assert.ok(handSpan() < rifleSpan * .55, 'both wrists converge on the sidearm grip');
+  const prop = active(pistol)[0];
+  assert.ok(prop.geometry.index.count < rifleIndices, 'sidearm is lighter than the carbine it replaces');
+  t.diagnostic(`weapon batch: ${prop.geometry.index.count/3} pistol vs ${rifleIndices/3} carbine triangles`);
+  prop.geometry.computeBoundingBox();
+  assert.ok(Math.abs(visualMuzzle.position.z - prop.geometry.boundingBox.max.z) < .01,
+    'flash origin is at the front of the posed compact prop');
+  assert.ok(Math.hypot(pistolMuzzle.x-rifleMuzzle.x, pistolMuzzle.z-rifleMuzzle.z) > .15);
+  assert.ok(remote.muzzle(player.id, new Vector3()).distanceTo(pistolMuzzle) < 1e-8);
+
+  // Discrete shot events can straddle a weapon switch in interpolated snapshots.
+  const fire = {shooter: player.id, weapon: 'pistol'};
+  update('rifle', [fire]);
+  assert.ok(!carbine.visible && pistol.visible);
+  const kick = world(visualMuzzle);
+  assert.ok(kick.y > pistolMuzzle.y + .015, 'pistol muzzle kicks up on discharge');
+  assert.ok(remote.muzzle(player.id, new Vector3()).distanceTo(kick) < 1e-8);
+  assert.ok(visualMuzzle.children.every(mesh => mesh.visible));
+  assert.equal(active(root).length, rifleDraws + visualMuzzle.children.length);
+  update('pistol', [], .16);
+  assert.ok(world(visualMuzzle).distanceTo(pistolMuzzle) < .012, 'returns to ready pose');
+  assert.ok(visualMuzzle.children.every(mesh => !mesh.visible));
+  update('knife', [{shooter: player.id, weapon: 'knife'}]);
+  assert.ok(!carbine.visible && !pistol.visible);
+  assert.equal(remote.muzzle(player.id, new Vector3()), undefined);
+  update('rifle');
+  assert.equal(visualMuzzle.parent, carbine);
+  assert.ok(carbine.visible && !pistol.visible);
+  assert.ok(visualMuzzle.children.every(mesh => !mesh.visible));
+});
+
 test('LAN models use the selected archetype, keep the seat dye and reuse warmed variants', t => {
   const scene = new Scene(), kit = createBotModelKit(), remote = createLanActors(scene, kit);
   t.after(() => kit.dispose());
@@ -129,9 +188,11 @@ test('LAN models use the selected archetype, keep the seat dye and reuse warmed 
   const [legacy] = update([a],['tactical']);
   const [explicit] = update([{...a,handStyle:'tactical'}],['tactical']);
   assert.equal(explicit,legacy,'legacy and identical explicit archetypes use the same model');
-  const picked = [a,b].map(p => ({...p,handStyle:'luminous'}));
+  const picked = [a,b].map(p => ({...p,handStyle:'luminous',weapon:'pistol'}));
   const [first,second] = update(picked,['luminous','luminous']);
   assert.notEqual(first.root,second.root);
+  assert.equal(first.visualMuzzle.parent.geometry,second.visualMuzzle.parent.geometry,
+    'sidearms for matching archetype palettes share geometry');
   const dye = new Vector3(...new Color(0x3c8aa8).toArray());
   const weights = new Vector3(.2126,.7152,.0722);
   const base = new Vector3(undyed.getX(0),undyed.getY(0),undyed.getZ(0));

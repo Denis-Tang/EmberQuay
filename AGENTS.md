@@ -1,6 +1,6 @@
 # EmberQuay 开发规则
 
-- 新建或重制地图时参考 [地图环境设计：从取材到第一人称样段](docs/MAP-DESIGN.md)，其中包含调研来源、取材方法、样段与复拍交接模板。
+- 新建或重制地图时参考 [地图环境设计：从取材到第一人称样段](docs/MAP-DESIGN.md)，其中包含调研来源、取材方法、样段与复拍交接模板。扫描材质按 [公共材质接口](docs/MATERIAL-SYSTEM.md) 接入；交接使用 [地图美术验收单](docs/MAP-ART-ACCEPTANCE.md)。
 
 - 宿主机自动验收必须隔离声音，不能依赖系统音量。浏览器统一用 `scripts/silent-browser.mjs`，桌面自检须在创建页面前启用 `desktop/smoke-audio.mjs`。无法验证静音即失败；未带门禁的旧版不得在宿主机运行自检。真实出声测试只在隔离环境运行。
 

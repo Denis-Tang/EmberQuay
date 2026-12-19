@@ -5,6 +5,7 @@ import {cityLight,createCyberSky} from './cyber-sky.js';
 import {createTransit} from './cyber-transit.js';
 import {createStreetReflection} from './cyber-reflections.js';
 import {loadDistrict} from './districts.js';
+import {installMapMaterials} from './map-materials.js';
 import {highlands,createHighlandSky} from './highland-sky.js';
 import {createBots} from './bots.js';
 
@@ -181,6 +182,7 @@ export async function createMapScene(district) {
     try { await map.ready; }
     catch(error){ disposeMapScene(scene); throw error; }
   }
+  installMapMaterials(scene,map,district);
   const streetMirror=cyber||map.reflectionY!=null?createStreetReflection(scene,map.reflectionY):null;
   return {scene,camera,sun,landscape:landscape??map.landscape,map,defaultSpawn,shots,streetMirror,cyber};
 }

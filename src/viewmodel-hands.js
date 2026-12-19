@@ -1150,7 +1150,8 @@ export const HAND_POSES = Object.freeze({
     Thumb:  { cmcX: 0.16, cmcY: 0.52, cmcZ: 0.42, mcpOpp: 0.00, mcp: 0.54, ip: 0.50, mcpRoll: 0.00 },
   },
   gunRight: {
-    Index:  { mcp: .08, pip: .47, dip: .68, splay: .01 },
+    // Keep the first joint outside the frame; curl the pad back onto the blade.
+    Index:  { mcp: -.165, pip: 1.01, dip: .60, splay: .14 },
     Middle: { mcp: .84, pip: 1.06, dip: 1.03, splay: -.045 },
     Ring:   { mcp: .94, pip: .85, dip: .89, splay: .005 },
     Pinky:  { mcp: 1.05, pip: .65, dip: .55, splay: .01 },

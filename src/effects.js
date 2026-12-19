@@ -455,14 +455,15 @@ export function createEffects(scene, { reference = false, killFxQuality = 'full'
     return true;
   }
 
-  function casing(position, velocity) {
+  function casing(position, velocity, size = 1) {
     const item = take(casings);
+    item.size = size;
     item.position.copy(position);
     item.velocity.copy(velocity);
     item.rotation.identity();
     item.life = item.maxLife = 1.5;
     item.spin = 8 + Math.random() * 12;
-    draw(casings, item, 1, 1, 1);
+    draw(casings, item, size, size, size);
   }
 
   function update(dt, cameraPosition) {
@@ -529,7 +530,7 @@ export function createEffects(scene, { reference = false, killFxQuality = 'full'
         if (p === casings) {
           dummy.rotation.set(item.spin * dt, item.spin * 0.7 * dt, 0);
           item.rotation.multiply(dummy.quaternion);
-          draw(p, item, 1, 1, 1);
+          draw(p, item, item.size, item.size, item.size);
         } else {
           const size = item.size * (p === dust ? (2 - remaining) * remaining : remaining);
           draw(p, item, size, p === chips ? size * 1.8 : size, size);

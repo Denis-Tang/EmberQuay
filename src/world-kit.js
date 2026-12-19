@@ -212,6 +212,8 @@ function makeMaterials(ao,runoff) {
     const mat = new T.MeshStandardMaterial({vertexColors:true,roughness,metalness,
       ...(name==='emissive' ? {emissive:0xffb462,emissiveIntensity:.92} : {})});
     mat.name=`World / ${name}`;
+    // Only bumped materials expose the seam mask and derivative-based fade.
+    if(bump>0)mat.userData.worldSurface=name;
     mat.userData.anisoTextures = name==='plaster' ? [grain, ao, runoff.texture] : [grain, ao];
     mat.customProgramCacheKey=()=>`quay-${name}-2k`;
     mat.onBeforeCompile=(shader)=>{

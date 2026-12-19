@@ -38,6 +38,16 @@ try{
     await page.mouse.up({button:'right'});assert.ok((await snap(72)).fov>64);
     s=await tap();assert.equal(s.ammo,29);
     await pack();assert.ok(await page.getByTestId('backpack').isVisible());await photo('loadout-bag',true);const paused=await snap(120);assert.equal(paused.time,s.time);assert.equal(paused.ammo,29);
+    const sidearm=page.getByTestId('backpack-pistol');
+    assert.match(await sidearm.innerText(),/12 发弹匣 \/ 48 发备弹/);
+    for(const style of ['tactical','shadow','luminous']){
+      const choice=sidearm.locator(`[data-style-id="${style}"]`);
+      await choice.click();
+      assert.equal(await choice.getAttribute('aria-pressed'),'true');
+      const href=await sidearm.getByTestId('pistol-armory-link').getAttribute('href');
+      assert.equal(href,`./armory.html?category=pistol&view=orbit&pistol=${style}`);
+      assert.equal(await page.getByTestId('backpack-rifle').getAttribute('aria-pressed'),'true');
+    }
     if(map==='cyber'){await page.getByTestId('backpack-sniper').click();await waitPlay();s=await snap(75);}else s=await select('Digit2');assert.deepEqual([s.weapon,s.ammo,s.reserve],['sniper',5,20]);await photo('loadout-sniper');
     assert.equal(s.district,map);
     const {x,z}=await lane(map);
@@ -80,6 +90,30 @@ try{
     assert.deepEqual(input.filter(e=>e.type!=='contextmenu').map(e=>e.type),Array.from({length:7},()=>['mousedown','mouseup']).flat());
     assert.ok(input.every(e=>e.trusted&&((e.type==='mouseup')||e.canceled)));
     scopeTrace[map]={input,stages};
+    await page.keyboard.press('Digit2');s=await snap(75);
+    assert.deepEqual([s.weapon,s.primary,s.ammo,s.reserve],['pistol','sniper',12,48]);
+    assert.equal(await page.locator('[data-eq="weapon-slot"]').textContent(),'L-01 星环');
+    await photo('loadout-pistol');
+    await page.mouse.down({button:'right'});assert.ok((await snap(72)).fov<49);
+    await page.mouse.down();await snap(2);await photo('loadout-pistol-fire');
+    s=await snap(70);await page.mouse.up();await page.mouse.up({button:'right'});
+    assert.equal(s.ammo,11,'holding the pistol trigger must fire only once');
+    await page.keyboard.press('KeyR');assert.ok((await snap(20)).reloadFor>0);
+    await page.keyboard.press('KeyQ');s=await snap(75);
+    assert.deepEqual([s.weapon,s.ammo,s.reserve,s.reloadFor],['sniper',5,18,0]);
+    await page.keyboard.press('KeyQ');s=await snap(75);
+    assert.deepEqual([s.weapon,s.ammo,s.reserve],['pistol',11,48]);
+    await page.keyboard.press('KeyR');s=await snap(150);
+    assert.deepEqual([s.ammo,s.reserve],[12,47]);
+    const pistolBadge=page.getByTestId('kill-badge');
+    for(const head of [false,true]){
+      await page.evaluate(head=>__ember.demoKillBadge({weapon:'pistol',head}),head);
+      assert.equal(await pistolBadge.getAttribute('data-weapon'),'pistol');
+      assert.equal(await pistolBadge.getAttribute('data-kill-type'),head?'headshot':'pistol');
+      assert.equal(await pistolBadge.locator('[data-eq="kb-pill"]').textContent(),head?'爆头 · 手枪击杀':'手枪击杀');
+    }
+    await page.keyboard.press('Digit1');s=await snap(75);
+    assert.deepEqual([s.weapon,s.ammo,s.reserve],['sniper',5,18]);
     if(map==='cyber'){
       // Isolate the glow via its public A/B control without changing pose or simulation time.
       const counts=await page.evaluate(async()=>{

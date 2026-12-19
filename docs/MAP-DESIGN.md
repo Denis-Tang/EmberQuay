@@ -23,7 +23,7 @@
 | Valve：[Reintroducing Train](https://www.counter-strike.net/reintroducing_train) | 目标物色彩突出，周围大面收敛；破坏落在地面，复杂细节偏上；把手等给人尺度参照。 | 一个转角只设一个主要焦点。近看能理解构造，远看不变成碎点。 |
 | Anubis 社区团队：[开发日志](https://www.mapcore.org/forums/thread/23390-anubis/) / [作者访谈](https://www.hltv.org/news/35368/anubis-creator-explains-how-csgos-newest-active-duty-map-was-designed) | 运河与桥很早就进入布局草图。不同区域先有用途，再分工制作模型、材质和陈设。 | 把地点写成名词和动词，例如“染坊：引水、染布、晾晒”。若只有“红区／蓝区”，继续设计。 |
 | [分层环境叙事](https://80.lv/articles/layered-environment-storytelling-in-3d) / [旧公寓场景创作](https://80.lv/articles/how-to-create-a-nostalgic-and-melancholic-apartment-scene-in-ue5) | 从街区到一个物件都能说明使用历史；材质变化需同时考虑远看噪声和整体情绪。 | 剥落从受潮墙脚、窗台排水和新旧接缝开始。不要对所有表面均匀撒噪点。 |
-| [赤岩遗迹取景笔记](RED-MESA.md) | 《阿拉伯的劳伦斯》的留白、《沙丘2》的承重感、雪莱笔下的残像。 | 保留体量和空间关系，舍弃遮人的沙尘、浓重暗部。界外雕像不能代替街道设计。 |
+| 赤岩遗迹取景案例 | 《阿拉伯的劳伦斯》的留白、《沙丘2》的承重感、雪莱笔下的残像。 | 保留体量和空间关系，舍弃遮人的沙尘、浓重暗部。界外雕像不能代替街道设计。 |
 
 ## 4. 先设计一段能走进去的街道
 

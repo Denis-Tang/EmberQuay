@@ -7,40 +7,39 @@ const walls = {
     outer:[-18,21,Math.PI]},
 };
 const turns = [0,.25,1,3,-3,-.25,0];
-// The original and scanned receivers use the same geometry. Probe the actual
-// Ultra shader, including a downward look at the sand on the paving.
-const mesaScans={
-  sandstone:{x:-15.85,y:.63,z:15.15,yaw:0},
-  plaster:{x:-15.75,y:1.82,z:15,yaw:0},
-  wood:{x:-10.76,y:1.4,z:15.4,yaw:0},
-  sand:{x:-13.55,y:1.5,z:17.15,yaw:0,pitch:-.7},
-};
 
-export function sampleSurface(map, quality) {
+// Keep the synchronous run matrix used by both shard planning and aggregation.
+// The sampler also runs in the browser, where probes arrive as plain data.
+export const materialPacks = typeof window === 'undefined' && typeof process !== 'undefined' && process.versions?.node
+  ? await (await import('./material-packs.mjs')).discoverMaterialPacks()
+  : new Map();
+
+export function sampleSurface(map, quality, probes) {
   const api = window.__ember;
+  const ultra = quality === 'ultra';
+  if (ultra && !Object.keys(probes ?? {}).length) throw Error(`${map}: missing Ultra surface probes`);
+  if (ultra && api.snapshot().scannedMaterials !== true) throw Error(`${map}: missing Ultra scanned materials`);
   const gl = document.querySelector('canvas.game-canvas').getContext('webgl2');
   const width = 960, height = 540, fov = 65;
   if (!/SwiftShader/i.test(api.gpu())) throw Error('surface gate requires SwiftShader');
   const pixels = new Uint8Array(width * height * 4);
-  const views = {};
-  if (quality === 'high') Object.assign(views, api.comfortViews());
-  if (map==='ruins' && quality==='ultra') {
-    if (!api.snapshot().scannedMaterials) throw Error('missing Red Mesa scanned materials');
-    Object.assign(views,mesaScans);
+  const views = ultra ? probes : {};
+  if (!ultra) {
+    if (quality === 'high') Object.assign(views, api.comfortViews());
+    for (const [view,[x,z,yaw]] of Object.entries(walls[map] ?? {}))
+      views[view] = {x,y:1.75,z,yaw};
   }
-  for (const [view,[x,z,yaw]] of Object.entries(walls[map] ?? {}))
-    views[view] = {x,y:1.75,z,yaw};
   const rows = [];
   for (const [view,cam] of Object.entries(views)) {
     let base, first, peak = 0, area = 0, back = 0, worst = 0, detail, frames = 0;
     for (const [index,degrees] of turns.entries()) {
       const angle = degrees * Math.PI / 180, yaw = cam.yaw + angle;
-      const pitch=quality==='ultra'?(cam.pitch??0):0;
+      const pitch = ultra ? (cam.pitch ?? 0) : 0;
       api.lookAt({...cam,yaw,pitch,fov});
       api.step(2);
       const s = api.snapshot();
       if (s.district !== map || s.quality !== quality || s.fov !== fov || s.cameraAngles[1] !== yaw ||
-          s.cameraAngles[0] !== pitch || s.cameraAngles[2] !== 0 ||
+          s.cameraAngles[0] !== pitch || s.cameraAngles[2] !== 0 || (ultra && s.scannedMaterials !== true) ||
           gl.drawingBufferWidth !== width || gl.drawingBufferHeight !== height || !(s.stats.triangles > 0))
         throw Error(map+'/'+view+': invalid surface camera or viewport');
       gl.readPixels(0,0,width,height,gl.RGBA,gl.UNSIGNED_BYTE,pixels);
@@ -70,7 +69,7 @@ export function sampleSurface(map, quality) {
 // display luminance. Pure yaw needs no depth buffer or optical flow.
 export function aligned(pixels,width,height,fov,angle,pitch=0) {
   const focal = height / (2 * Math.tan(fov * Math.PI / 360));
-  const c = Math.cos(angle), t = Math.sin(angle), cp=Math.cos(pitch), sp=Math.sin(pitch);
+  const c = Math.cos(angle), t = Math.sin(angle), cp = Math.cos(pitch), sp = Math.sin(pitch);
   function luma(x,y) {
     const p = (y*width+x)*4;
     return .2126*pixels[p]+.7152*pixels[p+1]+.0722*pixels[p+2];
@@ -78,8 +77,8 @@ export function aligned(pixels,width,height,fov,angle,pitch=0) {
   const values = new Float32Array(290*108);
   let k = 0;
   for (let j=-54;j<54;j++) for (let i=-145;i<145;i++) {
-    // Undo camera pitch, turn around world Y, then reapply the same pitch.
-    const y=j*cp+focal*sp, forward=focal*cp-j*sp, turned=forward*c-i*t;
+    // Undo pitch, yaw about world up, then return to the pitched camera.
+    const y = j*cp+focal*sp, forward = focal*cp-j*sp, turned = forward*c-i*t;
     const depth = turned*cp+y*sp;
     const u = (i*c+forward*t)*focal/depth + width/2-.5;
     const v = (y*cp-turned*sp)*focal/depth + height/2-.5;
@@ -90,13 +89,14 @@ export function aligned(pixels,width,height,fov,angle,pitch=0) {
   return values;
 }
 
-export function surfaceRuns(maps) {
+export function surfaceRuns(maps, packs = materialPacks) {
   if (!maps.length || Object.keys(walls).some(id => !maps.includes(id))) throw Error('incomplete surface map registry');
   return maps.flatMap(map => {
     const extra = Object.keys(walls[map] ?? {});
     const runs = [{map, quality:'high', views:['spawn','lane','facade',...extra]}];
-    // At deviceScaleFactor 1 Ultra supersamples 640x360 to the same 960x540 readback.
-    if (map==='ruins') runs.push({map,quality:'ultra',size:'640x360',views:Object.keys(mesaScans)});
+    const pack = packs.get(map);
+    // Ultra supersamples 640x360 to the same 960x540 readback at DPR 1.
+    if (pack) runs.push({map,quality:'ultra',size:'640x360',views:Object.keys(pack.probes)});
     if (extra.length) for (const quality of ['balanced','fast']) runs.push({map,quality,views:extra});
     return runs;
   });

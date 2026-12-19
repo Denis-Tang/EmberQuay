@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { createFriends } from './friends.mjs';
 import { normalizeStyles, STYLE_IDS } from '../src/viewmodel-styles.js';
-import { BUTTONS, LAN_INPUT_PROTOCOL, PITCH_LIMIT, SUBSTEP, validInputButtons, yawAngle } from '../src/lan-movement.js';
+import { BUTTONS, LAN_INPUT_PROTOCOL, LAN_WEAPONS, PITCH_LIMIT, SUBSTEP, validInputButtons, yawAngle } from '../src/lan-movement.js';
 import { DEFAULT_BOT_COUNT, DEFAULT_BOT_DIFFICULTY, isBotCount, isBotDifficulty, normalizeBotCount, normalizeBotDifficulty } from '../src/bot-gunner.js';
 
 const MAX_PLAYERS = 4;
@@ -11,7 +11,6 @@ const TICK_MS = 1000 / TICK_RATE;
 const MAX_CATCH_UP_STEPS = 8; // About 133 ms of simulation, as at 30 Hz.
 const INPUT_ACTIVE_MS = 100;
 const INVALID_MAP = '地图无效，请从大厅的地图列表中选择。';
-const WEAPONS = ['rifle', 'sniper', 'knife'];
 const PRIMARIES = ['rifle', 'sniper'];
 const APPEARANCES = [0, 1, 2, 3];
 const validPrimary = value => PRIMARIES.includes(value);
@@ -23,7 +22,7 @@ const parseName = value => {
 function readInput(message) {
   const { seq, yaw, pitch, weapon, heavy, view, active = false, aimTap, fireTap, autoRezoom, handStyle, weaponStyle } = message;
   if (!Number.isSafeInteger(seq) || seq < 0 || !Number.isFinite(yaw) || !Number.isFinite(pitch) ||
-      Math.abs(pitch) > Math.PI / 2 || !WEAPONS.includes(weapon) ||
+      Math.abs(pitch) > Math.PI / 2 || typeof weapon !== 'string' || !Object.hasOwn(LAN_WEAPONS, weapon) ||
       !validInputButtons(message)) return null;
   return { seq, yaw: yaw % (2 * Math.PI), pitch, weapon, heavy, active, aimTap, fireTap, autoRezoom,
     ...(handStyle !== undefined ? { handStyle } : {}),

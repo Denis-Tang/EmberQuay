@@ -1,6 +1,6 @@
 # 赤岩遗迹｜断水之城（首版实景样机）
 
-在本工作树运行 `npm run dev -- --port 4196`，打开 `http://127.0.0.1:4196/mesa.html`。默认显示染坊同机位材质分屏。P 到池边，数字 1–9 切换眼高机位，0 看鸟瞰，G 切换灰度，H 隐藏界面。点下方按钮进入各材质近景。复拍十六个机位和五对整幅对照：`npm run shots -- --mesa --size 1100x680 --out .cache/mesa-review`（指定不存在的目录）。实景巡览使用自由相机，不代表玩家可达范围。
+在本工作树运行 `npm run dev -- --port 4196`，打开 `http://127.0.0.1:4196/map-art.html?map=ruins`（旧地址 `/mesa.html` 自动跳转）。默认显示染坊同机位材质分屏。P 到池边，数字 1–9 切换眼高机位，0 看鸟瞰，G 切换灰度，H 隐藏界面。点下方按钮进入各材质近景。复拍十六个机位和五对整幅对照：`npm run shots -- --lab --maps ruins --size 1100x680 --out .cache/mesa-review`（指定不存在的目录）。实景巡览使用自由相机，不代表玩家可达范围。
 
 一场地震切断了引水渠。城西的泉眼还在冒水，东面的王像已经倒了。正午，人们仍能看见城中央的太阳。
 
@@ -10,10 +10,10 @@
 
 ![左原版，右扫描材质。自上而下：染坊、砂岩、木材、石板覆沙、灰泥](images/ruins-materials.webp)
 
-- `src/mesa-materials.js`：世界坐标投射，复用原有 AO、墙面水迹、远处及掠射角法线衰减与高光抗锯齿。在原有铺地几何上叠加沙粒，不把另一套石缝贴在已有砖缝上。不改变遮挡或碰撞。
-- 原始扫描来自 [Poly Haven CC0](https://polyhaven.com/license)，完整作者与链接见根目录 `NOTICE`。从各素材页下载 JPG：`sandstone_cracks`、`damaged_plaster`、`sand_03` 使用 2k 的 `diff` 和 `nor_gl`，`wood_table_worn` 使用 1k；四套另取 1k 的 `ao` 和 `rough`。按原始名称 `<素材ID>_<通道>_<尺寸>k.jpg` 放入同一临时目录，运行 `python scripts/pack-mesa-materials.py <目录>`（NumPy、Pillow）。只提交生成的 WebP，不提交下载缓存。
+- `src/material-packs/ruins.js` 保存材质参数、四个防闪烁机位、十六个实验室机位。使用[公共材质系统](MATERIAL-SYSTEM.md) `src/map-materials.js`：世界坐标投射，复用原有 AO、墙面水迹、远处及掠射角法线衰减与高光抗锯齿。在原有铺地几何上叠加沙粒，不把另一套石缝贴在已有砖缝上。不改变遮挡或碰撞。
+- 原始扫描来自 [Poly Haven CC0](https://polyhaven.com/license)，完整作者与链接见根目录 `NOTICE`。从各素材页下载 JPG：`sandstone_cracks`、`damaged_plaster`、`sand_03` 使用 2k 的 `diff` 和 `nor_gl`，`wood_table_worn` 使用 1k；四套另取 1k 的 `ao` 和 `rough`。按原始名称 `<素材ID>_<通道>_<尺寸>k.jpg` 放入同一临时目录，运行 `python scripts/pack-map-materials.py ruins <目录> docs/ruins-materials.json`（NumPy、Pillow）。只提交生成的 WebP，不提交下载缓存。
 - `public/art/ruins/pbr` 共 8 张，磁盘约 12.9 MiB。每种表面两张线性数据图：归一化色彩及局部遮蔽、法线 XY 与粗糙度。按 RGBA8 含完整 mip 链估算约 139 MiB 显存，非实测；WebP 减小下载体积但不提供 GPU 块压缩。本轮没有引入 KTX2 转码器。
-- `node --test --test-name-pattern=ruins scripts/test-map-surfaces.mjs scripts/test-lan-world.mjs` 检查资源释放、异步失效和布局。游戏验证用 `npm run shots -- --maps ruins --quality ultra --out .cache/mesa-ultra`，同时检查切回 high；分别换用其余档位和新输出目录检查零请求。截图不等于防闪烁、舒缓或性能放行，需另行验收。
+- `node --test scripts/test-map-materials.mjs` 及 `node --test --test-name-pattern=ruins scripts/test-map-surfaces.mjs scripts/test-lan-world.mjs` 检查资源释放、异步失效和布局。游戏验证用 `npm run shots -- --maps ruins --quality ultra --out .cache/mesa-ultra`，同时检查切回 high；分别换用其余档位和新输出目录检查零请求。截图不等于防闪烁、舒缓或性能放行，需另行验收。
 - `scripts/sample-surface.mjs` 在原有检查外增加 Ultra 专项：砂岩、木门、灰泥、俯视地面各 7 帧。设备像素比 1 时以 640×360 视口得到 960×540 的实际缓冲，沿用既有阈值。贴图未启用时直接失败，不允许静默回落原版冒充通过。全量画面门禁交给 PR CI。
 
 ## 睡莲池与街边陈设

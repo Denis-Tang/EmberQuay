@@ -3,46 +3,8 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {CylinderGeometry,IcosahedronGeometry,RedFormat,Scene,Texture} from 'three';
 import {worldKit} from '../src/world-kit.js';
-import {createMesaMaterials} from '../src/mesa-materials.js';
 import {artSceneCatalogChecks} from '../src/art-catalog.js';
 import {loadDistrict} from '../src/districts.js';
-
-test('ruins: scanned material pack is lazy, reversible and cleans up late arrivals',async()=>{
-  const k=worldKit(new Scene(),{paintTexture:(width,height)=>new Texture({width,height})});
-  for(const key of ['stone','pave','plaster','wood','metal'])k.box(0,1,0,2,2,2,0xffffff,key);
-  k.flush();
-  const original=k.world.children.map(o=>o.material);
-  const pending=[];
-  let released=0;
-  const pilot=createMesaMaterials(k.world,{loadAsync:()=>new Promise((resolve,reject)=>{
-    const image=new Texture();
-    image.addEventListener('dispose',()=>released++);
-    pending.push({finish:()=>resolve(image),reject});
-  })});
-  assert.equal(pending.length,0);
-  const ready=pilot.load();
-  assert.equal(pilot.load(),ready);
-  assert.equal(pending.length,8);
-  pending.splice(0).forEach(job=>job.finish());
-  await ready;
-  pilot.setEnabled(true);
-  assert.equal(k.world.children.filter((o,i)=>o.material!==original[i]).length,4);
-  pilot.dispose();
-  assert.equal(released,8);
-  k.world.children.forEach((o,i)=>assert.equal(o.material,original[i]));
-  const late=pilot.load();
-  pilot.dispose();
-  pending.splice(0).forEach(job=>job.finish());
-  await late;
-  assert.equal(released,16);
-  assert.equal(pilot.active,false);
-  const failed=pilot.load();
-  pending.pop().reject(new Error('missing scan'));
-  pending.splice(0).forEach(job=>job.finish());
-  await assert.rejects(failed,/missing scan/);
-  assert.equal(released,23);
-  assert.equal(pilot.active,false);
-});
 
 test('projected templates retain every face, split normal and linear color',()=>{
   const k=worldKit(new Scene());

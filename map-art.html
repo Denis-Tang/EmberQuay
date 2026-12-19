@@ -1,0 +1,211 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="color-scheme" content="dark" />
+  <meta name="theme-color" content="#201711" />
+  <title>地图美术实验室 · Ember Quay</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --ink: #fff5e6;
+      --quiet: #dbc7af;
+      --accent: #f0c07d;
+      --edge: #ffdfb84a;
+      --panel: #221811f2;
+      --shadow: 0 6px 28px #160f0c55;
+      --left: max(clamp(10px, 3vw, 40px), env(safe-area-inset-left));
+      --right: max(clamp(10px, 3vw, 40px), env(safe-area-inset-right));
+      --top: max(clamp(8px, 3vh, 32px), env(safe-area-inset-top));
+      --bottom: max(clamp(8px, 3vh, 32px), env(safe-area-inset-bottom));
+      font-family: system-ui, "Microsoft YaHei", sans-serif;
+    }
+    * { box-sizing: border-box; }
+    [hidden] { display: none !important; }
+    body { margin: 0; overflow: hidden; overscroll-behavior: none; background: #201711; color: var(--ink); }
+    main { position: fixed; inset: 0; isolation: isolate; }
+    canvas { display: block; width: 100%; height: 100%; touch-action: none; cursor: grab; }
+    canvas.dragging { cursor: grabbing; }
+    canvas.mono { filter: grayscale(1); }
+    button, select { color: inherit; font: inherit; cursor: pointer; -webkit-tap-highlight-color: transparent; }
+    :is(button, select, [role="slider"]):focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+    .hud { position: absolute; inset: 0; pointer-events: none; }
+    .hud :is(button, select), .divider-grip, .stops { pointer-events: auto; }
+    .topbar { position: absolute; top: var(--top); left: var(--left); right: var(--right); display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px 12px; align-items: start; }
+    .masthead { grid-row: span 2; justify-self: start; text-shadow: 0 2px 14px #1a110e, 0 1px 6px #1a110e; }
+    .eyebrow, .index { font-family: ui-monospace, Consolas, monospace; letter-spacing: .13em; color: var(--accent); font-size: 11px; }
+    .eyebrow { display: flex; align-items: center; gap: 8px; margin: 0; }
+    .eyebrow::before { content: ''; width: 7px; height: 7px; background: var(--accent); transform: rotate(45deg); }
+    h1 { font-family: Georgia, "Songti SC", SimSun, serif; font-size: clamp(24px, 4vw, 56px); letter-spacing: .08em; margin: 3px 0; }
+    .subhead { letter-spacing: .12em; font-size: 12px; margin: 0; }
+    #show-ui { position: absolute; top: var(--top); right: var(--right); }
+    .actions, .pickers { display: flex; flex-wrap: wrap; gap: 6px; }
+    .actions { justify-self: end; justify-content: flex-end; }
+    .chip, .touch button { border: 1px solid var(--edge); border-radius: 7px; background: var(--panel); min-height: 38px; padding: 0 12px; font-size: 13px; white-space: nowrap; }
+    .chip:hover, .touch button:active { border-color: var(--accent); }
+    .chip[aria-pressed="true"] { background: var(--accent); color: #23170d; border-color: var(--accent); }
+    .panel { background: var(--panel); border: 1px solid var(--edge); border-radius: 11px; box-shadow: var(--shadow); }
+    .compare { width: min(100%, 354px); justify-self: end; padding: 11px 12px; }
+    .compare-head { display: flex; align-items: baseline; justify-content: space-between; gap: 6px; margin-bottom: 8px; }
+    .compare h2 { margin: 0; font-size: 14px; font-weight: 650; }
+    #resolution { color: var(--quiet); font: 11px ui-monospace, Consolas, monospace; white-space: nowrap; }
+    .modes { display: grid; grid-template-columns: repeat(3, 1fr); gap: 3px; padding: 3px; border: 1px solid var(--edge); border-radius: 8px; background: #130e0bcc; }
+    .modes button { min-height: 32px; border: 1px solid transparent; border-radius: 5px; background: transparent; font-size: 13px; }
+    .modes button:not(:disabled):hover { border-color: var(--accent); }
+    .modes button[aria-pressed="true"] { color: #281a12; background: var(--accent); font-weight: 650; }
+    .modes button:disabled { opacity: .43; cursor: not-allowed; }
+    .mode-note, .stats-note, .material-error { margin: 6px 0 0; color: var(--quiet); font-size: 11px; }
+    .material-error { color: #ffd3b8; border-left: 2px solid #e69469; padding-left: 8px; overflow-wrap: anywhere; }
+    .stats { width: 100%; border-collapse: collapse; margin-top: 8px; border-top: 1px solid var(--edge); font-size: 11px; }
+    .stats :is(th, td) { padding: 3px 0 0 5px; text-align: right; }
+    .stats th:first-child { padding-left: 0; text-align: left; }
+    .stats thead th { color: var(--quiet); font-weight: 400; }
+    .stats td { font: 12px ui-monospace, Consolas, monospace; font-variant-numeric: tabular-nums; }
+    .divider { position: absolute; inset-block: 0; left: var(--split, 50%); width: 0; }
+    .divider::before { content: ''; position: absolute; inset-block: 0; left: -1px; width: 2px; background: #ffe0b2be; box-shadow: 0 0 0 1px #24170c55; }
+    .divider-grip { position: absolute; top: 53%; left: 0; transform: translate(-50%, -50%); width: 44px; height: 44px; display: grid; place-items: center; border: 1px solid var(--accent); border-radius: 50%; background: var(--panel); color: var(--accent); box-shadow: var(--shadow); cursor: ew-resize; touch-action: none; user-select: none; }
+    .divider-grip svg { width: 23px; height: 16px; }
+    .dock { position: absolute; left: var(--left); right: var(--right); bottom: var(--bottom); display: grid; justify-items: start; gap: 7px; }
+    .view { padding: 8px 12px; border-left: 2px solid var(--accent); }
+    .view h2 { margin: 2px 0; font-size: clamp(16px, 2vw, 22px); font-weight: 600; }
+    .view p { margin: 0; font-size: 12px; color: var(--quiet); }
+    .stops { display: flex; max-width: 100%; max-height: 24dvh; overflow: auto; overscroll-behavior: contain; padding: 5px 7px; }
+    .stop-group { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 3px; }
+    .stop-group:not([hidden]) + .stop-group { grid-template-columns: repeat(3, minmax(0, 1fr)); border-left: 1px solid var(--edge); margin-left: 6px; padding-left: 6px; }
+    .stop-heading { grid-column: 1 / -1; padding-left: 6px; color: var(--quiet); font-size: 11px; }
+    .stop { display: flex; align-items: center; gap: 6px; justify-content: center; min-height: 34px; padding: 3px 8px; border: 1px solid transparent; border-radius: 6px; background: transparent; font-size: 13px; white-space: nowrap; }
+    .stop small { font: 11px ui-monospace, Consolas, monospace; color: var(--accent); }
+    .stop span { overflow: hidden; text-overflow: ellipsis; }
+    .stop:hover { border-color: var(--edge); }
+    .stop[aria-pressed="true"] { background: #63442a; border-color: #e6b27680; }
+    .guide { margin: 0; padding: 4px 8px; border-radius: 5px; background: var(--panel); color: var(--quiet); font-size: 11px; }
+    .guide-touch, .touch { display: none; }
+    .status { position: absolute; z-index: 2; inset: 0; display: grid; place-items: center; padding: 20px; background: #201711; text-align: center; }
+    .status span { max-width: 28em; padding: 18px 24px; border: 1px solid var(--edge); border-radius: 10px; color: var(--accent); }
+    @media (max-width: 960px), (max-height: 570px) {
+      .stops { flex-direction: column; }
+      .stop-group:not([hidden]) + .stop-group { grid-template-columns: repeat(5, minmax(0, 1fr)); border-left: 0; border-top: 1px solid var(--edge); margin: 4px 0 0; padding: 4px 0 0; }
+    }
+    @media (max-width: 740px) {
+      .masthead { grid-row: auto; }
+      .actions { grid-column: 1 / -1; grid-row: 2; justify-self: start; justify-content: flex-start; }
+      .compare { grid-column: 1 / -1; width: min(100%, 354px); padding: 8px 10px; }
+      .stops { width: 100%; }
+      .stop-group, .stop-group:not([hidden]) + .stop-group { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+      .stop { padding-inline: 2px; font-size: 12px; }
+      .stop small { display: none; }
+      .chip { min-height: 33px; padding-inline: 8px; }
+    }
+    @media (pointer: coarse) {
+      .guide-key { display: none; }
+      .guide-touch { display: block; }
+      .touch { display: flex; width: 100%; justify-content: space-between; align-items: end; gap: 8px; }
+      .touch button { min-width: 42px; height: 42px; padding: 0; touch-action: none; user-select: none; }
+      .pad { display: grid; grid-template-columns: repeat(3, 1fr); gap: 3px; }
+      .pad button:first-child { grid-column: 2; }
+      .pad button:nth-child(2) { grid-column: 1; }
+      .lift { display: grid; gap: 3px; }
+    }
+    @media (max-height: 570px) {
+      .view p, .subhead, .guide { display: none; }
+      .dock, .topbar { gap: 4px; }
+      .view { padding-block: 4px; }
+      .stop, .chip { min-height: 28px; }
+      h1 { font-size: 24px; }
+    }
+    @media (max-height: 570px) and (min-width: 521px) {
+      .topbar { grid-template-columns: minmax(0, 1fr) minmax(0, 48%); }
+      .masthead { grid-row: auto; }
+      .actions { grid-column: 1; grid-row: 2; justify-self: start; justify-content: flex-start; }
+      .compare { grid-column: 2; grid-row: 1 / span 2; }
+      .dock { right: 50%; }
+    }
+    @media (max-height: 670px) and (max-width: 520px) {
+      .masthead { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 8px; }
+      .subhead, .stats-note, .view p { display: none; }
+      .stops { max-height: 18dvh; }
+      .touch button { height: 36px; min-height: 36px; }
+      .divider-grip { top: 55%; }
+      .compare { justify-self: start; }
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <canvas id="scene" aria-label="可自由移动的三维地图实景"></canvas>
+    <div class="hud" id="hud" hidden>
+      <div class="divider" id="divider" hidden>
+        <div class="divider-grip" id="split-grip" role="slider" tabindex="0" aria-label="原版画面所占比例" aria-valuemin="8" aria-valuemax="92" aria-valuenow="50" aria-valuetext="原版占 50%">
+          <svg viewBox="0 0 24 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="m8 4-4 4 4 4m8-8 4 4-4 4"/></svg>
+        </div>
+      </div>
+      <div class="topbar">
+        <header class="masthead">
+          <p class="eyebrow" id="district-number">EMBER QUAY</p>
+          <h1 id="district-name">地图美术实验室</h1>
+          <p class="subhead">地图美术实验室 · 同机位对比</p>
+        </header>
+        <div class="actions" role="group" aria-label="画面设置">
+          <div class="pickers">
+            <select class="chip" id="map-select" aria-label="切换地图"></select>
+            <select class="chip" id="quality-select" aria-label="切换画质"></select>
+          </div>
+          <button class="chip" id="mono" type="button" aria-pressed="false" aria-keyshortcuts="G">灰度</button>
+          <button class="chip" id="hide-ui" type="button" aria-keyshortcuts="H">隐藏界面</button>
+        </div>
+        <section class="compare panel" aria-labelledby="compare-title">
+          <div class="compare-head">
+            <h2 id="compare-title">材质对比</h2>
+            <span id="resolution" title="实际绘图缓冲区分辨率"></span>
+          </div>
+          <div class="modes" role="group" aria-label="材质显示模式">
+            <button type="button" data-material-mode="original" aria-pressed="false">原版</button>
+            <button type="button" data-material-mode="split" aria-pressed="false" disabled>左右分屏</button>
+            <button type="button" data-material-mode="realistic" aria-pressed="false" disabled>半写实</button>
+          </div>
+          <p class="mode-note" id="mode-note"></p>
+          <p class="material-error" id="material-error" role="alert" hidden></p>
+          <table class="stats" aria-label="最近一次实际绘制的渲染统计" aria-describedby="stats-note">
+            <thead><tr><th scope="col">画面</th><th scope="col">绘制调用</th><th scope="col">三角形</th><th scope="col">CPU 耗时</th></tr></thead>
+            <tbody>
+              <tr id="stats-original"><th scope="row">原版</th><td>—</td><td>—</td><td>—</td></tr>
+              <tr id="stats-realistic"><th scope="row">半写实</th><td>—</td><td>—</td><td>—</td></tr>
+            </tbody>
+          </table>
+          <p class="stats-note" id="stats-note">含可见反射，不含预烘阴影；CPU 提交耗时，非 GPU。</p>
+        </section>
+      </div>
+      <div class="dock">
+        <div class="view panel" aria-live="polite">
+          <span class="index" id="view-index"></span>
+          <h2 id="view-name"></h2>
+          <p id="view-detail"></p>
+        </div>
+        <div class="touch" role="group" aria-label="自由移动，按住按钮移动">
+          <div class="pad">
+            <button type="button" data-move="KeyW" aria-label="前进">↑</button>
+            <button type="button" data-move="KeyA" aria-label="向左">←</button>
+            <button type="button" data-move="KeyS" aria-label="后退">↓</button>
+            <button type="button" data-move="KeyD" aria-label="向右">→</button>
+          </div>
+          <div class="lift">
+            <button type="button" data-move="KeyE" aria-label="上升">升</button>
+            <button type="button" data-move="KeyQ" aria-label="下降">降</button>
+          </div>
+        </div>
+        <nav class="stops panel" id="stops" aria-label="切换预览机位">
+          <div class="stop-group" id="tour-stops" role="group" aria-labelledby="tour-stops-label"><span class="stop-heading" id="tour-stops-label">实景巡览</span></div>
+          <div class="stop-group" id="material-stops" role="group" aria-labelledby="material-stops-label"><span class="stop-heading" id="material-stops-label">材质机位</span></div>
+        </nav>
+        <p class="guide guide-key" id="guide-key"></p>
+        <p class="guide guide-touch">滑动转头 · 按住方向键移动 · 点击机位快速切换</p>
+      </div>
+    </div>
+    <button class="chip" id="show-ui" type="button" aria-keyshortcuts="H Escape" hidden>显示界面</button>
+    <div class="status" id="status" role="status"><span>正在载入地图实景…</span></div>
+    <noscript><div class="status"><span>请启用 JavaScript 以观看三维实景。</span></div></noscript>
+  </main>
+  <script type="module" src="./src/map-art-lab.js"></script>
+</body>
+</html>

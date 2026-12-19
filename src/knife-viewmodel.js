@@ -101,52 +101,57 @@ const DRAW_TRACK = [
 // the scene at the match's light contact time, then sweep across and return.
 const SLASH_A = [
   [0.000,  .000,  .000,  .000,  .00,  .00,  .00,  .00,  .00,  .00,  .00],
-  [0.080,  .073,  .053,  .022, -.39, -.15, -.64,  .51,  .08,  .00, -.12],
-  [0.145,  .149,  .094, -.021, -.36,  .00, -1.03,  .45,  .36,  .00, -.09],
-  [0.205,  .182,  .128, -.193, -.33, -.40, -.38, -.34,  .75,  .17,  .18],
-  [0.290, -.015,  .116, -.391, -.36,  .04,  .14, -.98,  1.00,  .69,  .64],
-  [0.380, -.343,  .106, -.348, -.38,  .32,  .39, -1.22,  .94,  .61,  .56],
-  [0.500, -.494,  .073, -.245, -.34,  .39,  .57, -1.06,  .60,  .28,  .23],
-  [0.580, -.439,  .044, -.171, -.32,  .37,  .51, -.90,  .30,  .05,  .08],
-  [0.690, -.278,  .027, -.079, -.23,  .37,  .35, -.52,  .09,  .00, -.06],
-  [0.840, -.019,  .005,  .006,  .00, -.01,  .00,  .08,  .00,  .00, -.04],
-  [0.915,  .016,  .006,  .007,  .00, -.08, -.09,  .05,  .00,  .00,  .01],
+  // High left to low right. Keep the edge trailing the wrist on the way back.
+  [0.080, -.205,  .192,  .016, -.21,  .08,  .08, -.52,  .12,  .00, -.10],
+  [0.145, -.415,  .330,  .002, -.10,  .02, -.11,-1.03,  .41,  .00, -.11],
+  [0.170, -.424,  .332, -.023, -.09,  .01, -.14,-1.07,  .58,  .01, -.08],
+  [0.226, -.251,  .273, -.215, -.10, -.04, -.12, -.94,  .85,  .30,  .21],
+  [0.290,  .010,  .112, -.391, -.12, -.10, -.08, -.53, 1.00,  .74,  .57],
+  [0.380,  .288, -.034, -.332, -.12, -.43, -.14,  .22,  .92,  .68,  .49],
+  [0.500,  .304, -.124, -.222, -.10, -.52, -.20,  .56,  .61,  .32,  .20],
+  [0.610,  .245, -.098, -.184, -.09, -.43, -.29,  .55,  .36,  .04,  .06],
+  [0.720,  .162, -.049, -.094, -.05, -.33, -.46,  .38,  .17,  .00, -.04],
+  [0.850,  .021,  .006, -.006,  .02, -.19, -.42,  .09,  .04,  .00, -.02],
+  [0.935, -.007,  .003,  .000,  .01,  .02, -.04, -.03,  .00,  .00,  .01],
   [1.000,  .000,  .000,  .000,  .00,  .00,  .00,  .00,  .00,  .00,  .00],
 ];
 
 const SLASH_B = [
   [0.000,  .000,  .000,  .000,  .00,  .00,  .00,  .00,  .00,  .00,  .00],
-  [0.090, -.225,  .035, -.009, -.12,  .25,  .30, -.58,  .14,  .00, -.10],
-  [0.150, -.351,  .056, -.077, -.20,  .40,  .37, -1.03,  .38,  .02, -.13],
-  [0.214, -.275,  .093, -.252, -.29,  .30,  .42, -1.19,  .80,  .21,  .18],
-  [0.290,  .022,  .111, -.387, -.30, -.11,  .03, -1.04,  1.00,  .69,  .64],
-  [0.380,  .255,  .110, -.309, -.30, -.52, -.92, -.24,  .86,  .56,  .52],
-  [0.490,  .296,  .102, -.169, -.16, -.63, -1.14,  .49,  .56,  .19,  .20],
-  [0.587,  .233,  .058, -.093, -.04, -.42, -1.06,  .58,  .32,  .02,  .07],
-  [0.726,  .092,  .025, -.007, -.04, -.29, -.42,  .19,  .15,  .00, -.08],
-  [0.880, -.007, -.014, -.006, -.01,  .05,  .03, -.06,  .00,  .00,  .02],
+  // Turn the point outward, cut a shallow arch, then recover under the arc.
+  [0.085,  .065,  .025, -.025, -.28,-1.26,  .19,  .44,  .13,  .00, -.09],
+  [0.145,  .178,  .040, -.040, -.36,-1.90,  .24,  .79,  .44,  .00, -.11],
+  [0.180,  .182,  .050, -.058, -.36,-1.95,  .22,  .77,  .59,  .01, -.08],
+  [0.226,  .090,  .121, -.245, -.26,-1.86,  .12,  .12,  .85,  .30,  .21],
+  [0.290, -.181,  .166, -.405, -.15,-1.10,  .05, -.64, 1.00,  .78,  .56],
+  [0.380, -.463,  .117, -.355, -.21, -.32,  .14,-1.01,  .90,  .67,  .46],
+  [0.500, -.617,  .044, -.266, -.26,  .19,  .26, -.94,  .67,  .34,  .18],
+  [0.610, -.531, -.032, -.230, -.32,  .23,  .28, -.81,  .38,  .07,  .05],
+  [0.730, -.264, -.071, -.125, -.27,  .08,  .08, -.63,  .13,  .00, -.05],
+  [0.850, -.019, -.015, -.018, -.04, -.22, -.47, -.18,  .03,  .00, -.02],
+  [0.935,  .003,  .007, -.002,  .02, -.05, -.15,  .03,  .00,  .00,  .01],
   [1.000,  .000,  .000,  .000,  .00,  .00,  .00,  .00,  .00,  .00,  .00],
 ];
 
-// A near, high anticipation followed by a low, distant hold. Animate the
-// actual wrist in camera space throughout, including the contact frames.
-// [t, x, y, z, pitch, yaw, roll, glove, leftSwing, blade, rail, open, trail, camera, flash]
+// Turn the locked knife into an icepick grip before lifting it. Keep that grip
+// through the downward strike and hold; only then roll back into ready.
+// [t, x, y, z, pitch, yaw, roll, grip, leftSwing, reverse, trail, camera, flash]
 const HEAVY_THRUST = [
-  [0.000,  .000,  .000,  .000,  .00,  .00,  .00,  .00,  .00,  .00,  .00,  .00,  .00,  .00,  .00],
-  [0.063,  .049,  .101,  .012, -.13, -.16, -.07,  .05,  .45,  .00,  .00,  .00,  .00, -.19,  .00],
-  [0.122,  .054,  .236,  .013, -.38, -.08,  .17,  .08,  .83,  .00,  .00,  .00,  .00, -.32,  .00],
-  [0.177,  .014,  .293,  .046, -.34, -.43,  .43,  .20,  1.04,  .00,  .00,  .00,  .00, -.38,  .00],
-  [0.208,  .021,  .295,  .029, -.38, -.41,  .48,  .29,  .88,  .00,  .00,  .00,  .03, -.32,  .00],
-  [0.262,  .068,  .251, -.179, -.70, -.22,  .56,  .73, -.15,  .00,  .00,  .00,  .23,  .25,  .00],
-  [0.320,  .005,  .089, -.426, -.74, -.38,  .79,  1.00, -1.26,  .00,  .00,  .00,  .59,  1.12,  .83],
-  [0.360, -.020,  .057, -.440, -.77, -.38,  .81,  1.00, -1.29,  .00,  .00,  .00,  .21,  1.05,  .38],
-  [0.412, -.024,  .063, -.422, -.76, -.41,  .81,  .93, -1.16,  .00,  .00,  .00,  .01,  .91,  .03],
-  [0.480, -.034,  .033, -.336, -.73, -.15,  .74,  .69, -.87, -.02,  .04,  .02,  .00,  .49,  .00],
-  [0.570, -.023, -.007, -.180, -.54,  .09,  .48,  .34, -.54, -.11,  .53,  .21,  .00,  .06,  .00],
-  [0.690,  .017, -.004, -.028, -.14,  .05,  .03,  .06,  .03, -.24,  1.87,  .66,  .00, -.09,  .00],
-  [0.772,  .026,  .031,  .029,  .04, -.15, -.15,  .00,  .21,  .05,  .71,  .32,  .00, -.05,  .00],
-  [0.890, -.002, -.013, -.007,  .01,  .04,  .02,  .00, -.09,  .00, -.02,  .03,  .00,  .01,  .00],
-  [1.000,  .000,  .000,  .000,  .00,  .00,  .00,  .00,  .00,  .00,  .00,  .00,  .00,  .00,  .00],
+  [0.000,  .000,  .000,  .000,  .00,  .00,  .00,  .00,  .00,  .00,  .00,  .00,  .00],
+  [0.063, -.049,  .068, -.090,  .06,  .99, -.09,  .05,  .45,  .45,  .00, -.19,  .00],
+  [0.122,  .012,  .151, -.065,  .85, 2.48, -.08,  .16,  .83,  .96,  .00, -.32,  .00],
+  [0.177,  .059,  .290,  .014, 1.76, 2.58, -.11,  .36, 1.04, 1.00,  .00, -.38,  .00],
+  [0.222,  .061,  .293,  .014, 1.76, 2.58, -.11,  .57,  .95, 1.00,  .03, -.32,  .00],
+  [0.262,  .046,  .232, -.179,  .80, 2.73, -.20,  .83, -.15, 1.00,  .23,  .25,  .00],
+  [0.320,  .005,  .112, -.426,  .03, 2.84, -.34, 1.00,-1.26, 1.00,  .59, 1.12,  .83],
+  [0.360, -.020,  .081, -.440,  .03, 2.84, -.36, 1.00,-1.29, 1.00,  .21, 1.05,  .38],
+  [0.412, -.024,  .087, -.422,  .03, 2.84, -.34,  .93,-1.16, 1.00,  .01,  .91,  .03],
+  [0.560, -.039,  .078, -.395,  .03, 2.84, -.32,  .85,-1.08, 1.00,  .00,  .32,  .00],
+  [0.640, -.031,  .062, -.245,  .06, 2.62, -.20,  .46, -.82,  .98,  .00,  .06,  .00],
+  [0.738, -.045,  .068, -.105,  .06, 1.33, -.09,  .06, -.27,  .52,  .00, -.09,  .00],
+  [0.820,  .026,  .031,  .015,  .04, -.13, -.61,  .00,  .07,  .00,  .00, -.05,  .00],
+  [0.890, -.002, -.013, -.007,  .01,  .04,  .02,  .00, -.09,  .00,  .00,  .01,  .00],
+  [1.000,  .000,  .000,  .000,  .00,  .00,  .00,  .00,  .00,  .00,  .00,  .00,  .00],
 ];
 
 // Sculpted multi-bevel slimmed CS2/Benchmade balisong blade geometry (~24% slimmer, longer tapered clip-point).
@@ -1068,6 +1073,8 @@ export function createKnifeViewmodel({
   let drawProgress = 1;
   let raised = 1;
   let holstered = 0;
+  // Allow input jitter after recovery, but start isolated clicks with the diagonal.
+  const comboWindow = KNIFE_LIGHT_CADENCE + .10;
   let slashTime = KNIFE_LIGHT_CADENCE;
   let slashCombo = 0; // 1 = LMB1 (Slash A), 0 = LMB2 (Slash B)
   let heavyTime = KNIFE_HEAVY_CADENCE;
@@ -1090,7 +1097,7 @@ export function createKnifeViewmodel({
 
   const drawSample = new Float32Array(12);
   const slashSample = new Float32Array(10);
-  const heavySample = new Float32Array(14);
+  const heavySample = new Float32Array(12);
 
   function resize(aspect) {
     if (!Number.isFinite(aspect) || aspect <= 0) return;
@@ -1122,7 +1129,7 @@ export function createKnifeViewmodel({
   function slash() {
     inspecting = false;
     heavyTime = KNIFE_HEAVY_CADENCE;
-    slashCombo = 1 - slashCombo;
+    slashCombo = slashTime < comboWindow ? 1 - slashCombo : 1;
     slashTime = 0;
     trail.reset();
   }
@@ -1130,6 +1137,7 @@ export function createKnifeViewmodel({
   function heavySlash() {
     inspecting = false;
     slashTime = KNIFE_LIGHT_CADENCE;
+    slashCombo = 0;
     heavyTime = 0;
     trail.reset();
   }
@@ -1185,7 +1193,7 @@ export function createKnifeViewmodel({
     const [sx, sy, sz, sp, syaw, sroll, sLeftLift, sGrip, sTrail, sCamPunch] = slashSample;
     const [
       hx, hy, hz, hp, hyaw, hroll,
-      hGrip, hLeftSwing, hBladeFlip, hBiteFlip, hGripOpen, hTrail, hCamLunge, hFlash,
+      hGrip, hLeftSwing, hReverse, hTrail, hCamLunge, hFlash,
     ] = heavySample;
 
     // Suspend the inspect clock while equipping or finishing a previous action.
@@ -1211,10 +1219,11 @@ export function createKnifeViewmodel({
     const offsetZ = lerp(sz + hz, iz, weight) - .065 * 4 * weight * (1 - weight);
     const palm = turn * weight;
     rightHand.root.quaternion.copy(rightHandRestQuat).slerp(displayQuat, palm);
-    knife.bladeAxis.rotation.z = dBlade + hBladeFlip + blade * weight;
-    knife.biteAxis.rotation.z = dBite + hBiteFlip + fan * weight;
+    knife.bladeAxis.rotation.z = dBlade + blade * weight;
+    knife.biteAxis.rotation.z = dBite + fan * weight;
 
-    const openAmt = Math.max(dOpen, hGripOpen * .48);
+    const reverse = clamp(hReverse, 0, 1) * (1 - weight);
+    const openAmt = Math.max(dOpen, 2.4 * reverse * (1 - reverse));
     let glove = HAND_POSES.knifeGrip;
     if (openAmt > 0) glove = lerpHandPose(glove, HAND_POSES.knifePinch, openAmt, poseBuf);
     const tension = Math.max(hGrip, sGrip);
@@ -1250,8 +1259,11 @@ export function createKnifeViewmodel({
     // Keep full turns continuous while playing. On exit take the shortest
     // rotation from the sampled frame, even if interrupted after a full turn.
     const spin = weight === 1 ? roll : Math.atan2(Math.sin(roll), Math.cos(roll)) * weight;
-    knifeMount.rotation.set(.02 + .026 * palm, -.02 + .32 * palm * (1 - .65 * spread), 1.24 + .885 * palm + spin + .33 * dExt, 'ZXY');
-    knifeMount.position.lerpVectors(restContact, displayContact, palm).applyQuaternion(knifeMount.quaternion).negate();
+    knifeMount.rotation.set(.02 + .026 * palm, -.02 + .32 * palm * (1 - .65 * spread), 1.24 + .885 * palm + spin + .33 * dExt - Math.PI * reverse, 'ZXY');
+    // The thumb slides along the gripped rail, never away from the metal.
+    knifeMount.position.lerpVectors(restContact, displayContact, palm);
+    knifeMount.position.y -= .116 * reverse;
+    knifeMount.position.applyQuaternion(knifeMount.quaternion).negate();
 
     // Tactile impact micro-tremor during the 50ms heavy hit-stop window (t = 0.31..0.39).
     const hitStopWindow = heavyActive && heavyNorm > 0.31 && heavyNorm < 0.39
@@ -1403,7 +1415,7 @@ export function createKnifeViewmodel({
       drawProgress = equip === undefined ? Math.min(1, drawProgress + subDt / DRAW_VISUAL_TIME) : clamp(equip, 0, 1);
       raised = clamp(raise, 0, 1);
       holstered = clamp(stow, 0, 1);
-      slashTime = Math.min(KNIFE_LIGHT_CADENCE, slashTime + subDt);
+      slashTime = Math.min(comboWindow, slashTime + subDt);
       heavyTime = Math.min(KNIFE_HEAVY_CADENCE, heavyTime + subDt);
 
       stride = damp(stride, grounded ? move : 0, 11, subDt);

@@ -88,6 +88,10 @@
                   <span class="cat-code">NT-90</span>
                   <strong data-arm-i18n="armory.cat.sniper">未来狙击枪</strong>
                 </button>
+                <button type="button" class="armory-cat-btn" role="tab" aria-selected="false" data-category="pistol">
+                  <span class="cat-code">02 / SIDEARM</span>
+                  <strong data-arm-i18n="armory.cat.pistol">副武器 · 手枪</strong>
+                </button>
                 <button type="button" class="armory-cat-btn" role="tab" aria-selected="false" data-category="hands">
                   <span class="cat-code">RIG</span>
                   <strong data-arm-i18n="armory.cat.hands">双手特写</strong>
@@ -124,6 +128,21 @@
                 <h2 id="weapon-style-heading">蝴蝶刀外观 <small>(1/2/3)</small></h2>
               </div>
               <div class="armory-style-list" id="weapon-style-list"></div>
+              <div id="pistol-flow-controls" hidden>
+                <button type="button" class="armory-mini-btn" id="flow-toggle" aria-pressed="false">暂停流光</button>
+                <input id="flow-speed" type="range" min="0.25" max="2" step="0.25" value="1" aria-label="流光速度" data-arm-aria="armory.pistol.flowSpeed">
+                <output for="flow-speed" id="flow-rate">1×</output>
+              </div>
+              <div id="pistol-shot-controls" hidden>
+                <div class="armory-section-head"><h2><span data-arm-i18n="armory.pistol.replay">枪焰回放</span> <small data-arm-i18n="armory.pistol.frameTime">每帧 1/120 秒</small></h2></div>
+                <div class="shot-speeds" role="group" aria-label="开火回放速度" data-arm-aria="armory.pistol.replaySpeed">
+                  <button type="button" class="armory-preset-btn is-active" data-shot-speed="1" aria-pressed="true" data-arm-i18n="armory.pistol.normalSpeed">正常</button>
+                  <button type="button" class="armory-preset-btn" data-shot-speed="0.5" aria-pressed="false">0.5×</button>
+                  <button type="button" class="armory-preset-btn" data-shot-speed="0.25" aria-pressed="false">0.25×</button>
+                  <button type="button" class="armory-preset-btn" data-shot-speed="0" aria-pressed="false" data-arm-i18n="armory.pistol.step">逐帧 +1</button>
+                </div>
+                <button type="button" id="pistol-fire" class="armory-mini-btn" data-arm-i18n="armory.pistol.fire">试射一次 · Space</button>
+              </div>
             </section>
 
             <section class="armory-info-card" id="active-style-card" aria-live="polite">
@@ -150,6 +169,7 @@
           <div class="armory-orbit-strip" id="orbit-strip" hidden>
             <span class="orbit-hint" data-arm-i18n="armory.orbitHint">左键拖拽 360° 审视 · 滚轮缩放 · 双击复位视角</span>
             <div class="orbit-controls">
+              <button type="button" id="orbit-grip-btn" class="armory-mini-btn" aria-pressed="false" hidden>查看握姿</button>
               <button type="button" id="orbit-autospin-btn" class="armory-mini-btn">
                 <span class="mini-dot"></span><span data-arm-i18n="armory.autoSpin">自动旋转</span>
               </button>

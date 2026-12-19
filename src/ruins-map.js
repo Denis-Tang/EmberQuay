@@ -8,7 +8,6 @@ import {dyehouse,dyeVat} from './mesa-dyehouse.js';
 import {brokenAqueduct} from './mesa-aqueduct.js';
 import {cistern} from './mesa-cistern.js';
 import {lilyPool} from './mesa-pool.js';
-import {createMesaMaterials} from './mesa-materials.js';
 import {excavation} from './mesa-excavation.js';
 import {districtCover} from './mesa-cover.js';
 import {starCourt,marketShades,streetLife} from './mesa-streets.js';
@@ -419,9 +418,8 @@ export function createMap(scene,options={}){
     k.withArt('ruins/ground',()=>paving(k,rng));
   }
   const stat=k.flush();
-  const materialPilot=draw?createMesaMaterials(k.world):null;
   if(wallStat){stat.batches+=wallStat.batches;stat.triangles+=wallStat.triangles;}
   if(reflectionY!=null){stat.batches++;stat.triangles+=2;}
   const collision=collisionWorld(k.blocks,bounds);
-  return {bounds,blocks:k.blocks,groundSurface:'grit',stat,reflectionY,materialPilot,ready:wallStat?.ready,spawnPoints:spawns.filter(p=>!collision.blocked(p.x,p.z,.42)),...collision};
+  return {bounds,blocks:k.blocks,groundSurface:'grit',stat,reflectionY,ready:wallStat?.ready,spawnPoints:spawns.filter(p=>!collision.blocked(p.x,p.z,.42)),...collision};
 }

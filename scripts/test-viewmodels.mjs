@@ -15,6 +15,7 @@ import {
 import { createKnifeViewmodel, KNIFE_DRAW_TIME } from '../src/knife-viewmodel.js';
 import { createEquipMotion, createViewmodel } from '../src/viewmodel.js';
 import { buildWeaponModel } from '../src/viewmodel-weapons.js';
+import { createPistolShowcase } from '../src/pistol-showcase.js';
 
 function assertFiniteVec3(vec, label) {
   assert.ok(
@@ -71,7 +72,7 @@ function assertFiniteRigGeometry(root, label) {
 test('viewmodel-styles.js: STYLE_CATALOG has 3 entries per category, normalizeStyles sanitizes invalid input, STYLE_PRESETS normalize cleanly', () => {
   assert.deepEqual([...STYLE_IDS], ['tactical', 'luminous', 'shadow']);
 
-  for (const category of ['hand', 'knife', 'rifle', 'sniper']) {
+  for (const category of ['hand', 'knife', 'pistol', 'rifle', 'sniper']) {
     const entries = STYLE_CATALOG[category];
     assert.ok(Array.isArray(entries), `STYLE_CATALOG.${category} should be an array`);
     assert.equal(entries.length, 3, `STYLE_CATALOG.${category} should have exactly 3 entries`);
@@ -104,6 +105,7 @@ test('viewmodel-styles.js: STYLE_CATALOG has 3 entries per category, normalizeSt
       knife: DEFAULT_STYLES.knife,
       rifle: 'shadow',
       sniper: DEFAULT_STYLES.sniper,
+      pistol: DEFAULT_STYLES.pistol,
     },
   );
 
@@ -119,7 +121,7 @@ test('viewmodel-styles.js: STYLE_CATALOG has 3 entries per category, normalizeSt
   assert.deepEqual(loadStyles(), { ...DEFAULT_STYLES });
   assert.deepEqual(
     saveStyles({ hand: 'tactical', knife: 'bad', rifle: 'shadow', sniper: 'luminous' }),
-    { hand: 'tactical', knife: DEFAULT_STYLES.knife, rifle: 'shadow', sniper: 'luminous' },
+    { hand: 'tactical', knife: DEFAULT_STYLES.knife, rifle: 'shadow', sniper: 'luminous', pistol: DEFAULT_STYLES.pistol },
   );
 });
 
@@ -252,6 +254,188 @@ for (const kind of ['rifle', 'sniper']) {
   });
 }
 
+// Cast from opposite sides along the bore in weapon space. A nearby fingertip
+// marker alone cannot distinguish contact from a finger outside the guard.
+function checkTriggerContact(vm, y, label) {
+  vm.scene.updateMatrixWorld(true);
+  const trigger = vm.scene.getObjectByName('Trigger');
+  const pad = vm.scene.getObjectByName('RightIndexDIP').children.find(child => child.isMesh);
+  const body = trigger.parent;
+  function surface(mesh, sign) {
+    const origin = body.localToWorld(new THREE.Vector3(0, y, -.25 * sign));
+    const direction = new THREE.Vector3(0, 0, sign).transformDirection(body.matrixWorld);
+    const hit = new THREE.Raycaster(origin, direction).intersectObject(mesh, false)[0];
+    assert.ok(hit, `${label}: missed ${mesh === pad ? 'index pad' : 'trigger'} at y=${y}`);
+    return body.worldToLocal(hit.point).z;
+  }
+  const gap = 1000 * (surface(trigger, 1) - surface(pad, -1));
+  assert.ok(Math.abs(gap) <= .5, `${label}: signed pad-to-trigger gap ${gap.toFixed(3)} mm`);
+}
+
+// Scan both sides, top and rear: ignore hidden intersections, fail if two different finishes
+// compete for the frontmost depth. Fractional offsets avoid shared triangle edges.
+function checkPistolDepth(body) {
+  const ray = new THREE.Raycaster();
+  const hits = [];
+  body.updateWorldMatrix(true, true);
+  const box = new THREE.Box3();
+  const meshes = [];
+  body.traverseVisible(obj => {
+    if (!obj.isMesh) return;
+    meshes.push(obj);
+    box.expandByObject(obj);
+  });
+  assert.ok(box.getCenter(new THREE.Vector3()).length() < .001, 'off-center after switching styles');
+  let samples = 0;
+  for (const [axis, u, v, sign] of [['x','y','z',-1], ['x','y','z',1], ['y','x','z',-1], ['z','x','y',-1]]) {
+    ray.ray.direction.set(0, 0, 0)[axis] = sign;
+    ray.ray.origin[axis] = -sign * .4;
+    for (let a = box.min[u] + .00039; a < box.max[u]; a += .002) {
+      ray.ray.origin[u] = a;
+      for (let b = box.min[v] + .00071; b < box.max[v]; b += .002) {
+        ray.ray.origin[v] = b;
+        hits.length = 0;
+        ray.intersectObjects(meshes, false, hits);
+        if (!hits.length) continue;
+        samples++;
+        const front = hits[0];
+        const other = hits.find(h => h.object.material !== front.object.material);
+        if (other && other.distance - front.distance < .000002) {
+          assert.fail(`${body.name} coplanar finishes at ${front.point.toArray()}: ${front.object.material.color.getHexString()} / ${other.object.material.color.getHexString()}`);
+        }
+      }
+    }
+  }
+  assert.ok(samples > 2000, `${body.name}: empty depth scan`);
+}
+
+for (const pistol of STYLE_IDS) {
+  test(`armory pistol ${pistol}: depth separation, FPS materials and actions`, () => {
+    const vm = createPistolShowcase({ pistol: STYLE_IDS.find(id => id !== pistol), hand: pistol });
+    vm.update(.3, { inspecting: true });
+    vm.setStyles({ pistol, hand: pistol });
+    vm.reset();
+    vm.update(0, { isOrbit: true });
+    const muzzle = vm.scene.getObjectByName('Muzzle');
+    muzzle.updateWorldMatrix(true, false);
+    const slide = vm.scene.getObjectByName('Slide');
+    const mag = vm.scene.getObjectByName('Magazine');
+    const rest = mag.position.clone();
+    checkPistolDepth(muzzle.parent);
+    // Exercise the actual Three shader hooks: a missing chunk or a clock detached
+    // from the armory update loop must not silently turn the wave into a flat tint.
+    const clocks = new Set();
+    const finishes = new Set();
+    const litParts = {};
+    muzzle.parent.traverseVisible(mesh => {
+      if (!mesh.isMesh || !mesh.geometry.hasAttribute('flowLane')) return;
+      const lane = mesh.geometry.attributes.flowLane;
+      assert.equal(lane.count, mesh.geometry.attributes.position.count);
+      assert.ok(lane.array.every(Number.isFinite));
+      const mat = mesh.material;
+      litParts[mat.name] = (litParts[mat.name] ?? 0) + 1;
+      if (mat.name === 'Grille') assert.equal(new Set(lane.array).size, 1, 'one phase per blade');
+      assert.ok(!mat.transparent && mat.depthWrite && mat.depthTest);
+      if (finishes.has(mat)) return;
+      finishes.add(mat);
+      const source = THREE.ShaderLib[mat.isMeshPhysicalMaterial ? 'physical' : 'standard'];
+      const shader = { ...source, uniforms: {} };
+      mat.onBeforeCompile(shader);
+      assert.match(shader.vertexShader, /vLane = flowLane/);
+      assert.match(shader.fragmentShader, /totalEmissiveRadiance \+= pistolLight/);
+      clocks.add(shader.uniforms.pistolTime);
+    });
+    // Both flanks included. Reusing an insert material on the slide or grip must fail.
+    assert.deepEqual(litParts, {
+      tactical: { Grille: 12, AmberStrip: 2 },
+      luminous: { FrostTrim: 5, BlueTrim: 3, RingLip: 3 },
+      shadow: { RedTrim: 2, Vent: 12 },
+    }[pistol]);
+    assert.equal(clocks.size, 1);
+    const [flowClock] = clocks;
+    if (pistol === 'luminous') {
+      const rings = muzzle.parent.getObjectsByProperty('name', 'InductionRing');
+      assert.equal(rings.length, 3);
+      const phases = rings.map(ring => ring.children.find(m => m.material.name === 'RingLip').geometry.attributes.flowLane.getX(0));
+      assert.equal(new Set(phases).size, 3, 'stagger the three inner lips');
+      const core = muzzle.parent.getObjectByName('PlasmaCore').material;
+      assert.equal(core.uniforms.flowTime, flowClock);
+      assert.ok(core.depthWrite && core.depthTest && !core.transparent);
+    }
+    const before = flowClock.value;
+    vm.update(.04, { isOrbit: true });
+    assert.ok(Math.abs(flowClock.value - before - .04) < 1e-8);
+    vm.setFlowSpeed(0);
+    const paused = flowClock.value;
+    vm.update(.05);
+    assert.equal(flowClock.value, paused);
+    vm.setFlowSpeed(2);
+    vm.update(.05);
+    assert.ok(Math.abs(flowClock.value - paused - .1) < 1e-8);
+    const flame = muzzle.getObjectByName('MainFlameCone');
+    const smoke = vm.scene.getObjectByName('PistolAfterSmoke');
+    const spill = muzzle.children.find(obj => obj.isPointLight);
+    const age = flame.material.uniforms.age;
+    const orbit = { isOrbit: true };
+    vm.stepShot();
+    vm.update(.05, orbit);
+    const frame = age.value;
+    const orbitRadius = flame.parent.scale.x;
+    assert.ok(frame > 0 && flame.visible && spill.intensity > 0);
+    vm.update(.05, orbit);
+    assert.equal(age.value, frame, 'single frame holds while orbit camera moves');
+    vm.stepShot();
+    vm.update(.01, orbit);
+    assert.equal(age.value, frame * 2);
+    vm.setShotSpeed(.25);
+    vm.update(1 / 30, orbit);
+    assert.ok(Math.abs(age.value - frame * 3) < 1e-8);
+    vm.setShotSpeed(.5);
+    vm.update(.1, orbit);
+    assert.ok(!flame.visible && smoke.visible && spill.intensity === 0);
+    vm.setShotSpeed(1);
+    vm.update(.2);
+    assert.ok(!smoke.visible && !flame.parent.visible);
+    const sparks = flame.parent.children.find(child => child.isInstancedMesh);
+    const gas = muzzle.getObjectByName('PistolGasBloom');
+    assert.ok(!gas.visible);
+    vm.fire();
+    for (let tick = 1; tick <= 30; tick++) {
+      vm.update(1 / 120);
+      assert.ok(!sparks.visible, 'no floating spark streaks in FPS');
+      if (tick === 6) {
+        assert.ok(gas.visible && gas.material.uniforms.energy.value > .45, 'visible plume at 50 ms');
+        assert.ok(flame.parent.scale.x > 2 * orbitRadius);
+      }
+      if (tick >= 15) assert.ok(!gas.visible && !flame.parent.visible && spill.intensity === 0);
+    }
+    for (const hand of STYLE_IDS) {
+      vm.setStyles({ pistol, hand });
+      vm.update(.016);
+      checkTriggerContact(vm, -.047, `pistol:${pistol}x${hand}`);
+      vm.fire();
+      vm.update(.025);
+      assert.ok(slide.position.z > 0 && gas.visible && flame.parent.visible);
+      checkTriggerContact(vm, -.047, `pistol:${pistol}x${hand} recoil`);
+      vm.scene.traverseVisible(obj => {
+        if (!obj.isMesh) return;
+        const mat = obj.material;
+        assert.ok(mat.depthTest && mat.depthWrite === !mat.transparent, `${obj.name} depth policy`);
+        if (mat.isMeshStandardMaterial) assert.ok(mat.roughness >= .18, `${obj.name} specular aliasing`);
+        if (mat.map) assert.ok(mat.map.generateMipmaps && mat.map.minFilter === THREE.LinearMipmapLinearFilter);
+      });
+      vm.update(.25, { reload: .5 });
+      assert.ok(mag.position.y < rest.y - .1 && !flame.parent.visible && !smoke.visible);
+      vm.update(.25, { aim: true });
+      assert.ok(mag.position.equals(rest));
+      assert.equal(vm.inspect(), true);
+      vm.update(.3);
+      assertFiniteVec3(muzzle.getWorldPosition(new THREE.Vector3()), 'pistol inspect');
+      vm.reset();
+    }
+  });
+}
+
 test('createEquipMotion: smoothly transitions between rifle, sniper, and knife', () => {
   const models = {
     rifle: createViewmodel('rifle'),
@@ -361,11 +545,7 @@ test('all 6 firearms expose physical grip sockets (foregrip vs handguard), align
 
         const triggerFace = vm.scene.getObjectByName('TriggerFace');
         assert.ok(triggerFace, `${kind}:${weaponStyle} missing TriggerFace node`);
-        const trigW = triggerFace.getWorldPosition(new THREE.Vector3());
-        const idxCon = vm.scene.getObjectByName('RightIndexContact').getWorldPosition(new THREE.Vector3());
-        const idxTip = vm.scene.getObjectByName('RightIndexTip').getWorldPosition(new THREE.Vector3());
-        const idxTrigMm = Math.min(idxCon.distanceTo(trigW), idxTip.distanceTo(trigW)) * 1000;
-        assert.ok(idxTrigMm <= 25, `${kind}:${weaponStyle}x${handStyle} RightIndex too far from TriggerFace (${idxTrigMm.toFixed(1)}mm)`);
+        checkTriggerContact(vm, -.123, `${kind}:${weaponStyle}x${handStyle}`);
 
         // Right palm volar must face inward toward pistol grip (smaller body-local X than dorsal back).
         const body = vm.rig.children.find((c) => c.name?.startsWith('EQ-17') || c.name?.startsWith('NT-90'));
@@ -389,6 +569,9 @@ test('all 6 firearms expose physical grip sockets (foregrip vs handguard), align
           const bendDeg = THREE.MathUtils.radToDeg(Math.acos(THREE.MathUtils.clamp(forearmDir.dot(handDir), -1, 1)));
           assert.ok(bendDeg <= 40, `${kind}:${weaponStyle}x${handStyle} ${side} wrist bend ${bendDeg.toFixed(1)}deg exceeds 40deg`);
         }
+        vm.fire();
+        vm.update(1 / 60, { equip: 1, aim: true });
+        checkTriggerContact(vm, -.123, `${kind}:${weaponStyle}x${handStyle} recoil`);
       }
     }
   }

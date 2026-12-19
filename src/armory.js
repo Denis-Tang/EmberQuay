@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { createKnifeViewmodel } from './knife-viewmodel.js';
+import { createPistolShowcase } from './pistol-showcase.js';
 import { createViewmodel } from './viewmodel.js';
 import { createArticulatedHand, HAND_POSES, lerpHandPose } from './viewmodel-hands.js';
 import {
@@ -16,6 +17,7 @@ const { clamp, damp } = THREE.MathUtils;
 
 const CATEGORY_LABELS = {
   knife: '蝴蝶刀',
+  pistol: '手枪样枪',
   rifle: '未来步枪',
   sniper: '未来狙击枪',
   hands: '双手特写',
@@ -23,10 +25,18 @@ const CATEGORY_LABELS = {
 
 const ORBIT_PRESETS = {
   knife:  { yaw: -0.46, pitch: 0.22, dist: 0.64, minDist: 0.28, maxDist: 1.40, pedestalY: -0.34 },
+  pistol: { yaw: -1.27, pitch: 0.16, dist: 0.40, minDist: 0.16, maxDist: 1.10, pedestalY: -0.19 },
   rifle:  { yaw: -0.96, pitch: 0.16, dist: 1.48, minDist: 0.58, maxDist: 2.90, pedestalY: -0.44 },
   sniper: { yaw: -1.04, pitch: 0.14, dist: 2.08, minDist: 0.78, maxDist: 3.60, pedestalY: -0.50 },
   hands:  { yaw:  0.00, pitch: 0.24, dist: 0.62, minDist: 0.30, maxDist: 1.35, pedestalY: -0.32 },
 };
+
+const gunActions = [
+  { id: 'fire', label: '开火光效', key: '左键/Space' },
+  { id: 'aim', label: '瞄准姿态', key: '右键/V', toggle: true },
+  { id: 'reload', label: '换弹动画', key: 'R' },
+  { id: 'inspect', label: '检视武器', key: 'F', toggle: true },
+];
 
 const ACTION_CONFIG = {
   knife: [
@@ -35,12 +45,8 @@ const ACTION_CONFIG = {
     { id: 'slash', label: '轻挥连击', key: '左键/J' },
     { id: 'heavy', label: '爆发重刺', key: '右键/K' },
   ],
-  rifle: [
-    { id: 'fire', label: '开火光效', key: '左键/Space' },
-    { id: 'aim', label: '瞄准姿态', key: '右键/V', toggle: true },
-    { id: 'reload', label: '换弹动画', key: 'R' },
-    { id: 'inspect', label: '检视武器', key: 'F', toggle: true },
-  ],
+  rifle: gunActions,
+  pistol: gunActions,
   sniper: [
     { id: 'scope', label: '开镜效果预览', key: '右键/Z', toggle: true, featured: true },
     { id: 'fire', label: '开火光效', key: '左键/Space' },
@@ -521,12 +527,15 @@ function initArmory() {
   const paramView = params.get('view');
   const paramLight = params.get('lighting');
   const paramScope = params.get('scope') === '1';
+  const styles = loadStyles();
+  const pistol = params.get('pistol');
+  if (paramCat === 'pistol' && STYLE_CATALOG.pistol.some(item => item.id === pistol)) styles.pistol = pistol;
 
   const state = {
-    category: ['knife', 'rifle', 'sniper', 'hands'].includes(paramCat) ? paramCat : 'knife',
+    category: Object.hasOwn(CATEGORY_LABELS, paramCat) ? paramCat : 'knife',
     viewMode: paramView === 'orbit' ? 'orbit' : 'fps',
     lighting: paramLight === 'harbor' ? 'harbor' : 'cyber',
-    styles: loadStyles(),
+    styles,
     aiming: false,
     scopePreview: false,
     scopeZoom: 0,
@@ -549,6 +558,40 @@ function initArmory() {
   const knifeVM = createKnifeViewmodel({ handStyle: state.styles.hand, knifeStyle: state.styles.knife });
   const rifleVM = createViewmodel('rifle', { handStyle: state.styles.hand, weaponStyle: state.styles.rifle });
   const sniperVM = createViewmodel('sniper', { handStyle: state.styles.hand, weaponStyle: state.styles.sniper });
+  const pistolVM = createPistolShowcase(state.styles);
+  const guns = { rifle: rifleVM, sniper: sniperVM, pistol: pistolVM };
+  const flowToggle = document.getElementById('flow-toggle');
+  const flowSpeed = document.getElementById('flow-speed');
+  const flowRate = document.getElementById('flow-rate');
+  let flowPaused = false;
+  function syncFlow() {
+    pistolVM.setFlowSpeed(flowPaused ? 0 : flowSpeed.valueAsNumber);
+    flowRate.value = `${flowSpeed.value}×`;
+    flowToggle.textContent = flowPaused ? '继续流光' : '暂停流光';
+    flowToggle.setAttribute('aria-pressed', String(flowPaused));
+  }
+  flowToggle.addEventListener('click', () => { flowPaused = !flowPaused; syncFlow(); });
+  flowSpeed.addEventListener('input', syncFlow);
+  const shotControls = document.getElementById('pistol-shot-controls');
+  const speedButtons = [...shotControls.querySelectorAll('[data-shot-speed]')];
+  let shotSpeed = 1;
+  function setShotSpeed(speed) {
+    shotSpeed = speed;
+    pistolVM.setShotSpeed(speed);
+    for (const btn of speedButtons) {
+      const selected = Number(btn.dataset.shotSpeed) === speed;
+      btn.classList.toggle('is-active', selected);
+      btn.setAttribute('aria-pressed', String(selected));
+    }
+  }
+  for (const btn of speedButtons) {
+    btn.addEventListener('click', () => {
+      const speed = Number(btn.dataset.shotSpeed);
+      if (speed === 0) triggerAction('step');
+      else setShotSpeed(speed);
+    });
+  }
+  document.getElementById('pistol-fire').addEventListener('click', () => triggerAction('fire'));
   const handsShow = createHandsShowcase(state.styles.hand);
 
   const orbitCamera = new THREE.PerspectiveCamera(40, 16 / 9, 0.02, 40);
@@ -592,6 +635,15 @@ function initArmory() {
   const actionBar = document.getElementById('action-bar');
   const orbitStrip = document.getElementById('orbit-strip');
   const autoSpinBtn = document.getElementById('orbit-autospin-btn');
+  const gripBtn = document.getElementById('orbit-grip-btn');
+  let showGrip = params.get('grip') === '1';
+  function setGrip(on) {
+    showGrip = on;
+    gripBtn.setAttribute('aria-pressed', String(on));
+    gripBtn.textContent = on ? '仅看枪身' : '查看握姿';
+    if (state.category === 'pistol' && state.viewMode === 'orbit') resetOrbitToCategory(true);
+  }
+  gripBtn.addEventListener('click', () => setGrip(!showGrip));
   const orbitResetBtn = document.getElementById('orbit-reset-btn');
   const toastEl = document.getElementById('armory-toast');
   const toastText = document.getElementById('armory-toast-text');
@@ -617,6 +669,7 @@ function initArmory() {
     document.body.dataset.lighting = state.lighting;
     studio.setLighting(state.lighting);
     knifeVM.setLighting(state.lighting);
+    pistolVM.setLighting(state.lighting);
     rifleVM.setLighting(state.lighting);
     sniperVM.setLighting(state.lighting);
     handsShow.setLighting(state.lighting);
@@ -629,6 +682,7 @@ function initArmory() {
     knifeVM.setStyles({ hand: state.styles.hand, knife: state.styles.knife });
     rifleVM.setStyles({ hand: state.styles.hand, weapon: state.styles.rifle });
     sniperVM.setStyles({ hand: state.styles.hand, weapon: state.styles.sniper });
+    pistolVM.setStyles(state.styles);
     handsShow.setStyle(state.styles.hand);
     scopeOverlay?.setStyle(state.styles.sniper);
   }
@@ -660,7 +714,9 @@ function initArmory() {
   }
 
   function resetOrbitToCategory(snap = false) {
-    const preset = ORBIT_PRESETS[state.category];
+    const preset = state.category === 'pistol' && showGrip
+      ? { yaw: 1.77, pitch: -.10, dist: .29 }
+      : ORBIT_PRESETS[state.category];
     orbit.targetYaw = preset.yaw;
     orbit.targetPitch = preset.pitch;
     orbit.targetDist = preset.dist;
@@ -721,6 +777,9 @@ function initArmory() {
     state.gunInspectRemaining = 0;
     state.firingHeld = false;
     document.body.dataset.category = cat;
+    document.getElementById('pistol-flow-controls').hidden = cat !== 'pistol';
+    shotControls.hidden = cat !== 'pistol';
+    gripBtn.hidden = cat !== 'pistol';
 
     for (const btn of categoryButtons) {
       const active = btn.dataset.category === cat;
@@ -730,15 +789,12 @@ function initArmory() {
 
     if (cat === 'knife') {
       knifeVM.draw();
-    } else if (cat === 'rifle') {
-      rifleVM.reset();
-    } else if (cat === 'sniper') {
-      sniperVM.reset();
+    } else if (guns[cat]) {
+      guns[cat].reset();
     }
 
-    if (state.viewMode === 'orbit') {
-      resetOrbitToCategory(true);
-    }
+    if (cat === 'pistol') setGrip(showGrip);
+    else if (state.viewMode === 'orbit') resetOrbitToCategory(true);
 
     renderWeaponStylePicker();
     renderInfoCard();
@@ -774,6 +830,7 @@ function initArmory() {
         preset &&
         preset.styles.hand === state.styles.hand &&
         preset.styles.knife === state.styles.knife &&
+        preset.styles.pistol === state.styles.pistol &&
         preset.styles.rifle === state.styles.rifle &&
         preset.styles.sniper === state.styles.sniper;
       btn.classList.toggle('is-active', Boolean(match));
@@ -879,16 +936,23 @@ function initArmory() {
       else if (actionId === 'inspect') knifeVM.inspect();
       else if (actionId === 'slash') knifeVM.slash();
       else if (actionId === 'heavy') knifeVM.heavySlash();
-    } else if (state.category === 'rifle' || state.category === 'sniper') {
-      const vm = state.category === 'sniper' ? sniperVM : rifleVM;
-      if (actionId === 'scope' && state.category === 'sniper') {
+    } else if (guns[state.category]) {
+      const vm = guns[state.category];
+      if (actionId === 'step' && vm === pistolVM) {
+        if (state.reloading) return;
+        state.gunInspectRemaining = 0;
+        setShotSpeed(0);
+        pistolVM.stepShot();
+      } else if (actionId === 'scope' && state.category === 'sniper') {
         setScopePreview(!state.scopePreview);
       } else if (actionId === 'fire') {
         if (state.category === 'sniper') {
           fireArmorySniper();
         } else {
+          if (state.category === 'pistol' && state.reloading) return;
           state.gunInspectRemaining = 0;
           vm.fire();
+          if (vm === pistolVM && shotSpeed === 0) pistolVM.stepShot();
         }
       } else if (actionId === 'aim') {
         if (state.scopePreview) setScopePreview(false, { silent: true });
@@ -948,9 +1012,9 @@ function initArmory() {
       let active = false;
       if (state.category === 'knife' && id === 'inspect') active = knifeInspecting;
       else if (state.category === 'sniper' && id === 'scope') active = state.scopePreview;
-      else if ((state.category === 'rifle' || state.category === 'sniper') && id === 'aim') active = state.aiming && !state.scopePreview;
-      else if ((state.category === 'rifle' || state.category === 'sniper') && id === 'reload') active = state.reloading;
-      else if ((state.category === 'rifle' || state.category === 'sniper') && id === 'inspect') active = state.gunInspectRemaining > 0;
+      else if (guns[state.category] && id === 'aim') active = state.aiming && !state.scopePreview;
+      else if (guns[state.category] && id === 'reload') active = state.reloading;
+      else if (guns[state.category] && id === 'inspect') active = state.gunInspectRemaining > 0;
       else if (state.category === 'hands' && id === `pose:${state.handPose}`) active = true;
       btn.classList.toggle('is-active', active);
     }
@@ -1012,9 +1076,9 @@ function initArmory() {
     if (e.button === 0) {
       if (state.category === 'knife') {
         triggerAction('slash');
-      } else if (state.category === 'rifle' || state.category === 'sniper') {
+      } else if (guns[state.category]) {
         triggerAction('fire');
-        state.firingHeld = true;
+        state.firingHeld = state.category !== 'pistol';
         state.fireCooldown = state.category === 'sniper' ? 0.94 : 0.115;
       } else if (state.category === 'hands') {
         const poses = ACTION_CONFIG.hands.map((a) => a.pose);
@@ -1026,7 +1090,7 @@ function initArmory() {
         triggerAction('heavy');
       } else if (state.category === 'sniper') {
         triggerAction('scope');
-      } else if (state.category === 'rifle') {
+      } else if (guns[state.category]) {
         triggerAction('aim');
       }
     }
@@ -1102,11 +1166,11 @@ function initArmory() {
       else if (key === 'f') triggerAction('inspect');
       else if (key === 'j') triggerAction('slash');
       else if (key === 'k') triggerAction('heavy');
-    } else if (state.category === 'rifle' || state.category === 'sniper') {
+    } else if (guns[state.category]) {
       if (e.code === 'Space') {
         e.preventDefault();
         if (!e.repeat) triggerAction('fire');
-        state.firingHeld = true;
+        state.firingHeld = state.category !== 'pistol';
       } else if (key === 'z' && state.category === 'sniper') {
         triggerAction('scope');
       } else if (key === 'escape' && state.scopePreview) {
@@ -1165,6 +1229,7 @@ function initArmory() {
     renderer.setSize(viewportW, viewportH, false);
     studio.resize(aspect);
     knifeVM.resize(aspect);
+    pistolVM.resize(aspect);
     rifleVM.resize(aspect);
     sniperVM.resize(aspect);
     handsShow.resize(aspect);
@@ -1192,6 +1257,7 @@ function initArmory() {
       const narrow = clamp(aspect / 1.55, 0.48, 1.0);
       return out.set(0.18 * narrow, -0.14, -0.43);
     }
+    if (state.category === 'pistol') return out.set(0, 0, 0);
     if (state.category === 'rifle') {
       const narrow = clamp(aspect / 1.45, 0.58, 1.06);
       const baseX = state.aiming ? 0 : 0.315 * narrow - 0.025;
@@ -1234,6 +1300,7 @@ function initArmory() {
   window.__ARMORY__ = {
     setCategory,
     setViewMode,
+    setGrip,
     setScopePreview: (on) => setScopePreview(Boolean(on), { silent: true }),
     setLighting: (mode) => {
       state.lighting = mode === 'harbor' ? 'harbor' : 'cyber';
@@ -1347,8 +1414,11 @@ function initArmory() {
       knifeVM.update(dt, { moving: 0, grounded: true, lookX, lookY, raise: 1, stow: 0 });
       activeScene = knifeVM.scene;
       activeFpsCam = knifeVM.camera;
-    } else if (state.category === 'rifle') {
-      rifleVM.update(dt, {
+    } else if (guns[state.category]) {
+      const vm = guns[state.category];
+      vm.update(dt, {
+        isOrbit, showGrip,
+        inspecting: state.gunInspectRemaining > 0,
         moving: 0,
         grounded: true,
         aim: state.aiming,
@@ -1359,22 +1429,8 @@ function initArmory() {
         equip: 1,
         stow: 0,
       });
-      activeScene = rifleVM.scene;
-      activeFpsCam = rifleVM.camera;
-    } else if (state.category === 'sniper') {
-      sniperVM.update(dt, {
-        moving: 0,
-        grounded: true,
-        aim: state.aiming,
-        lookX,
-        lookY,
-        raise: 1,
-        reload: reloadProgress,
-        equip: 1,
-        stow: 0,
-      });
-      activeScene = sniperVM.scene;
-      activeFpsCam = sniperVM.camera;
+      activeScene = vm.scene;
+      activeFpsCam = vm.camera;
     } else {
       handsShow.update(dt, { parallaxX: cursor.normX, parallaxY: cursor.normY, isOrbit });
       activeScene = handsShow.scene;

@@ -2,6 +2,7 @@
 // Same safety contract as bench-gpu.mjs: no window, no OS input, pointer lock fails the run.
 //
 //   node scripts/capture-quality-shots.mjs --out DIR [--quality high] [--size 1920x1080] [--maps all]
+//   npm run shots -- --pistols --out DIR --size 1280x720  (armory, no map comparison)
 // Then: python scripts/compare-shots.py BASE_DIR CANDIDATE_DIR
 import { existsSync } from 'node:fs';
 import { mkdir, writeFile } from 'node:fs/promises';
@@ -12,11 +13,11 @@ import { gateMaps } from './gate-maps.mjs';
 
 const { chromium } = createRequire(import.meta.url)('playwright-core');
 const { values: opt } = parseArgs({ options: {
-  out: { type: 'string' }, quality: { type: 'string', default: 'high' },
+  pistols: { type: 'boolean' }, out: { type: 'string' }, quality: { type: 'string', default: 'high' },
   size: { type: 'string', default: '1920x1080' }, maps: { type: 'string' },
 } });
 if (!opt.out) throw new Error('--out is required');
-const selectedMaps = gateMaps(opt.maps);
+const selectedMaps = opt.pistols ? ['armory'] : gateMaps(opt.maps);
 if (existsSync(opt.out)) throw new Error(`refusing to overwrite existing evidence: ${opt.out}`);
 const [width, height] = opt.size.split('x').map(Number);
 const executablePath = [process.env.BROWSER_PATH, 'C:/Program Files/Google/Chrome/Application/chrome.exe',
@@ -31,7 +32,7 @@ const url = new URL(server.resolvedUrls.local[0]).origin;
 let browser;
 const index = { quality: opt.quality, width, height, shots: [] };
 try {
-  browser = await chromium.launch({ executablePath, headless: true });
+  browser = await chromium.launch({ executablePath, headless: true, args: ['--mute-audio'] });
   await mkdir(opt.out, { recursive: true });
   for (const map of selectedMaps) {
     const context = await browser.newContext({ viewport: { width, height }, deviceScaleFactor: 1, reducedMotion: 'reduce' });
@@ -45,16 +46,49 @@ try {
     const page = await context.newPage();
     const errors = [];
     page.on('pageerror', e => errors.push(e.message));
-    await page.goto(`${url}/?map=${map}&verify&stepped`, { waitUntil: 'domcontentloaded' });
-    await page.waitForFunction(() => window.__ember?.snapshot().ready, undefined, { timeout: 60000 });
-    await page.addStyleTag({ content: '#app > :not(canvas){visibility:hidden!important}' });
-    for (const [name, weapon] of views) {
-      const snap = await page.evaluate(([n, w]) => { __ember.inspect(n, w); __ember.step(24); return __ember.snapshot(); }, [name, weapon]);
-      if (snap.district !== map) throw new Error(`Expected ${map}, loaded ${snap.district}`);
-      const file = `${map}-${name}.png`;
-      await page.locator('canvas.game-canvas').screenshot({ path: `${opt.out}/${file}`, animations: 'disabled' });
-      index.shots.push({ map, name, file, quality: snap.quality, viewport: snap.viewport, stats: snap.stats });
-      console.log(`${file} ${snap.quality} ${snap.viewport.join('x')} calls ${snap.stats.calls} tris ${snap.stats.triangles}`);
+    if (opt.pistols) {
+      page.on('console', msg => {
+        if (msg.type() === 'error' && /WebGL|Shader Error/i.test(msg.text())) errors.push(msg.text());
+      });
+      await page.goto(`${url}/armory.html?category=pistol&view=orbit`);
+      await page.waitForFunction(() => window.__ARMORY__?.getState().category === 'pistol');
+      await page.addStyleTag({ content: '.armory-ui { display: none !important }' });
+      for (const view of ['orbit', 'grip', 'fps']) {
+        for (const style of ['tactical', 'luminous', 'shadow']) {
+          await page.evaluate(async ([view, style]) => {
+            __ARMORY__.setViewMode(view === 'grip' ? 'orbit' : view);
+            __ARMORY__.setGrip(view === 'grip');
+            __ARMORY__.setStyles({ pistol: style, hand: style });
+            await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+          }, [view, style]);
+          // Fixed 120 Hz steps: ignition, FPS recoil peak and post-flame residue.
+          const exposures = view === 'orbit' ? { '': 0, '-flow': 0, '-shot': 1 }
+            : view === 'grip' ? { '': 0 } : { '': 0, '-shot': 1, '-50ms': 5, '-125ms': 9 };
+          for (const [suffix, steps] of Object.entries(exposures)) {
+            if (suffix === '-flow') await page.waitForTimeout(450);
+            if (steps) await page.evaluate(async count => {
+              for (let i = 0; i < count; i++) __ARMORY__.triggerAction('step');
+              await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+            }, steps);
+            const file = `pistol-${style}-${view}${suffix}.png`;
+            await page.screenshot({ path: `${opt.out}/${file}` });
+            index.shots.push({ view, style, file });
+            console.log(file);
+          }
+        }
+      }
+    } else {
+      await page.goto(`${url}/?map=${map}&verify&stepped`, { waitUntil: 'domcontentloaded' });
+      await page.waitForFunction(() => window.__ember?.snapshot().ready, undefined, { timeout: 60000 });
+      await page.addStyleTag({ content: '#app > :not(canvas){visibility:hidden!important}' });
+      for (const [name, weapon] of views) {
+        const snap = await page.evaluate(([n, w]) => { __ember.inspect(n, w); __ember.step(24); return __ember.snapshot(); }, [name, weapon]);
+        if (snap.district !== map) throw new Error(`Expected ${map}, loaded ${snap.district}`);
+        const file = `${map}-${name}.png`;
+        await page.locator('canvas.game-canvas').screenshot({ path: `${opt.out}/${file}`, animations: 'disabled' });
+        index.shots.push({ map, name, file, quality: snap.quality, viewport: snap.viewport, stats: snap.stats });
+        console.log(`${file} ${snap.quality} ${snap.viewport.join('x')} calls ${snap.stats.calls} tris ${snap.stats.triangles}`);
+      }
     }
     if (await page.evaluate(() => window.__pointerLockAttempts)) throw new Error('pointer lock requested');
     if (errors.length) throw new Error(errors.join(' | '));

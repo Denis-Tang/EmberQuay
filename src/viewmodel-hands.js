@@ -530,6 +530,64 @@ function buildThenarBlendGeometry(mirror = 1) {
   return loftRings(rings, { capStart: true, capEnd: true });
 }
 
+// Support glove: a single continuous gusset from the palm heel to the first
+// thumb knuckle. Blend the base into the palm, not into a second static finger.
+function supportThenar(base) {
+  // Distance up the metacarpal, radial thickness, depth, palm inset, web flare (mm).
+  const rings = [
+    [-13, 13, 12, 18, 0], [-8, 18, 16, 13, 1], [0, 21, 18, 8, 3],
+    [9, 21, 18, 5, 7], [18, 20, 17, 3, 11], [27, 18, 15, 1, 13],
+    [34, 16, 13, 0, 11], [40, 13.7, 11.8, 0, 6], [44, 12.4, 11, 0, 2],
+    [48, 11.6, 10.2, 0, 0], [51, 9, 8, 0, 0],
+  ];
+  const count = 24;
+  const circle = Array.from({length:count}, (_, i) => {
+    const a = i/count * Math.PI*2;
+    return [Math.cos(a), Math.sin(a)];
+  });
+  const geometry = fixLoftCapWinding(loftRings(rings.map(() => circle.map(() => [0,0,0]))), rings.length, count);
+  const positions = geometry.attributes.position;
+  positions.setUsage(THREE.DynamicDrawUsage);
+  geometry.attributes.normal.setUsage(THREE.DynamicDrawUsage);
+  const up = new THREE.Vector3(0,1,0), axis = new THREE.Vector3(), p = new THREE.Vector3();
+  const swing = new THREE.Quaternion(), q = new THREE.Quaternion(), last = new THREE.Quaternion(0,0,0,0);
+  // Ignore twist about the metacarpal: it should not wind the web around the thumb.
+  function update() {
+    if (last.equals(base.quaternion)) return;
+    last.copy(base.quaternion);
+    swing.setFromUnitVectors(up, axis.copy(up).applyQuaternion(last));
+    let index = 0;
+    for (const [y,rx,rz,inset,web] of rings) {
+      q.identity().slerp(swing, THREE.MathUtils.smoothstep(y,-13,31));
+      for (let i=0;i<=count;i++) {
+        const [x,z] = circle[i%count];
+        const fold = web * Math.max(0, .92*z-.39*x);
+        p.set(x*rx,0,z*rz).applyQuaternion(q).addScaledVector(y<0 ? up : axis,y);
+        p.x -= inset + fold*.22;
+        p.y += fold*.94;
+        p.z += inset*.6 + fold;
+        p.multiplyScalar(.001).add(base.position);
+        positions.setXYZ(index++,p.x,p.y,p.z);
+      }
+    }
+    positions.setXYZ(index++, base.position.x-.018, base.position.y-.013, base.position.z+.0108);
+    p.copy(base.position).addScaledVector(axis,.051);
+    positions.setXYZ(index,p.x,p.y,p.z);
+    positions.needsUpdate = true;
+    geometry.computeVertexNormals();
+    const normals = geometry.attributes.normal;
+    for (let i=0; i<rings.length; i++) {
+      const k = i*(count+1);
+      p.fromBufferAttribute(normals,k).add(axis.fromBufferAttribute(normals,k+count)).normalize();
+      normals.setXYZ(k,p.x,p.y,p.z);
+      normals.setXYZ(k+count,p.x,p.y,p.z);
+    }
+    geometry.computeBoundingSphere();
+    if (geometry.boundingBox) geometry.computeBoundingBox();
+  }
+  return {geometry, update};
+}
+
 // Lightweight zero-dependency indexed BufferGeometry merger for same-material static sub-parts.
 function mergeStaticGeos(geos) {
   let totalVerts = 0;
@@ -1244,7 +1302,7 @@ export function lerpHandPose(a, b, t, out = {}) {
 }
 
 // Create one fully articulated anatomical hand + sculpted forearm sleeve.
-export function createArticulatedHand({ side = 'right', style = 'shadow', clock = { value: 0 }, sleeveParent = null, extendForearm = false }) {
+export function createArticulatedHand({ side = 'right', style = 'shadow', clock = { value: 0 }, sleeveParent = null, extendForearm = false, supportHand = false }) {
   // Anatomical right-hand rule: +Y distal, +Z dorsal => Right hand radial (thumb) is -X; Left hand radial (thumb) is +X.
   const mirror = side === 'right' ? -1 : 1;
   const label = side === 'right' ? 'Right' : 'Left';
@@ -1698,11 +1756,6 @@ export function createArticulatedHand({ side = 'right', style = 'shadow', clock 
     digits[spec.name] = { mcp, pip, dip, tipMarker, contactMarker };
   }
 
-  // Smooth anatomical thenar eminence bridging lower radial palm into forward-sloping thumb metacarpal.
-  const thenarMesh = new THREE.Mesh(buildThenarBlendGeometry(mirror), pal.palm);
-  thenarMesh.name = `${label}ThenarEminence`;
-  root.add(thenarMesh);
-
   // Articulated 3-segment Thumb (true carpal CMC anchor -> rounded MCP -> rounded IP).
   const thumbBase = new THREE.Group();
   thumbBase.name = `${label}ThumbRadial`;
@@ -1710,8 +1763,11 @@ export function createArticulatedHand({ side = 'right', style = 'shadow', clock 
   root.add(thumbBase);
 
   const metaLen = 0.044;
-  const tMeta = new THREE.Mesh(buildPhalanxGeometry(0.0165, 0.0122, metaLen, 0.90), pal.palm);
-  thumbBase.add(tMeta);
+  const gusset = supportHand && side === 'left' ? supportThenar(thumbBase) : null;
+  const thenarMesh = new THREE.Mesh(gusset?.geometry ?? buildThenarBlendGeometry(mirror), pal.palm);
+  thenarMesh.name = `${label}ThenarEminence`;
+  root.add(thenarMesh);
+  if (!gusset) thumbBase.add(new THREE.Mesh(buildPhalanxGeometry(0.0165, 0.0122, metaLen, 0.90), pal.palm));
 
   const mcpCap = new THREE.Mesh(
     new THREE.SphereGeometry(0.0122, 16, 12),
@@ -1986,6 +2042,7 @@ export function createArticulatedHand({ side = 'right', style = 'shadow', clock 
       thumbBase.rotation.set(-t.cmcX, t.cmcY * mirror, t.cmcZ * mirror, 'YXZ');
       thumbMcp.rotation.set(-t.mcp, (t.mcpOpp || 0) * mirror, (t.mcpRoll || 0) * mirror, 'YXZ');
       thumbIp.rotation.set(-t.ip, 0, 0);
+      gusset?.update();
     }
   }
 

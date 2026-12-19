@@ -194,6 +194,24 @@ function carbine(builder, chest, pal) {
   return b.finish();
 }
 
+function buildSidearm(builder, parent, pal) {
+  // Compact prop and both gloves share one draw; the gloves follow the character palette.
+  const b = builder(parent, 'Remote compact sidearm and grip contacts', .61), q = b.part;
+  const dark = 0x2c3137, metal = 0x646d76, glove = pal.glovePalm;
+  const palmMaterial = pal.archetype === 'tactical' ? LEATHER : CARBON;
+  q('pad', metal, 0, .023, .022, .051, .040, .190, 0, 0, 0, METAL);
+  q('box', dark, 0, .024, .117, .028, .026, .006, 0, 0, 0, POLYMER);
+  q('pad', dark, 0, -.007, .018, .046, .027, .162, 0, 0, 0, POLYMER);
+  q('pad', dark, 0, -.066, -.046, .041, .112, .062, .24, 0, 0, RUBBER);
+  q('box', 0x88806c, 0, .045, -.057, .021, .009, .024, 0, 0, 0, METAL);
+  b.piping(dark, [[0, -.018, .053], [0, -.056, .043], [0, -.062, .006], [0, -.032, -.017]], .006, POLYMER);
+  q('soft', glove, -.024, -.067, -.052, .051, .078, .070, .24, 0, -.18, palmMaterial);
+  q('pad', pal.gloveBack, -.044, -.058, -.048, .015, .043, .042, .24, 0, -.18, POLYMER);
+  q('soft', glove, .023, -.066, -.035, .052, .065, .077, .17, 0, .26, palmMaterial);
+  b.piping(glove, [[.034, -.055, -.041], [.033, -.047, -.017], [.018, -.044, .017], [-.005, -.049, .018]], .008, palmMaterial);
+  return b.finish();
+}
+
 function remoteKnife(builder, chest, pal) {
   const b = builder(chest, 'Remote field knife and grip', .60), q = b.part;
   const arch = pal.archetype ?? 'tactical';
@@ -222,6 +240,7 @@ function remoteKnife(builder, chest, pal) {
 
 export function createBotModelKit() {
   const { builder, material, dispose: disposeParts } = createBotGeometry(); const suits = [];
+  const pistolTemplates = new Map();
   const flashGeo = new THREE.OctahedronGeometry(.5), amber = new THREE.MeshBasicMaterial({ color: 0xffbf70, toneMapped: false }), white = new THREE.MeshBasicMaterial({ color: 0xfff1ce, toneMapped: false });
   const flashMeshes = [new THREE.Mesh(flashGeo, amber), new THREE.Mesh(flashGeo, white)];
 
@@ -237,9 +256,11 @@ export function createBotModelKit() {
     const head = node(chest, 'head'); head.position.copy(headBase).y -= anchor; headwear(builder, head, pal, i);
     fieldLoadout(builder, chest, waist, pal, i);
     const gun = carbine(builder, chest, pal), flashSocket = node(gun, 'visual muzzle'); flashSocket.position.set(0, .021, .498);
-    let knife = null, offhand = null;
+    let knife = null, pistol = null, offhand = null;
     if (remote) {
       knife = remoteKnife(builder, chest, pal);
+      if (!pistolTemplates.has(pal)) pistolTemplates.set(pal, buildSidearm(builder, new THREE.Group(), pal));
+      pistol = pistolTemplates.get(pal).clone(); pistol.visible = false; chest.add(pistol);
     }
     // Non-rendered gameplay hit/muzzle trace anchors aligned tightly with visual eyes/skull & muzzle.
     const traceChest = node(body, 'legacy trace chest'), traceHead = node(traceChest, 'legacy trace head'), traceGun = node(traceChest, 'legacy trace prop');
@@ -283,7 +304,7 @@ export function createBotModelKit() {
     const footwork = createFootwork(frame); let movingPose = false;
 
     function pose({ stride = 0, gait = 0, legYaw = 0, aim = 0, pitch = 0, recoil = 0, flashTime = 0, idle = 0, motion = false, dt = 0, weapon = 'rifle', slash = 0, crouch = 0 } = {}) {
-      const blade = knife && weapon === 'knife';
+      const blade = knife && weapon === 'knife', sidearm = pistol && weapon === 'pistol';
       const g = clamp(gait, 0, 1), c = clamp(crouch, 0, 1), sway = Math.sin(stride), wave = Math.cos(stride);
       const bounce = Math.abs(sway);
 
@@ -388,16 +409,30 @@ export function createBotModelKit() {
         traceChest.position.y = chest.position.y;
       } else { footwork.clear(); pelvisOffset.set(0, 0, 0); }
 
-      if (knife) {
-        gun.visible = !blade; knife.visible = offhand.visible = blade;
+      const held = sidearm ? pistol : gun;
+      if (remote) {
+        gun.visible = !blade && !sidearm; knife.visible = offhand.visible = blade; pistol.visible = sidearm;
         if (blade) {
           gun.position.set(-.11, .29 + slash * .10, .24 + slash * .16);
           gun.rotation.set(.12 - pitch + slash * .16, .36 - slash * 1.04, -.12 - slash * .30);
           knife.position.copy(gun.position); knife.rotation.copy(gun.rotation);
+        } else if (sidearm) {
+          // Both wrists converge on the grip and follow the compact weapon's recoil.
+          pistol.position.copy(gun.position);
+          pistol.position.x += .070; pistol.position.y += .020 + recoil * .018; pistol.position.z += .143;
+          pistol.rotation.copy(gun.rotation);
+          pistol.rotation.x -= .145 * (1 - aim) + recoil * .18;
+          pistol.rotation.y -= .105 * (1 - aim) + .075 * g;
+          pistol.rotation.z += .025;
+        }
+        if (flashSocket.parent !== held) {
+          held.add(flashSocket);
+          flashSocket.position.set(0, sidearm ? .024 : .021, sidearm ? .120 : .498);
+          flashSocket.scale.setScalar(sidearm ? .60 : 1);
         }
       }
 
-      inverseWaist.copy(waist.quaternion).invert(); gun.updateMatrix();
+      inverseWaist.copy(waist.quaternion).invert(); held.updateMatrix();
       for (const { s, upper, lower, thigh, shin, foot, elbowFlex, kneeFlex, ankle, ul, ll, tl, sl } of limbs) {
         const t = stride + (s < 0 ? Math.PI : 0), cycle = Math.sin(t), step = Math.cos(t), swing = Math.max(0, cycle);
         const lift = g * .165 * Math.pow(swing, 1.35), roll = g * (.35 * swing + .22 * Math.min(0, step) * Math.min(1, -cycle * 2));
@@ -449,7 +484,8 @@ export function createBotModelKit() {
         // Right firing arm (-X): elbow hangs naturally ~40° downward-outward;
         // Left support arm (+X): mid-handguard grip keeps left elbow naturally bent (~66°-70°).
         if (blade && s > 0) hand.set(.254, .124 + .046 * c + .035 * g, .238 + .082 * g * wave);
-        else hand.set(s < 0 ? -.031 : .029, s < 0 ? -.071 : -.042, s < 0 ? -.081 : .100).applyMatrix4(gun.matrix);
+        else if (sidearm) hand.set(s < 0 ? -.035 : .036, s < 0 ? -.073 : -.069, s < 0 ? -.080 : -.064).applyMatrix4(held.matrix);
+        else hand.set(s < 0 ? -.031 : .029, s < 0 ? -.071 : -.042, s < 0 ? -.081 : .100).applyMatrix4(held.matrix);
         axis.subVectors(hand, upper.position); const reach = clamp(axis.length(), Math.abs(ul - ll) + .001, ul + ll - .0002); axis.normalize();
         bend.set(s < 0 ? -.52 : .24, s < 0 ? -.82 : -.94, s < 0 ? -.26 : .14).addScaledVector(axis, -bend.dot(axis)).normalize();
         const proj = (ul * ul - ll * ll + reach * reach) / (2 * reach);
@@ -459,7 +495,7 @@ export function createBotModelKit() {
         elbowFlex.position.copy(lower.position); elbowFlex.quaternion.slerpQuaternions(upper.quaternion, lower.quaternion, .5);
         suit.morphTargetInfluences[fold] = THREE.MathUtils.smoothstep(1 - dir.dot(axis.copy(lower.position).sub(upper.position).normalize()), s < 0 ? .85 : .04, s < 0 ? 1.85 : .58);
       }
-      flash.visible = core.visible = flashTime > 0; flash.rotation.z = idle * 35; core.rotation.z = -idle * 25;
+      flash.visible = core.visible = !blade && flashTime > 0; flash.rotation.z = idle * 35; core.rotation.z = -idle * 25;
     }
 
     function collapse(direction, amount, sink = 0) { fall.quaternion.setFromAxisAngle(direction ?? RX, amount); fall.position.y = .9 - .727 * (1 - Math.cos(amount)) - sink; }

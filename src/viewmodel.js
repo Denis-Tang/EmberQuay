@@ -10,7 +10,7 @@ const clamp = THREE.MathUtils.clamp;
 const mix = THREE.MathUtils.lerp;
 const ramp = (a, b, x) => THREE.MathUtils.smoothstep(x, a, b);
 
-const HOLSTER_TIME = { rifle: 0.11, sniper: 0.13, knife: 0.10 };
+const HOLSTER_TIME = { rifle: 0.11, sniper: 0.13, knife: 0.10, pistol: 0.10 };
 const INSPECT_DURATION = 2.6;
 
 // Presentation only: gameplay selects immediately, but the rendered rig changes below the frame.

@@ -199,6 +199,30 @@ for (const [reason, change] of Object.entries({
   assert.throws(() => verifyShards(files, revision));
 });
 
+test('first-person shard rejects a missing sidearm pose, a flaring flow insert and an unstable ADS shot', () => {
+  const id = planShards().find(s => s.runs.some(r => r.gate === 'viewmodel')).id;
+  const files = () => evidence().filter(f => f.id === id);
+  const check = f => verifyShards(f, revision, {partial:[id]});
+  assert.ok(check(files()).viewmodel > 0);
+  const sidearm = row => row.label === 'pistol/luminous/shadow' && row.lighting === 'harbor';
+
+  const missing = files();
+  const samples = rows(missing, 'viewmodel');
+  const index = samples.findIndex(row => sidearm(row) && row.name === 'smoke');
+  assert.ok(index >= 0);
+  samples.splice(index, 1);
+  assert.throws(() => check(missing), /Missing viewmodel sample.*pistol\/luminous\/shadow.*smoke/);
+
+  const flash = files();
+  Object.assign(rows(flash, 'viewmodel').find(row => sidearm(row) && row.name === 'aim-fire'), {spikes:17, local:17, peak:70});
+  assert.throws(() => check(flash), /Invalid or unstable viewmodel sample.*pistol\/luminous\/shadow.*aim-fire/);
+
+  const flow = files();
+  Object.assign(rows(flow, 'viewmodel').find(row => sidearm(row) && row.flat && row.name.startsWith('RingLip/')),
+    {spikes:1, local:1, peak:65});
+  assert.throws(() => check(flow), /Invalid or unstable viewmodel sample.*pistol\/luminous\/shadow.*RingLip/);
+});
+
 for (const gate of ['surface','comfort','cyber-art','viewmodel']) {
   test(gate + ' rejects a missing sample and a duplicate replacing another sample', () => {
     const files = evidence(), samples = rows(files, gate);

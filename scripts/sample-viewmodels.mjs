@@ -2,6 +2,7 @@ import * as T from 'three';
 import { checkRifleFlashes } from './muzzle-projection.mjs';
 import { createViewmodel } from '../src/viewmodel.js';
 import { createKnifeViewmodel } from '../src/knife-viewmodel.js';
+import { createPistolShowcase } from '../src/pistol-showcase.js';
 import { STYLE_CATALOG, STYLE_IDS } from '../src/viewmodel-styles.js';
 
 const width = 384, height = 216, tile = 48, cols = width / tile;
@@ -39,7 +40,7 @@ export function measure(a, b, x0, y0, w, h, flat) {
 
 const angles = [0, 15];
 function* loadouts() {
-  const kinds = ['knife', 'rifle', 'sniper'];
+  const kinds = ['knife', 'rifle', 'sniper', 'pistol'];
   for (const key of [...kinds, 'hand']) {
     const ids = new Set(STYLE_CATALOG[key].map(s => s.id));
     if (!ids.size || ids.size !== STYLE_CATALOG[key].length || STYLE_IDS.some(id => !ids.has(id)))
@@ -47,10 +48,16 @@ function* loadouts() {
   }
   for (const lighting of ['cyber', 'harbor']) for (const kind of kinds)
     for (const {id:style} of STYLE_CATALOG[kind]) for (const {id:handStyle} of STYLE_CATALOG.hand) {
-      const knife = kind === 'knife', label = kind + '/' + style + '/' + handStyle;
-      const model = knife ? createKnifeViewmodel({knifeStyle: style, handStyle})
+      const label = kind + '/' + style + '/' + handStyle;
+      const model = kind === 'knife' ? createKnifeViewmodel({knifeStyle: style, handStyle})
+        : kind === 'pistol' ? createPistolShowcase({pistol: style, hand: handStyle})
         : createViewmodel(kind, {weaponStyle: style, handStyle});
-      yield {lighting, knife, label, style, handStyle, model};
+      const styles = model.getStyles();
+      if (styles.hand !== handStyle || (kind === 'knife' ? styles.knife : styles.weapon) !== style)
+        throw Error('Wrong loadout: ' + label);
+      model.resize(width / height);
+      model.setLighting(lighting);
+      yield {lighting, kind, label, style, model};
     }
 }
 
@@ -58,19 +65,61 @@ function materialNames(scene) {
   const materials = new Map();
   scene.traverse(o => {
     if (!o.material) return;
-    for (const mat of [o.material].flat()) materials.set(mat, o.name || o.parent.name || o.geometry.type);
+    for (const mat of [o.material].flat()) materials.set(mat, mat.name || o.name || o.parent.name || o.geometry.type);
   });
   return materials;
+}
+
+// The report manifest and renderer step the same combat rigs through the same poses.
+function* poses({kind, label, style, model}) {
+  const pistol = kind === 'pistol';
+  function pose(name, steps, state, expectedMeshes = []) {
+    for (let i = 0; i < steps; i++) model.update(1/60, state);
+    const required = new Set(expectedMeshes);
+    model.scene.traverseVisible(o => {
+      if (o.isMesh && o.material.visible) required.delete(o.name);
+    });
+    if (required.size) throw Error(`${label}/${name} inactive meshes: ${[...required]}`);
+    return {name, expectedMeshes};
+  }
+  model.reset();
+  yield pose('equip', 1, {equip:.8});
+  yield pose('turn', 20, {moving:1, lookX:4, lookY:-2});
+  model.inspect();
+  yield pose('inspect', 45, undefined, pistol && style === 'luminous' ? ['PlasmaCore'] : []);
+  model.cancelInspect();
+  model.reset();
+  model.update(0, {equip:1});
+  if (kind === 'knife') {
+    model.slash();
+    yield pose('slash', 7);
+    model.heavySlash();
+    yield pose('heavy', 14);
+  } else {
+    model.fire();
+    yield pose('fire', 1, undefined, pistol ? ['PistolGasBloom'] : []);
+    if (pistol) yield pose('smoke', 7, undefined, ['PistolAfterSmoke']);
+    yield pose('reload', 18, {reload:.5});
+    yield pose('aim', 25, {aim:true});
+    if (pistol) {
+      model.fire();
+      yield pose('aim-fire', 1, {aim:true}, ['PistolGasBloom']);
+      model.reset();
+    }
+  }
+  // Include off-axis cuffs and magazine parts cropped by the gameplay lens.
+  model.camera.fov = 110;
+  model.camera.position.z += .35;
+  yield pose('wide', 0);
 }
 
 // Rebuild the expected poses and material identities in Node without a renderer.
 // Two distinct materials can share the same descriptive name and colour.
 export function viewmodelSamples() {
   const rows = [];
-  for (const {lighting, knife, label, model} of loadouts()) {
-    const actions = knife ? ['slash','heavy'] : ['fire','reload','aim'];
-    for (const name of ['equip','turn','inspect',...actions,'wide'])
-      rows.push({label, lighting, name, flat:false});
+  for (const loadout of loadouts()) {
+    const {lighting, label, model} = loadout;
+    for (const {name} of poses(loadout)) rows.push({label, lighting, name, flat:false});
     let patch = 0;
     for (const [m, name] of materialNames(model.scene)) {
       if (!m.isMeshStandardMaterial) continue;
@@ -108,50 +157,28 @@ export function sampleViewmodels() {
     return frames;
   }
 
-  for (const {lighting, knife, label, style, handStyle, model} of loadouts()) {
-    const {scene, camera} = model;
-    const styles = model.getStyles();
-    if (styles.hand !== handStyle || (knife ? styles.knife : styles.weapon) !== style) throw Error('Wrong loadout: ' + label);
-    model.resize(width / height);
-    model.setLighting(lighting);
-    const materials = materialNames(scene), drawn = new Set(), active = new Set();
+  for (const loadout of loadouts()) {
+    const {lighting, label, model:{scene, camera}} = loadout;
+    const materials = materialNames(scene), drawn = new Set(), active = new Set(), drawnNames = new Set();
     scene.traverse(o => {
       if (!o.material) return;
       const before = o.onBeforeRender;
-      o.onBeforeRender = function (...args) { drawn.add(args[4]); before.apply(this, args); };
+      o.onBeforeRender = function (...args) {
+        drawn.add(args[4]);
+        drawnNames.add(this.name);
+        before.apply(this, args);
+      };
     });
-    function pose(name, steps, state) {
-      for (let i = 0; i < steps; i++) model.update(1/60, state);
+    for (const {name, expectedMeshes} of poses(loadout)) {
       scene.traverseVisible(o => {
         if (o.material) for (const m of [o.material].flat()) if (m.visible) active.add(m);
       });
+      drawnNames.clear();
       const [a,b] = pair(scene, camera);
+      if (expectedMeshes.some(mesh => !drawnNames.has(mesh)))
+        throw Error(`${label}/${lighting}/${name} missing draw: ${expectedMeshes.filter(mesh => !drawnNames.has(mesh))}`);
       rows.push({label, lighting, name, ...measure(a,b,0,0,width,height,false)});
     }
-    model.reset();
-    pose('equip', 1, {equip:.8});
-    pose('turn', 20, {moving:1, lookX:4, lookY:-2});
-    model.inspect();
-    pose('inspect', 45);
-    model.cancelInspect();
-    model.reset();
-    model.update(0, {equip:1});
-    if (knife) {
-      model.slash();
-      pose('slash', 7);
-      model.heavySlash();
-      pose('heavy', 14);
-    } else {
-      model.fire();
-      pose('fire', 1);
-      pose('reload', 18, {reload:.5});
-      pose('aim', 25, {aim:true});
-    }
-
-    // Include off-axis cuffs and magazine parts cropped by the gameplay lens.
-    camera.fov = 110;
-    camera.position.z += .35;
-    pose('wide', 0);
     // Independent swatches include small or partly occluded physical surfaces.
     const atlas = new T.Scene();
     for (const light of scene.children.filter(o => o.isLight)) atlas.add(light.clone());
@@ -165,7 +192,16 @@ export function sampleViewmodels() {
     const capacity = cols * Math.floor(height/tile);
     for (let start = 0; start < surfaces.length; start += capacity) {
       const patches = surfaces.slice(start,start+capacity).map((m,i) => {
-        const mesh = new T.Mesh(plane,m);
+        // Pistol emissive inserts read the baked flowLane attribute. Give the
+        // planar swatch the same metres-to-phase scale instead of a missing input.
+        const pitch = m.userData.flowPitch;
+        const geometry = pitch ? plane.clone() : plane;
+        if (pitch) {
+          const pos = geometry.attributes.position;
+          geometry.setAttribute('flowLane', new T.Float32BufferAttribute(
+            Array.from({length:pos.count}, (_, j) => .33 + (pos.getX(j) + .48 * pos.getY(j)) / pitch), 1));
+        }
+        const mesh = new T.Mesh(geometry,m);
         mesh.position.set(((i%cols+.5)*tile-width/2)/4000,((Math.floor(i/cols)+.5)*tile-height/2)/4000,0);
         atlas.add(mesh);
         return mesh;
@@ -180,6 +216,7 @@ export function sampleViewmodels() {
         });
       }
       atlas.remove(...patches);
+      for (const {geometry} of patches) if (geometry !== plane) geometry.dispose();
     }
     plane.dispose();
     const missing = [...active].filter(m => !drawn.has(m) && !surfaces.includes(m));

@@ -321,7 +321,7 @@ test('heavySlash(): arcs from high near the camera to below center, with a flash
 
   vm.heavySlash();
   let minDz = 0;
-  let maxBiteFlip = 0;
+  const bladeAxis = findNode(vm, 'BladeFlipAxis');
   let maxFov = baseFov;
   let maxLunge = 0;
   let peakFlashVisible = false;
@@ -333,7 +333,8 @@ test('heavySlash(): arcs from high near the camera to below center, with a flash
     vm.update(dt);
     const t = i * dt;
     minDz = Math.min(minDz, cluster.position.z - restPos.z);
-    maxBiteFlip = Math.max(maxBiteFlip, Math.abs(biteAxis.rotation.z));
+    assert.ok(Math.abs(biteAxis.rotation.z) < .001 && Math.abs(bladeAxis.rotation.z) < .001,
+      `Heavy frame ${i}: the blade and both handles must turn as one locked unit`);
     maxFov = Math.max(maxFov, vm.camera.fov);
     const kick = vm.getCameraKick();
     maxLunge = Math.max(maxLunge, kick.lunge);
@@ -342,7 +343,10 @@ test('heavySlash(): arcs from high near the camera to below center, with a flash
       highWrist = worldPos(wrist);
       assert.ok(highWrist.z > restWrist.z + .04, 'The hand must come back toward the camera');
       const { x, y } = screen(vm, wrist);
-      assert.ok(x > .69 && x < .9 && y < .28, 'The hand should rise into the upper right');
+      assert.ok(x > .69 && x < .9 && y < .19, 'The hand should rise into the upper right');
+      const tip = screen(vm, bladeTip);
+      assert.ok(tip.y > y + .09 && tip.y < .38 && tip.x < x - .2,
+        'At the top the reversed blade should already point down and left of the fist');
     }
 
     if (Math.abs(t - KNIFE_HEAVY_HIT_DELAY) < dt * 0.75) {
@@ -353,7 +357,7 @@ test('heavySlash(): arcs from high near the camera to below center, with a flash
       hitWrist = worldPos(wrist);
       hitTipZ = tipW.z;
     }
-    if (i >= 29 && i <= 36) {
+    if (i >= 29 && i <= 48) {
       assert.ok(screen(vm, bladeTip).y > .63 && worldPos(wrist).z < -.74, 'Premature return from impact');
     }
   }
@@ -365,7 +369,6 @@ test('heavySlash(): arcs from high near the camera to below center, with a flash
   assert.ok(maxFov > 67, `Expected dynamic wide-angle FOV surge on heavy thrust, got maxFov=${maxFov.toFixed(2)}`);
   assert.ok(maxLunge > 0.8, `Expected strong camera lunge telemetry, got ${maxLunge.toFixed(3)}`);
   assert.ok(peakFlashVisible, 'Expected HeavyThrustFlashFX to trigger during impact peak');
-  assert.ok(maxBiteFlip > 1.8, `Expected CF V-Flip bite-handle recovery swing (> 1.8 rad), got ${maxBiteFlip.toFixed(3)}`);
   assert.equal(thrustFx.visible, false, 'HeavyThrustFlashFX must hide after recovery');
   assert.ok(Math.abs(biteAxis.rotation.z) < 0.01, `Bite handle did not lock back to 0 (got ${biteAxis.rotation.z})`);
   assert.ok(Math.abs(vm.camera.fov - 64) < 0.05, `Camera FOV did not recover to 64 (got ${vm.camera.fov})`);
@@ -418,9 +421,14 @@ test('idle pose, wrist angle, draw and heavy action preserve the expected hand o
   // Check the contact frame after the draw has settled.
   settleToIdle(vm);
   vm.heavySlash();
-  for (let i = 0; i < 28; i++) vm.update(KNIFE_HEAVY_HIT_DELAY / 28);
-  vm.scene.updateMatrixWorld(true);
-  assert.ok(bladeUlnarDot() < -0.3, `Heavy forward thrust must keep forward saber grip with blade past radial side (dot=${bladeUlnarDot().toFixed(3)})`);
+  for (let i = 1; i <= 90; i++) {
+    vm.update(1 / 120);
+    if (i < 12 || i > 54) continue;
+    assert.ok(bladeUlnarDot() > .85, `Heavy frame ${i}: blade must exit on the little-finger side`);
+    const tip = screen(vm, bladeTip), heel = screen(vm, bladeHeel);
+    assert.ok(tip.x < heel.x && tip.y > heel.y, `Heavy frame ${i}: blade should point down-left`);
+  }
+  assert.ok(bladeUlnarDot() < -.5, 'Recover to the thumb-side grip');
 
   vm.dispose();
 });
@@ -571,7 +579,7 @@ test('light combo sweeps in opposite directions while visibly extending into the
   for (const aspect of [4 / 3, 16 / 10, 16 / 9]) {
     vm.resize(aspect);
     vm.update(0, { equip: 1 });
-    for (const direction of [-1, 1]) {
+    for (const direction of [1, -1]) {
       const points = [], wrists = [], depth = [];
       const startZ = worldPos(wrist).z;
       const startWidth = projectedWidth(vm, cuff);
@@ -588,7 +596,18 @@ test('light combo sweeps in opposite directions while visibly extending into the
       assert.ok(points.every(visible) && wrists.every(visible), 'The action should fit within the viewport');
       const a = points[7], b = points[25];
       assert.ok((b.x - a.x) * direction > .56, 'The arc should cover most of the frame');
-      assert.ok((a.y - b.y) * direction > .26, 'The wider, flatter arc should retain a diagonal');
+      assert.ok(depth[7] - depth[contact] > .30, 'Keep the arm close until the downswing');
+      if (direction === 1) {
+        assert.ok(wrists[7].y < .27 && a.y < .18 && b.y - a.y > .42,
+          'Lift the whole arm high left before cutting down to the right');
+      } else {
+        assert.ok(wrists[7].x > .78 && wrists[7].y > .68, 'Load the return cut low on the right');
+        assert.ok(wrists[7].x - wrists[25].x > .60 && wrists[29].x < .24,
+          'Carry the wrist across to the far left before recovering');
+        assert.ok(Math.abs(a.y - b.y) < .14, 'Return cut must be flatter than the diagonal');
+        assert.ok(points[contact].y < Math.min(a.y, b.y) - .07, 'Return cut must crest near center');
+        assert.ok(wrists[7].x < a.x - .10, 'Turn the point to the right before sweeping left');
+      }
       assert.ok((wrists[25].x - wrists[7].x) * direction > .44, 'The arm must travel with the prop');
       if (aspect === 1.6) {
         t.diagnostic(`Wrist span ${Math.abs(wrists[25].x - wrists[7].x).toFixed(3)} of frame, cuff width ${ratio.toFixed(3)} of idle`);
@@ -602,6 +621,23 @@ test('light combo sweeps in opposite directions while visibly extending into the
         assert.ok(points[i].distanceTo(points[i - 1]) < .14, 'The sweep jumped between frames');
       }
     }
+  }
+  vm.dispose();
+});
+
+test('a pause or heavy attack resets the light combo to the diagonal opener', () => {
+  const vm = createKnifeViewmodel();
+  vm.resize(1.6);
+  vm.update(0, { equip: 1 });
+  for (const heavy of [false, true]) {
+    vm.reset();
+    vm.update(0, { equip: 1 });
+    vm.slash();
+    for (let i = 0; i < (heavy ? 51 : 66); i++) vm.update(1 / 120);
+    if (heavy) vm.heavySlash();
+    vm.slash();
+    for (let i = 0; i < 8; i++) vm.update(1 / 120);
+    assert.ok(screen(vm, findNode(vm, 'BladeTip')).x < .2);
   }
   vm.dispose();
 });
@@ -703,7 +739,7 @@ test('residual sprint and look motion do not clip the prop on the next gesture',
         vm.update(1 / 60, motion);
         for (const [node, offset] of points) {
           const { x, y } = screen(vm, node, offset);
-          assert.ok(x > 0 && x < 1 && y > 0 && y < 1, `${action} frame ${i} clips ${node.name} after running`);
+          assert.ok(x > 0 && x < 1 && y > 0 && y < 1, `${action} frame ${i} clips ${node.name} at ${x},${y} after running`);
         }
       }
     }

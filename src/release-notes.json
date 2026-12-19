@@ -23,6 +23,30 @@
       "thanks": "Thanks for joining us at Ember Quay. Have fun out there!"
     }
   },
+  "1.4.1-preview.10": {
+    "zh": {
+      "title": "主枪打空了？拔出手枪再战！",
+      "items": ["每局都带一把手枪。默认按 2 拔枪，左键点射，按住右键瞄准。按 Q 切回上一件武器。", "打开背包，在游隼、星环、夜幕中选一款。三款威力相同，还能去 3D 展示台慢放试射。", "和朋友联机前，记得一起更新到这个版本。"],
+      "thanks": "谢谢你来试新枪！下次换弹来不及，试试用手枪反击吧。"
+    },
+    "en": {
+      "title": "Out of ammo? Draw your pistol!",
+      "items": ["Press 2 to draw your pistol, click to fire and hold right-click to aim. Press Q to switch back.", "Choose one of three looks in your backpack and try a slow-motion shot in the 3D Armory.", "Make sure everyone updates before joining a LAN match."],
+      "thanks": "Thanks for trying the new sidearm! Give it a shot next time there's no time to reload."
+    }
+  },
+  "1.4.1-preview.9": {
+    "zh": {
+      "title": "蝴蝶刀挥起来更有劲了",
+      "items": ["轻击先斜劈，再从右往左大幅横扫。停一下再出刀，就从斜劈开始。", "重击会先反握再向下刺，收刀时刀柄不再甩出去。", "这次只调整动作，攻速和伤害不变。"],
+      "thanks": "谢谢你陪我们一刀一刀地调手感，快去试试新连招吧！"
+    },
+    "en": {
+      "title": "Give the butterfly knife a swing",
+      "items": ["Light attacks cut diagonally, then sweep right to left. Pause to restart the combo.", "Heavy attacks use a reverse grip to strike down. Both handles stay together as you recover.", "Attack speed and damage are unchanged."],
+      "thanks": "Thanks for helping us tune each swing. Give the new combo a try!"
+    }
+  },
   "1.4.1-preview.8": {
     "zh": {
       "title": "抬头看风扇，画面更稳了",

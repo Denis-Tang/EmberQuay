@@ -3,7 +3,7 @@ import {test} from 'node:test';
 import {PerspectiveCamera, Vector3} from 'three';
 import {createMatch} from '../server/match.mjs';
 import {BUTTONS, SUBSTEP, FIRE, LAN_WEAPONS} from '../src/lan-movement.js';
-import {newLanLoadout, rifleCooldown, stepLanWeapon} from '../src/lan-weapon.js';
+import {gunDamage, newLanLoadout, rifleCooldown, stepLanWeapon} from '../src/lan-weapon.js';
 import {createLanPredictor} from '../src/lan-predict.js';
 import {createLanShotTimeline} from '../src/lan-shot-timeline.js';
 import {createLanShotPresentation} from '../src/weapon-presentation.js';
@@ -20,6 +20,18 @@ const snapshot = match => match.snapshot().players[0];
 const near = (a, b, label) => assert.ok(Math.abs(a-b) < 1e-9, `${label}: ${a} vs ${b}`);
 
 const cadence = LAN_WEAPONS.rifle.cadence;
+test('shared gun damage keeps only rifle falloff and floors it at 76%', () => {
+  for (const [head, rifle, sniper, pistol] of [[false, 37, 105, 32], [true, 112, 180, 96]]) {
+    near(gunDamage('rifle', head, 26), rifle, 'rifle near');
+    near(gunDamage('rifle', head, 46), rifle*.874, 'rifle falloff');
+    near(gunDamage('rifle', head, 98), rifle*.76, 'rifle floor');
+    for (const distance of [0, 26, 98]) {
+      assert.equal(gunDamage('sniper', head, distance), sniper);
+      assert.equal(gunDamage('pistol', head, distance), pistol);
+    }
+  }
+});
+
 test('solo: idle time cannot advance the second held round', () => {
   for (const dt of [1/144, 1/60, .052]) for (const idle of [0, .001, .034, 1, 600]) {
     const next = rifleCooldown(Math.max(-cadence, -idle-dt), dt, true);
@@ -173,7 +185,7 @@ test('G2a: server and prediction agree every substep across the scripted loadout
     const {ammo, reserve} = local.loadout[local.weapon];
     assert.deepEqual([local.weapon, local.primary, local.aim, ammo, reserve],
       [self.weapon, self.primary, self.aim, self.ammo, self.reserve], `weapon state at ${seq}`);
-    for (const [i, kind] of ['rifle', 'sniper', 'knife'].entries()) {
+    for (const [i, kind] of ['rifle', 'sniper', 'knife', 'pistol'].entries()) {
       const mag = local.loadout[kind];
       assert.deepEqual([mag.ammo, mag.reserve], self.arms.mags[i].slice(0, 2));
       near(mag.cooldown, self.arms.mags[i][2], `${seq} ${kind} cooldown`);
@@ -194,6 +206,57 @@ test('G2a: server and prediction agree every substep across the scripted loadout
   held.step(.22);
   assert.deepEqual(held.drainEvents().filter(e => e.type === 'shot').map(e => [e.seq, e.shotIndex, e.pressSeq, e.pressShot]),
     [[1, 0, 1, 0], [1, 1, 1, 1], [1, 2, 1, 2]], 'reused held input has distinct shot identities');
+});
+
+test('pistol taps, hold-to-aim, switches and reload replay against delayed snapshots', () => {
+  const match = matchFor(), client = createLanPredictor(world);
+  const snapshots = [snapshot(match)];
+  client.reset(snapshots[0]);
+  function step(flags, fires = false) {
+    const seq = snapshots.length;
+    const c = input(seq, {weapon: 'pistol', fireTap: false, ...flags});
+    const action = client.advance(c, seq);
+    assert.equal(match.input(id, c), true);
+    match.step(SUBSTEP);
+    const self = snapshot(match);
+    snapshots.push(self);
+    assert.equal(Boolean(action?.fired), fires, `predicted fire at ${seq}`);
+    const events = match.drainEvents().filter(e => e.type === 'shot');
+    assert.deepEqual(events.map(e => [e.weapon, e.seq, e.shotIndex]), fires ? [['pistol', seq, 0]] : []);
+    client.reconcile(snapshots.at(-4) ?? snapshots[0]);
+    const local = client.weaponState(), pistol = local.loadout.pistol;
+    assert.deepEqual([local.weapon, local.primary, local.aim, local.equipFor, local.reloadFor],
+      [self.weapon, self.primary, self.aim, self.equipFor, self.reloadFor]);
+    assert.deepEqual([pistol.ammo, pistol.reserve, pistol.cooldown], self.arms.mags[3]);
+    return {self, action};
+  }
+
+  assert.deepEqual(snapshots[0].arms.mags.map(mag => mag.slice(0, 2)), [[30, 120], [5, 20], [0, 0], [12, 48]]);
+  step({weapon: 'sniper'});
+  const draw = step({fire: true, fireTap: true, aim: true}).self;
+  assert.deepEqual([draw.primary, draw.equipFor, draw.aim], ['sniper', .26, false]);
+  for (let i = 0; i < 16; i++) step({fire: true, aim: true});
+  const first = step({fireTap: true, aim: true}, true).self;
+  assert.deepEqual([first.ammo, first.aim, first.arms.mags[3][2]], [11, true, .18]);
+  for (let i = 1; i <= 10; i++) step({fire: true, fireTap: i === 10, aim: true});
+  assert.equal(step({fire: true, fireTap: true}, true).self.aim, false);
+  for (let i = 0; i < 16; i++) step({fire: true});
+  assert.equal(step({reload: true, aim: true}).self.reloadFor, 1.1);
+  assert.equal(step({weapon: 'knife'}).self.reloadFor, 0);
+  assert.deepEqual(step({weapon: 'pistol'}).self.arms.mags[3].slice(0, 2), [10, 48]);
+  for (let i = 0; i < 16; i++) step();
+  assert.equal(step({reload: true}).self.reloadFor, 1.1);
+  for (let i = 0; i < 65; i++) step({fire: true, aim: true});
+  const reloaded = step({fire: true, aim: true}).self;
+  assert.deepEqual([reloaded.ammo, reloaded.reserve, reloaded.reloadFor, reloaded.aim], [12, 46, 0, true]);
+
+  for (let i = 0; i < 12; i++) {
+    step({fireTap: true}, true);
+    for (let j = 0; j < 11; j++) step();
+  }
+  const dry = step({fireTap: true});
+  assert.equal(dry.action.empty, true);
+  assert.deepEqual([dry.self.ammo, dry.self.reserve, dry.self.reloadFor], [0, 46, 1.1]);
 });
 
 for (const autoRezoom of [true, false]) test(`sniper edges, replay and server agree every tick (autoRezoom=${autoRezoom})`, () => {

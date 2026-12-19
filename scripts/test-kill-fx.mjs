@@ -104,8 +104,11 @@ test('kill effects default to full on upgrade and persist each supported setting
   }
 });
 
-test('resolveKillFinisherId maps all 9 EmberQuay (weapon, style) combinations and falls back cleanly', () => {
+test('resolveKillFinisherId maps all 12 EmberQuay (weapon, style) combinations and falls back cleanly', () => {
   const expected = [
+    ['pistol', 'tactical', 'ash_burst'],
+    ['pistol', 'luminous', 'cryo_shatter'],
+    ['pistol', 'shadow', 'cyber_derez'],
     ['rifle', 'tactical', 'ash_burst'],
     ['knife', 'tactical', 'ash_burst'],
     ['sniper', 'luminous', 'seraph_ascension'],

@@ -25,6 +25,7 @@ import { STYLE_CATALOG, STYLE_PRESETS, localizedStyleMeta, localizedStylePresetN
 import { SCOPE_META, localizedScopeName } from '../src/scope-designs.js';
 import { QUALITY_PRESETS } from '../src/render-budget.js';
 import { KILL_FX_ARCHETYPES } from '../src/kill-fx.js';
+import { buildKillBadgeSvg, getKillBadgeMeta } from '../src/kill-badge.js';
 
 const HAS_CJK = /[\u4e00-\u9fff]/;
 
@@ -171,12 +172,31 @@ test('shared game metadata modules return clean localized EN and original ZH fie
   }
 });
 
+test('the sidearm shares one localized identity across the loadout, armory presets and kill badge', () => {
+  assert.equal(bindingLabel('pistol', 'en'), 'Sidearm (Pistol)');
+  assert.match(t('bp.sidearmShortcut', { key: '2' }, 'zh'), /2/);
+  assert.match(t('bp.sidearmStats', { capacity: 12, spare: 48 }, 'en'), /12-round magazine \/ 48 in reserve/);
+  for (const preset of STYLE_PRESETS) {
+    const skin = preset.styles.pistol;
+    assert.equal(skin, preset.id);
+    const meta = getKillBadgeMeta('pistol', skin);
+    assert.equal(meta.weaponMeta.enHeadshotPill, 'HEADSHOT · PISTOL');
+    assert.equal(meta.variant.enName, localizedStyleMeta('pistol', skin, 'en').name);
+    const svg = buildKillBadgeSvg({ weapon: 'pistol', skin, headshot: true });
+    assert.ok(svg.includes(`data-part="weapon-pistol-${skin}"`));
+    assert.match(svg, /data-part="fx-pistol"/);
+    assert.match(svg, /data-part="fx-headshot"/);
+    assert.doesNotMatch(svg, /data-part="weapon-rifle-/);
+  }
+});
+
 test('README.md and README.en.md exist and link to each other for language switching', () => {
   const zhReadme = readFileSync(new URL('../README.md', import.meta.url), 'utf8');
   const enReadme = readFileSync(new URL('../README.en.md', import.meta.url), 'utf8');
   assert.match(zhReadme, /href="README\.en\.md"/);
   assert.match(enReadme, /href="README\.md"/);
-  assert.match(enReadme, /## What's New in 1\.4\.0\?/);
+  const {version} = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
+  assert.ok(enReadme.split(/\r?\n/).includes(`## What's New in ${version}?`));
   assert.match(enReadme, /## Play with Friends/);
   assert.match(enReadme, /## Six Arenas/);
   assert.match(enReadme, /## Player Guide/);
@@ -194,7 +214,7 @@ test('every static t() and data-*-i18n/aria key referenced across src/ and HTML 
   const missing = [];
   for (const rel of targets) {
     const text = readFileSync(new URL(rel, rootUrl), 'utf8');
-    for (const m of text.matchAll(/(?:\bt\(\s*|data-(?:arm|kd)-(?:i18n|aria)=)['"]([a-z0-9._-]+)['"]/g)) {
+    for (const m of text.matchAll(/(?:\bt\(\s*|data-(?:arm|kd)-(?:i18n|aria)=)['"]([a-zA-Z0-9._-]+)['"]/g)) {
       if (!keySet.has(m[1])) missing.push(`${rel}: ${m[1]}`);
     }
   }

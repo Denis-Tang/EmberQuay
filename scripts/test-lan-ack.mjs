@@ -345,7 +345,7 @@ test('overflow keeps a second press distinct from the earlier tap during cooldow
   check([[0, 0], [2, 0]]);
 });
 
-for (const [weapon, button] of [['rifle', 'fire'], ['sniper', 'fire'], ['knife', 'fire'], ['knife', 'heavy']]) {
+for (const [weapon, button] of [['rifle', 'fire'], ['sniper', 'fire'], ['knife', 'fire'], ['knife', 'heavy'], ['pistol', 'fireTap']]) {
   test(`repeated overflow preserves predicted ${weapon} ${button} press and ray`, () => {
     const {match, player, input, check} = shootingSession();
     for (let seq = 0; seq < 36; seq++) {

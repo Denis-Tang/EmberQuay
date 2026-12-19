@@ -15,10 +15,10 @@ import { loadLanWorld } from '../server/lan-world.mjs';
 import { loadLanLayout } from '../src/lan-layout.js';
 import { GATE_MAPS } from './gate-maps.mjs';
 import { LAN_INPUT_PROTOCOL } from '../src/lan-movement.js';
-import { eyeHeight, playerFits } from '../src/player-collision.js';
 import { shotBloom, shotDirection } from '../src/lan-weapon.js';
+import { eyeHeight, playerFits } from '../src/player-collision.js';
 
-for (const protocol of [undefined, -1, 2]) {
+for (const protocol of [undefined, -1, 2, 3]) {
   test(`room rejects ${protocol === undefined ? 'f18772b' : 'mismatched'} input protocol before seating the client`, () => {
     const replies = [];
     const room = createLanRoom({ id: '1', worlds: new Map([['cyber', { layoutVersion: 'same' }]]),

@@ -3,6 +3,12 @@ import {EPS, FIRE, HEAVY, LAN_WEAPONS, beginReload, yawAngle} from './lan-moveme
 const weapons = Object.keys(LAN_WEAPONS);
 const KNIFE_CONTACT = .09, KNIFE_HEAVY_CONTACT = .23;
 
+export function gunDamage(weapon, head, distance) {
+  if (weapon === 'pistol') return head ? LAN_WEAPONS.pistol.headDamage : LAN_WEAPONS.pistol.damage;
+  if (weapon === 'sniper') return head ? 180 : 105;
+  return (head ? 112 : 37) * Math.max(.76, 1-Math.max(0, distance-26)*.0063);
+}
+
 export function rifleCooldown(left, dt, held) {
   // Only a deadline crossed inside this frame contributes to the next round.
   return LAN_WEAPONS.rifle.cadence + (held && left > -dt ? Math.min(0, left) : 0);
@@ -15,7 +21,7 @@ export function newLanLoadout() {
   }));
 }
 
-// Match snapshots share one broadcast for all seats. Magazine order is rifle, sniper, knife.
+// Match snapshots share one broadcast for all seats. Magazine order is rifle, sniper, knife, pistol.
 export function packLanWeapons(p) {
   return {mags: weapons.map(weapon => {
     const {ammo, reserve, cooldown} = p.loadout[weapon];
@@ -113,7 +119,7 @@ export function stepLanWeapon(p, dt, control, edges, seq, scope, start) {
   }
   if (!wantsFire || p.equipFor || p.reloadFor || p.sprint || mag.cooldown > EPS) return contact ? {contact} : undefined;
   if (!knife && !mag.ammo) {
-    const empty = precision || !p.emptyHeld;
+    const empty = !rifle || !p.emptyHeld;
     p.emptyHeld = true;
     beginReload(p);
     return {empty};

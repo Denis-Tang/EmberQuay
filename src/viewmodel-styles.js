@@ -43,6 +43,26 @@ export const STYLE_CATALOG = Object.freeze({
       enDesc: 'Etched obsidian Damascus blade with crimson fuller vein and heated edge; twill carbon handles with anodized crimson-bronze ribs.',
     },
   ],
+  pistol: [
+    {
+      id: 'tactical', index: 1, name: 'T-03 游隼', tag: '紧凑战术',
+      desc: '短切陶瓷套筒配沙钛握把，斜向防滑槽与铜质铭牌贯穿两侧。',
+      enName: 'T-03 Peregrine', enTag: 'TACTICAL COMPACT',
+      enDesc: 'A short ceramic slide and sand-titanium grip with angled serrations and copper nameplates on both sides.',
+    },
+    {
+      id: 'luminous', index: 2, name: 'L-01 星环', tag: '高能流光',
+      desc: '珍珠白装甲向前分开，三道冰蓝磁环环绕外露的能量芯。',
+      enName: 'L-01 Star Ring', enTag: 'HEROIC FLUX',
+      enDesc: 'Split pearl-white armor opens at the front to reveal a flowing energy core inside three ice-blue magnetic rings.',
+    },
+    {
+      id: 'shadow', index: 3, name: 'S-02 夜幕', tag: '暗影潜行',
+      desc: '低矮的黑曜机匣通过古铜锁环衔接长消音器，暗红微光藏在散热孔里。',
+      enName: 'S-02 Nightfall', enTag: 'SHADOW STEALTH',
+      enDesc: 'A bronze collar joins the low obsidian frame to a long suppressor. The vents glow a muted red.',
+    },
+  ],
   rifle: [
     {
       id: 'tactical', index: 1, name: 'EQ-17 战术近未来步枪', tag: '军工科幻',
@@ -106,14 +126,15 @@ export const STYLE_CATALOG = Object.freeze({
 });
 
 export const STYLE_PRESETS = Object.freeze([
-  { id: 'tactical', name: '写实近未来套装', enName: 'Tactical Near-Future Set', styles: { hand: 'tactical', knife: 'tactical', rifle: 'tactical', sniper: 'tactical' } },
-  { id: 'luminous', name: '高能流光套装', enName: 'Astral Luminous Set', styles: { hand: 'luminous', knife: 'luminous', rifle: 'luminous', sniper: 'luminous' } },
-  { id: 'shadow', name: '暗影机能套装', enName: 'Umbra Techwear Set', styles: { hand: 'shadow', knife: 'shadow', rifle: 'shadow', sniper: 'shadow' } },
+  { id: 'tactical', name: '写实近未来套装', enName: 'Tactical Near-Future Set', styles: { hand: 'tactical', knife: 'tactical', rifle: 'tactical', pistol: 'tactical', sniper: 'tactical' } },
+  { id: 'luminous', name: '高能流光套装', enName: 'Astral Luminous Set', styles: { hand: 'luminous', knife: 'luminous', rifle: 'luminous', pistol: 'luminous', sniper: 'luminous' } },
+  { id: 'shadow', name: '暗影机能套装', enName: 'Umbra Techwear Set', styles: { hand: 'shadow', knife: 'shadow', rifle: 'shadow', pistol: 'shadow', sniper: 'shadow' } },
 ]);
 
 export const DEFAULT_STYLES = Object.freeze({
   hand: 'shadow',
   knife: 'luminous',
+  pistol: 'tactical',
   rifle: 'luminous',
   sniper: 'luminous',
 });
@@ -125,6 +146,7 @@ export function normalizeStyles(input = {}) {
   return {
     hand: validStyle(input?.hand, DEFAULT_STYLES.hand),
     knife: validStyle(input?.knife, DEFAULT_STYLES.knife),
+    pistol: validStyle(input?.pistol, DEFAULT_STYLES.pistol),
     rifle: validStyle(input?.rifle, DEFAULT_STYLES.rifle),
     sniper: validStyle(input?.sniper, DEFAULT_STYLES.sniper),
   };

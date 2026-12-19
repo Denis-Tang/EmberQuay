@@ -158,7 +158,7 @@ test('authority validates identity, sequence, button types, angles and weapon at
   assert.equal(match.input('unknown', frame(0)), false);
   for (const k of Object.keys(buttons)) assert.equal(match.input('a', frame(100, {[k]: 1})), false, k);
   for (const [key, value] of [['seq', -.5], ['seq', -1], ['seq', 2**53], ['yaw', Infinity], ['pitch', NaN],
-    ['weapon', 'constructor'], ['weapon', 'pistol'], ['fire', undefined]]) {
+    ['weapon', 'constructor'], ['weapon', 'secondary'], ['fire', undefined], ['fireTap', 'true']]) {
     assert.equal(match.input('a', frame(100, {[key]: value})), false, key);
   }
   const valid = frame(0, {id: 'b', x: 19, alive: false, hp: 1, kills: 99, yaw: 8*Math.PI+.4, pitch: 99});
@@ -413,6 +413,43 @@ test('rifle cadence, death accounting, and automatic respawn are server owned', 
   assert.equal(member(match, 'b').z, -8, 'dead-player controls do not leak into respawn');
   assert.equal(match.input('b', frame(10, {fire: true})), false, 'respawn does not reset the sequence');
   assert.equal(shots(match).length, 0);
+});
+
+test('pistol damage is authoritative and respawn restores ammo without replacing the primary', () => {
+  for (const head of [false, true]) {
+    const {match, hold, send, ready} = start(fixture(), {initialSpawns: spawns});
+    const pistol = {weapon: 'pistol'};
+    ready('a', 'b');
+    hold('b', {weapon: 'sniper'}, 1);
+    hold('b', pistol, 9);
+    send('b', {...pistol, yaw: Math.PI/2, fireTap: true});
+    match.step(dt);
+    assert.deepEqual(shots(match).map(e => [e.weapon, e.hit]), [['pistol', null]]);
+    assert.deepEqual([member(match, 'b').primary, member(match, 'b').ammo], ['sniper', 11]);
+
+    hold('a', pistol, 9);
+    const pitch = head ? 0 : Math.atan2(1.3-eyeHeight(), 8);
+    send('a', {...pistol, pitch, fireTap: true, damage: 999, handStyle: 'shadow', weaponStyle: 'luminous'});
+    match.step(dt);
+    assert.deepEqual(shots(match).map(e => [e.weapon, e.hit, e.head]), [['pistol', 'b', head]]);
+    assert.equal(member(match, 'b').hp, head ? 4 : 68);
+    assert.equal(member(match).handStyle, 'shadow');
+    if (!head) continue;
+
+    match.step(.18);
+    send('a', {...pistol, pitch, fireTap: true});
+    match.step(dt);
+    assert.deepEqual(match.drainEvents().filter(e => e.type === 'kill'),
+      [{type: 'kill', killer: 'a', victim: 'b', head: true, weapon: 'pistol',
+        style: 'luminous', victimDeaths: 1, pos: [0, 0, -8]}]);
+    assert.equal(member(match, 'b').alive, false);
+    send('b', {...pistol, fireTap: true}); // A tap while dead cannot survive into the new life.
+    match.step(2.2);
+    const b = member(match, 'b');
+    assert.deepEqual([b.alive, b.hp, b.weapon, b.primary, b.ammo, b.reserve, b.arms.mags[3]],
+      [true, 100, 'sniper', 'sniper', 5, 20, [12, 48, -1]]);
+    assert.deepEqual(shots(match), []);
+  }
 });
 
 test('sniper uses distinct down edges; switching cannot bypass cadence or queue scope', () => {

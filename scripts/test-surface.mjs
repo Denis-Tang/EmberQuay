@@ -42,6 +42,32 @@ test('all maps and both industrial maps on every auto preset are required', () =
     assert.deepEqual(runs.filter(r=>r.map===map).map(r=>r.quality),['high','balanced','fast']);
 });
 
+test('first-person report requires every pistol and glove pairing under both lights', async () => {
+  const { viewmodelSamples } = await import('./sample-viewmodels.mjs');
+  const inserts = {
+    tactical: ['Grille', 'AmberStrip'],
+    luminous: ['FrostTrim', 'BlueTrim', 'RingLip'],
+    shadow: ['RedTrim', 'Vent'],
+  };
+  const pistol = viewmodelSamples().filter(row => row.label.startsWith('pistol/'));
+  const loadouts = new Set(pistol.map(({lighting, label}) => `${lighting}/${label}`));
+  assert.equal(loadouts.size, 18);
+  for (const lighting of ['cyber','harbor']) for (const style of Object.keys(inserts)) for (const hand of Object.keys(inserts)) {
+    const label = `pistol/${style}/${hand}`, id = `${lighting}/${label}`;
+    const rows = pistol.filter(row => row.lighting === lighting && row.label === label);
+    assert.deepEqual(rows.filter(row => !row.flat).map(row => row.name),
+      ['equip','turn','inspect','fire','smoke','reload','aim','aim-fire','wide'], id);
+    const swatches = rows.filter(row => row.flat);
+    const patches = new Set(swatches.map(row => row.patch));
+    assert.ok(patches.size > inserts[style].length, `${id}: missing body and glove materials`);
+    for (const patch of patches) {
+      assert.deepEqual(swatches.filter(row => row.patch === patch).map(row => row.name.split('/').at(-1)), ['0','15'], id);
+    }
+    for (const name of inserts[style])
+      assert.equal(swatches.filter(row => row.name.startsWith(name + '/')).length, 2, `${id}: ${name}`);
+  }
+});
+
 test('first-person gate preserves interpolated detail and rejects isolated or clustered glints', async () => {
   const { measure, unstable } = await import('./sample-viewmodels.mjs');
   const a = new Uint8Array(384*216), b = new Uint8Array(a.length);

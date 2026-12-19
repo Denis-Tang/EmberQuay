@@ -301,7 +301,96 @@ lathe("Crown", "X", 1044.57, 0, 20, [(0.2, 16), (0.43, 16), (0.43, 12), (0.1, 11
 for s in (-1, 1):
     for x in (945, 979, 1013):
         slab("Port shadow", s, 27, 28.3, x, 20, 12, 9, 3, 0.3, 2)
+# --lights produces a separate look-development file; the unlit study stays intact.
+lit = "--lights" in sys.argv
+if lit:
+    group("06 | Light guides - steady inserts")
+    for i, name, color, power in [
+        (17, "Jade | optical core", (0.035, 0.91, 0.75), 3.2),
+        (18, "Honey | hot core", (1, 0.29, 0.035), 4.5),
+        (19, "Honey | diffuser", (0.95, 0.115, 0.008), 1.3),
+        (20, "Jade | diffuser", (0.012, 0.41, 0.35), 1.1),
+    ]:
+        finish(i, name, color, 0.06, 0.36)
+        shader = next(n for n in M[i].node_tree.nodes if n.type == "BSDF_PRINCIPLED")
+        shader.inputs["Emission Color"].default_value = (*color, 1)
+        shader.inputs["Emission Strength"].default_value = power
+
+    for s in (-1, 1):
+        # Tapered core segments follow the existing guide, not the entire side panel.
+        for a, b in [(-185, -161), (-155, -91), (-80, 118), (124, 154), (160, 174)]:
+            za, zb = (44 + (x + 200) / 220 for x in (a, b))
+            plate(
+                "Receiver | filament",
+                s,
+                49,
+                49.52,
+                [(a, za - 1), (b - 2, zb - 1), (b, zb + 1), (a + 2, za + 1)],
+                17,
+                0,
+            )
+        slab("Spine | channel seat", s, 22, 31, 425, 75, 630, 4.5, 3, 0.48)
+        for x in (132, 184, 236, 288, 340, 392, 444, 496, 548, 600, 652, 704):
+            slab("Spine | edge marker", s, 26.9, 29.1, x, 77.1, 30, 1.3, 17, 0.22)
+        for j in range(6):
+            x = 410 + 58 * j
+            for z in (1, 9, 17):
+                width = (25 if j in (0, 2) else 17) - (0 if z == 9 else 5)
+                slab("Vent | amber sleeve", s, 37, 37.38, x, z, width + 4, 2.55, 19, 0.14, 0.8)
+                if z == 9 or j in (0, 2):
+                    slab("Vent | inner slit", s, 37.2, 37.62, x, z, width, 1.55, 18, 0.1, 0.5)
+        for j in range(5):
+            x = 182 + 19 * j
+            plate(
+                "Magwell | recessed tick",
+                s,
+                42,
+                42.5,
+                [(x - 6, -55), (x - 2.5, -55), (x + 3, -37), (x - 0.5, -37)],
+                19,
+                0.15,
+            )
+            plate(
+                "Magwell | pilot",
+                s,
+                42.3,
+                42.75,
+                [(x - 5, -54), (x - 3, -54), (x + 0.3, -43), (x - 1.7, -43)],
+                18,
+                0,
+            )
+        for a, b in [(156, 182), (187, 212), (217, 224), (234, 254), (259, 272), (279, 287)]:
+            xa, xb = (190 + (z - 148) * 0.15 if z <= 228 else 202 + (z - 228) * 2 / 9 for z in (a, b))
+            plate(
+                "Magazine | charge gauge",
+                s,
+                38.25,
+                38.86,
+                [(xa - 1.15, -a), (xb - 1.15, -b), (xb + 1.15, -b), (xa + 1.15, -a)],
+                17,
+                0,
+            )
+    for i in (6, 9, 140, 162):
+        base[i].data.materials[0] = M[20]
+    # Studio illumination is independent of the insets. No bloom or moving lights.
+    group("07 | Studio")
+    sc.world = bpy.data.worlds.new("Soft grey")
+    sc.world.color = (0.14, 0.15, 0.16)
+    for name, pos, power, size in [
+        ("Key", (-0.45, -1.1, 1.45), 52, 1.45),
+        ("Rim", (0.6, 0.65, 1.1), 48, 1.1),
+        ("Fill", (1.2, -0.9, -0.35), 22, 1.3),
+    ]:
+        lamp = bpy.data.lights.new(name, "AREA")
+        lamp.energy = power
+        lamp.size = size
+        light = bpy.data.objects.new(name, lamp)
+        coll.objects.link(light)
+        light.location = pos
+        light.rotation_euler = (Vector((0.25, 0, 0)) - light.location).to_track_quat("-Z", "Y").to_euler()
+
 bpy.context.view_layer.update()
+assert bounds() == original
 print("BOUNDS", original, bounds())
 print("PARTS", len(sc.objects))
 
@@ -323,16 +412,23 @@ for area in bpy.context.screen.areas:
     if area.type == "VIEW_3D":
         sp = area.spaces.active
         style(sp.shading)
+        if lit:
+            sp.shading.type = "RENDERED"
+            sp.shading.use_scene_lights_render = True
+            sp.shading.use_scene_world_render = True
         sp.overlay.show_overlays = False
         v = sp.region_3d
         v.view_distance = 1.31
         v.view_location = (0.247, 0, -0.096)
         v.view_rotation = Euler((math.radians(80), 0, math.radians(12))).to_quaternion()
-sc.render.engine = "BLENDER_WORKBENCH"
+sc.render.engine = "BLENDER_EEVEE_NEXT" if lit else "BLENDER_WORKBENCH"
+if lit:
+    sc.eevee.taa_render_samples = 12
+    sc.eevee.taa_samples = 8
 style(sc.display.shading)
 sc.display.matcap_ssao_distance = 0.012
 if "--save" in sys.argv:
-    out = D / "EQ-17-Tactical-Detail.blend"
+    out = D / ("EQ-17-Tactical-Light.blend" if lit else "EQ-17-Tactical-Detail.blend")
     assert not out.exists()
     bpy.ops.wm.save_as_mainfile(filepath=str(out))
 else:
@@ -349,5 +445,5 @@ else:
     sc.render.resolution_percentage = 100
     sc.world = sc.world or bpy.data.worlds.new("Review")
     sc.world.color = (0.14, 0.15, 0.16)
-    sc.render.filepath = str(D / "EQ17-review.png")
+    sc.render.filepath = str(D / ("EQ17-light.png" if lit else "EQ17-review.png"))
     bpy.ops.render.render(write_still=True)

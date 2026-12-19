@@ -90,7 +90,8 @@ HUD 设置 `data-testid="crosshair-style"` 的选项值为 `cross` / `dot`。动
 - **分布**　每面三对左右变化。石面用于港区、夜市和温室主地面，夜汐为湿地，雪岭为雪，遗迹为砂砾。港区木桶、木箱和车为木面，夜市货台、夜汐箱顶、雪岭设备和温室平台按标记切金属。未标记的硬质支撑回落石面。音色取自地表，角色外观不改变可听性。
 - **输出与兜底**　[footfalls.wav](../public/audio/footfalls.wav) 为 24 kHz、单声道、16 位 PCM，36 段各 200 ms，共 345,644 字节。加载场景时预解码，首步不阻塞。下载失败、解码失败、布局不符或尚未完成时用合成鞋跟和鞋底兜底，保留移动与方向，暂时没有六材质细节。
 - **枪械**　从三套 CC0 素材中剔除失真的枪口前沿，取右声道未削波的短衰减，补原创压力波、气流和约 16 ms 后的港区反射。两组器械录音分拆后错开闭锁和机壳响应，2.45 kHz 以上仅在两次接触附近保持清晰。换弹、检视的合成摩擦层同步缩短。[制作脚本](../scripts/bake-weapons.py)输出 [weapons.wav](../public/audio/weapons.wav)，同样为 24 kHz 单声道 16 位 PCM。前 400 ms 存四种步枪，后 400 ms 存两种狙击，最后 800 ms 存提起、解锁、插入、枪机、镜片、握把转动、弹壳和刀柄八种接触。总计 76,844 字节。
-- **混音**　[Web Audio](https://www.w3.org/TR/webaudio-1.0/) 负责播放、空间定位、滤波、分组和限幅。两份素材独立加载，枪械缺失时仍有合成枪声、装填和操作提示。步枪近身声在 2.35 kHz 固定削减 5 dB。狙击枪使用独立压缩通道和合成脉冲响应。环境声在 2.16 kHz 附近宽带削减，保留风、低鸣与空气感。声音变化不消耗弹道散布的随机数。此版没有增加游戏运行时依赖。
+- **本人开火**　同一制作脚本用上述 CC0 实录另做 [reports.wav](../public/audio/reports.wav)：24 kHz 双声道 16 位，4 × 250 ms 步枪、2 × 900 ms 狙击，268,844 字节。六个频带分别处理，中央压力波衔接枪口与枪身，两侧反射使用不同实录。步枪在下一发（约 88 ms）前收起高频。狙击约 51 ms 出现第二道亮声，625、759 ms 加入两次枪机接触。弹壳落地仍按抛出高度单独调度。对局与军械库均用 `shot()`，相邻两次同类开枪不重复采样。`enemyShot()` 不使用这份带近身枪机声的音库，仍由单声道枪口按地图路径传播。
+- **混音**　[Web Audio](https://www.w3.org/TR/webaudio-1.0/) 负责播放、空间定位、滤波、分组和限幅。三份素材并行加载，第一人称音库缺失或未就绪时才用旧枪口和合成层，不叠放。狙击保留独立压缩通道。环境声在 2.16 kHz 附近宽带削减，保留风、低鸣与空气感。声音变化不消耗弹道散布的随机数。没有增加游戏运行时依赖。
 - **工具边界**　[REAPER](https://www.reaper.fm/) 适合后续多轨拟音选片、相位与循环试听。现版以脚本保存配方，未依赖 DAW 工程或付费插件。[Steam Audio](https://valvesoftware.github.io/steam-audio/doc/capi/guide.html) 可供后续遮挡和绕射实验，需先评估浏览器、桌面与串流端一致性。FFmpeg 的 `ebur128=peak=true` 用于整条试听的综合响度和真峰值复核，参见 [ITU-R BS.1770](https://www.itu.int/rec/R-REC-BS.1770/en)。短促脚步另测起音窗，不能按整条节目的 LUFS 逐步归一。
 
 直接运行游戏无需原始素材。重新制作时将 [Fantozzi](https://opengameart.org/sites/default/files/Fantozzi-footsteps.7z)、[HaelDB](https://opengameart.org/sites/default/files/footsteps.zip)、[TinyWorlds](https://opengameart.org/sites/default/files/%5Bkdd%5DDifferentSteps_0.zip)、[qubodup](https://opengameart.org/sites/default/files/qubodup-snow_steps_dry_0.7z) 的压缩包分别解到同一目录。目录下应直接有 `Fantozzi-footsteps/flac/`、`footsteps/`、`stone01.ogg`、`wood01.ogg` 到 `wood03.ogg`、`mud02.ogg` 和 `qubodup-snow_steps_dry/`。安装上述三个 Python 库后运行 `python scripts/bake-footsteps.py .cache/audio-ref`。调整材质顺序或槽长时同步更新运行时偏移、试听和桌面自检。
@@ -110,6 +111,8 @@ npm run desktop:smoke
 ```
 
 [离线验收](../scripts/verify-audio-levels.mjs) 要求新的输出目录。宿主机通过 `launchSilent` 验证 Chromium 确已静音，只提供本地模块与 WAV，使用 [OfflineAudioContext](https://developer.mozilla.org/en-US/docs/Web/API/OfflineAudioContext) 渲染。无输入，锁鼠请求大于零即失败。
+
+`npm run verify:audio-levels -- --out .cache/report-check --seed 831 --baseline 9dc8918`（换用不存在的目录）用 8 个种子测真实混音，按实际起音对齐。相对前 40 ms，步枪 40–80 ms 应在 −4 至 +2 dB，狙击 260–400 ms 应在 −10 至 −3 dB；两者在 15–80 ms 的侧声道/中声道能量比 `10 log10(Σ(L−R)² / Σ(L+R)²)` 应在 −22 至 −8 dB。过窄或依靠强反相扩宽都不放行。另保留同拍、连射间隙和狙击尾音下的敌步检查。这些数值不能代替用耳机和单声道听点射、连发及拉栓的自然度。
 
 [桌面自检](../desktop/smoke.mjs) 在创建页面前启用进程与页面静音。在实际构建中把房间 Bot 数调到零，房主和无 WebGL 串流客机轮流动作，排除其他人的脚步与枪声。港区有一个出生点正前方 0.64 米是掩体，测试用右前斜走 950 ms，再停步、跳跃与开火。按音库长度和样本偏移核对普通步至少一次，起跳和落地再增加两次，步枪声次数等于弹匣扣弹数，本人弹壳至少一次。自检统计声源调度，不能代替设备试听。
 

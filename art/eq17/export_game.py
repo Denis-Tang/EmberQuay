@@ -75,7 +75,7 @@ def export(style, name):
         part = "body"
         if label == "ChargingHandle":
             part = "chargingHandle"
-        elif label in ("MagCoreBody", "PistolGrip"):
+        elif label in ("MagCoreBody", "PistolGrip", "Trigger"):
             part = label
         elif style == "luminous" and obj.active_material.name == "Static FX 11":
             part = "muzzleRing0" if center.x < 0.995 else "muzzleRing1"

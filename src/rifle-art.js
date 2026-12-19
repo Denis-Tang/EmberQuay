@@ -129,6 +129,7 @@ export function buildRifleArt(body, style, clock, animated, overload) {
     ['MagCoreBody', { parent: cell, origin: cellRest }],
     ['cell', { parent: cell, origin: cellRest }],
     ['PistolGrip', { parent: body, origin: body.position }],
+    ['Trigger', { parent: body, origin: body.position }],
     ['body', { parent: body, origin: body.position }],
     ['chargingHandle', { parent: chargingHandle, origin: chargingHandle.position }],
   ]);
@@ -164,7 +165,7 @@ export function buildRifleArt(body, style, clock, animated, overload) {
       const geometry = mergeGeometry(chunks, origin);
       const material = meshMaterial(chunks[0], clock, overload);
       const mesh = new THREE.Mesh(geometry, material);
-      mesh.name = part === 'MagCoreBody' || part === 'PistolGrip' ? part : `${part}: ${material.name}`;
+      mesh.name = ['MagCoreBody', 'PistolGrip', 'Trigger'].includes(part) ? part : `${part}: ${material.name}`;
       if (material.transparent) mesh.renderOrder = 4;
       parent.add(mesh);
     }

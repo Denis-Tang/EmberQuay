@@ -13,7 +13,7 @@ import { launchSilent } from './silent-browser.mjs';
 import { createServer } from 'vite';
 import { gateMaps } from './gate-maps.mjs';
 import { planShards, renderer, revision, sizes } from './gate-shards.mjs';
-import { coverViews } from './cover-views.mjs';
+import { coverViews, gardenTour } from './cover-views.mjs';
 import { materialPacks, surfaceFailures, surfaceRuns } from './sample-surface.mjs';
 import { checkMaterialCapture } from './material-packs.mjs';
 import { captureMaterialLab } from './capture-material-lab.mjs';
@@ -24,7 +24,7 @@ import { cyberStages, checkCyberArt } from './cyber-art.mjs';
 const { values: opt } = parseArgs({ options: {
   pistols: {type:'boolean'}, sidearms: {type:'boolean'}, lab: {type:'boolean'}, mesa: {type:'boolean'},
   out: { type: 'string' }, quality: { type: 'string' },
-  size: { type: 'string' }, maps: { type: 'string' },
+  size: { type: 'string' }, maps: { type: 'string' }, 'garden-tour': { type: 'boolean' },
   shard: { type: 'string' }, evidence: { type: 'string' },
   viewmodel: { type: 'boolean' }, surface: { type: 'boolean' }, cover: { type: 'boolean' }, comfort: { type: 'boolean' }, 'cyber-art': { type: 'boolean' },
 } });
@@ -46,6 +46,8 @@ if (opt.mesa) {
 }
 if (opt.lab && (fixedRenderer || opt.cover || opt.pistols || opt.sidearms || opt.quality !== 'high'))
   throw Error('Use --lab --out DIR [--maps MAPS] [--size WxH] with the high preset');
+if (opt['garden-tour'] && (fixedRenderer || opt.lab || opt.pistols || opt.sidearms || opt.cover || opt.maps !== 'garden'))
+  throw Error('--garden-tour requires --maps garden and cannot be used with other capture modes');
 if (opt.viewmodel) {
   if (process.argv.length !== 3) throw Error('viewmodel requires fixed settings');
 } else if (opt.surface) {
@@ -199,7 +201,7 @@ try {
       }, map);
       shots.push(...rows);
       for (const row of rows) console.log(`${map}/${row.view}/${row.motion}`, JSON.stringify(row.metrics));
-    } else if (!opt.lab && !opt.pistols && mode !== 'viewmodel') for (const [name, weapon, camera] of opt.cover ? coverViews(map) : views) {
+    } else if (!opt.lab && !opt.pistols && mode !== 'viewmodel') for (const [name, weapon, camera] of opt.cover ? coverViews(map) : opt['garden-tour'] ? gardenTour() : views) {
       const snap = await page.evaluate(([n, w, cam]) => {
         if (cam) __ember.lookAt(cam);
         else __ember.inspect(n, w);

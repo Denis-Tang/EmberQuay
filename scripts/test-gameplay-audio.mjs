@@ -32,7 +32,7 @@ class ClockedAudioContext {
   async resume() { this.state = 'running'; }
   node(kind) {
     const node = {kind, events: {}, next: null, connect(next) { this.next = next; return next; }};
-    for (const key of ['gain', 'frequency', 'Q', 'pan', 'threshold', 'knee', 'ratio', 'attack', 'release']) {
+    for (const key of ['gain', 'frequency', 'Q', 'pan', 'threshold', 'knee', 'ratio', 'attack', 'release', 'delayTime']) {
       const events = node.events[key] = [];
       const param = node[key] = {value: 0};
       for (const method of ['setValueAtTime', 'linearRampToValueAtTime', 'exponentialRampToValueAtTime', 'setTargetAtTime', 'cancelScheduledValues']) {
@@ -52,6 +52,7 @@ class ClockedAudioContext {
   createOscillator() { return this.node('oscillator'); }
   createBiquadFilter() { return this.node('filter'); }
   createConvolver() { return this.node('convolver'); }
+  createDelay() { return this.node('delay'); }
   createBuffer(channels, length, rate) {
     const data = Array.from({length: channels}, () => new Float32Array(length));
     return {duration: length/rate, getChannelData: i => data[i]};
@@ -422,6 +423,89 @@ test('enemy steps and landings are not compressed by gunfire or local movement',
   const [gun] = ordinary, [foot] = feet;
   assert.notEqual(foot,gun);
   assert.equal(foot.next,gun.next,'common limiter and master volume');
+}));
+
+// [listener, behind a solid building, open at the same distance], all at ground level.
+const footOcclusionSites = {
+  arcade: [[-5,10.5], [-15,10.5], [5,10.5]],
+  cyber: [[9.5,-13.65], [17,-13.65], [2,-13.65]],
+  harbor: [[-13.6,-14.8], [-22,-14.8], [-13.6,-6.4]],
+  ridge: [[16,-8.8], [7.2,-8.8], [24.8,-8.8]],
+  ruins: [[12.8,5.6], [12.8,14.4], [4,5.6]],
+  garden: [[-12.2,8.2], [-12.2,15], [-19,8.2]],
+};
+
+for (const id of GATE_MAPS) test(`${id}: a solid building blocks enemy steps and landings without ducking`, t => withAudio(async ({audio, context, at}) => {
+  const map = await loadLanLayout(id);
+  assert.ok(footOcclusionSites[id], 'record an occlusion fixture for every district');
+  const [player, covered, exposed] = footOcclusionSites[id].map(([x,z],i) => {
+    assert.ok(playerFits(map,x,0,z), `cannot stand at (${x}, ${z})`);
+    return {x,y:0,z,yaw:0,id:i ? 'opponent' : 'player',alive:true};
+  });
+  const open = stepSpatial(player,exposed,map), sealed = stepSpatial(player,covered,map);
+  assert.equal(open?.occluded,false);
+  assert.equal(sealed?.occluded,true);
+  assert.ok(Math.abs(open.distance-sealed.distance)<.001);
+  const game = {player, audio, map, stepSpatial, stepSurface, mode:'playing', lanSelf:null};
+  movement.runInNewContext(game);
+  assert.ok(await audio.unlock());
+  const callback = t.mock.method(audio, 'enemyStep');
+  for (const [i,contact] of [undefined,'land'].entries()) {
+    const label = contact ?? 'step';
+    assert.ok(at(1+i*2, () => game.enemyStep(exposed,5.35,contact)).length, `open ${label} should schedule`);
+    assert.equal(callback.mock.calls.at(-1).arguments[3].contact,contact);
+    const calls = callback.mock.callCount();
+    const nodes = context.nodes.slice();
+    const gains = () => nodes.map(n => [n.gain.value,n.events.gain.length]);
+    const before = gains();
+    const time = 2+i*2;
+    assert.equal(at(time, () => game.enemyStep(covered,5.35,contact)).length,0, `sealed ${label} must not schedule`);
+    assert.equal(callback.mock.callCount(),calls, `main must skip the sealed ${label}`);
+    assert.deepEqual(sealed.routes,[], 'blocked sound must not return via a reflection');
+    // The audio boundary must also reject a sealed path if a caller passes one through.
+    assert.deepEqual(at(time, a => a.enemyStep(sealed.distance,sealed.pan,5.35,{...sealed,id:covered.id,contact})), []);
+    assert.deepEqual(gains(),before, `sealed ${label} must not duck the mix`);
+  }
+}));
+
+test('a wall edge admits a weaker delayed step; layers accumulate without reflected leaks', () => withAudio(async ({audio, context, at}) => {
+  const listener = {x:0,y:0,z:0,yaw:0,alive:true}, actor = {x:0,y:0,z:-8,id:'opponent'};
+  const block = (minX,maxX,minZ,maxZ) => ({minX,maxX,minZ,maxZ,bottom:0,top:6});
+  const world = (...blocks) => ({blocks,...collisionWorld(blocks,{})});
+  const path = (...blocks) => stepSpatial(listener,actor,world(...blocks));
+  // Alone, this wall has no reflecting face shared by both endpoints.
+  const corner = block(-8,.55,-4.5,-4), edge = path(corner);
+  const bend = edge.routes?.find(r => r.delay>0 && r.gain>0 && r.gain<1);
+  assert.ok(edge.occluded && bend && edge.routes.some(r => r.delay===0 && r.gain>0));
+  const game = {player:listener, audio, map:world(), stepSpatial, stepSurface, mode:'playing', lanSelf:null};
+  movement.runInNewContext(game);
+  assert.ok(await audio.unlock());
+  const open = at(1, () => game.enemyStep(actor,5.35));
+  game.map = world(corner);
+  const routed = at(2, () => game.enemyStep(actor,5.35));
+  assert.ok(open.length>0);
+  assert.equal(routed.length,open.length, 'several routes share one set of footfall sources');
+  assert.ok(context.nodes.some(n => n.kind==='delay' && n.delayTime.value===bend.delay));
+
+  const near = depth => block(-2,2,-3.95,-3.95+depth);
+  const far = depth => block(-2,2,-4.05-depth,-4.05);
+  const reflector = block(5.5,6,-9,1);
+  const one = path(near(1)), two = path(near(1),far(1),reflector);
+  const gain = p => p.routes?.find(r => r.delay===0)?.gain ?? 0;
+  assert.ok(gain(two)>0 && gain(two)<gain(one) && gain(one)<1);
+  // Thickening both layers closes transmission without obstructing the side bounce.
+  assert.ok(two.routes.some(r => r.delay>0 && r.gain>0), 'the thin layers still admit a reflection');
+  const sealed = path(near(2.4),far(2.4),reflector);
+  assert.ok(sealed.occluded);
+  assert.deepEqual(sealed.routes,[], 'no reflected route through sealed layers');
+  const split = [block(-8,0,-6,-2),block(0,8,-6,-2)];
+  assert.deepEqual(path(...split).routes,[], 'a shared face is not an opening');
+  const muzzle = {...actor,y:1.626};
+  for (const weapon of ['rifle','sniper','pistol']) {
+    const shot = shotSpatial(listener,muzzle,{...muzzle,x:1},world(...split),false,weapon);
+    assert.deepEqual(shot.routes,[]);
+    assert.deepEqual(at(3,a => a.enemyShot(shot.distance,shot.pan,weapon,{...shot,id:weapon})),[]);
+  }
 }));
 
 test('slow close steps stay ahead of running steps farther away, including before decode', () => withAudio(async ({audio, at}) => {

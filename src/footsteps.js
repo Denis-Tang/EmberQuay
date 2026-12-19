@@ -1,3 +1,4 @@
+import { addAcousticRoutes } from './acoustic-paths.js';
 import { eyeHeight, overlapsFootprint } from './player-collision.js';
 
 export const STEP_RANGE = 18;
@@ -57,10 +58,11 @@ function spatial(listener, source, map, feet) {
   const s = Math.sin(listener.yaw), c = Math.cos(listener.yaw);
   const pan = (dx*c - dz*s) / Math.max(1,distance);
   const rear = Math.max(0, (dx*s + dz*c) / Math.max(1,distance));
-  // A single chest/ear-height obstruction test per cue. Never mute through a wall.
-  const occluded = ray > .1 && map?.raycast({x:listener.x,y:ear,z:listener.z},
-    {x:dx/ray,y:dy/ray,z:dz/ray},ray-.05) < ray-.05;
-  return {distance, pan:Math.max(-1,Math.min(1,pan)), rear, occluded};
+  const origin={x:listener.x,y:ear,z:listener.z};
+  const occluded = ray > .1 && map?.raycast?.(origin,{x:dx/ray,y:dy/ray,z:dz/ray},ray-.05) < ray-.05;
+  const path={distance, pan:Math.max(-1,Math.min(1,pan)), rear, occluded};
+  if(feet) addAcousticRoutes(path,origin,{x:source.x,y:source.y+.35,z:source.z},listener.yaw,map,STEP_RANGE);
+  return path;
 }
 
 export function stepSpatial(listener, actor, map) {
@@ -80,17 +82,20 @@ export function impactSpatial(listener, point, map) {
   return path;
 }
 
-export function shotSpatial(listener, from, to, map, hitListener=false) {
+export function shotSpatial(listener, from, to, map, hitListener=false, weapon='rifle') {
   const path = spatial(listener, from, map, false);
+  const {occluded}=path; // The finite-segment flyby keeps the original hitscan test.
+  const ear=listener.y+eyeHeight(listener.crouch);
+  addAcousticRoutes(path,{x:listener.x,y:ear,z:listener.z},from,listener.yaw,map,weapon==='sniper'?165:61);
   // Aim colours the report independently of where the shooter is heard.
   const x = to.x-from.x, z = to.z-from.z;
   const dx = listener.x-from.x, dz = listener.z-from.z;
   path.toward = (dx*x + dz*z) / Math.max(.001, Math.hypot(dx,dz)*Math.hypot(x,z));
   // Use the finite, collision-clipped segment. A shot stopping short of
   // the ear (including a hit on the listener) cannot be a pass-by.
-  const y=to.y-from.y, dy=listener.y+eyeHeight(listener.crouch)-from.y;
+  const y=to.y-from.y, dy=ear-from.y;
   const length=Math.hypot(x,y,z);
-  if (hitListener || path.occluded || length<=1.8) return path;
+  if (hitListener || occluded || length<=1.8) return path;
   const u=(dx*x+dy*y+dz*z)/(length*length);
   if (u*length>1 && (1-u)*length>.8) {
     const rx=u*x-dx, rz=u*z-dz;

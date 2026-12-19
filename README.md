@@ -54,7 +54,7 @@
 | ![余烬港，晾衣绳下的石板路通向钟楼广场](docs/images/ember-quay-square.jpg) | ![云端温室，玻璃穹顶下的巨型花朵和弧形廊道](docs/images/garden-vista.png) |
 | 走出石拱门，眼前就是洒满阳光的钟楼广场。 | 沿着弧形花廊，绕过穹顶下盛开的巨花。 |
 | **雪岭观测站 · FROST PEAK** | **赤岩遗迹 · RED MESA** |
-| ![雪岭观测站，雪山和橙色观测舱之间的射电望远镜](docs/images/ridge-vista.png) | ![赤岩遗迹，日晷广场上的砂岩拱门和太阳纹饰](docs/images/ruins-vista.png) |
+| ![雪岭观测站，暮色中红屋与青铜星环之间的射电望远镜](docs/images/ridge-vista.png) | ![赤岩遗迹，日晷广场上的砂岩拱门和太阳纹饰](docs/images/ruins-vista.png) |
 | 穿过橙色观测舱，抬头就能看见射电望远镜。 | 沿红砂岩回廊走进峡谷深处的日晷广场。 |
 
 ## 地图背后的数学模型也开源了

@@ -5,9 +5,9 @@ import { artCatalogFor } from './art-catalog.js';
 // are authored per valley so the horizon blends into the distant silhouettes.
 export const highlands = {
   ridge: {
-    fog: 0xbacfe2, density: .0064, direction: [-.63, .69, .41],
-    sun: [0xffecd7, 3.2], hemi: [0xc7e4ff, 0xadbed0, 1.85], bounce: [0xffe7cc, .36],
-    sky: 0x1c548d, low: 0x82b1d5, cloud: 0xfffaf1, cover: .51, stretch: 2.7, seed: 7551,
+    fog: 0xe3c8cc, density: .0078, direction: [-.63, .69, .41],
+    sun: [0xffd6ac, 3.2], hemi: [0xbccfff, 0xb1adc6, 1.85], bounce: [0xffd4b8, .36],
+    sky: 0x303875, low: 0xf3a78d, cloud: 0xffdebd, cover: .51, stretch: 2.7, seed: 7551,
   },
   ruins: {
     fog: 0xffd2ad, near: 37, far: 135, direction: [-38, 52, 24],

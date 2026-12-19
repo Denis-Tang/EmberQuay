@@ -3,6 +3,8 @@ import { createAudio } from './audio.js';
 import { bindMenuAudio } from './action-audio.js';
 import { loadSettings } from './controls.js';
 import { createKnifeViewmodel } from './knife-viewmodel.js';
+import { createPistolShowcase } from './pistol-showcase.js';
+import { LAN_WEAPONS } from './lan-movement.js';
 import { createViewmodel } from './viewmodel.js';
 import { createArticulatedHand, HAND_POSES, lerpHandPose } from './viewmodel-hands.js';
 import {
@@ -21,16 +23,24 @@ import { getLocale, onLocaleChange, setLocale, syncDesktopLocale, t } from './i1
 
 const { clamp, damp } = THREE.MathUtils;
 
-const CATEGORY_IDS = ['knife', 'rifle', 'sniper', 'hands', 'character'];
+const CATEGORY_IDS = ['knife', 'rifle', 'sniper', 'pistol', 'hands', 'character'];
 const categoryLabel = (cat) => t(`armory.cat.${cat}`);
 
 const ORBIT_PRESETS = {
   knife:     { yaw: -0.46, pitch: 0.22, dist: 0.64, minDist: 0.28, maxDist: 1.40, pedestalY: -0.34 },
   rifle:     { yaw: -0.96, pitch: 0.16, dist: 1.48, minDist: 0.58, maxDist: 2.90, pedestalY: -0.44 },
   sniper:    { yaw: -1.04, pitch: 0.14, dist: 2.08, minDist: 0.78, maxDist: 3.60, pedestalY: -0.50 },
+  pistol:    { yaw: -1.27, pitch: 0.16, dist: 0.40, minDist: 0.16, maxDist: 1.10, pedestalY: -0.19 },
   hands:     { yaw:  0.00, pitch: 0.24, dist: 0.62, minDist: 0.30, maxDist: 1.35, pedestalY: -0.32 },
   character: { yaw:  0.42, pitch: 0.12, dist: 3.25, minDist: 1.15, maxDist: 4.80, pedestalY: -0.92 },
 };
+
+const gunActions = [
+  { id: 'fire', labelKey: 'armory.act.fire', keyKey: 'armory.key.lmbSpace' },
+  { id: 'aim', labelKey: 'armory.act.aim', keyKey: 'armory.key.rmbV', toggle: true },
+  { id: 'reload', labelKey: 'armory.act.reload', key: 'R' },
+  { id: 'inspect', labelKey: 'armory.act.inspectWeapon', key: 'F', toggle: true },
+];
 
 const ACTION_CONFIG = {
   knife: [
@@ -39,12 +49,8 @@ const ACTION_CONFIG = {
     { id: 'slash', labelKey: 'armory.act.slash', keyKey: 'armory.key.lmbJ' },
     { id: 'heavy', labelKey: 'armory.act.heavy', keyKey: 'armory.key.rmbK' },
   ],
-  rifle: [
-    { id: 'fire', labelKey: 'armory.act.fire', keyKey: 'armory.key.lmbSpace' },
-    { id: 'aim', labelKey: 'armory.act.aim', keyKey: 'armory.key.rmbV', toggle: true },
-    { id: 'reload', labelKey: 'armory.act.reload', key: 'R' },
-    { id: 'inspect', labelKey: 'armory.act.inspectWeapon', key: 'F', toggle: true },
-  ],
+  rifle: gunActions,
+  pistol: gunActions,
   sniper: [
     { id: 'scope', labelKey: 'armory.act.scope', keyKey: 'armory.key.rmbZ', toggle: true, featured: true },
     { id: 'fire', labelKey: 'armory.act.fire', keyKey: 'armory.key.lmbSpace' },
@@ -168,7 +174,8 @@ function createStudioBackdrop() {
         float ringA = exp(-pow((dist - 0.62) * 34.0, 2.0));
         float ringB = exp(-pow((dist - 1.15) * 26.0, 2.0));
         float ringC = exp(-pow((dist - 1.85) * 20.0, 2.0)) * 0.6;
-        float rings = (ringA + ringB * 0.72 + ringC) * (0.45 + 0.55 * uOrbit);
+        // At a shallow rear angle the distant arcs cross the muzzle like a horizontal flare.
+        float rings = (ringA + (ringB * 0.72 + ringC) * mix(1.0, 0.10, uOrbit)) * (0.45 + 0.55 * uOrbit);
 
         // Soft studio light pools reflected on the wet floor.
         float centerPool = exp(-dist * dist * 1.15);
@@ -740,13 +747,16 @@ function initArmory() {
   const paramView = params.get('view');
   const paramLight = params.get('lighting');
   const paramScope = params.get('scope') === '1';
+  const styles = loadStyles();
+  const pistol = params.get('pistol');
+  if (paramCat === 'pistol' && STYLE_CATALOG.pistol.some(item => item.id === pistol)) styles.pistol = pistol;
 
-  const initialCategory = ['knife', 'rifle', 'sniper', 'hands', 'character'].includes(paramCat) ? paramCat : 'knife';
+  const initialCategory = CATEGORY_IDS.includes(paramCat) ? paramCat : 'knife';
   const state = {
     category: initialCategory,
     viewMode: paramView === 'orbit' || initialCategory === 'character' ? 'orbit' : 'fps',
     lighting: paramLight === 'harbor' ? 'harbor' : 'cyber',
-    styles: loadStyles(),
+    styles,
     aiming: false,
     scopePreview: false,
     scopeZoom: 0,
@@ -770,6 +780,43 @@ function initArmory() {
   const knifeVM = createKnifeViewmodel({ handStyle: state.styles.hand, knifeStyle: state.styles.knife });
   const rifleVM = createViewmodel('rifle', { handStyle: state.styles.hand, weaponStyle: state.styles.rifle });
   const sniperVM = createViewmodel('sniper', { handStyle: state.styles.hand, weaponStyle: state.styles.sniper });
+  const pistolVM = createPistolShowcase(state.styles);
+  const guns = { rifle: rifleVM, sniper: sniperVM, pistol: pistolVM };
+  const flowToggle = document.getElementById('flow-toggle');
+  const flowSpeed = document.getElementById('flow-speed');
+  const flowRate = document.getElementById('flow-rate');
+  let flowPaused = false;
+  function syncFlow() {
+    pistolVM.setFlowSpeed(flowPaused ? 0 : flowSpeed.valueAsNumber);
+    flowRate.value = `${flowSpeed.value}×`;
+    flowToggle.textContent = t(flowPaused ? 'armory.pistol.flowResume' : 'armory.pistol.flowPause');
+    flowToggle.setAttribute('aria-pressed', String(flowPaused));
+  }
+  flowToggle.addEventListener('click', () => { flowPaused = !flowPaused; syncFlow(); });
+  flowSpeed.addEventListener('input', syncFlow);
+  const shotControls = document.getElementById('pistol-shot-controls');
+  const speedButtons = [...shotControls.querySelectorAll('[data-shot-speed]')];
+  let shotSpeed = 1;
+  function setShotSpeed(speed) {
+    shotSpeed = speed;
+    pistolVM.setShotSpeed(speed);
+    for (const btn of speedButtons) {
+      const selected = Number(btn.dataset.shotSpeed) === speed;
+      btn.classList.toggle('is-active', selected);
+      btn.setAttribute('aria-pressed', String(selected));
+    }
+  }
+  for (const btn of speedButtons) {
+    btn.addEventListener('click', () => {
+      const speed = Number(btn.dataset.shotSpeed);
+      if (speed === 0) triggerAction('step');
+      else setShotSpeed(speed);
+    });
+  }
+  document.getElementById('pistol-fire').addEventListener('click', event => {
+    if (event.isTrusted) audio.unlock();
+    triggerAction('fire');
+  });
   const handsShow = createHandsShowcase(state.styles.hand);
   const characterShow = createCharacterShowcase(state.styles.hand);
 
@@ -817,6 +864,18 @@ function initArmory() {
   const actionBar = document.getElementById('action-bar');
   const orbitStrip = document.getElementById('orbit-strip');
   const autoSpinBtn = document.getElementById('orbit-autospin-btn');
+  const gripBtn = document.getElementById('orbit-grip-btn');
+  let showGrip = params.get('grip') === '1';
+  function paintGrip() {
+    gripBtn.setAttribute('aria-pressed', String(showGrip));
+    gripBtn.textContent = t(showGrip ? 'armory.pistol.gripOff' : 'armory.pistol.gripOn');
+  }
+  function setGrip(on) {
+    showGrip = Boolean(on);
+    paintGrip();
+    if (state.category === 'pistol' && state.viewMode === 'orbit') resetOrbitToCategory(true);
+  }
+  gripBtn.addEventListener('click', () => setGrip(!showGrip));
   const orbitResetBtn = document.getElementById('orbit-reset-btn');
   const toastEl = document.getElementById('armory-toast');
   const toastText = document.getElementById('armory-toast-text');
@@ -842,6 +901,7 @@ function initArmory() {
     document.body.dataset.lighting = state.lighting;
     studio.setLighting(state.lighting);
     knifeVM.setLighting(state.lighting);
+    pistolVM.setLighting(state.lighting);
     rifleVM.setLighting(state.lighting);
     sniperVM.setLighting(state.lighting);
     handsShow.setLighting(state.lighting);
@@ -855,6 +915,7 @@ function initArmory() {
     knifeVM.setStyles({ hand: state.styles.hand, knife: state.styles.knife });
     rifleVM.setStyles({ hand: state.styles.hand, weapon: state.styles.rifle });
     sniperVM.setStyles({ hand: state.styles.hand, weapon: state.styles.sniper });
+    pistolVM.setStyles(state.styles);
     handsShow.setStyle(state.styles.hand);
     characterShow.setStyle(state.styles.hand);
     scopeOverlay?.setStyle(state.styles.sniper);
@@ -886,7 +947,9 @@ function initArmory() {
   }
 
   function resetOrbitToCategory(snap = false) {
-    const preset = ORBIT_PRESETS[state.category];
+    const preset = state.category === 'pistol' && showGrip
+      ? { yaw: 1.77, pitch: -.10, dist: .29 }
+      : ORBIT_PRESETS[state.category];
     orbit.targetYaw = preset.yaw;
     orbit.targetPitch = preset.pitch;
     orbit.targetDist = preset.dist;
@@ -936,6 +999,9 @@ function initArmory() {
     state.gunInspectRemaining = 0;
     state.firingHeld = false;
     document.body.dataset.category = cat;
+    document.getElementById('pistol-flow-controls').hidden = cat !== 'pistol';
+    shotControls.hidden = cat !== 'pistol';
+    gripBtn.hidden = cat !== 'pistol';
 
     for (const btn of categoryButtons) {
       const active = btn.dataset.category === cat;
@@ -945,10 +1011,8 @@ function initArmory() {
 
     if (cat === 'knife') {
       knifeVM.draw();
-    } else if (cat === 'rifle') {
-      rifleVM.reset();
-    } else if (cat === 'sniper') {
-      sniperVM.reset();
+    } else if (guns[cat]) {
+      guns[cat].reset();
     }
 
     if (cat === 'character' && state.viewMode !== 'orbit') {
@@ -996,6 +1060,7 @@ function initArmory() {
         preset &&
         preset.styles.hand === state.styles.hand &&
         preset.styles.knife === state.styles.knife &&
+        preset.styles.pistol === state.styles.pistol &&
         preset.styles.rifle === state.styles.rifle &&
         preset.styles.sniper === state.styles.sniper;
       btn.classList.toggle('is-active', Boolean(match));
@@ -1081,7 +1146,9 @@ function initArmory() {
     infoHandTag.textContent = t('armory.pairedWith', { hand: handMeta.name });
     infoTitle.textContent = weaponMeta.name;
     infoDesc.textContent = weaponMeta.desc;
-    infoHandNote.textContent = t('armory.handSleeveNote', { desc: handMeta.desc });
+    infoHandNote.textContent = state.category === 'pistol'
+      ? t('armory.pistol.info', { stats: t('bp.sidearmStats', LAN_WEAPONS.pistol) })
+      : t('armory.handSleeveNote', { desc: handMeta.desc });
   }
 
   function pulseActionButton(actionId) {
@@ -1097,19 +1164,24 @@ function initArmory() {
     state.reloadElapsed = 0;
   }
 
+  const reloadDuration = () => state.category === 'pistol' ? LAN_WEAPONS.pistol.reload : state.reloadDuration;
+
   function reload() {
-    audio.reload(state.reloadDuration);
+    audio.reload(reloadDuration());
     state.reloading = true;
     state.reloadElapsed = 0;
   }
 
   function fireArmoryGun() {
     const sniper = state.category === 'sniper';
+    const pistol = state.category === 'pistol';
+    if (pistol && state.reloading) return;
     if (state.reloading) stopReload();
     state.gunInspectRemaining = 0;
     state.fireCooldown = sniper ? 0.94 : 0.115;
-    (sniper ? sniperVM : rifleVM).fire();
-    audio.shot(sniper);
+    guns[state.category].fire();
+    if (pistol && shotSpeed === 0) pistolVM.stepShot();
+    audio.shot(pistol ? 'pistol' : sniper);
     audio.casing('stone', 1.6, sniper);
     if (sniper && state.scopePreview) {
       if (state.scopeAmmo <= 0) {
@@ -1131,9 +1203,14 @@ function initArmory() {
       else if (actionId === 'inspect') { if (knifeVM.inspect()) audio.inspectKnife(); }
       else if (actionId === 'slash') { knifeVM.slash(); audio.slash(); }
       else if (actionId === 'heavy') { knifeVM.heavySlash(); audio.slash(true); }
-    } else if (state.category === 'rifle' || state.category === 'sniper') {
-      const vm = state.category === 'sniper' ? sniperVM : rifleVM;
-      if (actionId === 'scope' && state.category === 'sniper') {
+    } else if (guns[state.category]) {
+      const vm = guns[state.category];
+      if (actionId === 'step' && vm === pistolVM) {
+        if (state.reloading) return;
+        state.gunInspectRemaining = 0;
+        setShotSpeed(0);
+        pistolVM.stepShot();
+      } else if (actionId === 'scope' && state.category === 'sniper') {
         setScopePreview(!state.scopePreview);
       } else if (actionId === 'fire') {
         fireArmoryGun();
@@ -1201,9 +1278,9 @@ function initArmory() {
       let active = false;
       if (state.category === 'knife' && id === 'inspect') active = knifeInspecting;
       else if (state.category === 'sniper' && id === 'scope') active = state.scopePreview;
-      else if ((state.category === 'rifle' || state.category === 'sniper') && id === 'aim') active = state.aiming && !state.scopePreview;
-      else if ((state.category === 'rifle' || state.category === 'sniper') && id === 'reload') active = state.reloading;
-      else if ((state.category === 'rifle' || state.category === 'sniper') && id === 'inspect') active = state.gunInspectRemaining > 0;
+      else if (guns[state.category] && id === 'aim') active = state.aiming && !state.scopePreview;
+      else if (guns[state.category] && id === 'reload') active = state.reloading;
+      else if (guns[state.category] && id === 'inspect') active = state.gunInspectRemaining > 0;
       else if (state.category === 'hands' && id === `pose:${state.handPose}`) active = true;
       else if (state.category === 'character' && id === `pose:${state.characterPose}`) active = true;
       btn.classList.toggle('is-active', active);
@@ -1267,9 +1344,9 @@ function initArmory() {
     if (e.button === 0) {
       if (state.category === 'knife') {
         triggerAction('slash');
-      } else if (state.category === 'rifle' || state.category === 'sniper') {
+      } else if (guns[state.category]) {
         triggerAction('fire');
-        state.firingHeld = true;
+        state.firingHeld = state.category !== 'pistol';
       } else if (state.category === 'hands') {
         const poses = ACTION_CONFIG.hands.map((a) => a.pose);
         const nextPose = poses[(poses.indexOf(state.handPose) + 1) % poses.length];
@@ -1284,7 +1361,7 @@ function initArmory() {
         triggerAction('heavy');
       } else if (state.category === 'sniper') {
         triggerAction('scope');
-      } else if (state.category === 'rifle') {
+      } else if (guns[state.category]) {
         triggerAction('aim');
       }
     }
@@ -1362,11 +1439,11 @@ function initArmory() {
       else if (key === 'f' && !e.repeat) triggerAction('inspect');
       else if (key === 'j') triggerAction('slash');
       else if (key === 'k') triggerAction('heavy');
-    } else if (state.category === 'rifle' || state.category === 'sniper') {
+    } else if (guns[state.category]) {
       if (e.code === 'Space') {
         e.preventDefault();
         if (!e.repeat) triggerAction('fire');
-        state.firingHeld = true;
+        state.firingHeld = state.category !== 'pistol';
       } else if (key === 'z' && state.category === 'sniper') {
         triggerAction('scope');
       } else if (key === 'escape' && state.scopePreview) {
@@ -1434,6 +1511,7 @@ function initArmory() {
     renderer.setSize(viewportW, viewportH, false);
     studio.resize(aspect);
     knifeVM.resize(aspect);
+    pistolVM.resize(aspect);
     rifleVM.resize(aspect);
     sniperVM.resize(aspect);
     handsShow.resize(aspect);
@@ -1463,6 +1541,7 @@ function initArmory() {
       const narrow = clamp(aspect / 1.55, 0.48, 1.0);
       return out.set(0.18 * narrow, -0.14, -0.43);
     }
+    if (state.category === 'pistol') return out.set(0, 0, 0);
     if (state.category === 'rifle') {
       const narrow = clamp(aspect / 1.45, 0.58, 1.06);
       const baseX = state.aiming ? 0 : 0.315 * narrow - 0.025;
@@ -1505,6 +1584,8 @@ function initArmory() {
     }
     const labelEl = applyBtn.querySelector('.apply-label');
     if (labelEl) labelEl.textContent = t(applyBtn.classList.contains('is-saved') ? 'armory.appliedBtn' : 'armory.applyBtn');
+    syncFlow();
+    paintGrip();
     renderPresetButtons();
     renderHandStylePicker();
     renderWeaponStylePicker();
@@ -1542,6 +1623,7 @@ function initArmory() {
   const armoryApi = {
     setCategory,
     setViewMode,
+    setGrip,
     setScopePreview: (on) => setScopePreview(Boolean(on), { silent: true }),
     setLighting: (mode) => {
       state.lighting = mode === 'harbor' ? 'harbor' : 'cyber';
@@ -1612,8 +1694,9 @@ function initArmory() {
     // Gun reload timer progression (0 -> 1 -> 0).
     let reloadProgress = 0;
     if (state.reloading) {
+      const duration = reloadDuration();
       state.reloadElapsed += dt;
-      if (state.reloadElapsed >= state.reloadDuration) {
+      if (state.reloadElapsed >= duration) {
         state.reloading = false;
         state.reloadElapsed = 0;
         if (state.category === 'sniper') {
@@ -1623,7 +1706,7 @@ function initArmory() {
         }
         syncActionButtonStates();
       } else {
-        reloadProgress = clamp(state.reloadElapsed / state.reloadDuration, 0.001, 1);
+        reloadProgress = clamp(state.reloadElapsed / duration, 0.001, 1);
       }
     }
 
@@ -1670,8 +1753,11 @@ function initArmory() {
       knifeVM.update(dt, { moving: 0, grounded: true, lookX, lookY, raise: 1, stow: 0 });
       activeScene = knifeVM.scene;
       activeFpsCam = knifeVM.camera;
-    } else if (state.category === 'rifle') {
-      rifleVM.update(dt, {
+    } else if (guns[state.category]) {
+      const vm = guns[state.category];
+      vm.update(dt, {
+        isOrbit, showGrip,
+        inspecting: state.gunInspectRemaining > 0,
         moving: 0,
         grounded: true,
         aim: state.aiming,
@@ -1682,22 +1768,8 @@ function initArmory() {
         equip: 1,
         stow: 0,
       });
-      activeScene = rifleVM.scene;
-      activeFpsCam = rifleVM.camera;
-    } else if (state.category === 'sniper') {
-      sniperVM.update(dt, {
-        moving: 0,
-        grounded: true,
-        aim: state.aiming,
-        lookX,
-        lookY,
-        raise: 1,
-        reload: reloadProgress,
-        equip: 1,
-        stow: 0,
-      });
-      activeScene = sniperVM.scene;
-      activeFpsCam = sniperVM.camera;
+      activeScene = vm.scene;
+      activeFpsCam = vm.camera;
     } else if (state.category === 'character') {
       characterShow.update(dt, { parallaxX: cursor.normX, parallaxY: cursor.normY, isOrbit });
       activeScene = characterShow.scene;

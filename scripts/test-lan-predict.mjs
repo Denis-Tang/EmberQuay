@@ -231,12 +231,12 @@ function lanGame(server, predictor) {
     map: {blocks:[],raycast:()=>Infinity}, TAU: 2*Math.PI, maxAng: 1.5, clamp: (x, a, b) => Math.min(b, Math.max(a, x)),
     damp: (a, b, rate, dt) => b+(a-b)*Math.exp(-rate*dt), held: key => keys.has(key), rifleAim: () => false,
     lanNames: new Map(), lanCorrection: new Vector3(), then: 0, lanStepTime: 0, lanWeapon: 'rifle', weapon: 'rifle', mode: 'playing',
-    ui: {setCrosshair: noop, startOnboarding: noop, settings: {sensitivity: 1}, styles: {hand: 'shadow', rifle: 'tactical'}},
+    ui: {setCrosshair: noop, startOnboarding: noop, settings: {sensitivity: 1}, styles: {hand: 'shadow', rifle: 'tactical', pistol: 'luminous'}},
     audio: {step: noop, startRound: noop, impact: noop, death: noop, enemyShot: noop}, equipment: {reset: noop, update: noop},
     remote: {update: noop}, fx: {update: noop}, camera: {position: new Vector3()},
     poseCamera: noop, lanEvents: noop, tickHud: noop, config: {tick: 2},
     seq: 1, confirmedUntil: 0, lanFrame: null, lanSelf: null, lanPeers: [], lanRenderedPeers: [], lanView: undefined, lanSampleMode: undefined, lanPoseStep: 0,
-    primary: 'rifle', grounded: true, duration: 60, moveX: 0, moveZ: 0, aim: false, sprint: false,
+    primary: 'rifle', previousSlot: 'knife', grounded: true, duration: 60, moveX: 0, moveZ: 0, aim: false, sprint: false, avatarClock: 0,
     killStreak: 0, ammo: 0, reserve: 0, reloadFor: 0, equipFor: 0, respawnFor: 0, hudClock: 0, elapsed: 0,
     xKick: 0, yKick: 0, aimWobble: 0, burst: 0, lanPendingShots: [], lanPendingFinishers: [],
     aiming: 0, stepDist: 0, sniperCooldown: 0, rezoom: false, aimTap: false, lanEquipFromScope: false,
@@ -287,7 +287,9 @@ test('staged entry resets at the chosen spawn without reconciling the placeholde
   assert.equal(match.input('host', sent[0]), true);
   assert.equal(match.input('self', sent[0]), true);
   match.step(SUBSTEP);
+  game.previousSlot = 'pistol';
   game.applyLanState(snapshot(1));
+  assert.equal(game.previousSlot, 'knife');
   assert.equal(game.lanSelf.z, -8);
   assert.deepEqual(corrections, []);
   assert.deepEqual(resets, [-8]);
@@ -317,6 +319,24 @@ test('staged frames send active controls without predicted movement or local fir
   assert.deepEqual(shots, []);
   assert.equal(game.lanPoseStep, 0);
   assert.deepEqual(resets, []);
+});
+
+test('LAN pistol keeps a quick tap until sent without turning held fire into repeated taps', () => {
+  const {game, sent} = stagedGame();
+  game.lanWeapon = 'pistol';
+  game.aimMouse = game.fireTap = true;
+  const send = game.session.sendInput;
+  game.session.sendInput = () => false;
+  game.sendLanInput(true);
+  assert.equal(game.fireTap, true);
+  game.session.sendInput = send;
+  game.sendLanInput(true);
+  assert.equal(game.fireTap, false);
+  game.trigger = true;
+  game.sendLanInput(true);
+  assert.deepEqual(sent.map(c => [c.weapon, c.weaponStyle, c.fireTap, c.aim, c.aimTap]), [
+    ['pistol', 'luminous', true, true, undefined], ['pistol', 'luminous', false, true, undefined],
+  ]);
 });
 
 test('host and friend wait through full-rate entry before sending even the first LAN input', async () => {

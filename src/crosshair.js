@@ -4,7 +4,7 @@ export const CROSSHAIR_HIT_SECONDS = .12;
 const SHOT_RANGE = 98;
 
 export function crosshairMode(weapon, aiming, scoped, blocked) {
-  if (blocked || scoped || (weapon === 'rifle' && aiming)) return 'hidden';
+  if (blocked || scoped || (aiming && (weapon === 'rifle' || weapon === 'pistol'))) return 'hidden';
   if (weapon === 'sniper' && aiming) return 'sniper-transition';
   return weapon === 'knife' ? 'neutral' : 'hip';
 }

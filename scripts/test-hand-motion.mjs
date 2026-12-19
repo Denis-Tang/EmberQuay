@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {Box3, Raycaster, Vector3} from 'three';
+import {BackSide, Box3, FrontSide, Matrix4, Mesh, Ray, Raycaster, Vector3} from 'three';
 import {magazineHold, boltSlap} from '../src/reload-kinetics.js';
 import {createArmSpring} from '../src/hand-motion.js';
 import {createEquipMotion, createViewmodel} from '../src/viewmodel.js';
@@ -177,29 +177,86 @@ function solidMeshes(group) {
   return meshes;
 }
 
+// An opaque material batch can span the whole weapon. Index its exact triangles
+// in mesh space once; animation only changes the ray's transform into that space.
+function triangleIndex(mesh) {
+  const {index, attributes: {position}, drawRange} = mesh.geometry;
+  const vertices = Array.from({length: position.count}, (_, i) => new Vector3().fromBufferAttribute(position, i));
+  const vertex = i => vertices[index ? index.getX(i) : i];
+  const triangles = [];
+  const end = Math.min(index ? index.count : position.count, drawRange.start + drawRange.count);
+  for (let i = Math.max(0, drawRange.start); i < end; i += 3) {
+    const a = vertex(i), b = vertex(i + 1), c = vertex(i + 2);
+    const box = new Box3().setFromPoints([a, b, c]);
+    triangles.push({a, b, c, box, center: box.getCenter(new Vector3())});
+  }
+  function build(faces) {
+    const box = new Box3();
+    for (const face of faces) box.union(face.box);
+    // Pad only the broad phase so it cannot reject a ray on a shared edge.
+    box.expandByScalar(epsilon);
+    if (faces.length <= 16) return {box, faces};
+    const {x, y, z} = box.getSize(new Vector3());
+    const axis = x > y && x > z ? 'x' : y > z ? 'y' : 'z';
+    faces.sort((a, b) => a.center[axis] - b.center[axis]);
+    const middle = faces.length >> 1;
+    return {box, left: build(faces.slice(0, middle)), right: build(faces.slice(middle))};
+  }
+  return build(triangles);
+}
+
+function anyTriangleOnRay(node, ray, visit) {
+  if (!ray.intersectsBox(node.box)) return false;
+  if (node.faces) return node.faces.some(visit);
+  return anyTriangleOnRay(node.left, ray, visit) || anyTriangleOnRay(node.right, ray, visit);
+}
+
+function indexedSolid(mesh) {
+  // Keep the stock query for any mesh whose raycast isn't just static triangles
+  // with one material (e.g. skinned/morphed geometry or material groups).
+  const tree = mesh.raycast === Mesh.prototype.raycast && !mesh.morphTargetInfluences &&
+    !Array.isArray(mesh.material) ? triangleIndex(mesh) : null;
+  return {mesh, tree, box: new Box3(), toLocal: new Matrix4()};
+}
+
 test('slap and return keep the cell seated and the left hand outside the solid model', t => {
   const {start, released, peak, end} = boltSlap;
   const samples = [released, peak, peak + .025];
   for (let i = 1; i <= 27; i++) samples.push(start + (end - start) * (i / 27));
   const steps = [...new Set(samples)].sort((a, b) => a - b);
   const ray = new Raycaster(), p = new Vector3(), across = new Vector3(), hits = [];
-  const bounds = new Box3();
+  const bounds = new Box3(), localRay = new Ray(), hit = new Vector3();
   // Enter the same opaque mesh from both sides. A finger wrapped around
   // the far side is outside it. Allow only 1e-6 scene units for roundoff.
-  function hitsBeforeVertex(mesh, side) {
+  function hitsBeforeVertex({mesh, tree, toLocal}, side) {
     ray.ray.origin.copy(p).addScaledVector(across, -.25 * side);
     ray.ray.direction.copy(across).multiplyScalar(side);
-    hits.length = 0;
-    ray.intersectObject(mesh, false, hits);
-    return hits.length && hits[0].distance < .25 - epsilon;
+    if (!tree) {
+      hits.length = 0;
+      ray.intersectObject(mesh, false, hits);
+      return hits.length > 0 && hits[0].distance < .25 - epsilon;
+    }
+    if (!ray.layers.test(mesh.layers)) return false;
+    localRay.copy(ray.ray).applyMatrix4(toLocal);
+    const materialSide = mesh.material.side;
+    // Existence before the cutoff is equivalent to sorting hits and testing the closest.
+    // Match Mesh.raycast's winding and measure the cutoff in world units, not local ones.
+    return anyTriangleOnRay(tree, localRay, ({a, b, c}) => {
+      const intersection = materialSide === BackSide
+        ? localRay.intersectTriangle(c, b, a, true, hit)
+        : localRay.intersectTriangle(a, b, c, materialSide === FrontSide, hit);
+      return intersection !== null &&
+        hit.applyMatrix4(mesh.matrixWorld).distanceTo(ray.ray.origin) < .25 - epsilon;
+    });
   }
+  const penetrations = [];
   let count = 0;
   for (const kind of Object.keys(times)) {
     const model = createViewmodel(kind);
     for (const weapon of STYLE_IDS) for (const hand of STYLE_IDS) {
       model.setStyles({hand, weapon});
       const cell = model.rig.getObjectByName('Reload cell');
-      const solids = solidMeshes(cell.parent).map(mesh => ({mesh, box: new Box3()}));
+      const solids = solidMeshes(cell.parent).map(indexedSolid);
       const glove = solidMeshes(model.rig.getObjectByName('LeftHandMount'));
       for (const reload of steps) {
         model.update(1/120, {reload});
@@ -208,25 +265,33 @@ test('slap and return keep the cell seated and the left hand outside the solid m
         assert.equal(pose.cellExtension, 0, label);
         if (reload >= released) assert.equal(pose.reloadGrip, 0, label);
         across.set(1, 0, 0).transformDirection(cell.matrixWorld);
-        for (const {mesh, box} of solids) box.setFromObject(mesh);
+        for (const {mesh, box, toLocal} of solids) {
+          box.setFromObject(mesh);
+          toLocal.copy(mesh.matrixWorld).invert();
+        }
+        let penetration;
         for (const part of glove) {
           bounds.setFromObject(part);
           const pos = part.geometry.attributes.position;
-          for (const {mesh, box} of solids) {
+          for (const solid of solids) {
+            const {mesh, box} = solid;
             if (!bounds.intersectsBox(box)) continue;
             for (let i = 0; i < pos.count; i++) {
               p.fromBufferAttribute(pos, i).applyMatrix4(part.matrixWorld);
-              if (box.containsPoint(p) && hitsBeforeVertex(mesh, 1) && hitsBeforeVertex(mesh, -1)) {
-                assert.fail(`${label} ${part.name || part.parent.name} inside ${mesh.name || mesh.parent.name}`);
+              if (box.containsPoint(p) && hitsBeforeVertex(solid, 1) && hitsBeforeVertex(solid, -1)) {
+                penetration ??= `${label} ${part.name || part.parent.name} vertex ${i} inside ${mesh.name || mesh.parent.name}`;
               }
             }
           }
         }
+        if (penetration) penetrations.push(penetration);
         count++;
       }
     }
   }
   t.diagnostic(count + ' seated slap and return poses');
+  assert.equal(penetrations.length, 0,
+    `${penetrations.length} poses failed the two-sided probe:\n${penetrations.slice(0, 12).join('\n')}`);
 });
 
 test('inspection reveals the hand, survives immediate toggles and fades back to idle', () => {

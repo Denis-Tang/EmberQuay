@@ -407,6 +407,13 @@ export function createAudio(seed = 0x454d4252) {
     return sniperVoice(osc, filters, t, amp, duration, pan, attack, { sendWet });
   }
 
+  function pistolReport(t, gain, pan, grit, color = 1) {
+    // Dry snap, compact mid-bass punch and a quick click. No echo or sustained low end over footsteps.
+    noise(t, 0.245 * gain, 0.046, 'bandpass', 3390 * color * grit, 0.8, pan, 1310 * color, 0.0011);
+    tone(t, 0.087 * gain, 0.038, 238 * grit, 96, 'triangle', pan, 0.002);
+    noise(t + 0.017, 0.048 * gain, 0.028, 'bandpass', 4800 * color, 2.25, pan, 2300 * color);
+  }
+
   // weapons.wav: four 100 ms rifle reports, two 200 ms sniper reports,
   // then eight short mechanical contacts. The synthesized layers work alone.
   function mechanism(t, name, gain, pan) {
@@ -442,12 +449,13 @@ export function createAudio(seed = 0x454d4252) {
     } else voice(source, filters, t, gain, .09, pan, .0005, .1*Math.floor(random()*4));
   }
 
-  function shot(precision = false, distinct = false) {
+  function shot(weapon = 'rifle', distinct = false) {
     const t = time();
     if (!Number.isFinite(t) || (!distinct && t - lastShot < 0.045)) return;
     lastShot = t;
-    const isSniper = precision === true || precision === 'sniper';
     const grit = 0.96 + random() * 0.08;
+    if (weapon === 'pistol') return pistolReport(t, 1, 0, grit);
+    const isSniper = weapon === 'sniper' || weapon === true;
     if (isSniper) {
       // 4-Layer High-Headroom Anti-Materiel Heavy Sniper Synth (uncompressed sub + crisp crack + bolt + wide canyon tail)
       // Layer 1: Supersonic high-frequency crack & muzzle impulse
@@ -508,6 +516,10 @@ export function createAudio(seed = 0x454d4252) {
       noise(at+.003,.066*flyby.gain,.095,'highpass',3600,.7,flyby.pan,7100,.003);
     }
 
+    if (weapon === 'pistol') {
+      const gain = 0.64 * level / (1 + distance * 0.10 + distance * distance * 0.0018);
+      return pistolReport(t, gain, pan, grit, brightness / (1 + distance * 0.029));
+    }
     if (isSniper) {
       // Heavy distant anti-materiel sniper report: unmistakable deep boom + supersonic crack + canyon echo
       const g = level / (1 + distance * 0.052 + distance * distance * 0.00055);

@@ -13,6 +13,7 @@ import { advanceFootstep, impactSpatial, shotSpatial, stepSpatial, stepSurface }
 import { bindMenuAudio } from '../src/action-audio.js';
 import { loadDistrict } from '../src/districts.js';
 import { loadLanLayout } from '../src/lan-layout.js';
+import { LAN_WEAPONS } from '../src/lan-movement.js';
 import { JUMP_SPEED, playerFits, stepPlayer } from '../src/player-collision.js';
 import { collisionWorld } from '../src/world-kit.js';
 
@@ -359,7 +360,9 @@ test('same-frame sources survive in both ears and duplicates do not affect gamep
     assert.ok(right.every(v=>v.pan>0));
     assert.deepEqual(play('bot-1',-1),[]);
     assert.ok(at(1,a=>{a.step(); a.shot();}).length);
+    assert.ok(at(1,a=>a.shot('pistol',true)).length);
     assert.ok(at(1.03,a=>a.enemyShot(5,1,'sniper',{id:'peer'})).length);
+    assert.ok(at(1.03,a=>a.enemyShot(5,-1,'pistol',{id:'bot-1'})).length);
   } finally { Math.random=original; }
 }));
 
@@ -554,9 +557,10 @@ test('armory preview actions use the match audio, with one report per shot and a
   const calls=[], noop=()=>{};
   const audio=new Proxy({},{get:(_,id)=>(...args)=>calls.push([id,...args])});
   const vm={fire:noop,inspect:()=>true,draw:noop,slash:noop,heavySlash:noop};
+  const pistolVM={...vm,stepShot:noop};
   const state={category:'rifle',reloadDuration:1.65};
   const game={state,audio,scopeOverlay:null,pulseActionButton:noop,syncActionButtonStates:noop,
-    rifleVM:vm,sniperVM:vm,knifeVM:vm};
+    guns:{rifle:vm,sniper:vm,pistol:pistolVM},pistolVM,knifeVM:vm,LAN_WEAPONS,shotSpeed:1};
   new Script(source.slice(source.indexOf('  function stopReload('),source.indexOf('  function renderActionBar('))).runInNewContext(game);
   game.triggerAction('fire');
   assert.equal(state.fireCooldown,.115);
@@ -567,10 +571,14 @@ test('armory preview actions use the match audio, with one report per shot and a
   game.triggerAction('fire');
   assert.equal(state.fireCooldown,.94);
   assert.equal(state.reloading,true);
-  Object.assign(state,{category:'knife',scopePreview:false});
+  Object.assign(state,{category:'pistol',scopePreview:false,reloading:false});
+  for(const id of ['fire','reload','fire','inspect']) game.triggerAction(id);
+  assert.equal(state.reloading,false);
+  state.category='knife';
   for(const id of ['draw','inspect','slash','heavy']) game.triggerAction(id);
   assert.deepEqual(calls,[['shot',false],['casing','stone',1.6,false],['reload',1.65],['stopReload'],
     ['inspectGun','rifle'],['shot',true],['casing','stone',1.6,true],['reload',1.65],
+    ['shot','pistol'],['casing','stone',1.6,false],['reload',LAN_WEAPONS.pistol.reload],['stopReload'],['inspectGun','pistol'],
     ['equip','knife'],['inspectKnife'],['slash'],['slash',true]]);
 });
 
@@ -667,6 +675,31 @@ test('heavy 4-layer sniper shot uses high-headroom bus and remote sniper shot di
   assert.ok(at(8,a=>a.enemyShot(60.99,0)).length);
   assert.deepEqual(at(9,a=>a.enemyShot(61,0)),[]);
   assert.deepEqual(at(10,a=>a.enemyShot(165,0,'sniper')),[]);
+}));
+
+test('pistol reports are short and dry, with distance, pan and independent footstep scheduling', () => withAudio(async ({audio, at}) => {
+  assert.equal(await audio.unlock(), true);
+  const rifle = at(1, a => a.shot('rifle'));
+  const pistol = at(2, a => a.shot('pistol'));
+  assert.equal(pistol.length, 3);
+  assert.ok(pistol.every(v => v.busThreshold === -20 && v.endAt - 2 < .060));
+  assert.ok(Math.max(...pistol.map(v => v.gain)) < Math.max(...rifle.map(v => v.gain)));
+  assert.deepEqual(at(2, a => a.shot('pistol')), []);
+  assert.equal(at(2, a => a.shot('pistol', true)).length, pistol.length, 'distinct shots can share a clock');
+  assert.ok(at(2, a => a.step(1)).length > 0);
+
+  const near = at(3, a => a.enemyShot(4, -.8, 'pistol', {id:'a'}));
+  const steps = at(3, a => a.enemyStep(4, -.8, 5.35, {id:'a'}));
+  assert.deepEqual(at(3, a => a.enemyShot(4, -.8, 'pistol', {id:'a'})), []);
+  const blocked = at(3, a => a.enemyShot(4, -.8, 'pistol', {id:'b', occluded:true, rear:1}));
+  const far = at(4, a => a.enemyShot(30, .8, 'pistol', {id:'a'}));
+  assert.equal(near.length, pistol.length);
+  assert.ok(steps.every(v => v.pan < 0) && steps.length > 0);
+  assert.equal(blocked.length, near.length);
+  assert.ok(blocked[0].gain < near[0].gain);
+  assert.equal(far.length, near.length);
+  assert.ok(near.every((v, i) => v.pan < 0 && v.endAt - 3 < .060 && v.gain > far[i].gain && far[i].pan > 0));
+  assert.deepEqual(at(5, a => a.enemyShot(61, 0, 'pistol', {id:'a'})), []);
 }));
 
 test('local light/heavy knife audio and the LAN spatial knife cue stay separate', () => withAudio(async ({audio, at}) => {

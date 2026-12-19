@@ -5,14 +5,14 @@ import { isEnglish } from './i18n.js';
 export const BINDING_LABELS = Object.freeze({
   forward: '向前', back: '向后', left: '向左', right: '向右',
   sprint: '疾跑', crouch: '蹲下', jump: '跳跃', reload: '换弹', scores: '查看战绩',
-  rifle: '切换主武器', knife: '切换近战武器', lastWeapon: '切回上一件武器', backpack: '打开 / 关闭背包',
+  rifle: '切换主武器', pistol: '切换副武器（手枪）', knife: '切换近战武器', lastWeapon: '切回上一件武器', backpack: '打开 / 关闭背包',
   inspect: '检视 / 收回',
 });
 
 export const BINDING_LABELS_EN = Object.freeze({
   forward: 'Move Forward', back: 'Move Back', left: 'Move Left', right: 'Move Right',
   sprint: 'Sprint', crouch: 'Crouch', jump: 'Jump', reload: 'Reload', scores: 'Scoreboard',
-  rifle: 'Primary Weapon', knife: 'Melee Weapon', lastWeapon: 'Last Weapon', backpack: 'Loadout / Armory',
+  rifle: 'Primary Weapon', pistol: 'Sidearm (Pistol)', knife: 'Melee Weapon', lastWeapon: 'Last Weapon', backpack: 'Loadout / Armory',
   inspect: 'Inspect / Holster',
 });
 
@@ -23,9 +23,16 @@ export function bindingLabel(action, locale) {
 export const DEFAULT_BINDINGS = Object.freeze({
   forward: 'KeyW', back: 'KeyS', left: 'KeyA', right: 'KeyD',
   sprint: 'ShiftLeft', crouch: 'KeyC', jump: 'Space', reload: 'KeyR', scores: 'Tab',
-  rifle: 'Digit1', knife: 'Digit3', lastWeapon: 'KeyQ', backpack: 'KeyB',
+  rifle: 'Digit1', pistol: 'Digit2', knife: 'Digit3', lastWeapon: 'KeyQ', backpack: 'KeyB',
   inspect: 'KeyF',
 });
+
+export function cycleWeapon(current, primary, deltaY) {
+  if (!deltaY) return current;
+  const slots = [primary, 'pistol', 'knife'];
+  const index = slots.indexOf(current);
+  return index < 0 ? primary : slots[(index + Math.sign(deltaY) + slots.length) % slots.length];
+}
 
 const specialKeys = new Map(Object.entries({
   Escape: 'Esc', Tab: 'Tab', Space: 'Space', Enter: 'Enter', Backspace: 'Backspace',
@@ -65,7 +72,8 @@ const numberSetting = (value, fallback, low, high) => Number.isFinite(value)
 export function loadSettings() {
   let saved;
   try { saved = JSON.parse(localStorage.getItem(SETTINGS_KEY)); } catch { /* Storage may be unavailable. */ }
-  const bindings = Object.fromEntries(Object.entries(DEFAULT_BINDINGS).map(([action, fallback]) => {
+  const { pistol: defaultPistol, ...previousDefaults } = DEFAULT_BINDINGS;
+  const bindings = Object.fromEntries(Object.entries(previousDefaults).map(([action, fallback]) => {
     const code = saved?.bindings?.[action];
     return [action, isBindingCode(code, action) ? code : fallback];
   }));
@@ -87,6 +95,12 @@ export function loadSettings() {
       bindings.inspect = [...'GVHTYNUJIOPXKMZACDEBLQRSW'].map((letter) => `Key${letter}`).find((code) => !used.has(code)) ?? bindings.inspect;
     }
   }
+  // Keep valid legacy bindings, even if the layout already uses 2 for another action.
+  const used = new Set(Object.values(bindings));
+  const savedPistol = saved?.bindings?.pistol;
+  const pistolCodes = [defaultPistol, ...[...'45678901'].map((key) => `Digit${key}`), ...[...'ZXVGHJKL'].map((key) => `Key${key}`)];
+  bindings.pistol = isBindingCode(savedPistol, 'pistol') && !used.has(savedPistol)
+    ? savedPistol : pistolCodes.find((code) => !used.has(code));
   return {
     // Older saves said 'high' for the supersampled 2K look; it now means native resolution,
     // and that look is the explicit 'ultra' choice. New players start on 'auto'.

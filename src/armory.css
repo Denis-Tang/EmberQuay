@@ -530,6 +530,19 @@ body[data-lighting="harbor"] .armory-cat-btn.armory-cat-featured {
   background: var(--arm-amber-soft);
 }
 
+body[data-category="pistol"] #weapon-style-section { order: -1; }
+#pistol-flow-controls:not([hidden]) {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  font-size: 12px;
+}
+#flow-speed { flex: 1; min-width: 0; accent-color: var(--arm-accent); }
+#flow-rate { width: 4ch; font-variant-numeric: tabular-nums; }
+#pistol-shot-controls:not([hidden]) { display: grid; gap: 7px; margin-top: 4px; }
+.shot-speeds { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; }
+#pistol-fire { justify-content: center; padding: 7px; }
+
 /* Style Option List */
 .armory-style-list {
   display: flex;

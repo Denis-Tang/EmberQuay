@@ -48,6 +48,70 @@ function settled(kind, style = 'tactical', aspect = 16 / 9, frames = 144) {
   return model;
 }
 
+// Measure the exit face in the weapon's frame, independently of the effect's transform.
+function muzzleError(vm) {
+  vm.scene.updateMatrixWorld(true);
+  const body = vm.rig.children.find(o => o.name.startsWith('EQ-17'));
+  const inverse = body.matrixWorld.clone().invert();
+  const face = new THREE.Box3(), vertex = new THREE.Vector3();
+  const flash = flame(vm).parent;
+  const local = inverse.clone().multiply(flash.matrixWorld);
+  const origin = new THREE.Vector3().setFromMatrixPosition(local);
+  const axis = new THREE.Vector3(0, 0, -1);
+  let front = Infinity;
+  body.traverseVisible(mesh => {
+    if (!mesh.isMesh || mesh.material.transparent) return;
+    const toBody = inverse.clone().multiply(mesh.matrixWorld);
+    const positions = mesh.geometry.attributes.position;
+    for (let i = 0; i < positions.count; i++) {
+      vertex.fromBufferAttribute(positions, i).applyMatrix4(toBody);
+      if (vertex.z < front - 1e-6) face.makeEmpty();
+      front = Math.min(front, vertex.z);
+      if (vertex.z <= front + 1e-6) face.expandByPoint(vertex);
+    }
+  });
+  assert.ok(!face.isEmpty() && face.getSize(vertex).x > .02, 'missing muzzle face');
+  return { gap: face.getCenter(vertex).distanceTo(origin), tilt: axis.angleTo(axis.clone().transformDirection(local)) };
+}
+
+test('rifle ignition starts at the physical muzzle and spark tails stay in front of it', t => {
+  let seed = 17;
+  t.mock.method(Math, 'random', () => ((seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 2 ** 32));
+  const vertex = new THREE.Vector3(), instance = new THREE.Matrix4();
+  for (const style of STYLE_IDS) {
+    const vm = settled('rifle', style);
+    vm.fire();
+    vm.update(0, { raise: 1 });
+    const flash = flame(vm).parent;
+    const { gap, tilt } = muzzleError(vm);
+    assert.ok(gap < .001, `${style}: flame origin offset ${gap * 1000} mm`);
+    assert.ok(tilt < THREE.MathUtils.degToRad(.5), `${style}: tilted flash axis`);
+    const sparks = flash.children.find(o => o.isInstancedMesh);
+    const positions = sparks.geometry.attributes.position;
+    let active = 0;
+    for (let i = 0; i < sparks.count; i++) {
+      if (sparks.geometry.attributes.aSpark.getX(i) <= 0) continue;
+      active++;
+      sparks.getMatrixAt(i, instance);
+      for (let j = 0; j < positions.count; j++) {
+        assert.ok(vertex.fromBufferAttribute(positions, j).applyMatrix4(instance).z <= 0,
+          `${style}: spark extends behind the muzzle`);
+      }
+    }
+    assert.ok(sparks.visible && active > 0, 'missing initial sparks');
+  }
+});
+
+test('physical alignment detects a sideways offset and a rotated effect even with an unchanged aim ray', () => {
+  const vm = settled('rifle', 'shadow');
+  const flash = flame(vm).parent;
+  flash.position.x = .012;
+  assert.ok(muzzleError(vm).gap > .011);
+  flash.position.x = 0;
+  flash.rotation.y = Math.PI / 2;
+  assert.ok(muzzleError(vm).tilt > 1.5);
+});
+
 function assertOnCentre(model, aspect, label) {
   const { miss, heading, forward } = boreMiss(model, aspect);
   assert.ok(forward > 0.5, `${label}: bore must point away from the camera (${forward.toFixed(3)})`);

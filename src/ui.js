@@ -2,12 +2,13 @@ import { BINDING_LABELS, DEFAULT_BINDINGS, bindingLabel, isBindingCode, keyLabel
 import { createScopeOverlay } from './scope-designs.js';
 import { shouldTriggerScopeFire } from './sniper-scope.js';
 import { DISTRICT_IDS, localizedDistrict } from './districts.js';
+import { LAN_WEAPONS } from './lan-movement.js';
 import {
   DEFAULT_STYLES, STYLE_CATALOG, STYLE_PRESETS,
   loadStyles, localizedStyleMeta, localizedStylePresetName, saveStyles,
 } from './viewmodel-styles.js';
 import {
-  KILL_BADGE_SKIN_IDS,
+  KILL_BADGE_SKIN_IDS, SIDEARM_ICON_PATH,
   buildKillBadgeMarkup,
   createKillBadgeEngine,
   normalizeSkin,
@@ -60,6 +61,7 @@ const marker = `<svg viewBox="0 0 40 40" fill="none" aria-hidden="true">
 </svg>`;
 const arrow = `<svg viewBox="0 0 20 20" fill="none" aria-hidden="true"><path d="M3 10h13m-5-5 5 5-5 5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
 const reticle = `<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 2v5m0 10v5M2 12h5m10 0h5" stroke="currentColor" stroke-width="1.4"/><circle cx="12" cy="12" r="6.5" stroke="currentColor"/></svg>`;
+const sidearmGlyph = `<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="${SIDEARM_ICON_PATH}" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></svg>`;
 const iconPack = `<svg viewBox="0 0 20 20" fill="none" aria-hidden="true"><path d="M6 7V5a4 4 0 0 1 8 0v2m-9 0h10l1 10H4L5 7Z" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></svg>`;
 const iconGear = `<svg viewBox="0 0 20 20" fill="none" aria-hidden="true"><circle cx="10" cy="10" r="3" stroke="currentColor" stroke-width="1.6"/><path d="M10 2.5v2m0 11v2M2.5 10h2m11 0h2m-12.3-5.3 1.4 1.4m7.8 7.8 1.4 1.4m0-10.6-1.4 1.4m-7.8 7.8-1.4 1.4" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>`;
 
@@ -124,6 +126,15 @@ function districtOption(id, attr = 'data-map', testPrefix = '') {
 }
 
 const styleCategoryKeys = ['hand', 'knife', 'rifle', 'sniper'];
+function styleOptions(key) {
+  const label = t(`style.cat.${key}`);
+  return `<div class="eq-style-options" data-style-options="${key}" role="group" aria-label="${esc(t('bp.catAria', { label }))}">
+    ${STYLE_CATALOG[key].map((item) => {
+      const meta = localizedStyleMeta(key, item.id);
+      return `<button class="eq-style-option" type="button" data-style-cat="${key}" data-style-id="${item.id}" title="${esc(`${meta.name} · ${meta.desc}`)}" aria-pressed="false"><span class="eq-style-index">${item.index}</span><span class="eq-style-name">${esc(meta.name)}</span></button>`;
+    }).join('')}
+  </div>`;
+}
 const primaryShapes = {
   rifle: { kind: 'rifle', key: 1, shape: 'M14 39h48l9-9h48l5-7h31l4 7h14l5 7h31v7h-32l-5 7h-37l2 22h-15l-10-22h-10l-7 18H84l3-18H60L24 62H14Z', detail: 'M24 50h34l13-11h37m19 1h34m-38 6h33m-39 12 6 9m61-26h21' },
   sniper: { kind: 'sniper', key: 2, shape: 'M10 45h48l12-7h55l9 5h76v-3h15v11h-94l-9 7h-16l-2 15H91l-5-15H73l-6 13H56l5-13H49L19 70h-9Zm64-23h8l7 4h20l6-6h17v14h-17l-7-4H89l-7 5h-8Z', detail: 'M19 59l29-9h36m3-4h34m-7 7h10l7-5h72m-105 16v5' },
@@ -348,7 +359,7 @@ export function createUI(root, {
       <div class="eq-ob-checklist eq-glass" data-testid="ob-checklist" hidden>
         <div class="eq-ob-item" data-ob-step="move"><i></i><span><kbd data-eq="ob-move-key">WASD</kbd> <span data-eq="ob-move-lbl">${esc(t('hud.obMove'))}</span></span></div>
         <div class="eq-ob-item" data-ob-step="combat"><i></i><span data-eq="ob-combat-lbl"></span></div>
-        <div class="eq-ob-item" data-ob-step="swap"><i></i><span><kbd data-eq="ob-swap-key">1/3/Q</kbd> <span data-eq="ob-swap-lbl">${esc(t('hud.obSwap'))}</span></span></div>
+        <div class="eq-ob-item" data-ob-step="swap"><i></i><span><kbd data-eq="ob-swap-key">${esc(swapKeysLabel())}</kbd> <span data-eq="ob-swap-lbl">${esc(t('hud.obSwap'))}</span></span></div>
       </div>
       <div class="eq-status eq-glass">
         <div class="eq-hud-label"><span data-eq="hud-vitals-lbl">${esc(t('hud.vitals'))}</span><span class="eq-label-en">${esc(t('hud.vitalsEn'))}</span></div>
@@ -603,7 +614,7 @@ export function createUI(root, {
               <i>·</i>
               <span><kbd data-eq="strip-rmb-key">${esc(t('hud.rmb'))}</kbd> <span data-eq="strip-aim-lbl">${esc(t('strip.aim'))}</span></span>
               <i>·</i>
-              <span><kbd data-eq="strip-swap">1/3/Q</kbd> <span data-eq="strip-swap-lbl">${esc(t('strip.swap'))}</span></span>
+              <span><kbd data-eq="strip-swap">${esc(swapKeysLabel())}</kbd> <span data-eq="strip-swap-lbl">${esc(t('strip.swap'))}</span></span>
             </div>
             <button class="eq-config-button eq-strip-btn" type="button" data-testid="edit-bindings" aria-haspopup="dialog" aria-controls="eq-bindings">${esc(t('strip.allControls'))}</button>
           </div>
@@ -675,6 +686,18 @@ export function createUI(root, {
           </button>`;
           }).join('')}
         </div>
+        <section class="eq-sidearm" data-testid="backpack-pistol" aria-labelledby="eq-sidearm-title">
+          <div class="eq-sidearm-head">
+            <div>
+              <span class="eq-eyebrow" data-eq="sidearm-equipped">${esc(t('bp.sidearmEquipped'))}</span>
+              <h3 id="eq-sidearm-title">${sidearmGlyph}<span data-eq="sidearm-name">${esc(localizedStyleMeta('pistol', styles.pistol).name)}</span></h3>
+            </div>
+            <span class="eq-sidearm-shortcut" data-eq="sidearm-shortcut"></span>
+          </div>
+          <p data-eq="sidearm-stats">${esc(t('bp.sidearmStats', LAN_WEAPONS.pistol))}</p>
+          ${styleOptions('pistol')}
+          <a class="eq-backpack-link" data-testid="pistol-armory-link" href="./armory.html?category=pistol&amp;view=orbit" target="_blank" rel="opener">${esc(t('bp.sidearmArmory'))}</a>
+        </section>
         <section class="eq-style-picker" data-eq="style-picker" aria-label="${esc(t('bp.styleHeading'))}">
           <div class="eq-style-head">
             <div><span class="eq-eyebrow">ARMORY / STYLE</span><h3 data-eq="style-heading">${esc(t('bp.styleHeading'))}</h3></div>
@@ -683,18 +706,10 @@ export function createUI(root, {
             </div>
           </div>
           <div class="eq-style-rows">
-            ${styleCategoryKeys.map((key) => {
-              const label = t(`style.cat.${key}`);
-              return `<div class="eq-style-row" data-style-category="${key}">
-              <span class="eq-style-label" data-eq="style-cat-lbl-${key}">${esc(label)}</span>
-              <div class="eq-style-options" role="group" aria-label="${esc(t('bp.catAria', { label }))}">
-                ${STYLE_CATALOG[key].map((item) => {
-                  const meta = localizedStyleMeta(key, item.id);
-                  return `<button class="eq-style-option" type="button" data-style-cat="${key}" data-style-id="${item.id}" title="${esc(`${meta.name} · ${meta.desc}`)}" aria-pressed="false"><span class="eq-style-index">${item.index}</span><span class="eq-style-name">${esc(meta.name)}</span></button>`;
-                }).join('')}
-              </div>
-            </div>`;
-            }).join('')}
+            ${styleCategoryKeys.map((key) => `<div class="eq-style-row" data-style-category="${key}">
+              <span class="eq-style-label" data-eq="style-cat-lbl-${key}">${esc(t(`style.cat.${key}`))}</span>
+              ${styleOptions(key)}
+            </div>`).join('')}
           </div>
         </section>
       </div>
@@ -761,6 +776,8 @@ export function createUI(root, {
   const settingsDrawer = named('settings-drawer');
   const bindingDialog = find('.eq-binding-dialog');
   const backpackDialog = test('backpack');
+  const sidearmName = named('sidearm-name');
+  const pistolArmoryLink = test('pistol-armory-link');
   const confirmDialog = test('confirm-dialog');
   const webLanDialog = test('web-lan-dialog');
   const updatesDialog = createLobbyUpdates(shell, desktopUpdate);
@@ -863,7 +880,7 @@ export function createUI(root, {
 
   function swapKeysLabel() {
     const b = settings.bindings;
-    return `${keyLabel(b.rifle)}/${keyLabel(b.knife)}/${keyLabel(b.lastWeapon)}`;
+    return [b.rifle, b.pistol, b.knife, b.lastWeapon].map((code) => keyLabel(code)).join('/');
   }
 
   function updateLoadoutChip() {
@@ -2304,6 +2321,8 @@ export function createUI(root, {
   }
 
   function paintStyles() {
+    setText(sidearmName, localizedStyleMeta('pistol', styles.pistol).name);
+    pistolArmoryLink.setAttribute('href', `./armory.html?category=pistol&view=orbit&pistol=${styles.pistol}`);
     for (const button of styleButtons) {
       button.setAttribute('aria-pressed', String(styles[button.dataset.styleCat] === button.dataset.styleId));
     }
@@ -2659,8 +2678,9 @@ export function createUI(root, {
     healthBar.style.setProperty('--eq-health', `${clamp(life, 0, 100)}%`);
     setText(named('posture'), state.crouched ? t('hud.postureCrouched') : t('hud.postureStanding'));
     const knife = state.weapon === 'knife';
-    setText(weaponSlot, knife ? t('hud.meleeSlot') : primaryOption(sniper ? 'sniper' : 'rifle').name);
-    setText(weaponSlotEn, knife ? '03 / MELEE' : sniper ? 'PRIMARY / SR' : 'PRIMARY / AR');
+    const pistol = state.weapon === 'pistol';
+    setText(weaponSlot, knife ? t('hud.meleeSlot') : pistol ? localizedStyleMeta('pistol', styles.pistol).name : primaryOption(sniper ? 'sniper' : 'rifle').name);
+    setText(weaponSlotEn, knife ? '03 / MELEE' : pistol ? '02 / SIDEARM' : sniper ? 'PRIMARY / SR' : 'PRIMARY / AR');
     weaponAmmo.hidden = knife;
     knifeName.hidden = !knife;
     setText(knifeName, t('weapon.knife.name'));
@@ -2668,12 +2688,12 @@ export function createUI(root, {
       setText(ammo, state.ammo ?? 0);
       setText(reserve, state.reserve ?? 0);
     }
-    loadout.classList.toggle('is-low', !knife && (state.ammo ?? 0) <= (sniper ? 1 : 5));
+    loadout.classList.toggle('is-low', !knife && (state.ammo ?? 0) <= (sniper ? 1 : pistol ? 3 : 5));
     const knifeHint = t('hud.knifeHint', { key: keyLabel(settings.bindings.inspect) });
     setText(weaponState, state.dead ? t('hud.waitingRespawn') : state.equipping ? t('hud.equipping') : knife ? knifeHint : state.reloading ? t('hud.reloading')
       : state.ammo === 0 && state.reserve === 0 ? t('hud.ammoEmpty') : state.ammo === 0 ? t('hud.pressReload', { key: keyLabel(settings.bindings.reload) })
         : sniper && sniperCharge < 1 ? (state.rezoom ? t('hud.boltingCancel') : t('hud.bolting'))
-          : sniper ? (scoped ? t('hud.rmbUnscope') : t('hud.rmbScope')) : t('hud.magReserve'));
+          : sniper ? (scoped ? t('hud.rmbUnscope') : t('hud.rmbScope')) : pistol ? t('hud.sidearmHint') : t('hud.magReserve'));
     setText(timer, clock(state.time));
     matchClock.classList.toggle('is-ending', (state.time ?? 0) <= 20);
     setText(kills, state.kills ?? 0);
@@ -2739,7 +2759,14 @@ export function createUI(root, {
     flash(damage);
   }
 
-  function killfeed({ killer, victim, head = false, local = false }) {
+  function paintFeedGlyph(glyph) {
+    const label = t(glyph.dataset.feedLabel);
+    glyph.setAttribute('aria-label', label);
+    glyph.title = label;
+  }
+
+  function killfeed({ killer, victim, head = false, local = false, weapon }) {
+    const pistol = weapon === 'pistol';
     const row = document.createElement('div');
     row.className = 'eq-feed-row';
     row.classList.toggle('is-local', local);
@@ -2748,9 +2775,15 @@ export function createUI(root, {
     const glyph = document.createElement('span');
     setText(source, displayActorName(killer));
     setText(target, displayActorName(victim));
-    glyph.className = head ? 'eq-feed-icon is-head' : 'eq-feed-icon';
-    glyph.innerHTML = head ? reticle : arrow;
-    if (head) glyph.setAttribute('aria-label', t('hud.headshotAria'));
+    glyph.className = 'eq-feed-icon';
+    glyph.classList.toggle('is-head', head);
+    glyph.classList.toggle('is-pistol', pistol);
+    glyph.innerHTML = pistol ? sidearmGlyph + (head ? reticle : '') : head ? reticle : arrow;
+    if (pistol || head) {
+      glyph.dataset.feedLabel = pistol ? (head ? 'hud.sidearmHeadshot' : 'hud.sidearmKill') : 'hud.headshotAria';
+      glyph.setAttribute('role', 'img');
+      paintFeedGlyph(glyph);
+    }
     row.append(source, glyph, target);
     feed.prepend(row);
     while (feed.children.length > 5) feed.lastElementChild.remove();
@@ -2826,6 +2859,7 @@ export function createUI(root, {
     setText(named('hud-deaths-lbl'), t('hud.deaths'));
     setText(obBanner, t('hud.obBanner'));
     feed.setAttribute('aria-label', t('hud.feedAria'));
+    for (const glyph of feed.querySelectorAll('[data-feed-label]')) paintFeedGlyph(glyph);
     setText(named('respawn-eyebrow'), t('hud.respawning'));
     setText(named('respawn-unit'), t('hud.respawnUnit'));
     const respawnTip = named('respawn-tip');
@@ -2983,6 +3017,12 @@ export function createUI(root, {
       setText(named(`primary-name-${kind}`), opt.name);
       setText(named(`primary-desc-${kind}`), opt.description);
     }
+    setText(named('sidearm-equipped'), t('bp.sidearmEquipped'));
+    setText(sidearmName, localizedStyleMeta('pistol', styles.pistol).name);
+    setText(named('sidearm-stats'), t('bp.sidearmStats', LAN_WEAPONS.pistol));
+    setText(pistolArmoryLink, t('bp.sidearmArmory'));
+    named('sidearm-shortcut').innerHTML = esc(t('bp.sidearmShortcut', { key: '__KEY__' }))
+      .replace('__KEY__', '<kbd data-bindings="pistol"></kbd>');
     named('style-picker')?.setAttribute('aria-label', t('bp.styleHeading'));
     setText(named('style-heading'), t('bp.styleHeading'));
     named('preset-pills')?.setAttribute('aria-label', t('bp.presetsAria'));
@@ -2990,11 +3030,11 @@ export function createUI(root, {
       const preset = STYLE_PRESETS.find((item) => item.id === btn.dataset.stylePreset);
       if (preset) setText(btn, localizedStylePresetName(preset));
     }
-    for (const key of styleCategoryKeys) {
+    for (const group of backpackDialog.querySelectorAll('[data-style-options]')) {
+      const key = group.dataset.styleOptions;
       const label = t(`style.cat.${key}`);
       setText(named(`style-cat-lbl-${key}`), label);
-      const row = backpackDialog.querySelector(`[data-style-category="${key}"] .eq-style-options`);
-      row?.setAttribute('aria-label', t('bp.catAria', { label }));
+      group.setAttribute('aria-label', t('bp.catAria', { label }));
     }
     for (const btn of styleButtons) {
       const meta = localizedStyleMeta(btn.dataset.styleCat, btn.dataset.styleId);

@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { createArticulatedHand, HAND_POSES } from './viewmodel-hands.js';
+import { createArticulatedHand, HAND_POSES, RIFLE_SUPPORT_POSES } from './viewmodel-hands.js';
 import { createArmSpring, createFingerMotion, createHandoff } from './hand-motion.js';
 import { bindHandShading } from './hand-shading.js';
 import { buildWeaponModel } from './viewmodel-weapons.js';
@@ -10,7 +10,7 @@ const clamp = THREE.MathUtils.clamp;
 const mix = THREE.MathUtils.lerp;
 const ramp = (a, b, x) => THREE.MathUtils.smoothstep(x, a, b);
 
-const HOLSTER_TIME = { rifle: 0.11, sniper: 0.13, knife: 0.10 };
+const HOLSTER_TIME = { rifle: 0.11, sniper: 0.13, knife: 0.10, pistol: 0.10 };
 const INSPECT_DURATION = 2.6;
 
 // Presentation only: gameplay selects immediately, but the rendered rig changes below the frame.
@@ -149,7 +149,7 @@ export function createViewmodel(kind = 'rifle', {
 
   // Subtle muzzle smoke pool.
   const smokeLife = 0.20;
-  const puffs = Array.from({ length: 3 }, () => ({ age: smokeLife, origin: new THREE.Vector3(), seed: 0 }));
+  const puffs = Array.from({ length: 3 }, () => ({ age: smokeLife, origin: new THREE.Vector3(), forward: new THREE.Vector3(), seed: 0 }));
   let nextPuff = 0;
   const smokeGeometry = new THREE.PlaneGeometry(2, 2);
   const smokeData = new THREE.InstancedBufferAttribute(new Float32Array(puffs.length * 3), 3).setUsage(THREE.DynamicDrawUsage);
@@ -160,7 +160,10 @@ export function createViewmodel(kind = 'rifle', {
     vertexShader: `attribute vec3 puff; varying vec2 coords, screen; varying vec3 state;
       void main() {
         coords = 2.0 * uv - 1.0; state = puff;
-        gl_Position = projectionMatrix * modelViewMatrix * instanceMatrix * vec4(position, 1.0);
+        // Keep the soft smoke facing the active camera, including the armory orbit.
+        vec4 center = modelViewMatrix * instanceMatrix[3];
+        center.xy += (mat3(instanceMatrix) * position).xy;
+        gl_Position = projectionMatrix * center;
         screen = gl_Position.xy / gl_Position.w;
       }`,
     fragmentShader: `uniform float aspect; varying vec2 coords, screen; varying vec3 state;
@@ -236,8 +239,14 @@ export function createViewmodel(kind = 'rifle', {
     quatFromForwardAndDorsal(rFwd, rDors, rightMount.quaternion);
     rightMount.position.copy(rs.palmTarget).add(new THREE.Vector3(.028, -.005, .018));
 
-    // Left hand: distinct vertical foregrip wrap vs modern handguard C-clamp/cradle.
-    if (ls.mode === 'foregrip') {
+    if (ls.wristForward) {
+      leftBasePose = RIFLE_SUPPORT_POSES[currentWeaponStyle];
+      quatFromForwardAndDorsal(ls.wristForward, ls.wristDorsal, leftRestRotation);
+      // Bring the scaled hand's volar marker (0, .004, -.025) onto the fitted socket.
+      leftRest.copy(ls.palmTarget)
+        .addScaledVector(_bz, .025 * handScale)
+        .addScaledVector(_by, -.004 * handScale);
+    } else if (ls.mode === 'foregrip') {
       leftBasePose = HAND_POSES.gunLeftForegrip;
       const lFwd = new THREE.Vector3(0.30, 0.16, -0.94).normalize();
       const lDors = new THREE.Vector3(-0.92, -0.06, -0.38).normalize();
@@ -333,12 +342,13 @@ export function createViewmodel(kind = 'rifle', {
       const age = puff.age / smokeLife;
       const drift = 1 - (1 - age) ** 2;
       const opacity = visibility * (0.18 + 0.10 * ramp(0, 0.20, age)) * (1 - ramp(0.18, 1, age));
-      const { x, y, z } = puff.origin;
-      puffScale.set(0.08 + 0.12 * drift, 0.12 + 0.14 * drift, 1);
+      const { origin, forward } = puff;
+      const travel = 0.025 + 0.20 * drift;
+      puffScale.set(0.045 + 0.13 * drift, 0.055 + 0.14 * drift, 1);
       puffMatrix.makeRotationZ(-0.30 + puff.seed * 0.36).scale(puffScale).setPosition(
-        x + 0.03 + (0.02 + puff.seed * 0.05) * drift,
-        y + 0.04 + 0.11 * drift,
-        z - 0.10 - 0.22 * drift,
+        origin.x + forward.x * travel + (puff.seed - 0.5) * 0.05 * drift,
+        origin.y + forward.y * travel + 0.11 * drift,
+        origin.z + forward.z * travel,
       );
       smoke.setMatrixAt(count, puffMatrix);
       smokeData.setXYZ(count++, age, puff.seed, opacity);
@@ -397,6 +407,7 @@ export function createViewmodel(kind = 'rifle', {
     puff.seed = Math.random();
     puff.age = 0;
     nozzle.getWorldPosition(puff.origin);
+    nozzle.getWorldDirection(puff.forward).negate();
     drawFlash(0);
     drawSmoke(0);
   }
@@ -667,7 +678,7 @@ export function createViewmodel(kind = 'rifle', {
       release * (-.17 + .39 * returning) - .14 * inspectLift,
     );
     leftMount.quaternion.multiply(wristRoll.setFromEuler(wristEuler));
-    fingers.pose(rightHand, leftHand, leftBasePose, reach, Math.max(release, inspectLift * .78), load, slapWeight);
+    let supportHold = 0;
 
     // Beat 5: crisp left-hand bolt-release / charging-handle palm slap (only once magazine is seated).
     if (slapWeight > 1e-4 && drop === 0) {
@@ -687,6 +698,26 @@ export function createViewmodel(kind = 'rifle', {
       if (weaponBuild.leftSocket.mode === 'foregrip') leftMount.position.z -= .11 * arc * (1 - reach);
       leftMount.quaternion.slerp(boltSlapRotation, slapWeight);
     }
+
+    if (weaponBuild.leftSocket.wristForward) {
+      // Seat/unseat along the grip's length, not sideways through the fingers on
+      // its far flank. Link up with the existing cell/slap once the hand is clear.
+      const foregrip = weaponBuild.leftSocket.mode === 'foregrip';
+      const travel = Math.max(reach, slapWeight);
+      const slide = ramp(0, .32, travel);
+      supportHold = (1 - ramp(.16, foregrip ? .72 : .55, travel)) * (1 - inspectLift);
+      leftMount.position.x = mix(leftMount.position.x, leftRest.x, supportHold);
+      leftMount.position.y = mix(leftMount.position.y, leftRest.y - slide * (foregrip ? .131 : .058), supportHold);
+      if (foregrip) {
+        const dip = mix(.010, .025, ramp(0, .20, slapWeight));
+        leftMount.position.y -= dip * ramp(.23, .34, travel) * (1 - ramp(.43, .64, travel));
+      }
+      leftMount.position.z = mix(leftMount.position.z, leftRest.z + slide * (foregrip ? .015 : 0), supportHold);
+      leftMount.quaternion.slerp(leftRestRotation, supportHold);
+    }
+    const freeHand = 1 - supportHold;
+    fingers.pose(rightHand, leftHand, leftBasePose, reach * freeHand,
+      Math.max(release * freeHand, inspectLift * .78), load, slapWeight * freeHand);
 
     // Keep each sleeve attached to its articulated wrist.
     rightHand.root.updateMatrix();

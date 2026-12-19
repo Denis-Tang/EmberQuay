@@ -2,6 +2,26 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {aligned,surfaceRuns,surfaceFailures} from './sample-surface.mjs';
 import {GATE_MAPS} from './gate-maps.mjs';
+import {checkPlume} from './muzzle-projection.mjs';
+
+test('muzzle gate rejects transverse, detached, white-only and missing flames in both projections', () => {
+  const w = 64, off = new Uint8Array(w*w*4);
+  for (const rear of [false, true]) {
+    function plume({sideways=false, start=0, white=false} = {}) {
+      const frame = off.slice();
+      for (let d=start; d<26; d++) for (let r=-2; r<2; r++) {
+        const [x,y] = rear !== sideways ? [r,d] : [d,r];
+        frame.set(white || r === 0 ? [250,235,200] : [240,105,20], 4*((32+y)*w+32+x));
+      }
+      checkPlume(frame,off,w,w,rear);
+    }
+    plume();
+    assert.throws(() => plume({sideways:true}), /Off-axis/);
+    assert.throws(() => plume({start:8}), /detached/);
+    assert.throws(() => plume({white:true}), /Flat flame/);
+    assert.throws(() => checkPlume(off,off,w,w,rear), /Missing/);
+  }
+});
 
 const run = {map:'example',quality:'high',views:['wall']};
 const good = {map:'example',quality:'high',view:'wall',peak:2,area:.001,detail:10,back:0,frames:7};
@@ -40,6 +60,32 @@ test('all maps and both industrial maps on every auto preset are required', () =
   assert.deepEqual(runs.filter(r=>r.quality==='high').map(r=>r.map),GATE_MAPS);
   for (const map of ['arcade','cyber'])
     assert.deepEqual(runs.filter(r=>r.map===map).map(r=>r.quality),['high','balanced','fast']);
+});
+
+test('first-person report requires every pistol and glove pairing under both lights', async () => {
+  const { viewmodelSamples } = await import('./sample-viewmodels.mjs');
+  const inserts = {
+    tactical: ['Grille', 'AmberStrip'],
+    luminous: ['FrostTrim', 'BlueTrim', 'RingLip'],
+    shadow: ['RedTrim', 'Vent'],
+  };
+  const pistol = viewmodelSamples().filter(row => row.label.startsWith('pistol/'));
+  const loadouts = new Set(pistol.map(({lighting, label}) => `${lighting}/${label}`));
+  assert.equal(loadouts.size, 18);
+  for (const lighting of ['cyber','harbor']) for (const style of Object.keys(inserts)) for (const hand of Object.keys(inserts)) {
+    const label = `pistol/${style}/${hand}`, id = `${lighting}/${label}`;
+    const rows = pistol.filter(row => row.lighting === lighting && row.label === label);
+    assert.deepEqual(rows.filter(row => !row.flat).map(row => row.name),
+      ['equip','turn','inspect','fire','smoke','reload','aim','aim-fire','wide'], id);
+    const swatches = rows.filter(row => row.flat);
+    const patches = new Set(swatches.map(row => row.patch));
+    assert.ok(patches.size > inserts[style].length, `${id}: missing body and glove materials`);
+    for (const patch of patches) {
+      assert.deepEqual(swatches.filter(row => row.patch === patch).map(row => row.name.split('/').at(-1)), ['0','15'], id);
+    }
+    for (const name of inserts[style])
+      assert.equal(swatches.filter(row => row.name.startsWith(name + '/')).length, 2, `${id}: ${name}`);
+  }
 });
 
 test('first-person gate preserves interpolated detail and rejects isolated or clustered glints', async () => {

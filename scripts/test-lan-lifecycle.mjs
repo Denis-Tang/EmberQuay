@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { runInNewContext } from 'node:vm';
 import { MathUtils } from 'three';
+import { newLanLoadout } from '../src/lan-weapon.js';
 import { createLanShotTimeline } from '../src/lan-shot-timeline.js';
 
 // Run the actual boot listeners and LAN frame functions without starting the DOM/WebGL app.
@@ -92,9 +93,8 @@ for (const boundary of ['round end', 'disconnect', 'new match', 'respawn']) {
 }
 
 function weaponFixture(options = {}) {
-  const guns = { rifle: { capacity: 30, spare: 120 }, sniper: { capacity: 5, spare: 20 } };
   const state = {
-    guns, stored: { rifle: [30, 120], sniper: [5, 20] }, primary: 'rifle', weapon: 'rifle', ammo: 30, reserve: 120,
+    newLanLoadout, stored: newLanLoadout(), previousSlot: 'knife', primary: 'rifle', weapon: 'rifle', ammo: 30, reserve: 120,
     mode: 'start', player: { alive: true }, match: { defaultSpawn: { x: 0, z: 0 } }, bots: null, fx: null, sun: null,
     ROUND_SECONDS: 300, parity: null, session: null, lanSelf: null, lanWeapon: 'rifle', pending: null,
     clearLanStartTimer: noop, clearKillFinishers: noop, root: { querySelector: () => ({}) }, performance, stepped: false, ramp: null,
@@ -107,7 +107,7 @@ function weaponFixture(options = {}) {
     emptyHeld: false, DRAW_TIME: { rifle: .12, sniper: .3, knife: .1 }, savePrimary: kind => kind,
     startInput: noop, inputsOff: noop, syncHud: noop, poseCamera: noop, ...options,
   };
-  const names = ['resetWeapon', 'spawn', 'resetRound', 'returnToMenu', 'handlePrimaryChange', 'closePack', 'beginEntry', 'equip', 'stopRoomMatch', 'syncLanWeapon'];
+  const names = ['resetWeapon', 'spawn', 'resetRound', 'returnToMenu', 'handlePrimaryChange', 'closePack', 'beginEntry', 'weaponSlot', 'equip', 'stopRoomMatch', 'syncLanWeapon'];
   runInNewContext('"use strict";\n' + names.map(name => block(main.indexOf(`  function ${name}(`))).join('\n'), state);
   return state;
 }

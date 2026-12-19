@@ -148,6 +148,9 @@ export const KILL_FX_ARCHETYPES = Object.freeze([
 const ARCHETYPE_MAP = new Map(KILL_FX_ARCHETYPES.map(a => [a.id, a]));
 
 const WEAPON_STYLE_MAP = {
+  'pistol:tactical': 'ash_burst',
+  'pistol:luminous': 'cryo_shatter',
+  'pistol:shadow': 'cyber_derez',
   'rifle:tactical': 'ash_burst',
   'knife:tactical': 'ash_burst',
   'sniper:luminous': 'seraph_ascension',

@@ -23,10 +23,12 @@
  */
 
 import { isEnglish } from './i18n.js';
+import { STYLE_CATALOG } from './viewmodel-styles.js';
 
 export const KILL_BADGE_VIEWBOX = '0 0 300 148';
+export const SIDEARM_ICON_PATH = 'm3 6 17-1 1 2v4h-6l-2 4H9l-2 5H3l3-10H3Zm8 5-1 2h2l1-2';
 
-export const KILL_BADGE_WEAPON_IDS = Object.freeze(['knife', 'rifle', 'sniper']);
+export const KILL_BADGE_WEAPON_IDS = Object.freeze(['knife', 'rifle', 'sniper', 'pistol']);
 export const KILL_BADGE_SKIN_IDS = Object.freeze(['tactical', 'luminous', 'shadow']);
 
 export const KILL_BADGE_WEAPONS = Object.freeze({
@@ -59,6 +61,16 @@ export const KILL_BADGE_WEAPONS = Object.freeze({
     enPill: 'SNIPER',
     enHeadshotPill: 'HEADSHOT · SNIPER',
     code: 'PRIMARY // SR',
+  }),
+  pistol: Object.freeze({
+    id: 'pistol',
+    cn: '手枪',
+    en: 'SIDEARM',
+    pill: '手枪击杀',
+    headshotPill: '爆头 · 手枪击杀',
+    enPill: 'PISTOL KILL',
+    enHeadshotPill: 'HEADSHOT · PISTOL',
+    code: 'SIDEARM // 02',
   }),
 });
 
@@ -156,6 +168,8 @@ export const KILL_BADGE_VARIANTS = Object.freeze({
     luminous: Object.freeze({ name: 'NT-90 星穹能量狙击枪', enName: 'NT-90 Astral Rail Sniper', tag: '英雄级悬浮', motif: '中央星穹全息棱镜 · 左右对称悬浮磁轨与六道轨道加速环' }),
     shadow: Object.freeze({ name: 'NT-90 暗影反器材狙击枪', enName: 'NT-90 Umbra Anti-Materiel', tag: '暗影重狙', motif: '中央绯红夜视棱镜 · 左右对称隐身消音磁轨与脉冲电容槽' }),
   }),
+  pistol: Object.freeze(Object.fromEntries(STYLE_CATALOG.pistol.map(({ id, name, enName, tag, desc }) =>
+    [id, Object.freeze({ name, enName, tag, motif: desc })]))),
 });
 
 export const KILL_BADGE_TIERS = Object.freeze({
@@ -178,7 +192,7 @@ const HEADSHOT_COLORS = Object.freeze({
 let svgUidCounter = 0;
 
 export function normalizeWeapon(weapon) {
-  return weapon === 'knife' || weapon === 'sniper' || weapon === 'rifle' ? weapon : 'rifle';
+  return KILL_BADGE_WEAPON_IDS.includes(weapon) ? weapon : 'rifle';
 }
 
 export function normalizeSkin(skin) {
@@ -901,6 +915,10 @@ function buildSniperCenterpiece(skin, p, idPrefix) {
 // ---------------------------------------------------------------------------
 
 function buildWeaponImpactFx(weapon, skin, headshot, tier, p, idPrefix) {
+  if (weapon === 'pistol') {
+    const burst = `<g class="eq-kb-fx-rifle-muzzle"><path d="m98 62-9-7 2 6-13 2 13 2-2 6Z" fill="${headshot ? HEADSHOT_COLORS.gold : p.primary}" stroke="${p.edge}" stroke-width="1.1"/></g>`;
+    return `<g class="eq-kb-impact-fx eq-kb-type-fx" data-part="fx-pistol">${mirrorPair(burst)}</g>`;
+  }
   if (weapon === 'knife') {
     // Strictly symmetrical crossed `×` twin slash cuts intersecting squarely at (150, 66)!
     const slashHalf = `<g class="eq-kb-fx-knife-slash">
@@ -1056,7 +1074,10 @@ export function buildKillBadgeSvg({
   const weaponCenterpiece =
     w === 'knife' ? buildKnifeCenterpiece(s, p, uid)
       : w === 'sniper' ? buildSniperCenterpiece(s, p, uid)
-        : buildRifleCenterpiece(s, p, uid);
+        : w === 'pistol' ? mirrorPair(
+          `<path d="${SIDEARM_ICON_PATH}" transform="translate(143 46) scale(-2 2)" fill="${p.bodyDark}" stroke="${p.edge}" stroke-width="1.1" stroke-linejoin="round"/>`,
+          'eq-kb-weapon eq-kb-weapon-pistol', `weapon-pistol-${s}`,
+        ) : buildRifleCenterpiece(s, p, uid);
 
   // Symmetrical center-out dual-wing prism gleam (mirrored left & right across x = 150)
   const sheenWingHalf = `<rect class="eq-kb-sheen-bar" x="150" y="6" width="32" height="118" fill="url(#${uid}-sheen)"/>`;
@@ -1255,6 +1276,12 @@ function spawnSparks(particlesEl, { weapon, headshot, tier, palette, playbackRat
       startY = 0;
       width = 14 + (i % 4) * 6;
       yScale = 0.48;
+    } else if (weapon === 'pistol') {
+      angle = (((i * 29) % 100) / 100 - 0.5) * 0.9;
+      dist = 36 + tier * 9 + ((i * 17) % 20);
+      startX = 42;
+      startY = -4;
+      width = 6 + (i % 4) * 3;
     } else {
       // Rifle: Symmetrical twin muzzle-cone blasts erupting up-right & up-left along the ±30° crossed barrels
       if (i % 4 === 3) {
@@ -1481,7 +1508,7 @@ export function createKillBadgeEngine(targetEl, options = {}) {
     const nextStreak = Number.isFinite(streak) && streak > 0 ? Math.floor(streak) : killStreak + 1;
     killStreak = nextStreak;
     const tier = Math.min(5, Math.max(1, nextStreak));
-    const killType = isHead ? 'headshot' : (normWeapon === 'knife' ? 'knife' : normWeapon === 'sniper' ? 'sniper' : 'normal');
+    const killType = isHead ? 'headshot' : normWeapon === 'rifle' ? 'normal' : normWeapon;
 
     const weaponMeta = KILL_BADGE_WEAPONS[normWeapon];
     const skinMeta = KILL_BADGE_SKINS[normSkin];

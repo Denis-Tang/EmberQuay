@@ -27,7 +27,7 @@
 向 `main` 提交 PR 时，`map-materials.yml` 每次全图全测。体验服按[预览发布规则](../desktop/README.md)复用相同代码的完整工作流结果，无法确认匹配时重跑全图门禁。单个矩阵任务不能代替完整检查。
 
 - `plan` 用 `scripts/gate-shards.mjs` 从 `GATE_MAPS`、`surfaceRuns` 和 `cyberStages` 生成矩阵。按估算耗时从长到短分配给当前负载最轻的 Windows 运行器，最多 11 片。新增地图自动进入纹理和舒缓检查。耗时只影响分组，保留每个地图与画质组合的全部机位、帧和顺序。
-- `logic` 独立运行 `node scripts/test-regression.mjs`、门禁单测、预览复用规则和 `npm run gate:materials`。手部和 Bot 测试要读取历史源码，检出时保留完整历史。直接运行 Node 入口可避免重复启动渲染。
+- `logic` 运行 `node scripts/test-regression.mjs --without-ffa`、含预览复用规则的 `npm run test:gates` 和 `npm run gate:materials`。手部和 Bot 测试要读取历史源码，检出时保留完整历史。`ffa` 并行运行 `npm run gate:ffa`，与默认回归中的 FFA 阶段相同。连同计划、11 个渲染分片和汇总，PR 共 15 个作业。
 - `render` 并行执行 `npm run shots -- --shard <id> --evidence <新文件>`，只上传本片原始采样，不给出放行结论。每个制品单独解包。`aggregate` 始终运行，用 `node scripts/verify-shards.mjs <证据目录>` 核对本次检出的提交、目录树、本次运行及重跑序号、Chromium 版本和各项固定渲染参数。拒绝旧报告，重跑时须重跑全部任务。
 - 汇总按全矩阵判定。舒缓用 `reportFailures`（目前含叶轮共 57 段），纹理按每个地图与画质组合调用 `surfaceFailures`，第一人称核对全套姿态、材质样片并逐行调用 `unstable`，赛博美术用 `checkCyberArt`。任一上游任务失败、取消或跳过，分片或样本缺失、重复、计划外或超限，均不可放行。
 

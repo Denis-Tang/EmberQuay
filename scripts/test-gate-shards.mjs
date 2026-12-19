@@ -4,7 +4,7 @@ import { dirname, join } from 'node:path';
 import test from 'node:test';
 import { setImmediate } from 'node:timers/promises';
 import { GATE_MAPS } from './gate-maps.mjs';
-import { surfaceRuns } from './sample-surface.mjs';
+import { materialPacks, surfaceRuns } from './sample-surface.mjs';
 import { cyberStages } from './cyber-art.mjs';
 import { LIMITS } from './comfort-metrics.mjs';
 import { planShards, renderer, revision as currentRevision } from './gate-shards.mjs';
@@ -29,6 +29,27 @@ test('balanced plan covers each full run once, including a new district', () => 
     assert.equal(byGate('viewmodel').length, 1);
     const key = r => [r.map, r.quality, ...r.views].join('/');
     assert.deepEqual(byGate('surface').map(key).sort(), surfaceRuns(maps).map(key).sort());
+  }
+});
+
+test('four scan packs fit the same shard budget without dropping or splitting any run', () => {
+  const original = new Map(materialPacks);
+  const probes = Object.fromEntries(['wall','paving','trim','ground'].map(x => [x,{x:0,y:1,z:0,yaw:0}]));
+  try {
+    materialPacks.clear();
+    for (const id of ['harbor','ridge','ruins']) materialPacks.set(id,{probes});
+    const before = planShards();
+    materialPacks.set('garden',{probes});
+    const plan = planShards();
+    assert.equal(plan.length, 11);
+    assert.ok(plan.every(s => s.runs.length && s.minutes <= 6));
+    assert.deepEqual(plan, planShards());
+    const keys = runs => runs.map(run => JSON.stringify(run)).sort();
+    const garden = {gate:'surface',size:'640x360',quality:'ultra',map:'garden',views:Object.keys(probes)};
+    assert.deepEqual(keys(plan.flatMap(s => s.runs)), keys([...before.flatMap(s => s.runs), garden]));
+  } finally {
+    materialPacks.clear();
+    for (const [id, pack] of original) materialPacks.set(id,pack);
   }
 });
 

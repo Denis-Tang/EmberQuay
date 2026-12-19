@@ -35,13 +35,27 @@ export function planShards(maps = GATE_MAPS) {
   add(2.8, 'cyber-art', Object.keys(cyberStages).map(map => ({map})));
 
   // Longest processing time first. Reserve four jobs for plan, logic, FFA and aggregation.
-  const shards = Array.from({length:Math.min(11, tasks.length)}, (_, i) => ({id:'s'+(i+1), minutes:0, runs:[]}));
-  for (const task of tasks.sort((a,b) => b.minutes - a.minutes)) {
-    const target = shards.reduce((a,b) => a.minutes <= b.minutes ? a : b);
-    target.minutes += task.minutes;
-    target.runs.push(...task.runs);
+  tasks.sort((a,b) => b.minutes - a.minutes);
+  function schedule(pick) {
+    const shards = Array.from({length:Math.min(11, tasks.length)}, (_, i) => ({id:'s'+(i+1), minutes:0, runs:[]}));
+    for (const task of tasks) {
+      const target = pick(shards, task.minutes);
+      if (!target) return;
+      target.minutes += task.minutes;
+      target.runs.push(...task.runs);
+    }
+    return shards;
   }
-  return shards.map(s => ({...s, minutes:+s.minutes.toFixed(2)}));
+  const round = minutes => +minutes.toFixed(2);
+  const fits = minutes => round(minutes) <= 6;
+  let shards = schedule(all => all.reduce((a,b) => a.minutes <= b.minutes ? a : b));
+  if (shards.some(s => !fits(s.minutes))) {
+    // Retry with the fullest shard that still fits, keeping every run intact.
+    const retry = schedule((all, minutes) => all.filter(s => fits(s.minutes + minutes))
+      .reduce((a,b) => !a || b.minutes > a.minutes ? b : a, null));
+    if (retry?.every(s => s.runs.length)) shards = retry;
+  }
+  return shards.map(s => ({...s, minutes:round(s.minutes)}));
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

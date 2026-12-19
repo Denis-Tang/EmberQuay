@@ -4,6 +4,22 @@ import { LAN_WEAPONS } from '../src/lan-movement.js';
 import { eyeHeight } from '../src/player-collision.js';
 import { shotSpatial, stepSpatial } from '../src/footsteps.js';
 
+// Short, unnormalised demo at game volume: start with rifle fire so listeners
+// don't turn up quiet distant steps just before a shot.
+export function footstepPreview(preview) {
+  const cues = [];
+  for (const [t,...args] of preview.cues) {
+    if (t < 10) cues.push([t,...args]);
+    if (t >= 30 && t < 40) cues.push([t-20,...args]);
+  }
+  const fire = 21;
+  cues.push([fire,'shot','sniper'],[fire,'step',.89,'stone']);
+  for (let i=-3;i<=3;i++) {
+    cues.push([fire+i*1.45/5.35,'enemyStep',5-i*1.45,.8,5.35,{id:3,surface:'stone'}]);
+  }
+  return {seconds:24, cues:cues.sort((a,b)=>a[0]-b[0])};
+}
+
 export function audioPreview() {
   const cues=[], chapters=[];
   const chapter=(time,name)=>chapters.push([time,name]);

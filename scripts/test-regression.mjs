@@ -28,7 +28,7 @@ const tests = [
   // gameplay and rendering budgets
   'scripts/test-kill-fx.mjs', 'scripts/test-combat-kill-fx.mjs', 'scripts/test-kill-feedback.mjs',
   'scripts/test-finisher-soak.mjs',
-  'scripts/test-audio-levels.mjs',
+  'scripts/test-audio-levels.mjs', 'scripts/footstep-lab/test.mjs',
   'scripts/test-gameplay-audio.mjs', 'scripts/test-crosshair.mjs', 'scripts/test-sniper-scope.mjs', 'scripts/test-render-budget.mjs', 'scripts/test-high-quality-composite.mjs',
   'scripts/test-effects-pools.mjs', 'scripts/test-reflection-pass.mjs', 'scripts/test-2k-load.mjs', 'scripts/test-match-scene.mjs',
   // desktop shell

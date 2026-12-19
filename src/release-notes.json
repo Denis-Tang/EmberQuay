@@ -23,6 +23,42 @@
       "thanks": "Thanks for joining us at Ember Quay. Have fun out there!"
     }
   },
+  "1.4.1-preview.13": {
+    "zh": {
+      "title": "握得自然，细节也经得起看",
+      "items": ["端起步枪或狙击枪时，左手拇指和手掌衔接更自然。狙击枪换弹后，手指也能顺着护木托回去。", "军械库里切到旋转视角，点「左手握姿特写」，就能转着看喜欢的枪和手套。"],
+      "thanks": "谢谢你发现这个小细节，让我们把握枪的动作做得更像真的！"
+    },
+    "en": {
+      "title": "A more natural grip",
+      "items": ["Your left thumb moves with your palm, and your fingers slip back under the sniper rifle after a reload.", "In the Armory, switch to orbit view and pick Support Hand to see your gloves and rifle up close."],
+      "thanks": "Thanks for spotting the little details that make each grip feel real!"
+    }
+  },
+  "1.4.1-preview.12": {
+    "zh": {
+      "title": "听脚步，猜猜对手还有多远",
+      "items": ["近处轻走和远处快跑的声音更好分辨了。听到脚步越来越清晰，就得留心拐角了。", "自己跑动或开火时，附近对手的脚步不容易被盖住了。"],
+      "thanks": "谢谢你陪我们一遍遍试听，祝你下次转角先人一步！"
+    },
+    "en": {
+      "title": "How close are those footsteps?",
+      "items": ["It's easier to tell a nearby walk from a distant sprint. If those steps get clearer, watch the corner!", "Your own footsteps and gunfire are less likely to drown out a nearby opponent's steps."],
+      "thanks": "Thanks for listening with us. May you be one step ahead around the next corner!"
+    }
+  },
+  "1.4.1-preview.11": {
+    "zh": {
+      "title": "三把步枪换新装，来挑你的心头好！",
+      "items": ["战术款多了暖色灯带，等离子款亮起冰蓝双线，暗影款的枪身更厚实了。", "开火时，火焰贴着枪口向前喷，亮芯和外焰更好分辨。", "左手握得更自然了。去军械库转一圈，看看握把和换弹动作吧！"],
+      "thanks": "谢谢你陪我们一把把打磨！这次你最喜欢哪一把？"
+    },
+    "en": {
+      "title": "Three new rifle looks. Pick your favorite!",
+      "items": ["Tactical gets warm accents, Plasma has twin blue strips, and Shadow has a bolder shape.", "Muzzle flashes now follow the barrel, with a bright core and a colored edge.", "Your support hand wraps the grip more naturally. Take a closer look in the Armory!"],
+      "thanks": "Thanks for helping us polish each rifle! Which one feels right for you?"
+    }
+  },
   "1.4.1-preview.10": {
     "zh": {
       "title": "主枪打空了？拔出手枪再战！",

@@ -1,16 +1,23 @@
 // Host-only offline PCM gate. Same headless launch and pointer-lock veto as bench-gpu.
 import { existsSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { launchSilent } from './silent-browser.mjs';
 import { setTimeout as delay } from 'node:timers/promises';
 import { parseArgs } from 'node:util';
-import { checkAudioLevels, checkCombatMix, distances, limits, wav } from './audio-levels.mjs';
-import { audioPreview } from './audio-preview.mjs';
+import { blindWav, checkAudioLevels, checkCombatMix, distances, limits, wav } from './audio-levels.mjs';
+import { audioPreview, footstepPreview } from './audio-preview.mjs';
 import { LAN_WEAPONS } from '../src/lan-movement.js';
+import { random } from '../src/world-kit.js';
 
-const { values: { out, compare } } = parseArgs({ options: {
-  out: { type: 'string' }, compare: { type: 'boolean' },
+const { values: { out, compare, seed, baseline } } = parseArgs({ options: {
+  out: { type: 'string' }, compare: { type: 'boolean' }, seed: { type: 'string', default: '831' },
+  baseline: { type: 'string' },
 } });
+if (baseline !== undefined && (compare || !/^[a-f0-9]{7,40}$/i.test(baseline))) {
+  throw Error('Use --baseline <local commit hash> or --compare, not both');
+}
+if (!/^\d+$/.test(seed) || Number(seed)>0xffffffff) throw Error('Pass --seed <uint32>');
 if (!out || existsSync(out)) throw Error('Pass --out <new-dir>');
 const executablePath = [process.env.BROWSER_PATH, 'C:/Program Files/Google/Chrome/Application/chrome.exe',
   'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe'].find(p => p && existsSync(p));
@@ -26,9 +33,10 @@ const listening = {
   '05-材质': {石面:{}, 金属:{surface:'metal'}, 木面:{surface:'wood'}, 积雪:{surface:'snow'}, 砂砾:{surface:'grit'}, 湿地:{surface:'wet'}},
   '06-敌枪': {步枪:{weapon:'rifle'}, 狙击枪:{weapon:'sniper'}},
   '07-交火': {左脚步:{fire:true,pan:-.8}, 右脚步:{fire:true,pan:.8}, 无脚步:{fire:true}},
+  '08-近身反转': {第一声:{pair:[2,5]}, 第二声:{pair:[5,2]} },
 };
 
-const settings = { rate: 48000, windowMs: 120, renderMs: 320, seeds: 8, distances, cadence: LAN_WEAPONS.rifle.cadence };
+const settings = { rate: 48000, windowMs: 120, renderMs: 320, seeds: 8, listeningSeed: Number(seed), distances, cadence: LAN_WEAPONS.rifle.cadence };
 async function render({ rate, windowMs, renderMs, seeds, distances, cadence }) {
   const { createAudio } = await import('/src/audio.js');
   const frames = rate * windowMs / 1000;
@@ -171,10 +179,13 @@ async function render({ rate, windowMs, renderMs, seeds, distances, cadence }) {
 
   // A quieter flourish can also produce a large A/B difference. Count only
   // the component aligned with the actual isolated step in this busy scene.
-  for (let i=0;i<seeds;i++) {
+  for (let i=0;i<seeds;i++) for (const key of ['crossfire','sniperOnset','sniperTail']) {
     const t=.7+2*cadence;
     const scene=(combat,step)=>synth((a,at)=>{
-      if (combat) {
+      if (combat && key!=='crossfire') {
+        at(t-(key==='sniperTail' ? .12 : 0)); a.shot('sniper');
+        at(t); a.step(.89);
+      } else if (combat) {
         a.ambience('cyber'); a.casing('metal',1.626);
         burst(a,at,.7);
         at(t-.04); a.enemyShot(9,-.75);
@@ -192,12 +203,41 @@ async function render({ rate, windowMs, renderMs, seeds, distances, cadence }) {
       }
     }
     const db=20*Math.log10(Math.max(1e-8,xy/Math.sqrt(xx*gg)));
-    mix.crossfire=Math.min(mix.crossfire??Infinity,db);
+    mix[key]=Math.min(mix[key]??Infinity,db);
+    // Retained contact vs the identical isolated step, not just its ratio to gunfire.
+    const retained=20*Math.log10(Math.max(1e-8,xy/xx));
+    mix.minStepRetention=Math.min(mix.minStepRetention??Infinity,retained);
   }
+
+  const surfaces = ['stone','metal','wood','snow','grit','wet'];
+  // Replay the same 36 contacts at each distance. Compare slow combat
+  // movement against a farther sprint, not just equal-speed averages.
+  async function depth(d, speed) {
+    const pcm = await synth((a,at) => {
+      for (const [i,surface] of surfaces.entries()) for (let j=0;j<6;j++) {
+        at(.2+i*2+j*.27); a.enemyStep(d,0,speed,{surface});
+      }
+    },48,12,.65);
+    const band = await bandpass(pcm);
+    const high = await bandpass(pcm,3200,5500), body = await bandpass(pcm,180,800);
+    return surfaces.flatMap((surface,i) => Array.from({length:6},(_,j) => {
+      const t=.2+i*2+j*.27, level=energy(band,t,.12);
+      if (!(level > -75)) throw Error(`Missing depth contact ${surface}/${j} at ${d} m`);
+      return {level, tilt:energy(high,t,.12)-energy(body,t,.12)};
+    }));
+  }
+  const slow2=await depth(2,1.5), fast5=await depth(5,7.05);
+  const slow3=await depth(3,1.5), fast9=await depth(9,7.05);
+  const slow9=await depth(9,1.5), fast16=await depth(16,7.05);
+  const worst = (a,b,key='level') => Math.min(...a.map((row,i)=>row[key]-b[i][key]));
+  mix.depthTakes=slow2.length;
+  mix.slow2OverFast5=worst(slow2,fast5);
+  mix.slow3OverFast9=worst(slow3,fast9);
+  mix.slow9OverFast16=worst(slow9,fast16);
+  mix.tilt3Over16=worst(slow3,fast16,'tilt');
 
   // One unnormalised reel at the fresh-profile volume. Every surface and take
   // is measured through the real compressor, including quiet gaps between steps.
-  const surfaces = ['stone','metal','wood','snow','grit','wet'];
   const reel = await synth((a,at) => {
     for (const [i,surface] of surfaces.entries()) for (let j=0;j<6;j++) {
       at(.2+i*2+j*.27); a.step(.89,surface);
@@ -310,8 +350,12 @@ async function render({ rate, windowMs, renderMs, seeds, distances, cadence }) {
     return encode(pcm);
   };
   window.listeningTrack = async trials => encode(await synth((a,at) => {
-    trials.forEach(({weapon,fire,d=5,pan=0,...path},i) => {
+    trials.forEach(({weapon,fire,pair,d=5,pan=0,...path},i) => {
       const t = .2+i*2;
+      if (pair) {
+        pair.forEach((m,j) => { at(t+j*.75); a.enemyStep(m,0,m===2 ? 1.5 : 7.05); });
+        return;
+      }
       at(t);
       if (weapon) return a.enemyShot(8,0,weapon);
       if (fire) {
@@ -327,13 +371,18 @@ async function render({ rate, windowMs, renderMs, seeds, distances, cadence }) {
   return {levels, mix, chunks:encode(reel)};
 }
 
-async function saveTrack(path, chunks) {
+function samples(chunks) {
   const bytes = Buffer.concat(chunks.map(chunk=>Buffer.from(chunk,'base64')));
-  await writeFile(path,wav(new Float32Array(bytes.buffer,bytes.byteOffset,bytes.length/4),settings.rate));
+  return new Float32Array(bytes.buffer,bytes.byteOffset,bytes.length/4);
+}
+async function saveTrack(path, chunks) {
+  await writeFile(path,wav(samples(chunks),settings.rate));
 }
 
 async function saveListeningTests(page) {
   const preview=audioPreview();
+  const demo=await page.evaluate(plan=>window.previewTrack(plan),footstepPreview(preview));
+  await saveTrack(`${out}/脚步实战混音.wav`,demo);
   const full=await page.evaluate(plan=>window.previewTrack(plan),preview);
   await saveTrack(`${out}/EmberQuay-SFX.wav`,full);
   const guide=['余烬港 · 竞技音效试听 02     1 分 36 秒 · 立体声',
@@ -341,31 +390,51 @@ async function saveListeningTests(page) {
     '这是用游戏声音引擎编排的试听，无旁白、配乐和逐段增响。',''];
   for (const [t,name] of preview.chapters) guide.push(`0${Math.floor(t/60)}:${t%60<10?'0':''}${t%60}  ${name}`);
   await writeFile(`${out}/试听时间轴.txt`, guide.join('\n')+'\n');
-  const dir = `${out}/listening`;
-  await mkdir(dir);
+  await saveTrials(page, `${out}/listening`);
+}
+
+const blindGroups = ['02-远近','08-近身反转'];
+const blind = [];
+async function saveTrials(page, dir) {
+  if (dir) await mkdir(dir);
   const sheet = [
     '余烬港 · 竞技音效盲听    设备 ________    音量 ________    日期 ________',
     '先用主试听开头的交火调到舒适音量。关闭额外环绕和响度均衡，之后保持音量不变。',
     '先戴立体声耳机，可再用外放单独测一轮。每轨 24 秒，从第 0 秒起每两秒一题。',
-    '每题填一个选项。听不清就填「？」，按未答对计。做完七组再核对同包的答案.txt。',
-    '距离分近 3 米、中 9 米、远 16 米。交火题的左右按敌人方位判断，外放只记有无脚步。','',
+    '每题填一个选项。听不清就填「？」，按未答对计。做完八组再核对同包的答案.txt。',
+    '距离分近 3 米、中 9 米、远 16 米。交火题的左右按敌人方位判断，外放只记有无脚步。',
+    '第 08 组每题两声，选离你更近的一声。','',
   ];
-  const key = ['每组 12 题，按每 2 秒一题依次核对。'];
+  const shuffle = random(settings.listeningSeed);
+  const key = [`题序种子 ${settings.listeningSeed}。每组 12 题，按每 2 秒一题依次核对。`];
   for (const [name,choices] of Object.entries(listening)) {
     const labels = Object.keys(choices);
     sheet.push(name+'　'+labels.join(' / '), '01___  02___  03___  04___  05___  06___',
       '07___  08___  09___  10___  11___  12___','');
     const order = Array.from({length:12},(_,i)=>labels[i%labels.length]);
     for (let i=order.length-1; i>0; i--) {
-      const j = Math.floor(Math.random()*(i+1));
+      const j = Math.floor(shuffle()*(i+1));
       [order[i],order[j]] = [order[j],order[i]];
     }
+    const group = blindGroups.indexOf(name);
+    // Advance the same shuffle for both mixes, but render only the two reference tracks.
+    if (!dir && group < 0) continue;
     const chunks = await page.evaluate(trials=>window.listeningTrack(trials),order.map(label=>choices[label]));
-    await saveTrack(`${dir}/${name}.wav`,chunks);
+    if (dir) await saveTrack(`${dir}/${name}.wav`,chunks);
+    if (baseline && group >= 0) {
+      const pcm = samples(chunks), stride = 2*settings.rate*2;
+      if (pcm.length !== order.length*stride) throw Error('Unexpected listening track length');
+      order.forEach((answer,i) => {
+        // Cut only trailing silence; both versions share one listening gain.
+        const clip = pcm.subarray(i*stride,i*stride + Math.round(1.4*settings.rate)*2);
+        blind.push({group, answer, version:dir ? 1 : 0, audio:blindWav(clip,settings.rate).toString('base64')});
+      });
+    }
     key.push(name+'  '+order.map((label,i)=>`${i+1}.${label}`).join('  '));
   }
+  if (!dir) return;
   sheet.push('首轮目标 · 每组单独计分，记录最易混淆的声音和题号。',
-    '左右和枪种各答对至少 11 题。距离、遮挡、前后和材质各至少 9 题。单声道跳过左右和前后。',
+    '左右和枪种各答对至少 11 题。距离、遮挡、前后和材质各至少 9 题。第 08 组至少 10 题。单声道跳过左右和前后。',
     '交火分两项计。8 道有脚步的题至少答对 6 道，4 道无脚步的题最多误报 1 道。');
   await writeFile(`${dir}/00-盲听答题卡.txt`, sheet.join('\n')+'\n');
   await writeFile(`${dir}/答案.txt`, key.join('\n')+'\n');
@@ -403,13 +472,14 @@ async function capture(browser, code, name) {
     await page.goto(origin);
     const {levels,mix,chunks} = await page.evaluate(render, settings);
     if (name==='audio-levels') await saveListeningTests(page);
+    else if (baseline) await saveTrials(page, null);
     const pointerLockAttempts = await page.evaluate(() => window.__pointerLockAttempts);
     if (pointerLockAttempts) errors.push(`${pointerLockAttempts} pointer lock attempts`);
     if (errors.length) throw Error(errors.join(' | '));
     const result = checkAudioLevels(levels);
     result.failures.push(...checkCombatMix(levels, mix));
     result.pass = !result.failures.length;
-    const report = { settings, limits, pointerLockAttempts, levels, mix, ...result };
+    const report = { settings, baseline, browser:browser.version(), limits, pointerLockAttempts, levels, mix, ...result };
     await saveTrack(`${out}/${name}.wav`,chunks);
     await writeFile(`${out}/${name}.json`, JSON.stringify(report, null, 2) + '\n');
     console.table(levels);
@@ -419,11 +489,14 @@ async function capture(browser, code, name) {
   } finally { await context.close(); }
 }
 
+// Only the mixer differs: same code for scheduling, sampler, gates and trial order.
+const prior = baseline && execFileSync('git',['show',`${baseline}:src/audio.js`],{encoding:'utf8'});
 await mkdir(out, { recursive: true });
 const browser = await launchSilent({ executablePath,
   args: ['--disable-renderer-backgrounding', '--disable-background-timer-throttling'] });
 try {
   let code = await source();
+  if (baseline) await capture(browser, prior, 'before');
   if (compare) {
     await capture(browser, code, 'before');
     console.log('Waiting for an edit to src/audio.js...');
@@ -437,3 +510,18 @@ try {
   }
   if (!await capture(browser, code, 'audio-levels')) process.exitCode = 1;
 } finally { await browser.close(); }
+
+if (baseline && !process.exitCode) {
+  const template = await readFile(new URL('./footstep-blind.html',import.meta.url),'utf8');
+  const shuffle = random(settings.listeningSeed ^ 0xb17d);
+  const trials = blindGroups.flatMap((_,group) => {
+    const rows = blind.filter(row=>row.group===group);
+    for (let i=rows.length-1;i>0;i--) {
+      const j = Math.floor(shuffle()*(i+1));
+      [rows[i], rows[j]] = [rows[j], rows[i]];
+    }
+    return rows;
+  });
+  if (trials.length !== 48) throw Error('Incomplete blind comparison');
+  await writeFile(`${out}/脚步盲听.html`, template.replace('/*TRIALS*/[]',JSON.stringify(trials)));
+}

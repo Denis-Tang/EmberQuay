@@ -8,6 +8,26 @@ import {aligned,surfaceRuns,surfaceFailures} from './sample-surface.mjs';
 import {checkMaterialCapture, discoverMaterialPacks, isMaterialRequest} from './material-packs.mjs';
 import {captureMaterialLab} from './capture-material-lab.mjs';
 import {GATE_MAPS} from './gate-maps.mjs';
+import {checkPlume} from './muzzle-projection.mjs';
+
+test('muzzle gate rejects transverse, detached, white-only and missing flames in both projections', () => {
+  const w = 64, off = new Uint8Array(w*w*4);
+  for (const rear of [false, true]) {
+    function plume({sideways=false, start=0, white=false} = {}) {
+      const frame = off.slice();
+      for (let d=start; d<26; d++) for (let r=-2; r<2; r++) {
+        const [x,y] = rear !== sideways ? [r,d] : [d,r];
+        frame.set(white || r === 0 ? [250,235,200] : [240,105,20], 4*((32+y)*w+32+x));
+      }
+      checkPlume(frame,off,w,w,rear);
+    }
+    plume();
+    assert.throws(() => plume({sideways:true}), /Off-axis/);
+    assert.throws(() => plume({start:8}), /detached/);
+    assert.throws(() => plume({white:true}), /Flat flame/);
+    assert.throws(() => checkPlume(off,off,w,w,rear), /Missing/);
+  }
+});
 
 const run = {map:'example',quality:'high',views:['wall']};
 const good = {map:'example',quality:'high',view:'wall',peak:2,area:.001,detail:10,back:0,frames:7};

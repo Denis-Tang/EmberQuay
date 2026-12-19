@@ -13,12 +13,27 @@ export function installMapMaterials(scene,map,id){
 
 function scannedMaterial(base,id,key,profile,tone,surface){
   const {span,relief,contrast,verticalScale=1}=profile;
-  const mat=new T.MeshStandardMaterial({vertexColors:true,roughness:base.roughness,metalness:base.metalness});
+  const plane=base.userData.scanPlane;
+  const mat=new T.MeshStandardMaterial({vertexColors:base.vertexColors,map:base.map,roughness:base.roughness,metalness:base.metalness});
   mat.name=`${id} / scanned ${key}`;
-  mat.userData.anisoTextures=[...base.userData.anisoTextures,tone,surface];
-  mat.customProgramCacheKey=()=>`scan-${id}-${key}-${span}-${relief}-${contrast}-${verticalScale}`;
+  mat.userData.anisoTextures=[...(base.userData.anisoTextures??[]),tone,surface];
+  mat.customProgramCacheKey=()=>`scan-${id}-${key}-${span}-${relief}-${contrast}-${verticalScale}-${plane??''}`;
   mat.onBeforeCompile=(shader,renderer)=>{
     base.onBeforeCompile(shader,renderer);
+    // A horizontal painted plane keeps its original map (e.g. tracks and
+    // route markings). Derive metres from its UVs only in the scan variant.
+    if(plane){
+      shader.fragmentShader=shader.fragmentShader.replace('#include <normal_fragment_maps>',`#include <normal_fragment_maps>
+        bool qTop=true, qSideX=false;
+        vec2 q=vMapUv*vec2(${plane[0].toFixed(3)},-${plane[1].toFixed(3)});
+        vec2 qDx=dFdx(q), qDy=dFdy(q);
+        float qSeamOk=1.;
+        float qBumpFade=(1.-smoothstep(.006,.032,max(length(qDx),length(qDy))))*
+          smoothstep(.06,.32,abs(dot(normal,normalize(vViewPosition))));
+        // world-detail-before-specular-aa
+        vec3 scanNx=dFdx(normal), scanNy=dFdy(normal);
+        roughnessFactor=sqrt(min(.99,roughnessFactor*roughnessFactor+.25*(dot(scanNx,scanNx)+dot(scanNy,scanNy))));`);
+    }
     shader.uniforms.scanTone={value:tone};
     shader.uniforms.scanSurface={value:surface};
     // Project with worldKit's gradients; retain its seam and grazing fades.

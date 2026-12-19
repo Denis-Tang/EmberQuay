@@ -25,11 +25,25 @@ for(const [id,{profiles,probes}] of packs)test(`${id}: actual receivers bind eve
   const {createMap}=await loadDistrict(id);
   createMap(scene,{paintTexture});
   assert.ok(Object.keys(probes).length>=Object.keys(profiles).length,'Supply at least one close-up per surface');
+  const painted=[];
+  scene.traverse(mesh=>{
+    if(mesh.material?.userData.scanPlane)painted.push([mesh,mesh.material]);
+  });
   const pilot=createMapMaterials(scene,id,profiles,{loadAsync:async()=>new Texture()});
   await pilot.load();
   pilot.setEnabled(true);
   assert.equal(pilot.active,true);
+  if(id==='ridge')assert.equal(painted.length,1);
+  for(const [mesh,base] of painted){
+    assert.ok(base.map);
+    assert.equal(mesh.material.map,base.map,'keep the painted surface under the scan');
+    assert.equal(mesh.material.vertexColors,false);
+    const shader={...ShaderLib.standard,uniforms:{}};
+    mesh.material.onBeforeCompile(shader);
+    assert.match(shader.fragmentShader,/vMapUv\*vec2[^]*textureGrad\(scanSurface/);
+  }
   pilot.dispose();
+  for(const [mesh,base] of painted)assert.equal(mesh.material,base);
 });
 
 test('material packs: lazy loading, original shader, atomic failure, disposal and replacement during an in-flight load',async()=>{

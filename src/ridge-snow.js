@@ -84,6 +84,8 @@ export function snowfield(k,routes,porches){
   const geo=new T.PlaneGeometry(width,depth);
   geo.rotateX(-Math.PI/2);
   const material=new T.MeshStandardMaterial({map,roughness:.96});
+  material.userData.worldSurface='powder';
+  material.userData.scanPlane=[width,depth];
   const mesh=new T.Mesh(geo,material);
   mesh.name='Frost Peak / packed powder';mesh.receiveShadow=true;
   const art=artCatalogFor(k.world);

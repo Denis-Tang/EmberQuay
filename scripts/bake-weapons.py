@@ -1,11 +1,11 @@
-"""Build the small dry weapon layers. CC0 sources and extraction paths are documented with the listening tests."""
+"""Build the dry weapon layers and stereo shooter perspectives from the same CC0 recordings."""
 from functools import lru_cache
 from pathlib import Path
 import sys
 
 import numpy as np
 import soundfile as sf
-from scipy import signal
+from scipy import ndimage, signal
 
 SOURCE = Path(sys.argv[1])
 RATE = 24000
@@ -83,11 +83,18 @@ def report(path, start, t, speed):
     return y/level(y)
 
 
+RIFLE = 'AK-47/C_28P.wav'
+BOLT = 'Tikka/W_29P.wav'
+EDGE = 'Mosin Nagant/M_21P.wav'
+RIFLE_MS = [614,3260,6023,9159]
+SNIPER_MS = [(583,1037),(5670,5022)]
+
+
 def reports():
     t = np.arange(RATE//10)/RATE
-    for i,start in enumerate([614,3260,6023,9159]):
+    for i,start in enumerate(RIFLE_MS):
         k = [.99,.96,1.02,1.04][i]
-        body = report('AK-47/C_28P.wav',start,t,k)
+        body = report(RIFLE,start,t,k)
         air = np.random.default_rng(430+i).normal(size=len(t))
         snap = band(air,3400,9900)*np.exp(-t/.007)
         pressure = np.sin(2*np.pi*k*(216*t-940*t*t))*np.exp(-t/.019)
@@ -97,14 +104,81 @@ def reports():
         x[tap:] += .25*x[:-tap]
         yield finish(x,t,.205)
     t = np.arange(RATE//5)/RATE
-    for start,edge in [(583,1037),(5670,5022)]:
-        body = report('Tikka/W_29P.wav',start,t,.83)
-        crack = report('Mosin Nagant/M_21P.wav',edge,t,1.17)
+    for start,edge in SNIPER_MS:
+        body = report(BOLT,start,t,.83)
+        crack = report(EDGE,edge,t,1.17)
         yield finish(band(.82*body+.45*crack,170,8700),t,.116)
 
 
-bank=np.concatenate([*reports(), *mechanics()])
+def shooter(i, sniper, actions):
+    # Keep the sharp front centred. The gas pulse and the two different
+    # reflections carry through the first 80 ms, even on mono speakers.
+    t = np.arange(round(RATE*(.9 if sniper else .25)))/RATE
+    def env(*points):
+        ms, db = zip(*points)
+        return 10**(np.interp(t*1000, ms, db)/20)
+
+    if sniper:
+        start, edge = SNIPER_MS[i]
+        direct = report(BOLT,start,t,.88) + .68*report(EDGE,edge,t,1.08)
+        body = env((0,1),(12,0),(35,0),(50,1.3),(80,1),(175,-2.5),
+                   (280,-5.5),(400,-10),(560,-16),(760,-23),(840,-32),(875,-66))
+        # A second, brighter crack following the pressure front, then darken
+        # the return well before the mechanical action.
+        bite = env((0,6),(4,0),(25,-6),(43,-5),(51,5),(65,1),(113,0),(220,-5),(360,-10))
+        weights = [.79,.44,.26,.17,.174,.177]
+    else:
+        direct = report(RIFLE,RIFLE_MS[i],t,(.98,1.02,.96,1.04)[i])
+        # At 680 rpm leave space for the next crack at 88 ms without
+        # prematurely cutting off the body of a single shot.
+        body = env((0,2),(7,0),(57,0),(80,-4),(105,-4),(135,-10),(190,-25),(232,-64))
+        bite = env((0,6),(4,2),(16,0),(35,-3),(57,-1),(78,-6),(96,-5),(155,-16))
+        weights = [.56,.49,.46,.233,.234,.117]
+
+    # Shape decay in six bands, limiting gain on near-silent windows.
+    # Give each side an independent recording instead of a delayed phase copy.
+    def colour(x):
+        parts=[]
+        for j,(lo,hi) in enumerate([(42,110),(110,300),(300,950),(950,2500),(2500,6000),(6000,10400)]):
+            y=signal.sosfiltfilt(signal.butter(3,[lo,hi],fs=RATE,btype='band',output='sos'),x)
+            span=round(RATE*(.042 if j<2 else .018))
+            power=ndimage.uniform_filter1d(y*y,span)
+            parts.append(weights[j]*y/np.sqrt(np.maximum(power,1e-7))*(1 if j<3 else bite))
+        return sum(parts)
+
+    mid=colour(direct)
+    # A compact pressure wave bridges the gap in the recorded low end. It
+    # stays central, with a much slower release than the first sharp edge.
+    hz=(64 if sniper else 81)*(1+.018*(i-1))
+    pulse=np.sin(2*np.pi*(hz*t + .24*(1-np.exp(-t/.008))))
+    push=env((0,-32),(13,-6),(22,2),(34,1),(56,-7),(85,-16),(146,-55))
+    mid+=pulse*push*(1.08 if sniper else .93)
+    stereo=[]
+    for ch,delay in enumerate((.021,.036) if sniper else (.012,.021)):
+        off=round(delay*RATE)
+        room=colour(report(EDGE,(9159,14141)[ch],t,(.75,.86)[ch]+.023*i))
+        room=band(room,170,4900)
+        reflection=np.pad(room[:-off],(off,0))*np.clip((t-delay)/.009,0,1)
+        stereo.append(mid+reflection*np.interp(t,[0,.06,.17,.4],[.23,.51,.73,.93]))
+    x=np.array(stereo).T*body[:,None]
+    # Close action at the shooter's right; never carried over to a remote muzzle.
+    beats = [(.625,3,.20),(.759,1,.155)] if sniper else [(.032,3,.108)]
+    for when,slot,gain in beats:
+        p=round(when*RATE)
+        click=actions[slot]
+        x[p:p+len(click)]+=click[:,None]*gain/level(click)*np.array([.76,1.])
+    x*=np.clip(np.minimum(t/.0006,(t[-1]-.012-t)/.016),0,1)[:,None]
+    x=.96*np.tanh(x*.205/level(x[:round(.12*RATE)]))
+    return x*.195/level(x[:round(.12*RATE)])
+
+
+actions=list(mechanics())
+bank=np.concatenate([*reports(), *actions])
 assert len(bank)==round(RATE*1.6) and np.isfinite(bank).all() and np.abs(bank).max()<.99
 output=Path(__file__).resolve().parents[1] / 'public/audio/weapons.wav'
 output.parent.mkdir(parents=True,exist_ok=True)
 sf.write(output,bank,RATE,subtype='PCM_16')
+
+close = np.concatenate([shooter(i,sniper,actions) for sniper in (False,True) for i in range(2 if sniper else 4)])
+assert close.shape==(round(RATE*2.8),2) and np.isfinite(close).all() and np.abs(close).max()<.99
+sf.write(output.with_name('reports.wav'),close,RATE,subtype='PCM_16')

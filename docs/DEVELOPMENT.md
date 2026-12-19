@@ -56,6 +56,16 @@ npm run preview   # 在本机预览 dist/
 
 ## 测试
 
+### 提交 PR 前的预检
+
+- 核心较少的云端开发机和本地日常开发都可运行 `npm run check:quick`。它运行门禁单测和 `node scripts/test-regression.mjs` 的全部阶段（含 FFA），无需启动浏览器。手部和 Bot 回归需要完整 Git 历史。
+- 本机做全量预检时，先跑 `npm run check:quick`，再跑 `npm run gate:local` 检查完整渲染矩阵。后者沿用 PR 的分片计划和 `verify-shards` 判定，调用静音、无窗口、禁止锁鼠的 `shots`。运行期间不要同时测速。
+- 默认每 3 个可用逻辑核心启动一个进程，向下取整，最少 1 个、最多等于分片数。可用 `npm run gate:local -- --jobs 2` 限制并发。每次新建 `.cache/gate-local-<时间戳>/`，按分片保存证据，输出各片和总耗时。某片失败会马上报出编号，停止派发，等在跑的分片结束后失败退出。
+
+本地结果仅用于提前发现问题，**放行一律以 GitHub 上的 PR 检查为准**。本机不会注册为 CI 运行机，本地证据不会上传或用于发布复用。体验服从 `main` 发布，无法复用 PR 检查时由 GitHub 执行同一套完整工作流。
+
+### 主回归
+
 ```bash
 npm run test:regression   # 主回归：碰撞、射击判定、联机规则、固定步进重放、渲染预算等
 npm run verify:audio-levels -- --out .cache/audio-review  # 新目录，静音渲染 96 秒全套试听、基础对照、七组盲听题并检查混音

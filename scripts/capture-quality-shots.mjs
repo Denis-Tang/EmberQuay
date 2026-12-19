@@ -51,7 +51,9 @@ const executablePath = [process.env.BROWSER_PATH, 'C:/Program Files/Google/Chrom
 // [shot, show first-person weapon]
 const views = [['vista', false], ['facade', false], ['quay', false], ['lane', true]];
 
-const server = await createServer({ cacheDir: 'node_modules/.vite-shots', mode: 'development', logLevel: 'error',
+// Concurrent shards must not replace each other's optimized dependencies.
+const cacheDir = shard ? 'node_modules/.vite-shots-' + shard.id : 'node_modules/.vite-shots';
+const server = await createServer({ cacheDir, mode: 'development', logLevel: 'error',
   server: { host: '127.0.0.1', port: 0, watch: null, hmr: false } });
 await server.listen();
 const url = new URL(server.resolvedUrls.local[0]).origin;

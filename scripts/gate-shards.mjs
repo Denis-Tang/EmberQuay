@@ -34,7 +34,7 @@ export function planShards(maps = GATE_MAPS) {
   add(2.2, 'viewmodel', [{}]);
   add(2.8, 'cyber-art', Object.keys(cyberStages).map(map => ({map})));
 
-  // Longest processing time first. Reserve three jobs for plan, logic and aggregation.
+  // Longest processing time first. Reserve four jobs for plan, logic, FFA and aggregation.
   const shards = Array.from({length:Math.min(11, tasks.length)}, (_, i) => ({id:'s'+(i+1), minutes:0, runs:[]}));
   for (const task of tasks.sort((a,b) => b.minutes - a.minutes)) {
     const target = shards.reduce((a,b) => a.minutes <= b.minutes ? a : b);

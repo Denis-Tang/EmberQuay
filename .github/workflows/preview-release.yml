@@ -13,42 +13,50 @@ on:
         required: false
         default: ''
         type: string
+      dry_run:
+        description: 'Rehearsal: build and check everything, never publish (any branch allowed)'
+        required: false
+        default: false
+        type: boolean
 
 permissions:
-  actions: read
-  checks: read
-  pull-requests: read
-  contents: write
+  contents: read
+
+env:
+  PREVIEW_VERSION: ${{ inputs.version }}
+  PREVIEW_DRY_RUN: ${{ inputs.dry_run }}
 
 concurrency:
   group: preview-release-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
-  package-windows-preview:
-    name: Build & Publish Windows Preview
+  build:
     runs-on: windows-latest
     timeout-minutes: 90
+    outputs:
+      artifact: &artifact preview-windows-${{ github.run_attempt }}
     env:
-      PREVIEW_VERSION: ${{ inputs.version }}
       PREVIEW_NOTES: ${{ inputs.notes }}
       ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
       PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
-      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
     steps:
-      - name: Validate preview version format
+      - &validate
+        name: Require main and a preview version
         shell: pwsh
         run: |
+          if ($env:GITHUB_REF -cne 'refs/heads/main' -and $env:PREVIEW_DRY_RUN -cne 'true') {
+            throw '请先合并 PR，再从 main 发布体验服。Merge the PR first and release from main.'
+          }
           if ($env:PREVIEW_VERSION -notmatch '^\d+\.\d+\.\d+-preview\.\d+$') {
             throw "Invalid preview version '$env:PREVIEW_VERSION'. Expected format like 1.4.0-preview.1"
           }
-          $tag = "v$env:PREVIEW_VERSION"
-          Write-Output "PREVIEW_TAG=$tag" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
 
       - name: Checkout repository
         uses: actions/checkout@v4
         with:
-          fetch-depth: 2
+          ref: ${{ github.sha }}
+          persist-credentials: false
 
       - name: Setup Node.js 22
         uses: actions/setup-node@v4
@@ -62,9 +70,10 @@ jobs:
           $lock = $lock.Replace('https://registry.npmmirror.com/', 'https://registry.npmjs.org/')
           Set-Content -Path package-lock.json -Value $lock -NoNewline
           npm ci --registry=https://registry.npmjs.org --no-audit --no-fund
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
           git checkout -- package-lock.json
 
-      # Build while the PR renders the maps. test:poses already includes test:jump.
+      # test:poses already includes test:jump.
       - name: Test and build the preview client
         shell: pwsh
         run: |
@@ -138,23 +147,93 @@ jobs:
             fs.writeFileSync("release/preview/RELEASE_NOTES.tmp.md", lines.join("\n"), "utf8");
           '
 
-      - name: Require a passing map check for the packaged code
-        shell: pwsh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: *artifact
+          if-no-files-found: error
+          compression-level: 0
+          path: |
+            release/preview/EmberQuay-Preview-Setup-${{ inputs.version }}.exe
+            release/preview/EmberQuay-Preview-Setup-${{ inputs.version }}.exe.blockmap
+            release/preview/EmberQuay-Preview-${{ inputs.version }}-win-x64.zip
+            release/preview/preview.yml
+            release/preview/RELEASE_NOTES.tmp.md
+
+  find:
+    runs-on: windows-latest
+    permissions:
+      contents: read
+      actions: read
+      checks: read
+      pull-requests: read
+    outputs:
+      run_id: ${{ steps.find.outputs.run_id }}
+    steps:
+      - *validate
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - id: find
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           $run = node scripts/preview-map-gate.mjs
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          if ($run) {
-            Write-Host "Reusing map checks from https://github.com/$env:GITHUB_REPOSITORY/actions/runs/$run"
-            gh run watch $run --exit-status --interval 30 --compact
-          } else {
-            npm run gate:map-art
-          }
+          "run_id=$run" >> $env:GITHUB_OUTPUT
+
+  wait:
+    needs: find
+    if: ${{ needs.find.outputs.run_id != '' }}
+    runs-on: windows-latest
+    timeout-minutes: 90
+    permissions:
+      actions: read
+      checks: read
+    steps:
+      - name: Require a successful PR map run
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          RUN_ID: ${{ needs.find.outputs.run_id }}
+        run: |
+          gh run watch $env:RUN_ID --exit-status --interval 30 --compact
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $result = gh run view $env:RUN_ID --json conclusion --jq .conclusion
+          if ($LASTEXITCODE -or $result -cne 'success') { throw "Map run $env:RUN_ID ended with '$result'" }
+
+  gates:
+    needs: find
+    if: ${{ needs.find.outputs.run_id == '' }}
+    uses: ./.github/workflows/map-materials.yml
+
+  publish:
+    needs: [build, find, wait, gates]
+    if: >-
+      ${{ !cancelled() && !inputs.dry_run && needs.build.result == 'success' && needs.find.result == 'success' &&
+          ((needs.wait.result == 'success' && needs.gates.result == 'skipped') ||
+           (needs.wait.result == 'skipped' && needs.gates.result == 'success')) }}
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: ${{ needs.build.outputs.artifact }}
+          path: release/preview
 
       - name: Publish GitHub Pre-release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
         shell: pwsh
         run: |
           $ver = $env:PREVIEW_VERSION
-          $tag = $env:PREVIEW_TAG
+          $tag = "v$ver"
           $setup = "release/preview/EmberQuay-Preview-Setup-$ver.exe"
           $blockmap = "$setup.blockmap"
           $yml = "release/preview/preview.yml"

@@ -1,10 +1,14 @@
 import assert from 'node:assert/strict';
+import { rmdirSync, rmSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import test from 'node:test';
+import { setImmediate } from 'node:timers/promises';
 import { GATE_MAPS } from './gate-maps.mjs';
 import { surfaceRuns } from './sample-surface.mjs';
 import { cyberStages } from './cyber-art.mjs';
 import { LIMITS } from './comfort-metrics.mjs';
-import { planShards, renderer } from './gate-shards.mjs';
+import { planShards, renderer, revision as currentRevision } from './gate-shards.mjs';
+import { runLocal } from './gate-local.mjs';
 import { verifyShards } from './verify-shards.mjs';
 import { viewmodelSamples } from './sample-viewmodels.mjs';
 
@@ -12,7 +16,7 @@ test('balanced plan covers each full run once, including a new district', () => 
   for (const maps of [GATE_MAPS, [...GATE_MAPS, 'new-map']]) {
     const plan = planShards(maps);
     assert.deepEqual(plan, planShards(maps));
-    assert.ok(plan.length + 3 <= 14);
+    assert.ok(plan.length + 4 <= 15);
     assert.equal(new Set(plan.map(s => s.id)).size, plan.length);
     assert.ok(plan.every(s => s.minutes > 0 && s.runs.length));
     // Budget per shard, warm-up included. The largest single run (arcade high
@@ -49,6 +53,52 @@ function evidence() {
   }));
 }
 const rows = (files, gate) => files.flatMap(f => f.runs).find(r => r.gate === gate).rows;
+
+test('local workers collect each shard once and verify local evidence with the full CLI', async t => {
+  const stamp = Date.now();
+  t.mock.method(Date, 'now', () => stamp);
+  const dir = join('.cache', 'gate-local-' + stamp);
+  const current = {...currentRevision(), run:'local'};
+  const files = evidence();
+  const started = [];
+  let active = 0, peak = 0;
+  await runLocal(['--jobs', '2'], async args => {
+    if (!started.length) t.after(() => rmSync(dir, {recursive:true}));
+    const id = args[5], path = join(dir, id + '.json');
+    assert.deepEqual(args.slice(1), ['run', 'shots', '--', '--shard', id, '--evidence', path]);
+    started.push(id);
+    peak = Math.max(peak, ++active);
+    await setImmediate();
+    writeFileSync(path, JSON.stringify({...files.find(f => f.id === id), ...current}), {flag:'wx'});
+    active--;
+  });
+  assert.equal(peak, 2);
+  assert.deepEqual(started, files.map(f => f.id));
+  await assert.rejects(runLocal(['--jobs', '1'], assert.fail), {code:'EEXIST'});
+});
+
+test('local failure reports the shard immediately, drains active work and starts no more', async t => {
+  const events = [];
+  t.mock.method(console, 'error', message => events.push(message));
+  await assert.rejects(runLocal(['--jobs', '2'], async args => {
+    const id = args[5];
+    events.push(id);
+    if (id === 's1') {
+      t.after(() => rmdirSync(dirname(args[7])));
+      throw Error('capture failed');
+    }
+    await setImmediate();
+    events.push('finished ' + id);
+  }), /collection failed/);
+  assert.match(events[2], /^s1 failed .*capture failed/);
+  assert.deepEqual(events, ['s1', 's2', events[2], 'finished s2']);
+});
+
+test('local worker count must be a positive integer', async () => {
+  for (const jobs of ['0', '-1', '1.5', 'NaN', 'Infinity']) {
+    await assert.rejects(runLocal(['--jobs=' + jobs], assert.fail), /positive integer/);
+  }
+});
 
 test('complete JSON evidence passes in any shard order, including the extra turbine sequences', () => {
   const files = JSON.parse(JSON.stringify(evidence().reverse()));

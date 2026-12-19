@@ -1,6 +1,7 @@
 name: Map materials
 
 on:
+  workflow_call:
   pull_request:
     branches: [main]
 
@@ -8,7 +9,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: map-materials-pr-${{ github.event.pull_request.number }}
+  group: map-materials-${{ github.event.pull_request.number && format('pr-{0}', github.event.pull_request.number) || format('run-{0}', github.run_id) }}
   cancel-in-progress: true
 
 jobs:
@@ -20,6 +21,7 @@ jobs:
       - &checkout
         uses: actions/checkout@v4
         with:
+          ref: ${{ github.sha }}
           persist-credentials: false
       - &node
         uses: actions/setup-node@v4
@@ -37,22 +39,29 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          ref: ${{ github.sha }}
           persist-credentials: false
           # Hand and bot regressions compare against historical source files.
           fetch-depth: 0
       - *node
       - &install
         run: npm ci --ignore-scripts --registry=https://registry.npmjs.org --replace-registry-host=always --no-audit --no-fund
-      - run: node scripts/test-regression.mjs
+      - run: node scripts/test-regression.mjs --without-ffa
       - name: Check gate contracts and preview reuse
         if: ${{ !cancelled() }}
-        run: >-
-          node --test scripts/test-gate-shards.mjs scripts/test-preview-map-gate.mjs
-          scripts/test-surface.mjs scripts/test-comfort-camera.mjs
-          scripts/test-comfort-metrics.mjs scripts/test-cyber-art.mjs
+        run: npm run test:gates
       - name: Check materials on every map
         if: ${{ !cancelled() }}
         run: npm run gate:materials
+
+  ffa:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - *checkout
+      - *node
+      - *install
+      - run: npm run gate:ffa
 
   render:
     needs: plan
@@ -76,7 +85,7 @@ jobs:
           if-no-files-found: error
 
   aggregate:
-    needs: [plan, logic, render]
+    needs: [plan, logic, ffa, render]
     # Runs after failures too, but not after a newer push cancels this run.
     if: ${{ !cancelled() }}
     runs-on: windows-latest
@@ -92,5 +101,5 @@ jobs:
           merge-multiple: false
       - run: node scripts/verify-shards.mjs evidence
       - name: Require all upstream jobs to succeed
-        if: ${{ !cancelled() && (needs.plan.result != 'success' || needs.logic.result != 'success' || needs.render.result != 'success') }}
+        if: ${{ !cancelled() && (needs.plan.result != 'success' || needs.logic.result != 'success' || needs.ffa.result != 'success' || needs.render.result != 'success') }}
         run: throw 'A required job failed, was cancelled or was skipped'

@@ -402,6 +402,44 @@ test('enemy steps attenuate, pan and have a per-actor cooldown independent of lo
   assert.deepEqual(at(2, a => a.enemyStep(1, 0, 4)), []);
 }));
 
+test('enemy steps and landings are not compressed by gunfire or local movement', () => withAudio(async ({audio, context, at}) => {
+  assert.ok(await audio.unlock());
+  function channels(t, play) {
+    const start = context.started.length;
+    assert.ok(at(t,play).length);
+    return new Set(context.started.slice(start).map(({node}) => {
+      while (node.kind !== 'compressor') node = node.next;
+      return node;
+    }));
+  }
+  const ordinary = channels(1,a=>{ a.shot(); a.step(); });
+  const feet = channels(1,a=>{ a.enemyStep(5,.6,4,{id:1}); a.enemyStep(5,-.6,4,{id:2,contact:'land'}); });
+  assert.equal(ordinary.size,1);
+  assert.equal(feet.size,1);
+  const [gun] = ordinary, [foot] = feet;
+  assert.notEqual(foot,gun);
+  assert.equal(foot.next,gun.next,'common limiter and master volume');
+}));
+
+test('slow close steps stay ahead of running steps farther away, including before decode', () => withAudio(async ({audio, at}) => {
+  assert.ok(await audio.unlock());
+  let t = 0;
+  const gain = (d, speed, pan) => at(++t, a => a.enemyStep(d, pan, speed))[0].gain;
+  for (const pan of [0, -.8, .8]) {
+    for (const [near, far, minDb] of [[2,5,1.25], [3,9,5.25], [9,16,4.75]]) {
+      const delta = 20*Math.log10(gain(near,1.5,pan)/gain(far,7.05,pan));
+      assert.ok(delta >= minDb, `${near}→${far} m: ${delta.toFixed(2)} dB before mixing`);
+    }
+  }
+  let prev = gain(0,5.35,0);
+  for (let i=1; i<=180; i++) {
+    const next = gain(i/10,5.35,0);
+    const drop = 20*Math.log10(prev/next);
+    assert.ok(drop > 0 && drop <= .15, `unexpected drop ${drop} dB at ${i/10} m`);
+    prev = next;
+  }
+}));
+
 test('prepare builds the graph at load; the entry click only resumes it, even before a pending suspend settles', async () => {
   // Autoplay allowed (desktop build): the context starts running, so prepare() parks it.
   let constructed = 0, settle;
@@ -473,6 +511,25 @@ test('late or invalid bank uses synthesis, then the decoded bank replaces it wit
     assert.ok(contacts.slice(2).length===5&&contacts.slice(2).every(v=>v>=.8&&v<=1.5));
   });
 });
+
+test('decoded distance colour reaches the boot band without turning far steps into walls', t => withAudio(async ({audio, context, at}) => {
+  context.sampleRate = 48000;
+  t.mock.method(globalThis, 'fetch', async url => ({ok:true, arrayBuffer:async()=>url}));
+  const bank = {numberOfChannels:1, duration:7.2};
+  context.decodeAudioData = async url => url.includes('weapons') ? {numberOfChannels:1,duration:1.6} : bank;
+  assert.ok(await audio.unlock());
+  assert.ok(await audio.samplesReady());
+  let time = 0;
+  function cutoff(d, occluded=false) {
+    at(++time, a => a.enemyStep(d,0,5.35,{occluded}));
+    const source = context.started.at(-2).node;
+    assert.equal(source.buffer, bank);
+    assert.equal(source.next.type, 'lowpass');
+    return source.next.frequency.value;
+  }
+  const near=cutoff(3), mid=cutoff(9), far=cutoff(16), wall=cutoff(3,true);
+  assert.ok(near>6000 && mid<5500 && mid>far && far<3200 && far>wall && wall<2200);
+}));
 
 test('a missing weapons file cannot delay the first decoded footfall',async t=>{
   let fail;

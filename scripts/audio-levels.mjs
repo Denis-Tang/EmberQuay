@@ -8,8 +8,9 @@ export const limits = {
     18: { min: -20, max: -13 },
   },
   minBandDrop2To15Db: 8, favoredEarDb: 6, clipDbfs: 0,
+  minDepthDb: { slow2OverFast5: 1, slow3OverFast9: 5, slow9OverFast16: 4.5, tilt3Over16: 2 },
   minGunOverWalkDb: 6, minNearOverFarDb: 6, minGunEarDb: 4,
-  minStepInBurstDb: -15, maxMixPeakDbfs: -1,
+  minStepInBurstDb: -10, minCrossfireDb: -12, minRetentionDb: -2, maxMixPeakDbfs: -1,
 };
 
 function checkRows(levels, names) {
@@ -55,18 +56,24 @@ export function checkCombatMix(levels, mix = {}) {
   range('warm local rifle over remote',diff('liveRifle','liveNear'),2,9);
   range('warm sniper over rifle',diff('liveSniper','liveRifle'),2,9);
   range('warm step vs walk',diff('liveStep5','liveWalk','bandDbfs'),-3,1);
-  range('18 m step over scenery',levels.liveStep18.bandDbfs-mix.airPeak,2,18);
+  range('5 m presence at default volume',levels.liveStep5.bandDbfs,-42.5,-38);
+  range('18 m step over scenery',levels.liveStep18.bandDbfs-mix.airPeak,5,18);
   range('reload relative to 5 m footstep',mix.reloadPeak-levels.liveStep5.bandDbfs,-6,5);
   range('aim below walk',diff('liveWalk','liveAim'),3,13);
   range('60 ms onset rifle over walk',mix.entryGunOverWalk,limits.minGunOverWalkDb,14);
   for (const hz of [44100,96000]) range(hz+' Hz rifle over walk',mix['gunOverWalk'+hz],limits.minGunOverWalkDb,14);
   range('footstep during shot',mix.onShot,limits.minStepInBurstDb);
   range('footstep between shots',mix.betweenShots,limits.minStepInBurstDb);
-  range('matched step in crossfire',mix.crossfire,-18);
+  range('matched step in crossfire',mix.crossfire,limits.minCrossfireDb);
+  range('step on sniper shot and own step',mix.sniperOnset,-14);
+  range('step under sniper tail and own step',mix.sniperTail,-10);
+  range('step retained vs isolated',mix.minStepRetention,limits.minRetentionDb);
   range('take count',mix.takes,36,36);
   range('duplicate contact',mix.maxSimilarity,0,.94);
   range('quietest contact',mix.quietest,-51);
   range('contact band spread',mix.spread,0,4);
+  range('matched depth takes',mix.depthTakes,36,36);
+  for (const [key,min] of Object.entries(limits.minDepthDb)) range(key,mix[key],min);
   range('early energy',mix.attack,-9);
   range('gap after release',mix.tail,-Infinity,-75);
   range('first 60 ms over trailing 100 ms',mix.stepDecay,10);
@@ -110,6 +117,15 @@ export function checkAudioLevels(levels) {
     }
   }
   return { pass: !failures.length, failures };
+}
+
+// One fixed boost for the footstep-only page. Never normalise individual trials
+// or change the PCM used for game-level checks and the full combat reel.
+export function blindWav(data, rate) {
+  const gain = 10 ** (16/20), limit = 10 ** (-2/20);
+  const boosted = data.map(x => x * gain);
+  if (!boosted.every(x => Math.abs(x) <= limit)) throw Error('Blind trial exceeds -2 dBFS');
+  return wav(boosted,rate);
 }
 
 export function wav(data, rate) {

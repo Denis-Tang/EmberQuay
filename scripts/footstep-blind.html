@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; media-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<title>余烬港 · 脚步盲听</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#10171c;color:#edf3f6;font:16px/1.65 system-ui,sans-serif}main{max-width:630px;margin:7vh auto;padding:24px}header{color:#ffbc80;font-weight:bold;letter-spacing:.13em}article{margin:24px 0;padding:clamp(16px,4vw,32px);background:#19242c;border:1px solid #34434d;border-radius:18px}h1{font-size:clamp(22px,5vw,30px);margin:12px 0}p,small{color:#b9cad5}progress{width:100%;accent-color:#ffbc80}button{font:inherit;color:inherit;background:#243640;border:1px solid #4d6371;border-radius:9px;padding:12px 14px;cursor:pointer}button:hover:enabled{border-color:#ffbc80}button:disabled{opacity:.55;cursor:default}#play{width:100%;margin:14px 0;background:#ffbc80;color:#121b20;font-weight:bold}#options{display:flex;gap:8px;flex-wrap:wrap}#options button{flex:1;white-space:nowrap}pre{font:inherit;white-space:pre-wrap}small{display:block}
+label{display:flex;align-items:center;gap:14px}input{flex:1;min-width:64px;accent-color:#ffbc80}output{color:#ffbc80;min-width:60px;text-align:right}
+</style>
+<main>
+<header>EMBER QUAY　/　脚步盲听</header>
+<p>仅含脚步，没有枪声。若之前调高了系统音量，请先调回舒适档。用第一题试听，调好后再作答。</p>
+<label>试听增益<input id="gain" type="range" min="0" max="16" step="1" value="12"><output id="db" for="gain"></output></label>
+<small id="hint">0 dB 为原音量。所有题目同步调整，首次作答后锁定。</small>
+<article id="quiz">
+<small id="number"></small><progress id="progress" max="48" value="0"></progress>
+<h1 id="question"></h1><small id="guide"></small>
+<button id="play">▶　播放本题</button>
+<div id="options"></div>
+</article>
+<article id="result" hidden><h1>两版对照结果</h1><pre id="report"></pre><small>每版各 12 题。目标：距离 ≥9，近身 ≥10。单人结果只代表本次听感，不能代替多人验收。可以把上面的分数和耳机型号发回给开发者。</small></article>
+<small>两版混排，共 48 题。每题可重听，选完进入下一题，全部答完才揭晓。仅在本地运行，不录音、不上传；刷新将清空作答。</small>
+</main>
+<script>
+const trials = /*TRIALS*/[];
+const el = id => document.getElementById(id);
+const play = el('play'), options = el('options'), player = new Audio();
+const labels = [['近','中','远'],['第一声','第二声']];
+const responses = [];
+const gain = el('gain');
+function updateVolume() {
+  // The clips already contain the slider's maximum gain. Attenuate on playback.
+  player.volume = 10 ** ((gain.value - gain.max)/20);
+  el('db').textContent = `+${gain.value} dB`;
+}
+gain.oninput = updateVolume;
+updateVolume();
+function show() {
+  const i = responses.length;
+  if (i === trials.length) return finish();
+  const {group, audio} = trials[i];
+  el('number').textContent = `第 ${i+1} / ${trials.length} 题　·　${group ? '近身比较' : '距离判断'}`;
+  el('progress').value = i;
+  el('question').textContent = group ? '两声之中，哪一声离你更近？' : '这组脚步离你有多远？';
+  el('guide').textContent = group ? '两次落脚相隔 0.75 秒，选更近的一次。' : '近 ≈ 3 米　/　中 ≈ 9 米　/　远 ≈ 16 米';
+  player.src = 'data:audio/wav;base64,'+audio;
+  play.textContent = '▶　播放本题';
+  options.replaceChildren();
+  for (const label of [...labels[group],'听不清']) {
+    const b = document.createElement('button');
+    b.textContent = label;
+    b.disabled = true;
+    b.onclick = () => {
+      gain.disabled = true;
+      el('hint').textContent = '试听增益已锁定，两版音量设置一致。';
+      responses.push(label);
+      show();
+    };
+    options.append(b);
+  }
+}
+function enableAnswers(ready) {
+  for (const button of options.children) button.disabled = !ready;
+}
+play.onclick = async () => {
+  enableAnswers(false);
+  play.disabled = true;
+  play.textContent = '播放中…';
+  player.currentTime = 0;
+  try { await player.play(); }
+  catch { play.disabled = false; play.textContent = '播放失败，请用浏览器打开文件后重试'; }
+};
+player.onended = () => {
+  play.disabled = false;
+  play.textContent = '↻　重听本题';
+  enableAnswers(true);
+};
+function finish() {
+  el('quiz').hidden = true;
+  el('result').hidden = false;
+  const lines = [];
+  for (const [v,name] of ['原版','新版'].entries()) {
+    const correct = [0,0], errors = {};
+    trials.forEach(({group,version,answer},i) => {
+      if (version !== v) return;
+      if (responses[i] === answer) correct[group]++;
+      else {
+        const key = answer+' → '+responses[i];
+        errors[key] = (errors[key] || 0)+1;
+      }
+    });
+    lines.push(`${name}　距离 ${correct[0]}/12　近身 ${correct[1]}/12`);
+    lines.push(...Object.entries(errors).map(([k,n]) => `　${k}：${n} 次`),'');
+  }
+  el('report').textContent = lines.join('\n');
+}
+if (trials.length) show();
+else el('quiz').textContent = '这是生成模板，请打开验收目录中的「脚步盲听.html」。';
+</script>
+</html>

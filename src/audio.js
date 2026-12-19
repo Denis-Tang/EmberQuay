@@ -10,6 +10,15 @@ const synthesisRate = 48000;
 // Six L/R alternates per surface, 200 ms per slot (scripts/bake-footsteps.py).
 const surfaces = ['stone', 'metal', 'wood', 'snow', 'grit', 'wet'];
 const slot = .2, takes = 6;
+// Continuous dB slopes through 0, 2, 5, 9 and 18 m. Keep the edge audible
+// while reserving enough level change for a slow approach at close range.
+function stepLossDb(m) {
+  if (m <= 2) return .18*m;
+  if (m <= 5) return .36 + .8*(m-2);
+  if (m <= 9) return 2.76 + 1.25*(m-5);
+  return 7.76 + .85*(m-9);
+}
+
 const clips = new Map();
 function loadBank(ctx,name,duration) {
   // Offline captures use many contexts at the same rate. Decode the bank just once.
@@ -32,7 +41,7 @@ const resolutions = [659.26, 739.99, 880, 987.77, 1108.73];
 
 /** Offline game audio. Volume is normalized 0..1; enemy distance is in scene units. */
 export function createAudio(seed = 0x454d4252) {
-  let ctx, bus, master, sniperBus, sniperMaster, sniperWetSend, crackCurve, noiseBuffer, details, scenery;
+  let ctx, bus, enemyFeet, master, sniperBus, sniperMaster, sniperWetSend, crackCurve, noiseBuffer, details, scenery;
   let footfalls, weapons, loading, blasts;
   let volume = 0.58;
   let lastShot = -Infinity, lastStep = -Infinity, lastEmpty = -Infinity;
@@ -143,12 +152,17 @@ export function createAudio(seed = 0x454d4252) {
         }
         // unlock() awaits this, so a click that lands before the suspension settles still ends running.
         parked = ctx.state === 'running' ? ctx.suspend().catch(() => {}) : null;
+        // Match latency and quiet-room gain, but don't let rifle bursts, own
+        // footsteps or kill effects hold down the next opponent's heel attack.
         bus = ctx.createDynamicsCompressor();
-        bus.threshold.value = -20;
-        bus.knee.value = 17;
-        bus.ratio.value = 5;
-        bus.attack.value = 0.003;
-        bus.release.value = 0.13;
+        enemyFeet = ctx.createDynamicsCompressor();
+        for (const channel of [bus, enemyFeet]) {
+          channel.threshold.value = -20;
+          channel.knee.value = 17;
+          channel.ratio.value = 5;
+          channel.attack.value = 0.003;
+          channel.release.value = 0.13;
+        }
 
         const softLimit = ctx.createWaveShaper();
         const curve = new Float32Array(1025);
@@ -168,14 +182,15 @@ export function createAudio(seed = 0x454d4252) {
         scenery.Q.value = .46;
         scenery.gain.value = -14;
         scenery.connect(details);
-        // Both buses reach the same output. Leave normal levels linear and catch
-        // coincident peaks only after summing the two independent compressors.
+        // Sum the two regular channels before the shared soft limit and master.
+        // The final output catches coincident peaks with the sniper channel.
         const output = ctx.createWaveShaper();
         output.curve = Float32Array.from(curve, (_, i) => {
           const x = 2*i/(curve.length-1) - 1;
           return Math.abs(x) < .6 ? x : Math.sign(x)*(.6 + .26*Math.tanh((Math.abs(x)-.6)/.26));
         });
         output.connect(ctx.destination);
+        enemyFeet.connect(softLimit);
         bus.connect(softLimit).connect(master).connect(output);
 
         // Dedicated high-headroom sniper bus: transparent safety peak limiter ONLY above -1.8 dB
@@ -551,6 +566,7 @@ export function createAudio(seed = 0x454d4252) {
 
   function footfall(t, gain, pan, take, surface, contact, cutoff, local, rear=0) {
     const land = contact === 'land';
+    const target = local ? bus : enemyFeet;
     const g = gain * (land ? 1.18 : contact === 'jump' ? .68 : 1);
     const color = Math.min(ctx.sampleRate*.47, cutoff);
     if (footfalls) {
@@ -560,7 +576,14 @@ export function createAudio(seed = 0x454d4252) {
       filter.type = 'lowpass';
       filter.frequency.value = color;
       filter.Q.value = -3;
-      const filters=[filter];
+      // Emphasise the contact, not the sub layer or the trailing high scuff.
+      // The trim keeps a close step below the player's own full-band level.
+      const contactEq = ctx.createBiquadFilter();
+      contactEq.type = 'peaking';
+      contactEq.frequency.value = 1900;
+      contactEq.Q.value = 1.1;
+      contactEq.gain.value = 6;
+      const filters=[filter, contactEq];
       if (rear>0) {
         // A rear notch leaves the very top of a sole audible. A wall rolls
         // off the entire upper band, so these are distinct even at equal RMS.
@@ -572,16 +595,16 @@ export function createAudio(seed = 0x454d4252) {
         filters.push(pinna);
       }
       const index = Math.max(0, surfaces.indexOf(surface))*takes + take%takes;
-      voice(source, filters, t, .195*g, .19, pan, .0007, index*slot);
+      voice(source, filters, t, .195*g*(local ? .755 : .79), .19, pan, .0007, index*slot, target);
     } else {
       // No network or late decode: there must still be a distinct heel and sole.
       const offset = (take%takes)*.22;
-      noise(t, .39*g, .046, 'bandpass', Math.min(color,2190), 1.7, pan, 1030, .001, offset);
-      noise(t+.026, .36*g, .061, 'bandpass', Math.min(color,1280), 1.6, pan, 560, .003, offset+.095);
-      tone(t+.004, .105*g, .089, 235, 114, 'triangle', pan, .002);
+      noise(t, .39*g, .046, 'bandpass', Math.min(color,2190), 1.7, pan, 1030, .001, offset, target);
+      noise(t+.026, .36*g, .061, 'bandpass', Math.min(color,1280), 1.6, pan, 560, .003, offset+.095, target);
+      tone(t+.004, .105*g, .089, 235, 114, 'triangle', pan, .002, target);
     }
-    tone(t+.002, (land ? .22 : local ? .12 : .048)*g, land ? .14 : .07, land ? 134 : 105, 53, 'sine', pan, .003);
-    if (land) noise(t+.031, .24*g, .11, 'lowpass', 1150, .65, pan, 360, .004, .75);
+    tone(t+.002, (land ? .22 : local ? .12 : .048)*g, land ? .14 : .07, land ? 134 : 105, 53, 'sine', pan, .003, target);
+    if (land) noise(t+.031, .24*g, .11, 'lowpass', 1150, .65, pan, 360, .004, .75, target);
   }
 
   function step(speed = 1, surface = 'stone', contact) {
@@ -600,9 +623,13 @@ export function createAudio(seed = 0x454d4252) {
     if (t-actor.step < .06) return;
     actor.step = t;
     const p = clamp(pan, -1, 1) * .84;
-    const pace = .63 + .37 * Math.min(1.32, speed / 5.35);
-    const gain = 1.04 * pace / (1 + (distance / 8.45) ** 2.36);
-    const cutoff = 10500 / (1 + .018*distance + (footfalls ? .6 : 2.4)*rear + (occluded ? 4.35 : 0));
+    // Cadence carries speed. A fast distant step must not overtake a slow close one.
+    const pace = .9 + .1 * Math.min(1.32, speed / 5.35);
+    const gain = pace * 10 ** (-stepLossDb(distance)/20);
+    // Open-air colour changes inside the boot's bandwidth. A wall replaces
+    // that roll-off rather than stacking another steep loss on distant steps.
+    const rolloff = occluded ? 5.35 + .018*distance : 1 + .2*Math.max(0,distance-2);
+    const cutoff = 10500 / (rolloff + (footfalls ? .6 : 2.4)*rear);
     const g = gain * (p === 0 ? Math.SQRT1_2 : 1) * (occluded ? .78 : 1);
     footfall(t, g, p, actor.take++, surface, contact, cutoff, false, rear);
     // Leave room under finishers, brass and ambience. Do not duck gun or hit cues.

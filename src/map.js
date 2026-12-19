@@ -5,6 +5,7 @@ import {fountain,crateStack,wineBarrels,wineBarrelLayout,cafeTable,terracottaPla
 import {wallArt} from './wall-art.js';
 import {coverAtlas,coverFaces} from './cover-art.js';
 import {dressQuay,finishes,tileCourse} from './quay-craft.js';
+import {homecoming} from './quay-festival.js';
 
 const PI=Math.PI;
 const sand=0xc1af93, granite=0x9b9180, rope=0x776750, iron=0x3a3d37;
@@ -353,26 +354,26 @@ export function createMap(scene,options){
   const r=random(47297);
   const buildHouse=(id,...args)=>k.withArt(`harbor/house/${id}`,()=>house(k,...args));
   // Ten compact Mediterranean townhouses (4 with shop signs + 2 numbered = 10 applique plates).
-  buildHouse('osteria-del-molo',-11.4,15.8,7.8,6.6,{yaw:PI*.5,wall:0xba9376,shutter:0x59665b,seed:14,sign:['OSTERIA DEL MOLO','CUCINA  ·  DAL  1928','dark'],shop:true});
+  buildHouse('osteria-del-molo',-11.4,15.8,7.8,6.6,{yaw:PI*.5,wall:0xbb7154,shutter:0x486357,seed:14,sign:['OSTERIA DEL MOLO','CUCINA  ·  DAL  1928','dark'],shop:true});
   buildHouse('west-market-terrace',-21.8,16.4,6.8,5.6,{yaw:-PI*.5,wall:0xb2a28b,shutter:0x666b5d,tiers:1,seed:95,roofType:'terrace'});
-  buildHouse('emporio-marino',10.6,16.4,7.8,7.0,{yaw:-PI*.5,wall:0xb2a487,shutter:0x51716b,seed:55,sign:['EMPORIO MARINO','RETI  ·  CORDE  ·  SALE','dark'],shop:true,terrace:true});
+  buildHouse('emporio-marino',10.6,16.4,7.8,7.0,{yaw:-PI*.5,wall:0x82a5a4,shutter:0x315c68,seed:55,sign:['EMPORIO MARINO','RETI  ·  CORDE  ·  SALE','dark'],shop:true,terrace:true});
   buildHouse('east-quay-rowhouse',21.8,16.2,6.0,7.2,{wall:0xcaaf8e,shutter:0x4f6d72,seed:41,tiers:2,number:true});
-  buildHouse('forno-di-rocca',-16.2,2.2,7.2,6.2,{wall:0xc4ae8a,shutter:0x697986,seed:33,sign:['FORNO DI ROCCA','PANE E FOCACCIA','rust'],shop:true});
-  buildHouse('vico-balcony-house',-5.8,3.6,5.2,5.4,{wall:0xbc8d78,shutter:0x687871,seed:24,tiers:2,terrace:true,sideDoor:true});
-  buildHouse('northwest-numbered-house',-17.8,-14.8,7.4,8.4,{wall:0xbea382,shutter:0x577071,seed:12,tiers:2,number:true});
-  buildHouse('vico-north-rowhouse',-9.2,-14.8,4.8,7.2,{wall:0xc0a685,shutter:0x75694f,seed:45,tiers:2});
-  buildHouse('casa-del-sale',25.4,-16.0,5.6,8.4,{wall:0xc4927c,shutter:0x647567,seed:65,shop:'warehouse',sign:['CASA DEL SALE','MAGAZZINO  No.  07','cream']});
-  buildHouse('east-piazza-rowhouse',23.6,2.2,8.2,6.2,{yaw:-PI*.5,wall:0xbea489,shutter:0x657e78,seed:74,tiers:2,doorColor:0x6e7163});
+  buildHouse('forno-di-rocca',-16.2,2.2,7.2,6.2,{wall:0xd29a57,shutter:0x476878,seed:33,sign:['FORNO DI ROCCA','PANE E FOCACCIA','rust'],shop:true});
+  buildHouse('vico-balcony-house',-5.8,3.6,5.2,5.4,{wall:0xc3664d,shutter:0x456361,seed:24,tiers:2,terrace:true,sideDoor:true});
+  buildHouse('northwest-numbered-house',-17.8,-14.8,7.4,8.4,{wall:0xbf8152,shutter:0x496c68,seed:12,tiers:2,number:true});
+  buildHouse('vico-north-rowhouse',-9.2,-14.8,4.8,7.2,{wall:0xcc8c60,shutter:0x6e5341,seed:45,tiers:2});
+  buildHouse('casa-del-sale',25.4,-16.0,5.6,8.4,{wall:0x739b9e,shutter:0x3e5a70,seed:65,shop:'warehouse',sign:['CASA DEL SALE','MAGAZZINO  No.  07','cream']});
+  buildHouse('east-piazza-rowhouse',23.6,2.2,8.2,6.2,{yaw:-PI*.5,wall:0x6a999e,shutter:0x36566e,seed:74,tiers:2,doorColor:0x6e7163});
   // Iconic North Piazza landmarks with a full northern back-alley loop behind them and 3.55m chapel-east passage.
   k.withArt('harbor/landmark/san-vero-chapel',()=>chapel(k,14.2,-16.0,56));
   k.withArt('harbor/landmark/san-vero-bell-tower',()=>bellTower(k,7.425,-15.4,34));
   k.withArt('harbor/landmark/salt-loggia',()=>loggia(k,-.8,-18.0));
   // Vico del Sale & East Lane arches
-  k.withArt('harbor/arch/vico-del-sale',()=>portal(k,-10.5,3.0,{span:3.2,total:4.2,wall:0xad9a81,trim:0xc9b89a,depth:1.12,topExtra:.76}));
-  k.withArt('harbor/arch/east-lane',()=>portal(k,23.6,-7.2,{span:4.0,total:6.4,wall:0xb2a086,trim:0xc1b296,depth:1.25}));
+  k.withArt('harbor/arch/vico-del-sale',()=>portal(k,-10.5,3.0,{span:3.2,total:4.2,wall:0xbb583c,trim:0xd9af78,depth:1.12,topExtra:.76}));
+  k.withArt('harbor/arch/east-lane',()=>portal(k,23.6,-7.2,{span:4.0,total:6.4,wall:0x357988,trim:0xcac8b3,depth:1.25}));
   k.withArt('harbor/house/vico-bridge-room',()=>{
     const bridge=frontage(k,-10.5,2.95,0);
-    bridge.box(0,5.65,0,4.24,1.81,1.80,0xbb9a80,'plaster');
+    bridge.box(0,5.65,0,4.24,1.81,1.80,0xba593c,'plaster');
     bridge.box(0,6.59,0,4.46,.18,2.04,sand);
     bridge.box(0,5.62,.93,1.50,.86,.14,0xa59782);
     bridge.box(0,5.61,1.02,1.30,.70,.05,0x4c5757,'dark');
@@ -411,6 +412,7 @@ export function createMap(scene,options){
   k.withArt('harbor/detail/east-mooring-line',()=>k.rod(30.6,.13,12.2,35.2,-.64,13.2,.027,rope,'wood'));
   cover(k,atlas);
   harborDetails(k);
+  if(atlas)homecoming(k,atlas);
   pave(k,r);
   if(options?.batchGeometry!==false){
     const murals=wallArt(k,'Ember Quay');

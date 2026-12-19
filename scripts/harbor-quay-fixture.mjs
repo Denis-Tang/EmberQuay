@@ -1,7 +1,7 @@
 import { wineBarrelLayout } from '../src/props.js';
 
 // harbor/prop/west-quay-barrels: large barrel.
-export const quayBarrelCenter = wineBarrelLayout(-23.15, 28.07, .09)[0];
+export const quayBarrelCenter = wineBarrelLayout(-17.6, 23.6, .09)[0];
 
 export function quayBarrelColliders({ blocks }) {
   const { x, z } = quayBarrelCenter;

@@ -1,19 +1,70 @@
-import { BINDING_LABELS, DEFAULT_BINDINGS, isBindingCode, keyLabel, loadSettings, saveSettings } from './controls.js';
+import { BINDING_LABELS, DEFAULT_BINDINGS, bindingLabel, isBindingCode, keyLabel, loadSettings, saveSettings } from './controls.js';
 import { createScopeOverlay } from './scope-designs.js';
 import { shouldTriggerScopeFire } from './sniper-scope.js';
-import { DISTRICT_IDS, districtInfo } from './districts.js';
+import { DISTRICT_IDS, localizedDistrict } from './districts.js';
 import { LAN_WEAPONS } from './lan-movement.js';
-import { STYLE_CATALOG, STYLE_PRESETS, getStyleMeta, loadStyles, saveStyles } from './viewmodel-styles.js';
+import {
+  DEFAULT_STYLES, STYLE_CATALOG, STYLE_PRESETS,
+  loadStyles, localizedStyleMeta, localizedStylePresetName, saveStyles,
+} from './viewmodel-styles.js';
+import {
+  KILL_BADGE_SKIN_IDS, SIDEARM_ICON_PATH,
+  buildKillBadgeMarkup,
+  createKillBadgeEngine,
+  normalizeSkin,
+  normalizeWeapon,
+} from './kill-badge.js';
+import { RECONNECT_BACKOFF_MS, RECONNECT_WINDOW_MS } from './room-state.js';
+import {
+  BOT_COUNT_MAX, BOT_COUNT_MIN, BOT_DIFFICULTY_IDS,
+  DEFAULT_BOT_COUNT, DEFAULT_BOT_DIFFICULTY, botDifficultyDesc, botDifficultyLabel,
+  normalizeBotCount, normalizeBotDifficulty,
+} from './bot-gunner.js';
+import {
+  defaultNickForLocale, displayActorName, displayRole, getLocale,
+  isEnglish, onLocaleChange, setLocale, t, translateServerMessage,
+} from './i18n.js';
+import { createLobbyUpdates, lobbyUpdatesButton } from './lobby-updates.js';
+
+export const PRIMARY_STORAGE_KEY = 'ember-quay.primary';
+export const ONBOARDING_STORAGE_KEY = 'ember-quay.onboarding.v1';
+const DESKTOP_NICK_KEY = 'ember-quay.desktop-nick';
+const DESKTOP_DYE_KEY = 'ember-quay.desktop-dye';
+
+export function loadPrimary() {
+  try {
+    return localStorage.getItem(PRIMARY_STORAGE_KEY) === 'sniper' ? 'sniper' : 'rifle';
+  } catch {
+    return 'rifle';
+  }
+}
+
+export function savePrimary(kind) {
+  const normalized = kind === 'sniper' ? 'sniper' : 'rifle';
+  try { localStorage.setItem(PRIMARY_STORAGE_KEY, normalized); } catch { /* Storage may be unavailable. */ }
+  return normalized;
+}
+
+export const GUEST_DYES = [
+  { index: 0, name: '海蓝', hex: '#3c8aa8' },
+  { index: 1, name: '砖红', hex: '#ad5349' },
+  { index: 2, name: '紫罗兰', hex: '#7b5bad' },
+  { index: 3, name: '金黄', hex: '#c29b48' },
+];
+
+const esc = (value) => String(value ?? '').replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 
 const marker = `<svg viewBox="0 0 40 40" fill="none" aria-hidden="true">
-  <path d="M20 2.5 37.5 20 20 37.5 2.5 20 20 2.5Z" stroke="currentColor"/>
+  <path d="M20 2.5 37.5 20 20 37.5 2.5 20 20 2.5Z" stroke="currentColor" stroke-width="1.3"/>
   <path d="M10 22h20M14 26h12M18 30h4m-5-8v-8l3-3 3 3v8" stroke="currentColor" stroke-width="1.6"/>
-  <path d="M7 20h4m18 0h4m-13-13v3" stroke="currentColor"/>
+  <path d="M7 20h4m18 0h4m-13-13v3" stroke="currentColor" stroke-width="1.3"/>
 </svg>`;
-const arrow = `<svg viewBox="0 0 20 20" fill="none" aria-hidden="true"><path d="M3 10h13m-5-5 5 5-5 5" stroke="currentColor" stroke-width="1.5"/></svg>`;
+const arrow = `<svg viewBox="0 0 20 20" fill="none" aria-hidden="true"><path d="M3 10h13m-5-5 5 5-5 5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
 const reticle = `<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 2v5m0 10v5M2 12h5m10 0h5" stroke="currentColor" stroke-width="1.4"/><circle cx="12" cy="12" r="6.5" stroke="currentColor"/></svg>`;
-const sidearmPath = 'm3 6 17-1 1 2v4h-6l-2 4H9l-2 5H3l3-10H3Zm8 5-1 2h2l1-2';
-const sidearmGlyph = `<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="${sidearmPath}" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></svg>`;
+const sidearmGlyph = `<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="${SIDEARM_ICON_PATH}" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></svg>`;
+const iconPack = `<svg viewBox="0 0 20 20" fill="none" aria-hidden="true"><path d="M6 7V5a4 4 0 0 1 8 0v2m-9 0h10l1 10H4L5 7Z" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></svg>`;
+const iconGear = `<svg viewBox="0 0 20 20" fill="none" aria-hidden="true"><circle cx="10" cy="10" r="3" stroke="currentColor" stroke-width="1.6"/><path d="M10 2.5v2m0 11v2M2.5 10h2m11 0h2m-12.3-5.3 1.4 1.4m7.8 7.8 1.4 1.4m0-10.6-1.4 1.4m-7.8 7.8-1.4 1.4" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>`;
+
 // Small skyline prints keep all choices visible without loading extra scenes or textures.
 const districtPrints = {
   arcade: `<path fill="#333058" d="M0 0h120v50H0z"/><circle cx="60" cy="21" r="17" fill="#ff6979"/>
@@ -54,302 +105,227 @@ const districtPrints = {
     <path fill="#a4db70" d="M25 44Q6 43 4 31q14-2 21 13zm2-3q2-14 14-16 0 10-14 16zm53 6q1-13 17-15-4 12-17 15z"/>`,
 };
 
-function districtOption(id) {
-  const { name } = districtInfo(id);
-  return `<button type="button" data-map="${id}" aria-label="${name}">
-    <svg aria-hidden="true" viewBox="0 0 120 50" preserveAspectRatio="none">${districtPrints[id]}</svg>
-    ${name}<span aria-hidden="true" hidden>当前</span>
+function districtSvg(id, cls = '') {
+  return `<svg${cls ? ` class="${cls}"` : ''} aria-hidden="true" viewBox="0 0 120 50" preserveAspectRatio="none">${districtPrints[id] ?? districtPrints.arcade}</svg>`;
+}
+
+function districtOption(id, attr = 'data-map', testPrefix = '') {
+  const info = localizedDistrict(id);
+  const tid = testPrefix ? ` data-testid="${testPrefix}${id}"` : '';
+  return `<button type="button" ${attr}="${id}"${tid} aria-label="${esc(info.name)}" aria-pressed="false">
+    <div class="eq-mcard-art">
+      ${districtSvg(id)}
+      <span class="eq-mcard-num" aria-hidden="true">${info.number}</span>
+      <span class="eq-mcard-cur" aria-hidden="true" hidden>${esc(t('solo.mapCurrent'))}</span>
+    </div>
+    <div class="eq-mcard-foot">
+      <strong class="eq-mcard-name">${esc(info.name)}</strong>
+      <span class="eq-mcard-code" aria-hidden="true">${info.code}</span>
+    </div>
   </button>`;
 }
 
-const controlItems = [
-  [['forward', 'left', 'back', 'right'], '移动'], ['鼠标', '视角'], ['左键', '攻击'],
-  [['reload'], '换弹'], [['sprint'], '疾跑'], [['crouch'], '蹲下'], [['jump'], '跳跃'], [['scores'], '战绩'],
-  [['rifle'], '主武器'], [['pistol'], '手枪'], [['knife'], '刀'], [['lastWeapon'], '上一件武器'],
-  [['inspect'], '检视 / 转刀'], [['backpack'], '背包'], ['滚轮', '循环武器'],
-];
-const styleCategories = [
-  { key: 'hand', label: '手部' },
-  { key: 'knife', label: '蝴蝶刀' },
-  { key: 'rifle', label: '步枪' },
-  { key: 'sniper', label: '狙击枪' },
-];
-const styleOptions = (key, label) => `<div class="eq-style-options" role="group" aria-label="${label}外观">
-  ${STYLE_CATALOG[key].map((item) => `<button class="eq-style-option" type="button" data-style-cat="${key}" data-style-id="${item.id}" title="${item.name} · ${item.desc}" aria-pressed="false"><span class="eq-style-index">${item.index}</span><span class="eq-style-name">${item.name}</span></button>`).join('')}
-</div>`;
-const primaryOptions = [
-  { kind: 'rifle', key: 1, name: 'EQ-17 步枪', role: '突击 / ASSAULT', description: '适合街巷交火与持续压制。', shape: 'M14 39h48l9-9h48l5-7h31l4 7h14l5 7h31v7h-32l-5 7h-37l2 22h-15l-10-22h-10l-7 18H84l3-18H60L24 62H14Z', detail: 'M24 50h34l13-11h37m19 1h34m-38 6h33m-39 12 6 9m61-26h21' },
-  { kind: 'sniper', key: 2, name: 'NT-90 狙击枪', role: '精确 / PRECISION', description: '点击右键开镜，射击后自动关镜。', shape: 'M10 45h48l12-7h55l9 5h76v-3h15v11h-94l-9 7h-16l-2 15H91l-5-15H73l-6 13H56l5-13H49L19 70h-9Zm64-23h8l7 4h20l6-6h17v14h-17l-7-4H89l-7 5h-8Z', detail: 'M19 59l29-9h36m3-4h34m-7 7h10l7-5h72m-105 16v5' },
-];
-const primaryArt = ({ shape, detail }) => `<svg class="eq-primary-art" viewBox="0 0 236 92" fill="none" aria-hidden="true">
+const styleCategoryKeys = ['hand', 'knife', 'rifle', 'sniper'];
+function styleOptions(key) {
+  const label = t(`style.cat.${key}`);
+  return `<div class="eq-style-options" data-style-options="${key}" role="group" aria-label="${esc(t('bp.catAria', { label }))}">
+    ${STYLE_CATALOG[key].map((item) => {
+      const meta = localizedStyleMeta(key, item.id);
+      return `<button class="eq-style-option" type="button" data-style-cat="${key}" data-style-id="${item.id}" title="${esc(`${meta.name} · ${meta.desc}`)}" aria-pressed="false"><span class="eq-style-index">${item.index}</span><span class="eq-style-name">${esc(meta.name)}</span></button>`;
+    }).join('')}
+  </div>`;
+}
+const primaryShapes = {
+  rifle: { kind: 'rifle', key: 1, shape: 'M14 39h48l9-9h48l5-7h31l4 7h14l5 7h31v7h-32l-5 7h-37l2 22h-15l-10-22h-10l-7 18H84l3-18H60L24 62H14Z', detail: 'M24 50h34l13-11h37m19 1h34m-38 6h33m-39 12 6 9m61-26h21' },
+  sniper: { kind: 'sniper', key: 2, shape: 'M10 45h48l12-7h55l9 5h76v-3h15v11h-94l-9 7h-16l-2 15H91l-5-15H73l-6 13H56l5-13H49L19 70h-9Zm64-23h8l7 4h20l6-6h17v14h-17l-7-4H89l-7 5h-8Z', detail: 'M19 59l29-9h36m3-4h34m-7 7h10l7-5h72m-105 16v5' },
+};
+function primaryOption(kind) {
+  const base = kind === 'sniper' ? primaryShapes.sniper : primaryShapes.rifle;
+  return {
+    ...base,
+    name: t(`weapon.${base.kind}.name`),
+    role: t(`weapon.${base.kind}.role`),
+    description: t(`weapon.${base.kind}.desc`),
+  };
+}
+const primaryArt = ({ shape, detail }, cls = 'eq-primary-art') => `<svg class="${cls}" viewBox="0 0 236 92" fill="none" aria-hidden="true">
   <path class="eq-art-guide" d="M5 11h17M5 11v12m226-12h-17m17 0v12M5 81h17M5 81V69m226 12h-17m17 0V69M5 46h226"/>
   <path class="eq-art-shape" d="${shape}"/><path class="eq-art-detail" d="${detail}"/>
 </svg>`;
 
-const KB_TIERS = {
-  1: {
-    cn: '击杀', en: 'KILL', primary: '#5ee6f5', secondary: '#9cf6ff', edge: '#e8fcff',
-    backing: '#0a1621eb', backingDeep: '#050b12f4', glow: '#5ee6f566', shadow: '#4ad6e655',
-    sparkCount: 6, slamScale: 1.44, ringScale: 1.55,
-  },
-  2: {
-    cn: '双杀', en: 'DOUBLE KILL', primary: '#ffaa3b', secondary: '#ffd478', edge: '#fff4d6',
-    backing: '#1d1309ee', backingDeep: '#0f0904f5', glow: '#ffaa3b75', shadow: '#ff962466',
-    sparkCount: 9, slamScale: 1.52, ringScale: 1.72,
-  },
-  3: {
-    cn: '三杀', en: 'TRIPLE KILL', primary: '#ff523b', secondary: '#ff9e66', edge: '#ffe8d9',
-    backing: '#220b0bef', backingDeep: '#120506f6', glow: '#ff4d3b85', shadow: '#ff3b2872',
-    sparkCount: 12, slamScale: 1.60, ringScale: 1.92,
-  },
-  4: {
-    cn: '四杀', en: 'QUADRA KILL', primary: '#d85cff', secondary: '#ff70c8', edge: '#fff0ff',
-    backing: '#190a24f2', backingDeep: '#0d0414f7', glow: '#d85cff8c', shadow: '#c842ff7a',
-    sparkCount: 15, slamScale: 1.68, ringScale: 2.12,
-  },
-  5: {
-    cn: '五杀', en: 'PENTA KILL', primary: '#ffd24c', secondary: '#ff3d6e', edge: '#fffce8',
-    backing: '#1a0c15f5', backingDeep: '#0d050af9', glow: '#ffd24c9e', shadow: '#ff6e4a88',
-    sparkCount: 20, slamScale: 1.76, ringScale: 2.35,
-  },
-};
-
-const KB_TYPES = {
-  normal: { pill: '', hot: null, hotGold: null, pillBg: '#ffffff14', pillBorder: '#ffffff33', pillInk: '#eefcff' },
-  headshot: { pill: '爆头', hot: '#ff3b4f', hotGold: '#ffd559', pillBg: '#ff3b4f33', pillBorder: '#ff8a5c99', pillInk: '#ffe9b8' },
-  knife: { pill: '刀杀', hot: '#b97aff', hotGold: '#e8f7ff', pillBg: '#b97aff30', pillBorder: '#d7b5ff99', pillInk: '#f4e8ff' },
-  pistol: { pill: '手枪击杀', hot: '#f1b675', hotGold: '#fff3d9', pillBg: '#f1b67530', pillBorder: '#f4ca9b99', pillInk: '#fff1dd' },
-  sniper: { pill: '狙杀', hot: '#5af4ff', hotGold: '#ffffff', pillBg: '#5af4ff2b', pillBorder: '#9cfaff99', pillInk: '#e3feff' },
-};
-
-function buildKillBadgeWings(tier, cfg) {
-  if (tier === 1) {
-    return `<g class="eq-kb-wings" data-part="wings-t1">
-      <path d="M84 58h-12M176 58h12" stroke="${cfg.primary}" stroke-width="2" stroke-linecap="square"/>
-      <polygon points="88,53 82,58 88,63" fill="${cfg.primary}" fill-opacity="0.8"/>
-      <polygon points="172,53 178,58 172,63" fill="${cfg.primary}" fill-opacity="0.8"/>
-    </g>`;
-  }
-  if (tier === 2) {
-    return `<g class="eq-kb-wings" data-part="wings-t2">
-      <polygon points="94,48 64,42 74,58 60,67 93,68" fill="${cfg.backing}" stroke="${cfg.primary}" stroke-width="1.6"/>
-      <polygon points="166,48 196,42 186,58 200,67 167,68" fill="${cfg.backing}" stroke="${cfg.primary}" stroke-width="1.6"/>
-      <polyline points="90,52 72,49 79,58 70,63 90,63" stroke="${cfg.edge}" stroke-width="1.2" stroke-opacity="0.72"/>
-      <polyline points="170,52 188,49 181,58 190,63 170,63" stroke="${cfg.edge}" stroke-width="1.2" stroke-opacity="0.72"/>
-    </g>`;
-  }
-  if (tier === 3) {
-    return `<g class="eq-kb-wings" data-part="wings-t3">
-      <polygon points="96,46 44,34 62,51 48,58 92,60" fill="${cfg.backing}" stroke="${cfg.primary}" stroke-width="1.7"/>
-      <polygon points="164,46 216,34 198,51 212,58 168,60" fill="${cfg.backing}" stroke="${cfg.primary}" stroke-width="1.7"/>
-      <polygon points="94,63 58,66 72,76 96,74" fill="${cfg.backingDeep}" stroke="${cfg.secondary}" stroke-width="1.4"/>
-      <polygon points="166,63 202,66 188,76 164,74" fill="${cfg.backingDeep}" stroke="${cfg.secondary}" stroke-width="1.4"/>
-      <path d="M90 50L57 42M170 50L203 42M90 67L68 70M170 67L192 70" stroke="${cfg.edge}" stroke-width="1.35" stroke-opacity="0.85"/>
-      <polygon points="130,9 144,22 138,26 130,18 122,26 116,22" fill="${cfg.primary}" stroke="${cfg.edge}" stroke-width="1"/>
-    </g>`;
-  }
-  if (tier === 4) {
-    return `<g class="eq-kb-wings" data-part="wings-t4">
-      <polygon points="95,43 26,26 52,46 34,53 91,56" fill="${cfg.backing}" stroke="${cfg.primary}" stroke-width="1.8"/>
-      <polygon points="165,43 234,26 208,46 226,53 169,56" fill="${cfg.backing}" stroke="${cfg.primary}" stroke-width="1.8"/>
-      <polygon points="93,59 42,61 62,72 95,70" fill="${cfg.backingDeep}" stroke="${cfg.secondary}" stroke-width="1.5"/>
-      <polygon points="167,59 218,61 198,72 165,70" fill="${cfg.backingDeep}" stroke="${cfg.secondary}" stroke-width="1.5"/>
-      <polygon points="97,73 66,80 78,87 104,80" fill="${cfg.backingDeep}" stroke="${cfg.primary}" stroke-width="1.3"/>
-      <polygon points="163,73 194,80 182,87 156,80" fill="${cfg.backingDeep}" stroke="${cfg.primary}" stroke-width="1.3"/>
-      <path d="M90 48L44 36M170 48L216 36M90 64L56 66M170 64L204 66" stroke="${cfg.edge}" stroke-width="1.4" stroke-opacity="0.88"/>
-      <polygon points="116,23 108,8 124,18" fill="${cfg.secondary}" stroke="${cfg.edge}" stroke-width="0.9"/>
-      <polygon points="144,23 152,8 136,18" fill="${cfg.secondary}" stroke="${cfg.edge}" stroke-width="0.9"/>
-      <polygon points="130,6 138,19 130,24 122,19" fill="${cfg.edge}"/>
-    </g>
-    <g class="eq-kb-orbit-cw" data-part="orbit-t4">
-      <circle cx="130" cy="58" r="45" stroke="${cfg.primary}" stroke-opacity="0.52" stroke-width="1.4" stroke-dasharray="16 12 6 12"/>
-    </g>`;
-  }
-  return `<g class="eq-kb-orbit-cw" data-part="orbit-t5-outer">
-    <circle cx="130" cy="58" r="50" stroke="${cfg.primary}" stroke-opacity="0.58" stroke-width="1.6" stroke-dasharray="22 10 5 10"/>
-  </g>
-  <g class="eq-kb-orbit-ccw" data-part="orbit-t5-inner">
-    <circle cx="130" cy="58" r="43" stroke="${cfg.secondary}" stroke-opacity="0.72" stroke-width="1.3" stroke-dasharray="10 14 28 14"/>
-  </g>
-  <g class="eq-kb-wings" data-part="wings-t5">
-    <polygon points="96,42 12,18 44,42 22,49 90,54" fill="${cfg.backing}" stroke="url(#eq-kb-grad-t5)" stroke-width="2"/>
-    <polygon points="164,42 248,18 216,42 238,49 170,54" fill="${cfg.backing}" stroke="url(#eq-kb-grad-t5)" stroke-width="2"/>
-    <polygon points="92,56 26,59 52,72 95,69" fill="${cfg.backingDeep}" stroke="${cfg.primary}" stroke-width="1.7"/>
-    <polygon points="168,56 234,59 208,72 165,69" fill="${cfg.backingDeep}" stroke="${cfg.primary}" stroke-width="1.7"/>
-    <polygon points="96,72 52,82 72,91 106,82" fill="${cfg.backingDeep}" stroke="${cfg.secondary}" stroke-width="1.5"/>
-    <polygon points="164,72 208,82 188,91 154,82" fill="${cfg.backingDeep}" stroke="${cfg.secondary}" stroke-width="1.5"/>
-    <path d="M89 46L30 28M171 46L230 28M88 62L44 65M172 62L216 65M94 76L66 84M166 76L194 84" stroke="${cfg.edge}" stroke-width="1.5" stroke-opacity="0.92"/>
-    <polygon points="130,3 139,18 130,25 121,18" fill="${cfg.edge}" stroke="${cfg.primary}" stroke-width="1.2"/>
-    <polygon points="113,24 102,7 121,19" fill="${cfg.primary}" stroke="${cfg.edge}" stroke-width="0.9"/>
-    <polygon points="147,24 158,7 139,19" fill="${cfg.primary}" stroke="${cfg.edge}" stroke-width="0.9"/>
-    <polygon points="130,103 138,91 130,94 122,91" fill="${cfg.primary}" stroke="${cfg.edge}" stroke-width="0.9"/>
-  </g>`;
+function langToggleMarkup(small = false, withTestIds = false) {
+  const en = isEnglish();
+  return `<div class="eq-lang-toggle eq-glass${small ? ' eq-lang-toggle-sm' : ''}" role="group"${withTestIds ? ' data-testid="lang-toggle"' : ''} aria-label="${esc(t('lang.switchAria'))}">
+    <button type="button" data-lang-pick="zh"${withTestIds ? ' data-testid="lang-zh"' : ''} aria-pressed="${!en}">中文</button>
+    <button type="button" data-lang-pick="en"${withTestIds ? ' data-testid="lang-en"' : ''} aria-pressed="${en}">EN</button>
+  </div>`;
 }
 
-function buildKillBadgeShield(tier, cfg, hotAccent) {
-  const rimStroke = tier >= 5 ? 'url(#eq-kb-grad-t5)' : (hotAccent || cfg.primary);
-  const innerStroke = tier >= 3 ? cfg.edge : cfg.secondary;
-  if (tier === 1) {
-    return `<g class="eq-kb-shield" data-part="shield-t1">
-      <polygon points="130,22 166,58 130,94 94,58" fill="url(#eq-kb-grad-bg)" stroke="${rimStroke}" stroke-width="2.2"/>
-      <polygon points="130,29 159,58 130,87 101,58" fill="none" stroke="${innerStroke}" stroke-opacity="0.45" stroke-width="1.1"/>
-    </g>`;
-  }
-  if (tier === 2) {
-    return `<g class="eq-kb-shield" data-part="shield-t2">
-      <polygon points="130,19 164,37 168,68 130,96 92,68 96,37" fill="url(#eq-kb-grad-bg)" stroke="${rimStroke}" stroke-width="2.4"/>
-      <polygon points="130,26 158,41 161,65 130,89 99,65 102,41" fill="none" stroke="${innerStroke}" stroke-opacity="0.55" stroke-width="1.2"/>
-    </g>`;
-  }
-  return `<g class="eq-kb-shield" data-part="shield-t${tier}">
-    <polygon points="130,18 162,32 172,58 159,81 130,97 101,81 88,58 98,32" fill="url(#eq-kb-grad-bg)" stroke="${rimStroke}" stroke-width="${tier >= 5 ? 2.8 : 2.5}"/>
-    <polygon points="130,25 156,37 164,58 153,76 130,90 107,76 96,58 104,37" fill="none" stroke="${innerStroke}" stroke-opacity="0.62" stroke-width="1.25"/>
-    <path d="M107 34l6-5M153 34l-6-5M105 82l7 5M155 82l-7 5" stroke="${cfg.edge}" stroke-width="1.5" stroke-opacity="0.82"/>
-  </g>`;
-}
-
-function buildKillBadgeCore(type, cfg) {
-  if (type === 'headshot') {
-    const red = '#ff364c';
-    const gold = '#ffd559';
-    const spikes = [];
-    for (let i = 0; i < 12; i++) {
-      const rad = (i * 30 * Math.PI) / 180;
-      const r0 = i % 2 === 0 ? 27 : 29;
-      const r1 = i % 2 === 0 ? 41 : 35;
-      spikes.push(`<line x1="${(130 + Math.cos(rad) * r0).toFixed(1)}" y1="${(58 + Math.sin(rad) * r0).toFixed(1)}" x2="${(130 + Math.cos(rad) * r1).toFixed(1)}" y2="${(58 + Math.sin(rad) * r1).toFixed(1)}" stroke="${i % 2 === 0 ? gold : red}" stroke-width="${i % 2 === 0 ? 2.1 : 1.5}"/>`);
-    }
-    return `<g class="eq-kb-type-fx eq-kb-fx-headshot" data-part="fx-headshot">
-      <circle cx="130" cy="58" r="29" fill="none" stroke="${red}" stroke-width="2.4" stroke-dasharray="10 5"/>
-      ${spikes.join('')}
-    </g>
-    <g class="eq-kb-core" data-part="core-headshot">
-      <circle cx="130" cy="58" r="20" fill="${red}" fill-opacity="0.22" stroke="${gold}" stroke-width="2.2"/>
-      <circle cx="130" cy="58" r="12" fill="none" stroke="${red}" stroke-width="1.8"/>
-      <path d="M130 31v13M130 72v13M103 58h13M144 58h13" stroke="#fff7dc" stroke-width="2.3" stroke-linecap="square"/>
-      <polygon points="130,50 138,58 130,66 122,58" fill="${gold}" stroke="#ffffff" stroke-width="1.2"/>
-      <circle cx="130" cy="58" r="3" fill="#ffffff"/>
-    </g>`;
-  }
-  if (type === 'knife') {
-    const bladeBright = '#f0faff';
-    const bladeEdge = '#c47dff';
-    return `<g class="eq-kb-core" data-part="core-knife">
-      <polygon points="103,33 114,35 153,74 157,83 148,79 109,40" fill="${bladeBright}" stroke="${bladeEdge}" stroke-width="1.2"/>
-      <line x1="108" y1="38" x2="147" y2="77" stroke="#533273" stroke-width="1.2"/>
-      <polygon points="157,33 146,35 107,74 103,83 112,79 151,40" fill="${bladeBright}" stroke="${bladeEdge}" stroke-width="1.2"/>
-      <line x1="152" y1="38" x2="113" y2="77" stroke="#533273" stroke-width="1.2"/>
-      <polygon points="130,49 139,58 130,67 121,58" fill="#180a26" stroke="#ffffff" stroke-width="1.6"/>
-      <polygon points="130,53 135,58 130,63 125,58" fill="${bladeEdge}"/>
-    </g>
-    <g class="eq-kb-type-fx eq-kb-fx-knife" data-part="fx-knife">
-      <polygon points="74,24 186,92 178,95 68,28" fill="#ffffff" fill-opacity="0.92"/>
-      <polygon points="186,24 74,92 82,95 192,28" fill="${bladeEdge}" fill-opacity="0.9"/>
-    </g>`;
-  }
-  if (type === 'sniper') {
-    const beamCyan = '#6ef7ff';
-    return `<g class="eq-kb-type-fx eq-kb-fx-sniper" data-part="fx-sniper">
-      <rect x="6" y="55.5" width="248" height="5" fill="url(#eq-kb-grad-beam)" fill-opacity="0.65"/>
-      <rect x="16" y="57.2" width="228" height="1.6" fill="#ffffff"/>
-    </g>
-    <g class="eq-kb-core" data-part="core-sniper">
-      <circle cx="130" cy="58" r="21" fill="#071824b8" stroke="${beamCyan}" stroke-width="2"/>
-      <circle cx="130" cy="58" r="14" fill="none" stroke="#ffffff" stroke-opacity="0.55" stroke-width="1" stroke-dasharray="6 4"/>
-      <path d="M98 58h24M138 58h24M130 28v22M130 66v22" stroke="#e9feff" stroke-width="1.5"/>
-      <path d="M114 55v6M120 56v4M140 56v4M146 55v6M127 42h6M127 74h6" stroke="${beamCyan}" stroke-width="1.2"/>
-      <path d="M111 43l4-4h5M149 43l-4-4h-5M111 73l4 4h5M149 73l-4 4h-5" stroke="${cfg.edge}" stroke-width="1.3"/>
-      <circle cx="130" cy="58" r="3.4" fill="#ff4d6a" stroke="#ffffff" stroke-width="1.2"/>
-    </g>`;
-  }
-  if (type === 'pistol') {
-    return `<g class="eq-kb-core" data-part="core-pistol">
-      <circle cx="130" cy="58" r="22" fill="${cfg.backing}" stroke="${KB_TYPES.pistol.hot}" stroke-width="1.6"/>
-      <path d="${sidearmPath}" transform="translate(109.6 37.6) scale(1.7)" fill="none" stroke="${KB_TYPES.pistol.hotGold}" stroke-width="1.4" stroke-linejoin="round"/>
-    </g>`;
-  }
-  return `<g class="eq-kb-core" data-part="core-normal">
-    <polygon points="130,38 148,50 144,69 130,78 116,69 112,50" fill="${cfg.primary}" fill-opacity="0.22" stroke="${cfg.edge}" stroke-width="1.9"/>
-    <polygon points="120,54 128,58 121,61" fill="${cfg.edge}"/>
-    <polygon points="140,54 132,58 139,61" fill="${cfg.edge}"/>
-    <path d="M124 68h12M127 72h6" stroke="${cfg.primary}" stroke-width="1.8" stroke-linecap="square"/>
-    <path d="M130 33v5M130 78v5M106 58h6M148 58h6" stroke="${cfg.primary}" stroke-width="1.6"/>
-  </g>
-  <g class="eq-kb-type-fx eq-kb-fx-normal" data-part="fx-normal">
-    <polygon points="130,28 160,58 130,88 100,58" fill="none" stroke="${cfg.edge}" stroke-opacity="0.85" stroke-width="1.4"/>
-  </g>`;
-}
-
-function buildKillBadgePips(streak, tier, cfg) {
-  const count = Math.min(5, Math.max(1, streak));
-  const spacing = 14;
-  const startX = 130 - ((count - 1) * spacing) / 2;
-  const pips = [];
-  for (let i = 0; i < count; i++) {
-    const cx = startX + i * spacing;
-    const cy = 111;
-    if (tier >= 5) {
-      pips.push(`<polygon points="${cx},${cy - 5.5} ${cx + 2},${cy - 1.8} ${cx + 5.5},${cy} ${cx + 2},${cy + 1.8} ${cx},${cy + 5.5} ${cx - 2},${cy + 1.8} ${cx - 5.5},${cy} ${cx - 2},${cy - 1.8}" fill="${cfg.edge}" stroke="${cfg.primary}" stroke-width="0.9"/>`);
-    } else {
-      pips.push(`<polygon points="${cx},${cy - 4.4} ${cx + 4.4},${cy} ${cx},${cy + 4.4} ${cx - 4.4},${cy}" fill="${cfg.edge}" stroke="${cfg.primary}" stroke-width="1.1"/>`);
-    }
-  }
-  return `<g class="eq-kb-pips" data-part="streak-pips">${pips.join('')}</g>`;
-}
-
-function buildKillBadgeSvg({ streak, tier, type }) {
-  const cfg = KB_TIERS[tier];
-  const hotAccent = type === 'headshot' ? '#ff4a4f' : (type === 'sniper' ? '#6ef7ff' : null);
-  return `<defs>
-    <linearGradient id="eq-kb-grad-bg" x1="0%" y1="0%" x2="0%" y2="100%">
-      <stop offset="0%" stop-color="${cfg.backing}"/>
-      <stop offset="100%" stop-color="${cfg.backingDeep}"/>
-    </linearGradient>
-    <linearGradient id="eq-kb-grad-t5" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#fff8d6"/>
-      <stop offset="48%" stop-color="#ffd24c"/>
-      <stop offset="100%" stop-color="#ff3d6e"/>
-    </linearGradient>
-    <linearGradient id="eq-kb-grad-beam" x1="0%" y1="0%" x2="100%" y2="0%">
-      <stop offset="0%" stop-color="#6ef7ff" stop-opacity="0"/>
-      <stop offset="18%" stop-color="#6ef7ff" stop-opacity="0.95"/>
-      <stop offset="50%" stop-color="#ffffff" stop-opacity="1"/>
-      <stop offset="82%" stop-color="#6ef7ff" stop-opacity="0.95"/>
-      <stop offset="100%" stop-color="#6ef7ff" stop-opacity="0"/>
-    </linearGradient>
-    <linearGradient id="eq-kb-grad-sheen" x1="0%" y1="0%" x2="100%" y2="0%">
-      <stop offset="0%" stop-color="#ffffff" stop-opacity="0"/>
-      <stop offset="50%" stop-color="#ffffff" stop-opacity="0.62"/>
-      <stop offset="100%" stop-color="#ffffff" stop-opacity="0"/>
-    </linearGradient>
-    <clipPath id="eq-kb-clip-sheen"><rect x="8" y="6" width="244" height="98" rx="4"/></clipPath>
-  </defs>
-  ${buildKillBadgeWings(tier, cfg)}
-  ${buildKillBadgeShield(tier, cfg, hotAccent)}
-  ${buildKillBadgeCore(type, cfg)}
-  <g clip-path="url(#eq-kb-clip-sheen)"><rect class="eq-kb-sheen-bar" x="112" y="4" width="38" height="106" fill="url(#eq-kb-grad-sheen)"/></g>
-  ${buildKillBadgePips(streak, tier, cfg)}`;
-}
 const matchScreen = (kind) => kind === 'playing' || kind === 'backpack';
 const clamp = (x, min, max) => Math.max(min, Math.min(max, x));
 const clock = (seconds = 0) => {
   const total = Math.max(0, Math.ceil(seconds));
   return `${String(Math.floor(total / 60)).padStart(2, '0')}:${String(total % 60).padStart(2, '0')}`;
 };
+const dyeHex = (index) => GUEST_DYES[Number(index)]?.hex ?? GUEST_DYES[0].hex;
+const dyeName = (index) => {
+  const idx = GUEST_DYES[Number(index)]?.index ?? 0;
+  return t(`dye.${idx}`);
+};
 
-export function createUI(root, { district = 'cyber', lan = false, onLobby, onDistrict, onMenu, onStart, onResume, onRestart, onQuality, onVolume, onSensitivity, onPrimary, onCloseBackpack, onStyles, onScopeFire } = {}) {
-  let currentDistrict;
-  const menuKeyLabel = lan ? '对局菜单' : '暂停';
-  const rightClickLabel = '步枪与手枪按住瞄准／狙击点击开镜（射击后自动关镜）／持刀重刺';
-  const districtPicker = lan ? '' : `<div class="eq-district" data-eq="district" role="group" aria-label="选择地图">
-    <strong>选择地图</strong>
+function readSavedDesktopNick() {
+  try {
+    const saved = localStorage.getItem(DESKTOP_NICK_KEY);
+    return saved || defaultNickForLocale();
+  } catch { return defaultNickForLocale(); }
+}
+function writeSavedDesktopNick(value) {
+  try { localStorage.setItem(DESKTOP_NICK_KEY, value); } catch {}
+}
+function readSavedDesktopDye() {
+  try {
+    const n = Number(localStorage.getItem(DESKTOP_DYE_KEY));
+    return Number.isInteger(n) && n >= 0 && n < GUEST_DYES.length ? n : 0;
+  } catch { return 0; }
+}
+function writeSavedDesktopDye(value) {
+  try { localStorage.setItem(DESKTOP_DYE_KEY, String(value)); } catch {}
+}
+
+function activeStylePresetName(styles, primary = 'rifle') {
+  const found = STYLE_PRESETS.find((preset) => Object.entries(preset.styles).every(([k, v]) => styles[k] === v));
+  if (found) return localizedStylePresetName(found);
+  const weaponMeta = localizedStyleMeta(primary, styles[primary]);
+  const handMeta = localizedStyleMeta('hand', styles.hand);
+  return weaponMeta && handMeta ? `${weaponMeta.tag} · ${handMeta.tag}` : t('solo.customSkin');
+}
+
+export function createUI(root, {
+  district = 'arcade',
+  lan = false,
+  guestMode = false,
+  capabilities = { mode: 'web-only', hasDesktop: false },
+  desktopUpdate,
+  initialPrimary = loadPrimary(),
+  onLobby,
+  onDistrict,
+  onModeChange,
+  onLanTabChange,
+  onLanOpenInvite,
+  onLanCloseInvite,
+  onLanSwitchNic,
+  onLanSetPassword,
+  onLanKick,
+  onLanDisconnectAll,
+  onLanStartMatch,
+  onLanChangeMap,
+  onLanReturnToLobby,
+  onLanToSolo,
+  onBotConfig,
+  onDesktopGuestConnect,
+  onDesktopGuestLeave,
+  onGuestJoin,
+  onGuestRetry,
+  onGuestFallbackSolo,
+  onGuestLeave,
+  onProfileUpdate,
+  onCancelReconnect,
+  onMenu,
+  onStart,
+  onResume,
+  onRestart,
+  onQuality,
+  onVolume,
+  onResult,
+  onReady,
+  onSensitivity,
+  onPrimary,
+  onCloseBackpack,
+  onStyles,
+  onScopeFire,
+} = {}) {
+  let currentDistrict = localizedDistrict(district).id;
+  let caps = { ...capabilities };
+  let primary = initialPrimary === 'sniper' ? 'sniper' : 'rifle';
+  let isGuestMode = Boolean(guestMode);
+  let roomSession = null;
+
+  const settings = loadSettings();
+  const styles = loadStyles();
+
+  // Unified lobby state (all rendered cleanly inside .eq-ui, zero .eq-lan reparenting).
+  const lobby = {
+    mode: 'solo', // 'solo' | 'lan'
+    lanTab: 'host', // 'host' | 'join'
+    lanStatus: { hosting: false, invite: null, address: null, listenerActive: false, friends: 0, inMatch: false },
+    nics: [],
+    lanError: '',
+    joinError: '',
+    joinPasswordRequired: false,
+    desktopGuestState: 'idle', // 'idle' | 'connecting' | 'password' | 'waiting' | 'live'
+    dgInvite: '',
+    dgNick: readSavedDesktopNick(),
+    dgDye: readSavedDesktopDye(),
+    dgPassword: '',
+    guestView: isGuestMode ? 'connecting' : null, // 'connecting' | 'join' | 'waiting' | 'live' | null
+    guestNick: '',
+    guestDye: 0,
+    guestPassword: '',
+    guestPrefilled: false,
+    room: null,
+    sessionStatus: null,
+    helpOpen: false,
+    cfgOpen: false,
+    pauseCfgOpen: false,
+    pauseMapOpen: false,
+    pauseMapSelected: null,
+    copied: false,
+    copyTimer: null,
+    hostParity: false,
+  };
+
+  const legacyLan = Boolean(lan);
+  const districtPicker = (labelKey) => {
+    const label = t(labelKey);
+    return `<div class="eq-district" data-eq="district" data-label-key="${labelKey}" role="group" aria-label="${esc(label)}">
+    <strong>${esc(label)}</strong>
     <div class="eq-district-options">
-      ${DISTRICT_IDS.map(districtOption).join('')}
+      ${DISTRICT_IDS.map((id) => districtOption(id, 'data-map')).join('')}
     </div>
   </div>`;
+  };
+  const lanDistrictPicker = `<div class="eq-district eq-district-compact" data-eq="lan-district" data-label-key="solo.pickMap" role="group" aria-label="${esc(t('solo.pickMap'))}">
+    <strong>${esc(t('solo.pickMap'))}</strong>
+    <div class="eq-district-options">
+      ${DISTRICT_IDS.map((id) => districtOption(id, 'data-lan-map', 'lan-map-')).join('')}
+    </div>
+  </div>`;
+  const botConfigBar = (prefix, compact = false) => `<div class="eq-bot-bar${compact ? ' eq-bot-bar-compact' : ' eq-glass'}" data-testid="${prefix}-bot-config">
+    <div class="eq-bot-group">
+      <span class="eq-bot-label" data-eq="${prefix}-bot-diff-label">${esc(t('bot.difficulty'))}</span>
+      <div class="eq-bot-diff" role="group" aria-label="${esc(t('bot.difficulty'))}">
+        ${BOT_DIFFICULTY_IDS.map((id) => `<button type="button" class="eq-bot-pill" data-bot-scope="${prefix}" data-bot-diff="${id}" data-testid="${prefix}-bot-diff-${id}" title="${esc(botDifficultyDesc(id))}" aria-pressed="false">${esc(botDifficultyLabel(id))}</button>`).join('')}
+      </div>
+    </div>
+    <div class="eq-bot-group eq-bot-count-group">
+      <span class="eq-bot-label" data-eq="${prefix}-bot-count-label">${esc(t('bot.count'))}</span>
+      <div class="eq-bot-stepper">
+        <button type="button" class="eq-bot-step" data-bot-scope="${prefix}" data-bot-step="-1" data-testid="${prefix}-bot-dec" aria-label="${esc(t('bot.decAria'))}">−</button>
+        <input type="range" class="eq-bot-range" min="${BOT_COUNT_MIN}" max="${BOT_COUNT_MAX}" step="1" data-bot-scope="${prefix}" data-testid="${prefix}-bot-range" aria-label="${esc(t('bot.count'))}">
+        <button type="button" class="eq-bot-step" data-bot-scope="${prefix}" data-bot-step="1" data-testid="${prefix}-bot-inc" aria-label="${esc(t('bot.incAria'))}">+</button>
+        <output class="eq-bot-val" data-testid="${prefix}-bot-count">${esc(t('bot.countVal', { count: DEFAULT_BOT_COUNT }))}</output>
+      </div>
+    </div>
+  </div>`;
+
   const shell = document.createElement('div');
   shell.className = 'eq-ui';
+  shell.dataset.guestMode = isGuestMode ? '1' : '0';
   shell.innerHTML = `
+    <div class="eq-guest-bg" data-eq="guest-bg" hidden>
+      <div class="eq-guest-sky" data-eq="guest-sky" aria-hidden="true"></div>
+    </div>
+
     <div class="eq-hud" hidden>
       <div class="eq-hud-shade" aria-hidden="true"></div>
       <div class="eq-scope" data-testid="sniper-scope" aria-hidden="true" hidden></div>
@@ -357,51 +333,51 @@ export function createUI(root, { district = 'cyber', lan = false, onLobby, onDis
       <div class="eq-radar">
         <div class="eq-radar-label"><span></span><span>N&nbsp; ↑</span></div>
         <canvas class="eq-radar-canvas" width="176" height="176"></canvas>
-        <div class="eq-radar-caption"><i></i> 近距感应 <span></span></div>
+        <div class="eq-radar-caption"><i></i> <b data-eq="radar-prox" style="font-weight:inherit">${esc(t('hud.radarProximity'))}</b> <span></span></div>
       </div>
       <div class="eq-clock eq-glass">
-        <span class="eq-eyebrow">${lan ? '联机死斗' : '个人死斗'}</span>
+        <span class="eq-eyebrow">${esc(legacyLan ? t('hud.modeLan') : t('hud.modeSolo'))}</span>
         <strong data-testid="timer">00:00</strong>
-        <div><span data-eq="kills">0</span> 淘汰 <i></i> <span data-eq="deaths">0</span> 阵亡</div>
+        <div><span data-eq="kills">0</span> <span data-eq="hud-kills-lbl">${esc(t('hud.kills'))}</span> <i></i> <span data-eq="deaths">0</span> <span data-eq="hud-deaths-lbl">${esc(t('hud.deaths'))}</span></div>
       </div>
-      <div class="eq-feed" aria-label="淘汰记录"></div>
+      <div class="eq-ob-banner eq-glass" data-testid="ob-banner" hidden>
+        ${esc(t('hud.obBanner'))}
+      </div>
+      <div class="eq-feed" aria-label="${esc(t('hud.feedAria'))}"></div>
       <div class="eq-cross" aria-hidden="true" hidden><i></i><i></i><i></i><i></i><b></b></div>
       <div class="eq-hit" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
       <div class="eq-kb-stage" aria-live="polite">
-        <div class="eq-kill-badge" data-testid="kill-badge" data-streak="0" data-headshot="false" data-weapon="rifle" data-kill-type="normal" data-tier="1" data-active="false" role="status" hidden>
-          <div class="eq-kb-halo" aria-hidden="true"></div>
-          <div class="eq-kb-shockwave eq-kb-shock-inner" aria-hidden="true"></div>
-          <div class="eq-kb-shockwave eq-kb-shock-outer" aria-hidden="true"></div>
-          <div class="eq-kb-particles" aria-hidden="true"></div>
-          <svg class="eq-kb-glyph" data-eq="badge-glyph" viewBox="0 0 260 128" fill="none" aria-hidden="true"></svg>
-          <div class="eq-kb-caption">
-            <span class="eq-kb-title" data-eq="kb-title">击杀</span>
-            <span class="eq-kb-sub" data-eq="kb-sub">KILL · ×1</span>
-            <span class="eq-kb-type-pill" data-eq="kb-pill" hidden>爆头</span>
-          </div>
-        </div>
+        ${buildKillBadgeMarkup({ testId: 'kill-badge', hidden: true })}
       </div>
       <div class="eq-notice" role="status" hidden></div>
       <div class="eq-respawn eq-glass" hidden>
-        <span class="eq-eyebrow">重生中</span><strong>0.0</strong><span>秒后返回对局</span>
+        <span class="eq-eyebrow" data-eq="respawn-eyebrow">${esc(t('hud.respawning'))}</span>
+        <strong>0.0</strong>
+        <span data-eq="respawn-unit">${esc(t('hud.respawnUnit'))}</span>
+        <p class="eq-respawn-tip" data-eq="respawn-tip"></p>
+      </div>
+      <div class="eq-ob-checklist eq-glass" data-testid="ob-checklist" hidden>
+        <div class="eq-ob-item" data-ob-step="move"><i></i><span><kbd data-eq="ob-move-key">WASD</kbd> <span data-eq="ob-move-lbl">${esc(t('hud.obMove'))}</span></span></div>
+        <div class="eq-ob-item" data-ob-step="combat"><i></i><span data-eq="ob-combat-lbl"></span></div>
+        <div class="eq-ob-item" data-ob-step="swap"><i></i><span><kbd data-eq="ob-swap-key">${esc(swapKeysLabel())}</kbd> <span data-eq="ob-swap-lbl">${esc(t('hud.obSwap'))}</span></span></div>
       </div>
       <div class="eq-status eq-glass">
-        <div class="eq-hud-label"><span>状态</span><span class="eq-label-en">VITALS</span></div>
-        <div class="eq-vitals"><svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M3 12h4l3-6 4 12 3-6h4" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></svg><strong data-testid="hp">100</strong><span>生命值</span></div>
+        <div class="eq-hud-label"><span data-eq="hud-vitals-lbl">${esc(t('hud.vitals'))}</span><span class="eq-label-en">${esc(t('hud.vitalsEn'))}</span></div>
+        <div class="eq-vitals"><svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M3 12h4l3-6 4 12 3-6h4" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></svg><strong data-testid="hp">100</strong><span data-eq="hud-hp-lbl">${esc(t('hud.hp'))}</span></div>
         <div class="eq-healthbar" aria-hidden="true"><i></i></div>
-        <div class="eq-posture" data-eq="posture">姿势 / 站立</div>
+        <div class="eq-posture" data-eq="posture">${esc(t('hud.postureStanding'))}</div>
       </div>
       <div class="eq-loadout eq-glass">
-        <div class="eq-hud-label"><span data-eq="weapon-slot">主武器</span><span class="eq-label-en" data-eq="weapon-slot-en">01 / PRIMARY</span></div>
+        <div class="eq-hud-label"><span data-eq="weapon-slot">${esc(t('hud.primarySlot'))}</span><span class="eq-label-en" data-eq="weapon-slot-en">01 / PRIMARY</span></div>
         <div class="eq-vitals" data-eq="weapon-ammo"><strong data-testid="ammo">0</strong><i>/</i><span data-testid="reserve">0</span></div>
-        <strong class="eq-weapon-name" data-eq="knife-name" hidden>蝴蝶刀</strong>
-        <div class="eq-weapon-state" data-eq="weapon-state">弹匣 / 备弹</div>
+        <strong class="eq-weapon-name" data-eq="knife-name" hidden>${esc(t('weapon.knife.name'))}</strong>
+        <div class="eq-weapon-state" data-eq="weapon-state">${esc(t('hud.magReserve'))}</div>
       </div>
-      <div class="eq-shortcuts"><kbd data-bindings="scores"></kbd> 战绩 <i></i> <kbd data-bindings="backpack"></kbd> 背包 <i></i> <kbd>Esc</kbd> ${menuKeyLabel}</div>
+      <div class="eq-shortcuts"><kbd data-bindings="scores"></kbd> <span data-eq="hud-sc-scores">${esc(t('hud.shortcutScores'))}</span> <i></i> <kbd data-bindings="backpack"></kbd> <span data-eq="hud-sc-bp">${esc(t('hud.shortcutLoadout'))}</span> <i></i> <kbd>Esc</kbd> <span data-eq="hud-esc-label">${esc(legacyLan ? t('hud.matchMenu') : t('hud.pause'))}</span></div>
       <div class="eq-fps"><span data-eq="fps">0</span> FPS</div>
-      <div class="eq-board eq-glass${lan ? ' eq-board-lan' : ''}" aria-label="计分板" hidden>
-        <div class="eq-board-top"><div><span class="eq-eyebrow">MATCH REPORT</span><h2>对局战绩</h2></div><span><kbd data-bindings="scores"></kbd> 暂显</span></div>
-        <table><thead><tr><th scope="col">排名</th><th scope="col">玩家</th>${lan ? '<th scope="col">角色</th>' : ''}<th scope="col">淘汰</th><th scope="col">阵亡</th></tr></thead><tbody></tbody></table>
+      <div class="eq-board eq-glass${legacyLan ? ' eq-board-lan' : ''}" aria-label="${esc(t('hud.boardAria'))}" hidden>
+        <div class="eq-board-top"><div><span class="eq-eyebrow">MATCH REPORT</span><h2 data-eq="board-title">${esc(t('hud.boardTitle'))}</h2></div><span><kbd data-bindings="scores"></kbd> <span data-eq="board-hold">${esc(t('hud.boardHold'))}</span></span></div>
+        <table><thead><tr><th scope="col" data-eq="th-rank">${esc(t('hud.colRank'))}</th><th scope="col" data-eq="th-player">${esc(t('hud.colPlayer'))}</th>${legacyLan ? `<th scope="col" data-eq="th-role">${esc(t('hud.colRole'))}</th>` : ''}<th scope="col" data-eq="th-kills">${esc(t('hud.colKills'))}</th><th scope="col" data-eq="th-deaths">${esc(t('hud.colDeaths'))}</th></tr></thead><tbody></tbody></table>
       </div>
     </div>
 
@@ -409,139 +385,376 @@ export function createUI(root, { district = 'cyber', lan = false, onLobby, onDis
       <div class="eq-scrim" aria-hidden="true"></div>
       <div class="eq-menu-frame" aria-hidden="true"></div>
       <div class="eq-menu-scroll">
-        <header class="eq-masthead">
-          <div class="eq-brand">${marker}<div><strong></strong><span></span></div></div>
-          <div class="eq-mast-tag"><i></i><div><strong>${lan ? 'LAN 对战' : '本地对局'}</strong><span>${lan ? 'LOCAL NETWORK' : 'OFFLINE&nbsp; / &nbsp;PC'}</span></div></div>
+        <header class="eq-masthead" data-eq="masthead">
+          <div class="eq-brand">${marker}<div><strong>EMBER QUAY</strong><span data-eq="brand-sub">${esc(t('app.brandSub'))}</span></div></div>
+          <div class="eq-mode-slot" data-eq="mode-slot"></div>
+          <div class="eq-top-actions">
+            <div class="eq-topbar-lan-pill eq-glass" data-testid="topbar-lan-pill" hidden>
+              <button type="button" class="eq-topbar-lan-jump" data-eq="topbar-lan-jump"><i class="eq-dot-live"></i><span data-eq="topbar-lan-text"></span></button>
+              <button type="button" class="eq-mini-btn" data-eq="topbar-copy">${esc(t('topbar.copy'))}</button>
+            </div>
+            ${langToggleMarkup(false, true)}
+            ${lobbyUpdatesButton()}
+            <button type="button" class="eq-top-btn" data-testid="open-backpack">${iconPack}<span data-eq="top-bp-lbl">${esc(t('topbar.loadout'))}</span></button>
+            <button type="button" class="eq-top-btn" data-testid="open-settings">${iconGear}<span data-eq="top-set-lbl">${esc(t('topbar.settings'))}</span></button>
+          </div>
         </header>
 
         <div class="eq-menu-main">
-          <div class="eq-chapter" data-eq="chapter"></div>
+          <!-- SOLO / LAN START PANEL -->
           <div data-eq-panel="start">
-            <h1 class="eq-hero" lang="en"></h1>
-            <p class="eq-hero-cn"></p>
-            <p class="eq-description"></p>
-            ${districtPicker}
-            <div class="eq-start-actions">
-              <button class="eq-button eq-primary" type="button" data-testid="start"><span>${reticle} ${lan ? '进入对局' : '开始对局'}</span>${arrow}</button>
-              ${lan ? '' : `<a class="eq-button eq-lan-entry" data-testid="lan-entry">局域网大厅${arrow}</a>`}
+            <div class="eq-solo-stage" data-eq="solo-stage">
+              <div class="eq-chapter" data-eq="chapter"></div>
+              <div class="eq-hero-row">
+                <h1 class="eq-hero-title" data-eq="district-name"></h1>
+                <span class="eq-hero-en" data-eq="district-en" lang="en"></span>
+              </div>
+              <p class="eq-description" data-eq="solo-desc"></p>
+              <div class="eq-rules-strip eq-glass" data-testid="rules-strip">
+                <strong data-eq="rules-mode">${esc(t('solo.rulesMode'))}</strong><i>·</i><span data-eq="rules-win">${esc(t('solo.rulesWin'))}</span><i>·</i><span data-eq="rules-ai"></span><i>·</i><span data-eq="rules-respawn">${esc(t('solo.rulesRespawn'))}</span>
+              </div>
+              ${legacyLan ? '' : districtPicker('solo.pickDistrict')}
+              ${legacyLan ? '' : botConfigBar('solo', false)}
+              <div class="eq-loadout-chip eq-glass" data-testid="loadout-chip">
+                <div class="eq-loadout-chip-art" data-eq="chip-art"></div>
+                <div class="eq-loadout-chip-info">
+                  <div class="eq-loadout-chip-title" data-eq="chip-weapon"></div>
+                  <div class="eq-loadout-chip-sub" data-eq="chip-skin"></div>
+                </div>
+                <button type="button" class="eq-config-button eq-chip-btn" data-testid="loadout-change">${esc(t('solo.change'))}</button>
+              </div>
+              <div class="eq-start-actions">
+                <button class="eq-button eq-primary" type="button" data-testid="start"><span>${reticle} <span data-eq="start-label">${esc(legacyLan ? t('solo.enter') : t('solo.start'))}</span></span>${arrow}</button>
+                <span class="eq-start-hint" data-eq="start-hint">${legacyLan ? '' : esc(t('solo.startHint'))}</span>
+              </div>
+              ${legacyLan ? `<button class="eq-quiet" type="button" data-eq-action="lobby" data-eq="legacy-leave-btn">${esc(t('solo.leaveLegacy'))}</button>` : ''}
             </div>
-            ${lan ? '<button class="eq-quiet" type="button" data-eq-action="lobby">离开对局，返回联机房间</button>' : ''}
+
+            <!-- UNIFIED DESKTOP LAN CARD (inside .eq-ui, zero .eq-lan reparenting) -->
+            <div class="eq-lan-card eq-glass" data-eq="lan-stage" data-testid="lan-panel" hidden>
+              <div class="eq-lan-card-head">
+                <div class="eq-subseg" role="tablist" data-eq="lan-subseg" aria-label="${esc(t('lan.modeAria'))}">
+                  <button type="button" role="tab" data-lan-tab="host" data-testid="lan-tab-host" aria-selected="true">${esc(t('lan.tabHost'))}</button>
+                  <button type="button" role="tab" data-lan-tab="join" data-testid="lan-tab-join" aria-selected="false">${esc(t('lan.tabJoin'))}</button>
+                </div>
+                <span class="eq-live-pill" data-testid="lan-status-pill" hidden><i class="eq-dot-live"></i><span data-eq="lan-status-text"></span></span>
+              </div>
+              <div class="eq-lan-card-body" data-eq="lan-host-off">
+                <div class="eq-lan-off-preview">
+                  <div class="eq-lan-off-thumb" data-eq="lan-off-thumb"></div>
+                  <div class="eq-lan-off-copy">
+                    <div class="eq-eyebrow" data-eq="lan-off-map"></div>
+                    <p class="eq-lan-off-lead" data-eq="lan-off-lead">${esc(t('lan.offLead'))}</p>
+                    <p class="eq-lan-off-sub" data-eq="lan-off-sub">${esc(t('lan.offSub'))}</p>
+                  </div>
+                </div>
+                <div class="eq-lan-off-actions">
+                  <button type="button" class="eq-button eq-primary" data-testid="lan-open-invite"><span data-eq="lan-open-invite-lbl">${esc(t('lan.openInvite'))}</span>${arrow}</button>
+                  <span class="eq-start-hint" data-eq="lan-off-hint"></span>
+                </div>
+                <p class="eq-inline-error" data-eq="lan-off-error" role="alert" hidden></p>
+              </div>
+              <div class="eq-lan-card-body" data-eq="lan-host-open" hidden>
+                <div class="eq-invite-bar">
+                  <input type="text" readonly class="eq-invite-url" data-testid="lan-invite" aria-label="${esc(t('lan.inviteAria'))}" value="">
+                  <button type="button" class="eq-pill-accent" data-testid="lan-copy-invite">${esc(t('lan.copyLink'))}</button>
+                  <button type="button" class="eq-config-button" data-testid="lan-help-toggle">${esc(t('lan.helpToggle', { arrow: '▾' }))}</button>
+                </div>
+                <div class="eq-help-box" data-eq="lan-help-box" hidden>
+                  <strong data-eq="lan-help-title">${esc(t('lan.helpTitle'))}</strong>
+                  <ol>
+                    <li><span data-eq="lan-help-s1">${esc(t('lan.helpStep1Lead'))}</span><button type="button" class="eq-pill-accent eq-pill-sm" data-testid="lan-cycle-nic">${esc(t('lan.helpCycleNic'))}</button> <span data-eq="lan-cur-nic"></span></li>
+                    <li data-eq="lan-help-s2">${esc(t('lan.helpStep2'))}</li>
+                    <li data-eq="lan-help-s3">${esc(t('lan.helpStep3'))}</li>
+                  </ol>
+                </div>
+                <div class="eq-roster-bar" data-testid="lan-roster"></div>
+                ${lanDistrictPicker}
+                ${botConfigBar('lan', true)}
+                <div class="eq-lan-start-row">
+                  <button type="button" class="eq-button eq-primary" data-testid="lan-start"><span>${reticle} <span data-eq="lan-start-lbl">${esc(t('solo.start'))}</span></span>${arrow}</button>
+                  <button type="button" class="eq-config-button eq-cfg-toggle" data-testid="lan-cfg-toggle">${esc(t('lan.cfgToggle', { arrow: '▾' }))}</button>
+                </div>
+                <p class="eq-dropin-note" data-eq="lan-dropin-note"></p>
+                <p class="eq-inline-error" data-eq="lan-open-error" role="alert" hidden></p>
+                <div class="eq-cfg-panel" data-testid="lan-cfg-panel" hidden>
+                  <div class="eq-cfg-grid">
+                    <form class="eq-cfg-field" data-eq="lan-pwd-form">
+                      <label for="eq-room-pwd" data-eq="lan-pwd-lbl">${esc(t('lan.pwdLabel'))}</label>
+                      <div class="eq-cfg-input-row">
+                        <input id="eq-room-pwd" type="password" maxlength="128" placeholder="${esc(t('lan.pwdPlaceholder'))}" autocomplete="new-password" data-testid="room-password">
+                        <button type="submit" class="eq-config-button" data-testid="room-set-password">${esc(t('lan.pwdSave'))}</button>
+                        <button type="button" class="eq-config-button eq-btn-danger-ghost" data-testid="room-clear-password" hidden>${esc(t('lan.pwdClear'))}</button>
+                      </div>
+                    </form>
+                    <div class="eq-cfg-field">
+                      <label for="eq-nic-select" data-eq="lan-nic-lbl">${esc(t('lan.nicLabel'))}</label>
+                      <select id="eq-nic-select" data-testid="lan-nic-select"></select>
+                    </div>
+                  </div>
+                  <div class="eq-cfg-foot">
+                    <button type="button" class="eq-config-button" data-testid="lan-close-invite">${esc(t('lan.closeInvite'))}</button>
+                    <button type="button" class="eq-btn-danger" data-testid="room-disconnect" hidden>${esc(t('lan.disconnectAll', { count: 0 }))}</button>
+                  </div>
+                </div>
+              </div>
+              <div class="eq-lan-card-body" data-eq="lan-join-body" hidden></div>
+            </div>
+
+            <!-- ZERO-WEBGL BROWSER GUEST STAGE (Join Card / Waiting Room) -->
+            <div class="eq-guest-stage" data-eq="guest-stage" hidden></div>
           </div>
+
+          <!-- LIGHTWEIGHT LOADING PANEL OVER 3D -->
+          <div data-eq-panel="loading" hidden>
+            <div class="eq-gate-card eq-glass">
+              <span class="eq-dot-live"></span>
+              <div>
+                <strong data-eq="loading-title">${esc(t('loading.title'))}</strong>
+                <p data-eq="loading-sub">${esc(t('loading.sub'))}</p>
+              </div>
+            </div>
+          </div>
+
+          <!-- SINGLE-GATE TRANSLUCENT READY OVERLAY -->
+          <div data-eq-panel="ready_gate" hidden>
+            <div class="eq-ready-backdrop" data-testid="ready-gate">
+              <div class="eq-ready-card eq-glass">
+                <div class="eq-eyebrow" data-eq="ready-source">${esc(t('ready.sourceSynced'))}</div>
+                <h2 data-eq="ready-title">${esc(t('ready.title'))}</h2>
+                <p class="eq-ready-sub" data-eq="ready-sub">${esc(t('ready.sub'))}</p>
+                <div class="eq-ready-actions">
+                  <button type="button" class="eq-button eq-primary" data-testid="ready-enter"><span>${reticle} <span data-eq="ready-enter-lbl">${esc(t('ready.enter'))}</span></span>${arrow}</button>
+                  <button type="button" class="eq-config-button eq-btn-danger-ghost" data-testid="ready-leave" data-eq-action="lobby" hidden>${esc(t('dg.leaveRoom'))}</button>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- COMPLETE ESC PAUSE MENU -->
           <div data-eq-panel="pause" hidden>
-            <h1 class="eq-section-title">${lan ? menuKeyLabel : '对局暂停'}<span>.</span></h1>
-            <p class="eq-description">${lan ? '联机对局仍在进行。' : ''}点击继续对局以重新锁定鼠标。</p>
-            <button class="eq-button eq-primary" type="button" data-testid="resume"><span>${reticle} 继续对局</span>${arrow}</button>
-            ${lan ? '<button class="eq-quiet" type="button" data-eq-action="lobby">返回联机房间</button>' : '<button class="eq-quiet" type="button" data-eq-action="restart">重新开始</button>'}
-            ${lan ? '' : '<button class="eq-quiet" type="button" data-eq-action="menu">返回主菜单</button>'}
-          </div>
-          <div data-eq-panel="results" hidden>
-            <h1 class="eq-section-title">对局结束<span>.</span></h1>
-            <div class="eq-results" aria-label="本局战绩">
-              <div><span>排名</span><strong data-eq="rank">—</strong></div>
-              <div><span>淘汰</span><strong data-eq="result-kills">0</strong></div>
-              <div><span>阵亡</span><strong data-eq="result-deaths">0</strong></div>
+            <div class="eq-pause-card eq-glass" data-testid="pause-card">
+              <div class="eq-pause-head">
+                <span class="eq-pause-badge" data-testid="pause-badge">${esc(t('pause.badgePaused'))}</span>
+                <span class="eq-pause-map" data-eq="pause-map-label"></span>
+              </div>
+              <p class="eq-pause-desc" data-eq="pause-desc">${esc(t('pause.descPaused'))}</p>
+              <div class="eq-pause-actions">
+                <button class="eq-button eq-primary eq-btn-full" type="button" data-testid="resume"><span>${reticle} <span data-eq="pause-resume-lbl">${esc(t('pause.resume'))}</span></span>${arrow}</button>
+                <button class="eq-config-button eq-btn-full eq-pause-invite" type="button" data-testid="pause-copy-invite" hidden></button>
+                <div class="eq-pause-pair">
+                  <button class="eq-config-button" type="button" data-testid="pause-backpack"><span data-eq="pause-bp-lbl">${esc(t('pause.loadout'))}</span> (<kbd data-bindings="backpack"></kbd>)</button>
+                  <button class="eq-config-button" type="button" data-testid="pause-settings">${esc(t('topbar.settings'))}</button>
+                </div>
+                <div class="eq-pause-fold" data-eq="pause-map-fold">
+                  <button class="eq-config-button eq-btn-full eq-fold-btn" type="button" data-testid="pause-map-toggle"><span>${esc(t('pause.changeMapPlain'))}</span><span>▾</span></button>
+                  <div class="eq-pause-fold-body" data-eq="pause-map-body" hidden>
+                    <div class="eq-pause-map-grid">
+                      ${DISTRICT_IDS.map((id) => `<button type="button" class="eq-pause-map-btn" data-pause-map="${id}">${districtSvg(id)}<span>${esc(localizedDistrict(id).name)}</span></button>`).join('')}
+                    </div>
+                    <button type="button" class="eq-button eq-primary eq-btn-full eq-pause-map-confirm" data-testid="room-confirm" hidden>${esc(t('pause.confirmMapDefault'))}</button>
+                  </div>
+                </div>
+                <div class="eq-pause-fold" data-eq="pause-room-fold" hidden>
+                  <button class="eq-config-button eq-btn-full eq-fold-btn" type="button" data-testid="pause-room-toggle"><span>${esc(t('pause.roomMgr'))}</span><span>▾</span></button>
+                  <div class="eq-pause-fold-body" data-eq="pause-room-body" hidden></div>
+                </div>
+              </div>
+              <div class="eq-pause-foot">
+                <button class="eq-quiet" type="button" data-eq-action="restart" data-eq="pause-restart-btn">${esc(t('pause.restart'))}</button>
+                <button class="eq-quiet" type="button" data-eq-action="menu" data-eq="pause-menu-btn">${esc(t('pause.backMenu'))}</button>
+                <button class="eq-quiet" type="button" data-testid="pause-return-room" hidden>${esc(t('pause.returnRoom'))}</button>
+                <button class="eq-quiet eq-text-danger" type="button" data-testid="pause-to-solo" hidden>${esc(t('pause.toSolo'))}</button>
+                <button class="eq-quiet eq-text-danger" type="button" data-eq-action="lobby" data-eq="pause-leave-btn" hidden>${esc(t('dg.leaveRoom'))}</button>
+              </div>
             </div>
-            ${districtPicker}
-            <button class="eq-button eq-primary" type="button" ${lan ? 'data-eq-action="lobby"' : 'data-testid="replay" data-eq-action="restart"'}><span>${reticle} ${lan ? '返回联机房间' : '再来一局'}</span>${arrow}</button>
           </div>
+
+          <!-- SINGLE UNIFIED RESULTS SCREEN -->
+          <div data-eq-panel="results" hidden>
+            <div class="eq-results-card eq-glass" data-testid="results-card">
+              <div class="eq-results-head">
+                <h1 class="eq-section-title" data-eq="results-title">${esc(t('results.title'))}<span>.</span></h1>
+                <span class="eq-eyebrow" data-eq="results-map-label"></span>
+              </div>
+              <div class="eq-results" data-eq="results-summary" aria-label="${esc(t('results.aria'))}">
+                <div><span data-eq="res-rank-lbl">${esc(t('hud.colRank'))}</span><strong data-eq="rank">—</strong></div>
+                <div><span data-eq="res-kills-lbl">${esc(t('hud.colKills'))}</span><strong data-eq="result-kills">0</strong></div>
+                <div><span data-eq="res-deaths-lbl">${esc(t('hud.colDeaths'))}</span><strong data-eq="result-deaths">0</strong></div>
+              </div>
+              <div class="eq-results-board" data-eq="results-board"></div>
+              ${legacyLan ? '' : districtPicker('solo.pickNextDistrict')}
+              <p class="eq-results-guest-note" data-eq="results-guest-note" hidden>${esc(t('results.guestNote'))}</p>
+              <div class="eq-results-actions">
+                <button class="eq-button eq-primary" type="button" data-testid="replay" data-eq-action="restart"><span>${reticle} <span data-eq="replay-lbl">${esc(t('results.replay'))}</span></span>${arrow}</button>
+                <button class="eq-config-button" type="button" data-testid="results-return-room" hidden>${esc(t('results.returnRoom'))}</button>
+                <button class="eq-config-button" type="button" data-testid="results-menu" data-eq-action="menu">${esc(t('pause.backMenu'))}</button>
+                <button class="eq-config-button eq-btn-danger-ghost" type="button" data-testid="results-to-solo" hidden>${esc(t('pause.toSolo'))}</button>
+                <button class="eq-config-button eq-btn-danger-ghost" type="button" data-testid="results-leave" data-eq-action="lobby" hidden>${esc(t('dg.leaveRoom'))}</button>
+              </div>
+            </div>
+          </div>
+
+          <!-- ERROR PANEL -->
           <div data-eq-panel="error" hidden>
-            <h1 class="eq-section-title" data-eq="error-title">无法进入对局<span>.</span></h1>
-            <p class="eq-description" data-eq="error-message">游戏未能启动。请尝试刷新页面。</p>
-            ${lan ? `<button class="eq-button eq-primary" type="button" data-eq-action="lobby"><span>返回联机房间</span>${arrow}</button>` : ''}
+            <h1 class="eq-section-title" data-eq="error-title">${esc(t('error.title'))}<span>.</span></h1>
+            <p class="eq-description" data-eq="error-message">${esc(t('error.default'))}</p>
+            <button class="eq-button eq-primary" type="button" data-eq-action="lobby" hidden><span data-eq="error-lobby-lbl">${esc(t('error.backLan'))}</span>${arrow}</button>
           </div>
+
           <p class="eq-menu-message" data-eq="menu-message" role="status" hidden></p>
         </div>
 
-        <aside class="eq-settings eq-glass" aria-label="对局设置">
-          <header><div><span class="eq-eyebrow">CONFIG / 01</span><h2>对局设置</h2></div><svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M5 4v16m7-16v16m7-16v16M2 9h6m1 6h6m1-8h6" stroke="currentColor" stroke-width="1.25"/></svg></header>
-          <label class="eq-setting-row" for="eq-quality"><span>画面质量</span><select id="eq-quality" data-testid="quality"><option value="auto" selected>自动（推荐）</option><option value="ultra">极清 2K 超采样</option><option value="high">极清</option><option value="balanced">均衡</option><option value="fast">流畅</option></select></label>
-          <label class="eq-setting-row" for="eq-frame-rate"><span>帧率</span><select id="eq-frame-rate" data-testid="frame-rate"><option value="full" selected>跟随显示器</option><option value="half">半帧（省电）</option></select></label>
-          <label class="eq-setting-row" for="eq-volume"><span>主音量 <output for="eq-volume">65%</output></span><input id="eq-volume" data-testid="volume" type="range" min="0" max="1" step="0.01" value="0.65"></label>
-          <label class="eq-setting-row" for="eq-sensitivity"><span>鼠标灵敏度 <output for="eq-sensitivity">1.00</output></span><input id="eq-sensitivity" data-testid="sensitivity" type="range" min="0.3" max="2.5" step="0.05" value="1"></label>
-          <label class="eq-setting-row" for="eq-crosshair-style"><span>准星</span><select id="eq-crosshair-style" data-testid="crosshair-style"><option value="cross">十字</option><option value="dot">点</option></select></label>
-          <label class="eq-setting-row" for="eq-auto-rezoom"><span>狙击枪开枪后自动回镜</span><select id="eq-auto-rezoom" data-testid="auto-rezoom"><option value="on">开启</option><option value="off">关闭</option></select></label>
-          <div class="eq-setting-row"><span>操作键位</span><button class="eq-config-button" type="button" data-testid="edit-bindings" aria-haspopup="dialog" aria-controls="eq-bindings">编辑键位</button></div>
-          <div class="eq-setting-row"><span>模型展示台</span><a class="eq-config-button" href="./armory.html" target="_blank" rel="noopener">打开 3D 展示台</a></div>
-        </aside>
-
-        <footer class="eq-menu-footer">
-          <div class="eq-instructions"><span class="eq-eyebrow">操作指引</span><div>${controlItems.map(([key, label]) => `<span>${Array.isArray(key) ? `<kbd data-bindings="${key.join(' ')}"></kbd>` : `<kbd>${key}</kbd>`} ${label}</span>`).join('')}<span><kbd>右键</kbd> ${lan ? '瞄准' : '瞄准 / 重刺'}</span><span><kbd>Esc</kbd> ${menuKeyLabel}</span></div></div>
+        <footer class="eq-menu-footer" data-eq="menu-footer">
+          <div class="eq-instructions" data-eq="core-strip">
+            <div class="eq-core-keys" data-eq="core-keys">
+              <span><kbd data-eq="strip-move">WASD</kbd> <span data-eq="strip-move-lbl">${esc(t('strip.move'))}</span></span>
+              <i>·</i>
+              <span><kbd data-eq="strip-lmb-key">${esc(t('hud.lmb'))}</kbd> <span data-eq="strip-fire-lbl">${esc(t('strip.fire'))}</span></span>
+              <i>·</i>
+              <span><kbd data-eq="strip-rmb-key">${esc(t('hud.rmb'))}</kbd> <span data-eq="strip-aim-lbl">${esc(t('strip.aim'))}</span></span>
+              <i>·</i>
+              <span><kbd data-eq="strip-swap">${esc(swapKeysLabel())}</kbd> <span data-eq="strip-swap-lbl">${esc(t('strip.swap'))}</span></span>
+            </div>
+            <button class="eq-config-button eq-strip-btn" type="button" data-testid="edit-bindings" aria-haspopup="dialog" aria-controls="eq-bindings">${esc(t('strip.allControls'))}</button>
+          </div>
           <span class="eq-footer-id"></span>
         </footer>
       </div>
     </div>
 
+    <!-- SLIDE-OVER SETTINGS DRAWER (all #eq-* controls stay mounted in DOM at all times!) -->
+    <div class="eq-drawer-backdrop" data-eq="settings-drawer" data-open="false" aria-hidden="true">
+      <aside class="eq-settings eq-glass" data-eq="settings-aside" aria-label="${esc(t('settings.aria'))}">
+        <header>
+          <div><span class="eq-eyebrow">CONFIG / 01</span><h2 data-eq="settings-title">${esc(t('settings.title'))}</h2></div>
+          <button type="button" class="eq-config-button eq-drawer-close" data-testid="close-settings" aria-label="${esc(t('settings.closeAria'))}">✕</button>
+        </header>
+        <div class="eq-settings-list">
+          <label class="eq-setting-row" for="eq-language"><span data-eq="lang-setting-label">${esc(t('lang.label'))}</span><select id="eq-language" data-testid="language"><option value="zh">简体中文</option><option value="en">English</option></select></label>
+          <label class="eq-setting-row" for="eq-quality"><span data-eq="quality-label">${esc(t('settings.quality'))}</span><select id="eq-quality" data-testid="quality"><option value="auto" selected>${esc(t('settings.q.auto'))}</option><option value="ultra">${esc(t('settings.q.ultra'))}</option><option value="high">${esc(t('settings.q.high'))}</option><option value="balanced">${esc(t('settings.q.balanced'))}</option><option value="fast">${esc(t('settings.q.fast'))}</option></select></label>
+          <label class="eq-setting-row" for="eq-frame-rate"><span data-eq="fps-label">${esc(t('settings.frameRate'))}</span><select id="eq-frame-rate" data-testid="frame-rate"><option value="full" selected>${esc(t('settings.fps.full'))}</option><option value="half">${esc(t('settings.fps.half'))}</option></select></label>
+          <label class="eq-setting-row" for="eq-volume"><span><span data-eq="vol-label">${esc(t('settings.volume'))}</span> <output for="eq-volume">65%</output></span><input id="eq-volume" data-testid="volume" type="range" min="0" max="1" step="0.01" value="0.65"></label>
+          <label class="eq-setting-row" for="eq-sensitivity"><span><span data-eq="sens-label">${esc(t('settings.sensitivity'))}</span> <output for="eq-sensitivity">1.00</output></span><input id="eq-sensitivity" data-testid="sensitivity" type="range" min="0.3" max="2.5" step="0.05" value="1"></label>
+          <label class="eq-setting-row" for="eq-kill-fx"><span data-eq="kill-fx-label">${esc(t('settings.killFx'))}</span><select id="eq-kill-fx" data-testid="kill-fx"><option value="full">${esc(t('settings.killFx.full'))}</option><option value="clean">${esc(t('settings.killFx.clean'))}</option><option value="off">${esc(t('settings.killFx.off'))}</option></select></label>
+          <label class="eq-setting-row" for="eq-crosshair-style"><span data-eq="cross-label">${esc(t('settings.crosshair'))}</span><select id="eq-crosshair-style" data-testid="crosshair-style"><option value="cross">${esc(t('settings.crosshair.cross'))}</option><option value="dot">${esc(t('settings.crosshair.dot'))}</option></select></label>
+          <label class="eq-setting-row" for="eq-auto-rezoom"><span data-eq="rezoom-label">${esc(t('settings.autoRezoom'))}</span><select id="eq-auto-rezoom" data-testid="auto-rezoom"><option value="on">${esc(t('settings.on'))}</option><option value="off">${esc(t('settings.off'))}</option></select></label>
+          <div class="eq-setting-row"><span data-eq="controls-label">${esc(t('settings.controls'))}</span><button class="eq-config-button" type="button" data-eq="drawer-bindings" aria-haspopup="dialog" aria-controls="eq-bindings">${esc(t('settings.editBindings'))}</button></div>
+          <div class="eq-setting-row"><span data-eq="armory-label">${esc(t('settings.armory'))}</span><a class="eq-config-button" data-eq="armory-open-link" href="./armory.html" target="_blank" rel="opener">${esc(t('settings.openArmory'))}</a></div>
+          <div class="eq-setting-hint" data-eq="desktop-f11-hint" hidden><kbd>F11</kbd> <span data-eq="desktop-f11-text">${esc(t('settings.f11Hint'))}</span></div>
+        </div>
+      </aside>
+    </div>
+
+    <!-- 4-STEP BACKOFF RECONNECT OVERLAY -->
+    <div class="eq-reconnect-overlay" data-testid="reconnect-overlay" hidden>
+      <div class="eq-reconnect-card eq-glass">
+        <div class="eq-reconnect-head">
+          <div class="eq-reconnect-title"><i class="eq-dot-warn"></i><h3 data-eq="rc-title">${esc(t('rc.title'))}</h3></div>
+          <strong class="eq-reconnect-cd" data-eq="rc-cd">8.0s</strong>
+        </div>
+        <p class="eq-reconnect-desc" data-eq="rc-desc">${esc(t('rc.desc'))}</p>
+        <div class="eq-reconnect-track"><i data-eq="rc-bar" style="width:100%"></i></div>
+        <div class="eq-reconnect-steps" data-eq="rc-steps"></div>
+        <div class="eq-reconnect-foot">
+          <button type="button" class="eq-config-button eq-btn-danger-ghost" data-testid="cancel-reconnect">${esc(t('rc.cancel'))}</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- TOAST & 8s UNDO LAYERS -->
+    <div class="eq-toast-layer" data-eq="toast-layer" aria-live="polite"></div>
+    <div class="eq-undo-layer" data-eq="undo-layer" aria-live="polite"></div>
+
+    <!-- UNIFIED LOADOUT & COSMETICS BACKPACK DIALOG -->
     <dialog class="eq-backpack eq-glass" data-testid="backpack" aria-labelledby="eq-backpack-title" aria-describedby="eq-backpack-description">
       <header>
-        <div><span class="eq-eyebrow"></span><h2 id="eq-backpack-title">对局背包<span>.</span></h2></div>
-        <button class="eq-config-button eq-backpack-close" type="button" data-testid="backpack-close" aria-label="关闭背包"><span>关闭</span><kbd>Esc</kbd></button>
+        <div><span class="eq-eyebrow"></span><h2 id="eq-backpack-title"><span data-eq="bp-title-text">${esc(t('bp.title'))}</span><span>.</span></h2></div>
+        <button class="eq-config-button eq-backpack-close" type="button" data-testid="backpack-close" aria-label="${esc(t('bp.closeAria'))}"><span data-eq="bp-close-text">${esc(t('bp.close'))}</span><kbd>Esc</kbd></button>
       </header>
       <div class="eq-backpack-body">
-        <p id="eq-backpack-description">选择本局主武器。手枪始终在副武器槽，不受主武器选择影响。外观仅本机显示。${lan ? '联机对局仍在进行。' : ''}</p>
+        <p id="eq-backpack-description">${esc(t('bp.desc'))}</p>
         <div class="eq-primary-grid">
-          ${primaryOptions.map((option) => `<button class="eq-primary-card" type="button" data-testid="backpack-${option.kind}" aria-pressed="false">
-            <span class="eq-primary-index"><kbd>${option.key}</kbd><span>${option.role}</span></span>
+          ${['rifle', 'sniper'].map((kind) => {
+            const option = primaryOption(kind);
+            return `<button class="eq-primary-card" type="button" data-testid="backpack-${option.kind}" aria-pressed="false">
+            <span class="eq-primary-index"><kbd>${option.key}</kbd><span data-eq="primary-role-${option.kind}">${esc(option.role)}</span></span>
             ${primaryArt(option)}
-            <strong>${option.name}</strong>
-            <span class="eq-primary-desc">${option.description}</span>
-            <span class="eq-primary-status" aria-hidden="true"><span>选用</span>${arrow}</span>
-          </button>`).join('')}
+            <strong data-eq="primary-name-${option.kind}">${esc(option.name)}</strong>
+            <span class="eq-primary-desc" data-eq="primary-desc-${option.kind}">${esc(option.description)}</span>
+            <span class="eq-primary-status" aria-hidden="true"><span>${esc(t('weapon.select'))}</span>${arrow}</span>
+          </button>`;
+          }).join('')}
         </div>
         <section class="eq-sidearm" data-testid="backpack-pistol" aria-labelledby="eq-sidearm-title">
           <div class="eq-sidearm-head">
             <div>
-              <span class="eq-eyebrow">副武器 · 已装配</span>
-              <h3 id="eq-sidearm-title">${sidearmGlyph}<span data-eq="sidearm-name">手枪</span></h3>
+              <span class="eq-eyebrow" data-eq="sidearm-equipped">${esc(t('bp.sidearmEquipped'))}</span>
+              <h3 id="eq-sidearm-title">${sidearmGlyph}<span data-eq="sidearm-name">${esc(localizedStyleMeta('pistol', styles.pistol).name)}</span></h3>
             </div>
-            <span class="eq-sidearm-shortcut">对局中 <kbd data-bindings="pistol"></kbd> 切换</span>
+            <span class="eq-sidearm-shortcut" data-eq="sidearm-shortcut"></span>
           </div>
-          <p>${LAN_WEAPONS.pistol.capacity} 发弹匣 / ${LAN_WEAPONS.pistol.spare} 发备弹 · 半自动 · 右键按住瞄准</p>
-          ${styleOptions('pistol', '手枪')}
-          <a class="eq-backpack-link" data-testid="pistol-armory-link" href="./armory.html?category=pistol&amp;view=orbit" target="_blank" rel="noopener">在 3D 展示台查看这款手枪 →</a>
+          <p data-eq="sidearm-stats">${esc(t('bp.sidearmStats', LAN_WEAPONS.pistol))}</p>
+          ${styleOptions('pistol')}
+          <a class="eq-backpack-link" data-testid="pistol-armory-link" href="./armory.html?category=pistol&amp;view=orbit" target="_blank" rel="opener">${esc(t('bp.sidearmArmory'))}</a>
         </section>
-        <section class="eq-style-picker" aria-label="外观方案自选">
+        <section class="eq-style-picker" data-eq="style-picker" aria-label="${esc(t('bp.styleHeading'))}">
           <div class="eq-style-head">
-            <div><span class="eq-eyebrow">ARMORY / STYLE</span><h3>外观方案自选</h3></div>
-            <div class="eq-preset-pills" role="group" aria-label="整套外观预设">
-              ${STYLE_PRESETS.map((preset) => `<button class="eq-preset-pill" type="button" data-style-preset="${preset.id}" aria-pressed="false">${preset.name}</button>`).join('')}
+            <div><span class="eq-eyebrow">ARMORY / STYLE</span><h3 data-eq="style-heading">${esc(t('bp.styleHeading'))}</h3></div>
+            <div class="eq-preset-pills" data-eq="preset-pills" role="group" aria-label="${esc(t('bp.presetsAria'))}">
+              ${STYLE_PRESETS.map((preset) => `<button class="eq-preset-pill" type="button" data-style-preset="${preset.id}" aria-pressed="false">${esc(localizedStylePresetName(preset))}</button>`).join('')}
             </div>
           </div>
           <div class="eq-style-rows">
-            ${styleCategories.map(({ key, label }) => `<div class="eq-style-row" data-style-category="${key}">
-              <span class="eq-style-label">${label}</span>
-              ${styleOptions(key, label)}
+            ${styleCategoryKeys.map((key) => `<div class="eq-style-row" data-style-category="${key}">
+              <span class="eq-style-label" data-eq="style-cat-lbl-${key}">${esc(t(`style.cat.${key}`))}</span>
+              ${styleOptions(key)}
             </div>`).join('')}
           </div>
         </section>
       </div>
-      <footer><span>背包内 <kbd>1</kbd> <kbd>2</kbd> 选主武器</span><a class="eq-backpack-link" href="./armory.html" target="_blank" rel="noopener">打开 3D 展示台 →</a><span><kbd data-bindings="backpack"></kbd> / <kbd>Esc</kbd> 关闭背包</span></footer>
+      <footer><span data-eq="bp-footer-select"></span><a class="eq-backpack-link" data-eq="bp-footer-armory" href="./armory.html" target="_blank" rel="opener">${esc(t('bp.footerArmory'))}</a><span data-eq="bp-footer-close"></span></footer>
     </dialog>
 
+    <!-- KEYBINDINGS DIALOG -->
     <dialog class="eq-binding-dialog eq-glass" id="eq-bindings" aria-labelledby="eq-binding-title">
-      <header><div><span class="eq-eyebrow">CONFIG / 02</span><h2 id="eq-binding-title">编辑键位</h2></div><button class="eq-config-button" type="button" data-eq="close-bindings" autofocus>关闭</button></header>
+      <header><div><span class="eq-eyebrow">CONFIG / 02</span><h2 id="eq-binding-title">${esc(t('bind.title'))}</h2></div><button class="eq-config-button" type="button" data-eq="close-bindings" autofocus>${esc(t('bp.close'))}</button></header>
       <div class="eq-binding-body">
-        <p>选择要修改的键位，再按下新键。按 Esc 取消输入。</p>
-        <div class="eq-binding-grid">${Object.entries(BINDING_LABELS).map(([action, label]) => `
-          <div class="eq-binding-row"><span id="eq-bind-label-${action}">${label}</span><button class="eq-config-button" type="button" data-bind-action="${action}" aria-labelledby="eq-bind-label-${action} eq-bind-key-${action}"><kbd id="eq-bind-key-${action}" data-bindings="${action}"></kbd></button></div>`).join('')}</div>
-        <p class="eq-binding-fixed"><kbd>左键</kbd> 攻击 · <kbd>右键</kbd> ${rightClickLabel} · <kbd>滚轮</kbd> 切换武器 · <kbd>Esc</kbd> ${menuKeyLabel}（固定）</p>
+        <p data-eq="bind-desc">${esc(t('bind.desc'))}</p>
+        <div class="eq-binding-grid">${Object.keys(BINDING_LABELS).map((action) => `
+          <div class="eq-binding-row"><span id="eq-bind-label-${action}">${esc(bindingLabel(action))}</span><button class="eq-config-button" type="button" data-bind-action="${action}" aria-labelledby="eq-bind-label-${action} eq-bind-key-${action}"><kbd id="eq-bind-key-${action}" data-bindings="${action}"></kbd></button></div>`).join('')}</div>
+        <p class="eq-binding-fixed" data-eq="binding-fixed"></p>
       </div>
       <footer>
         <p class="eq-binding-status" data-eq="binding-status" role="status"></p>
         <div class="eq-binding-buttons">
-          <button class="eq-config-button" type="button" data-eq="reset-bindings">恢复默认键位</button>
-          <button class="eq-config-button" type="button" data-eq="cancel-binding" hidden>取消输入</button>
-          <button class="eq-config-button" type="button" data-eq="swap-binding" hidden>交换键位</button>
+          <button class="eq-config-button" type="button" data-eq="reset-bindings">${esc(t('bind.reset'))}</button>
+          <button class="eq-config-button" type="button" data-eq="cancel-binding" hidden>${esc(t('bind.cancel'))}</button>
+          <button class="eq-config-button" type="button" data-eq="swap-binding" hidden>${esc(t('bind.swap'))}</button>
         </div>
       </footer>
+    </dialog>
+
+    <!-- UNIFIED CONFIRMATION DIALOG -->
+    <dialog class="eq-confirm-dialog eq-glass" data-testid="confirm-dialog" aria-labelledby="eq-confirm-title">
+      <h3 id="eq-confirm-title" data-eq="confirm-title">${esc(t('confirm.title'))}</h3>
+      <p data-eq="confirm-body"></p>
+      <div class="eq-confirm-actions">
+        <button type="button" class="eq-button eq-primary eq-btn-sm" data-testid="confirm-keep">${esc(t('confirm.cancel'))}</button>
+        <button type="button" class="eq-btn-danger" data-testid="confirm-ok">${esc(t('confirm.ok'))}</button>
+      </div>
+    </dialog>
+
+    <!-- PURE-WEB LAN INFO DIALOG -->
+    <dialog class="eq-confirm-dialog eq-glass" data-testid="web-lan-dialog" aria-labelledby="eq-weblan-title">
+      <h3 id="eq-weblan-title">${esc(t('weblan.title'))}</h3>
+      <p data-eq="weblan-body1">${t('weblan.body1')}</p>
+      <p class="eq-muted-note" data-eq="weblan-body2">${esc(t('weblan.body2'))}</p>
+      <div class="eq-confirm-actions">
+        <button type="button" class="eq-button eq-primary eq-btn-sm" data-testid="web-lan-close">${esc(t('weblan.ok'))}</button>
+      </div>
     </dialog>`;
   root.append(shell);
-  const mapButtons = shell.querySelectorAll('[data-eq="district"] [data-map]');
-  for (const button of mapButtons) {
-    button.addEventListener('click', () => {
-      if (button.dataset.map !== currentDistrict) onDistrict?.(button.dataset.map);
-    });
-  }
-  shell.querySelector('[data-eq-action="menu"]')?.addEventListener('click', onMenu);
 
   const find = (selector) => shell.querySelector(selector);
   const named = (name) => find(`[data-eq="${name}"]`);
@@ -551,17 +764,35 @@ export function createUI(root, { district = 'cyber', lan = false, onLobby, onDis
   const menu = find('.eq-menu');
   const menuScroll = find('.eq-menu-scroll');
   const menuMessage = named('menu-message');
+  const masthead = named('masthead');
+  const modeSlot = named('mode-slot');
+  const soloStage = named('solo-stage');
+  const lanStage = named('lan-stage');
+  const guestStage = named('guest-stage');
+  const guestBg = named('guest-bg');
+  const guestSky = named('guest-sky');
+  const menuFooter = named('menu-footer');
   const chapter = named('chapter');
-  const controls = find('.eq-settings');
-  const instructions = find('.eq-instructions');
+  const settingsDrawer = named('settings-drawer');
   const bindingDialog = find('.eq-binding-dialog');
   const backpackDialog = test('backpack');
   const sidearmName = named('sidearm-name');
   const pistolArmoryLink = test('pistol-armory-link');
-  const primaryCards = primaryOptions.map(({ kind, key }) => ({ kind, code: `Digit${key}`, button: test(`backpack-${kind}`) }));
+  const confirmDialog = test('confirm-dialog');
+  const webLanDialog = test('web-lan-dialog');
+  const updatesDialog = createLobbyUpdates(shell, desktopUpdate);
+  const reconnectOverlay = test('reconnect-overlay');
+  const toastLayer = named('toast-layer');
+  const undoLayer = named('undo-layer');
+  const obBanner = test('ob-banner');
+  const obChecklist = test('ob-checklist');
+
+  const mapButtons = [...shell.querySelectorAll('[data-eq="district"] [data-map]')];
+  const lanMapButtons = [...shell.querySelectorAll('[data-eq="lan-district"] [data-lan-map]')];
+  const pauseMapButtons = [...shell.querySelectorAll('[data-pause-map]')];
+  const primaryCards = Object.values(primaryShapes).map(({ kind, key }) => ({ kind, code: `Digit${key}`, button: test(`backpack-${kind}`) }));
   const bindingStatus = named('binding-status');
   const bindingButtons = [...bindingDialog.querySelectorAll('[data-bind-action]')];
-  const bindingHints = [...shell.querySelectorAll('[data-bindings]')].map((node) => [node, node.dataset.bindings.split(' ')]);
   const cancelBinding = named('cancel-binding');
   const swapBinding = named('swap-binding');
   const hp = test('hp');
@@ -590,11 +821,9 @@ export function createUI(root, { district = 'cyber', lan = false, onLobby, onDis
   const damage = find('.eq-damage');
   const feed = find('.eq-feed');
   const killBadge = test('kill-badge');
-  const killBadgeGlyph = killBadge.querySelector('[data-eq="badge-glyph"]');
-  const killBadgeParticles = killBadge.querySelector('.eq-kb-particles');
-  const killBadgeTitle = named('kb-title');
-  const killBadgeSub = named('kb-sub');
-  const killBadgePill = named('kb-pill');
+  const killBadgeEngine = createKillBadgeEngine(killBadge, {
+    reducedMotion: () => reducedMotion.matches,
+  });
   const callout = find('.eq-notice');
   const respawn = find('.eq-respawn');
   const respawnTime = respawn.querySelector('strong');
@@ -608,28 +837,1245 @@ export function createUI(root, { district = 'cyber', lan = false, onLobby, onDis
     ruins: ['#ffd2a6', '#ffc095', '#60eddb', '#ff896c', '#ddfffa', '#2f1414'],
     garden: ['#b9fbd3', '#aff8c2', '#7cffbb', '#fd888b', '#ecfffa', '#0e281d'],
   };
-  const settings = loadSettings();
-  const styles = loadStyles();
+
   const scopeOverlay = createScopeOverlay(scope, { style: styles.sniper });
   const presetButtons = [...backpackDialog.querySelectorAll('[data-style-preset]')];
   const styleButtons = [...backpackDialog.querySelectorAll('[data-style-cat]')];
+
   let editing = null;
   let conflict = null;
   let current = '';
-  let primary = 'rifle';
   let lastState;
+  let lastResultsDetails = null;
+  let lastAutoQuality = null;
   let boardKey = '';
   let radarTime = -Infinity;
   let noticeTimeout;
-  let killStreak = 0;
   let wasDead = false;
-  let badgeAnims = [];
   let scopeActive = false;
   let scopeSwayX = 0;
   let scopeSwayY = 0;
   let lastScopeTick = null;
   let lastSniperShot = 0;
   let crossDisplay = 'hidden', crossTone = 'neutral';
+  let pendingConfirm = null;
+  let undoTimer = null;
+  let rcInterval = null;
+  let profileDebounce = null;
+  let guestBackoffTimer = null;
+  let obTimers = [];
+  let obState = { active: false, move: false, combat: false, swap: false };
+
+  function setText(node, value) {
+    if (!node) return;
+    const text = String(value ?? '');
+    if (node.textContent !== text) node.textContent = text;
+  }
+
+  function moveKeysLabel() {
+    const b = settings.bindings;
+    const keys = [b.forward, b.left, b.back, b.right].map((c) => keyLabel(c));
+    return keys.join('') === 'WASD' ? 'WASD' : keys.join('/');
+  }
+
+  function swapKeysLabel() {
+    const b = settings.bindings;
+    return [b.rifle, b.pistol, b.knife, b.lastWeapon].map((code) => keyLabel(code)).join('/');
+  }
+
+  function updateLoadoutChip() {
+    const opt = primaryOption(primary);
+    const artHost = named('chip-art');
+    if (artHost) artHost.innerHTML = primaryArt(opt, 'eq-chip-art-svg');
+    setText(named('chip-weapon'), t('solo.loadoutLine', { weapon: opt.name }));
+    setText(named('chip-skin'), t('solo.skinLine', { skin: activeStylePresetName(styles, primary) }));
+  }
+
+  function paintBackpackSelection() {
+    for (const { kind, button } of primaryCards) {
+      const active = kind === primary;
+      button.setAttribute('aria-pressed', String(active));
+      setText(button.querySelector('.eq-primary-status > span'), active ? t('weapon.selected') : t('weapon.select'));
+    }
+    updateLoadoutChip();
+  }
+
+  function setPrimary(kind) {
+    primary = savePrimary(kind);
+    paintBackpackSelection();
+    renderGuestStage();
+    renderLanJoinBody();
+  }
+
+  function onlineFriendsCount() {
+    if (lobby.room?.players) {
+      return lobby.room.players.filter((p) => p.kind !== 'bot' && p.id !== lobby.room.hostId && p.connected !== false).length;
+    }
+    return Number(lobby.lanStatus.friends) || 0;
+  }
+
+  function onlineHumansCount() {
+    if (lobby.room?.players) {
+      return lobby.room.players.filter((p) => p.kind !== 'bot' && p.connected !== false).length;
+    }
+    return 1 + (Number(lobby.lanStatus.friends) || 0);
+  }
+
+  function isMultiplayerLive() {
+    if (legacyLan || isGuestMode) return true;
+    if (!roomSession) return false;
+    if (!roomSession.view?.host) return true;
+    return onlineFriendsCount() >= 1;
+  }
+
+  function copyInviteText(url) {
+    if (!url) return;
+    try { navigator.clipboard?.writeText?.(url).catch(() => {}); } catch {}
+    lobby.copied = true;
+    syncCopyLabels();
+    toast(t('lan.copiedToast'), { tone: 's' });
+    clearTimeout(lobby.copyTimer);
+    lobby.copyTimer = setTimeout(() => {
+      lobby.copied = false;
+      syncCopyLabels();
+    }, 2000);
+  }
+
+  function syncCopyLabels() {
+    const topCopy = named('topbar-copy');
+    if (topCopy) setText(topCopy, lobby.copied ? t('topbar.copied') : t('topbar.copy'));
+    const mainCopy = test('lan-copy-invite');
+    if (mainCopy) setText(mainCopy, lobby.copied ? t('topbar.copied') : t('lan.copyLink'));
+    const pauseCopy = test('pause-copy-invite');
+    if (pauseCopy && lobby.lanStatus.hosting) {
+      pauseCopy.innerHTML = `<span>${esc(lobby.copied ? t('pause.copiedInvite') : t('pause.copyInvite'))}</span><span class="eq-mono-accent">${esc(t('pause.playersCount', { count: onlineHumansCount() }))}</span>`;
+    }
+  }
+
+  function renderTopBar() {
+    const inGuest = isGuestMode && current === 'start';
+    masthead.hidden = inGuest || current === 'loading' || current === 'ready_gate' || current === 'error';
+    test('open-release-notes').hidden = current !== 'start';
+    menuFooter.hidden = inGuest || current !== 'start' || lobby.desktopGuestState === 'waiting';
+
+    if (caps.mode === 'desktop' || caps.mode === 'legacy') {
+      const soloActive = lobby.mode === 'solo';
+      const lanActive = lobby.mode === 'lan';
+      const showLanDot = !lanActive && Boolean(lobby.lanStatus.hosting);
+      modeSlot.innerHTML = `<div class="eq-seg eq-glass" role="tablist" aria-label="${esc(t('mode.switchAria'))}">
+        <button type="button" role="tab" data-mode="solo" data-testid="mode-solo" aria-selected="${soloActive}">
+          ${soloActive ? '<i class="eq-seg-dot"></i>' : ''}<span>${esc(t('mode.solo'))}</span>
+        </button>
+        <button type="button" role="tab" data-mode="lan" data-testid="lan-entry" aria-selected="${lanActive}">
+          ${lanActive ? '<i class="eq-seg-dot"></i>' : showLanDot ? '<i class="eq-dot-live"></i>' : ''}<span>${esc(t('mode.lan'))}</span>
+        </button>
+      </div>`;
+    } else if (!legacyLan) {
+      modeSlot.innerHTML = `<div class="eq-seg eq-glass">
+        <span class="eq-seg-static"><i class="eq-seg-dot"></i><span>${esc(t('mode.solo'))}</span></span>
+        <button type="button" class="eq-seg-quiet" data-testid="web-lan-info">${esc(t('mode.lanInfo'))}</button>
+      </div>`;
+    } else {
+      modeSlot.innerHTML = '';
+    }
+
+    // Strict #25 trim: NEVER show top-bar hosting pill when already viewing LAN · 开房间!
+    const pill = test('topbar-lan-pill');
+    const showTopPill = caps.mode === 'desktop' && lobby.lanStatus.hosting &&
+      !(lobby.mode === 'lan' && lobby.lanTab === 'host' && current === 'start');
+    pill.hidden = !showTopPill;
+    if (showTopPill) {
+      setText(named('topbar-lan-text'), t('topbar.roomOpen', { count: onlineHumansCount() }));
+    }
+    syncCopyLabels();
+    named('desktop-f11-hint').hidden = !caps.hasDesktop;
+    setText(named('binding-fixed'), t('bind.fixed', {
+      rmb: t('bind.rightClick'),
+      esc: isMultiplayerLive() ? t('hud.matchMenu') : t('hud.pause'),
+      f11: caps.hasDesktop ? t('bind.f11Part') : '',
+    }));
+  }
+
+  function formatBotSummary(count, difficulty) {
+    const n = normalizeBotCount(count);
+    const label = botDifficultyLabel(difficulty);
+    return n > 0 ? t('bot.summary', { count: n, diff: label }) : t('bot.summaryNone');
+  }
+
+  function renderRosterHtml({ hostLabel, selfEntry, friends, botCount = DEFAULT_BOT_COUNT, botDifficulty = DEFAULT_BOT_DIFFICULTY, passwordRequired, allowKick = false }) {
+    const items = [
+      `<span class="eq-roster-pill eq-roster-host"><i class="eq-dot-amber"></i>${esc(hostLabel)}</span>`,
+    ];
+    if (selfEntry) {
+      items.push(`<span class="eq-roster-pill eq-roster-self" style="border-color:${esc(selfEntry.hex)}"><i style="background:${esc(selfEntry.hex)}"></i>${esc(displayActorName(selfEntry.name))}${esc(t('lan.youSuffix'))}</span>`);
+    }
+    for (const f of friends) {
+      const hex = dyeHex(f.appearance);
+      const statsText = f.stats ? ` title="${esc(t('lan.statsTooltip', f.stats))}"` : '';
+      const kickBtn = allowKick ? `<button type="button" class="eq-roster-kick" data-kick-id="${esc(f.id)}" title="${esc(t('lan.kickTitle'))}">${esc(t('lan.kick'))}</button>` : '';
+      items.push(`<span class="eq-roster-pill"${statsText} style="border-color:${hex}"><i style="background:${hex}"></i><span>${esc(displayActorName(f.name))}${f.connected === false ? esc(t('hud.offlineSuffix')) : ''}</span>${kickBtn}</span>`);
+    }
+    const aiCount = normalizeBotCount(botCount);
+    const aiLabel = botDifficultyLabel(botDifficulty);
+    items.push(`<span class="eq-roster-pill eq-roster-ai">${esc(aiCount > 0 ? t('lan.rosterBots', { count: aiCount, diff: aiLabel }) : t('lan.rosterNoBots'))}</span>`);
+    if (passwordRequired) items.push(`<span class="eq-roster-pill eq-roster-pwd">${esc(t('lan.rosterPwd'))}</span>`);
+    return `<span class="eq-roster-label">${esc(t('lan.rosterLabel'))}</span>${items.join('')}`;
+  }
+
+  function syncBotBar(prefix, count, difficulty, disabled = false) {
+    const bar = test(`${prefix}-bot-config`);
+    if (!bar) return;
+    const n = normalizeBotCount(count);
+    const diff = normalizeBotDifficulty(difficulty);
+    setText(named(`${prefix}-bot-diff-label`), t('bot.difficulty'));
+    setText(named(`${prefix}-bot-count-label`), t('bot.count'));
+    bar.querySelector('.eq-bot-diff')?.setAttribute('aria-label', t('bot.difficulty'));
+    for (const btn of bar.querySelectorAll('[data-bot-diff]')) {
+      const id = btn.dataset.botDiff;
+      btn.setAttribute('aria-pressed', String(id === diff));
+      btn.disabled = disabled;
+      setText(btn, botDifficultyLabel(id));
+      btn.title = botDifficultyDesc(id);
+    }
+    const range = test(`${prefix}-bot-range`);
+    if (range) {
+      range.value = String(n);
+      range.disabled = disabled;
+      range.setAttribute('aria-label', t('bot.count'));
+      range.style.setProperty('--eq-range', `${(100 * (n - BOT_COUNT_MIN)) / (BOT_COUNT_MAX - BOT_COUNT_MIN)}%`);
+    }
+    const dec = test(`${prefix}-bot-dec`);
+    const inc = test(`${prefix}-bot-inc`);
+    if (dec) { dec.disabled = disabled || n <= BOT_COUNT_MIN; dec.setAttribute('aria-label', t('bot.decAria')); }
+    if (inc) { inc.disabled = disabled || n >= BOT_COUNT_MAX; inc.setAttribute('aria-label', t('bot.incAria')); }
+    setText(test(`${prefix}-bot-count`), n > 0 ? t('bot.countVal', { count: n }) : t('bot.countNone'));
+  }
+
+  function syncBotControls() {
+    const soloCount = normalizeBotCount(settings.botCount);
+    const soloDiff = normalizeBotDifficulty(settings.botDifficulty);
+    setText(named('rules-ai'), formatBotSummary(soloCount, soloDiff));
+    syncBotBar('solo', soloCount, soloDiff, false);
+
+    const lanCount = lobby.room?.botCount !== undefined ? normalizeBotCount(lobby.room.botCount) : soloCount;
+    const lanDiff = lobby.room?.botDifficulty !== undefined ? normalizeBotDifficulty(lobby.room.botDifficulty) : soloDiff;
+    const lanDiffLabel = botDifficultyLabel(lanDiff);
+    setText(named('lan-off-hint'), lanCount > 0
+      ? t('lan.offHintBots', { count: lanCount, diff: lanDiffLabel })
+      : t('lan.offHintNoBots'));
+    syncBotBar('lan', lanCount, lanDiff, Boolean(lobby.room && lobby.room.phase !== 'menu' && lobby.room.phase !== 'results'));
+  }
+
+  function formatNicLabel(nic) {
+    if (!nic) return '';
+    return `${nic.name} · ${nic.address}${nic.virtual ? t('lan.nicVirtual') : ''}`;
+  }
+
+  function renderLanPanel() {
+    const inLan = !isGuestMode && lobby.mode === 'lan' && current === 'start';
+    soloStage.hidden = isGuestMode || lobby.mode !== 'solo';
+    lanStage.hidden = !inLan;
+    if (!inLan) return;
+
+    const tabHost = test('lan-tab-host');
+    const tabJoin = test('lan-tab-join');
+    tabHost.setAttribute('aria-selected', String(lobby.lanTab === 'host'));
+    tabJoin.setAttribute('aria-selected', String(lobby.lanTab === 'join'));
+
+    const isOpen = Boolean(lobby.lanStatus.hosting || lobby.hostParity);
+    const statusPill = test('lan-status-pill');
+    statusPill.hidden = !(lobby.lanTab === 'host' && isOpen);
+    if (!statusPill.hidden) {
+      setText(named('lan-status-text'), t('lan.statusOpen', { count: onlineHumansCount() }));
+    }
+
+    const hostOff = named('lan-host-off');
+    const hostOpen = named('lan-host-open');
+    const joinBody = named('lan-join-body');
+
+    hostOff.hidden = !(lobby.lanTab === 'host' && !isOpen);
+    hostOpen.hidden = !(lobby.lanTab === 'host' && isOpen);
+    joinBody.hidden = lobby.lanTab !== 'join';
+
+    if (lobby.lanTab === 'host') {
+      const info = localizedDistrict(currentDistrict);
+      const roomBots = lobby.room?.botCount ?? settings.botCount;
+      const roomDiff = lobby.room?.botDifficulty ?? settings.botDifficulty;
+      if (!isOpen) {
+        named('lan-off-thumb').innerHTML = districtSvg(currentDistrict);
+        setText(named('lan-off-map'), t('lan.syncedMap', { map: info.name }));
+        const offErr = named('lan-off-error');
+        const errMsg = translateServerMessage(lobby.lanError);
+        setText(offErr, errMsg);
+        offErr.hidden = !errMsg;
+      } else {
+        const inviteInput = test('lan-invite');
+        inviteInput.value = lobby.lanStatus.invite || '';
+        const helpBox = named('lan-help-box');
+        helpBox.hidden = !lobby.helpOpen;
+        setText(test('lan-help-toggle'), t('lan.helpToggle', { arrow: lobby.helpOpen ? '▴' : '▾' }));
+        const curNic = lobby.nics.find((n) => n.address === lobby.lanStatus.address) || lobby.nics[0];
+        setText(named('lan-cur-nic'), curNic ? t('lan.helpCurNic', { nic: formatNicLabel(curNic) }) : '');
+
+        const friends = (lobby.room?.players ?? []).filter((p) => p.kind !== 'bot' && p.id !== lobby.room.hostId);
+        const rosterEl = test('lan-roster');
+        rosterEl.innerHTML = renderRosterHtml({
+          hostLabel: t('lan.hostYou'),
+          selfEntry: null,
+          friends,
+          botCount: roomBots,
+          botDifficulty: roomDiff,
+          passwordRequired: Boolean(lobby.room?.passwordRequired),
+          allowKick: true,
+        });
+
+        for (const btn of lanMapButtons) {
+          const sel = btn.dataset.lanMap === currentDistrict;
+          btn.setAttribute('aria-pressed', String(sel));
+          const cur = btn.querySelector('.eq-mcard-cur');
+          if (cur) cur.hidden = !sel;
+        }
+
+        const fc = onlineFriendsCount();
+        const aiN = normalizeBotCount(roomBots);
+        const aiLbl = botDifficultyLabel(roomDiff);
+        setText(named('lan-dropin-note'), fc === 0
+          ? (aiN > 0 ? t('lan.dropinSoloBots', { count: aiN, diff: aiLbl }) : t('lan.dropinSoloNoBots'))
+          : t('lan.dropinFriends', { count: fc }));
+
+        const openErr = named('lan-open-error');
+        const msg = translateServerMessage(lobby.lanError || lobby.sessionStatus?.warning || '');
+        setText(openErr, msg);
+        openErr.hidden = !msg;
+
+        const cfgPanel = test('lan-cfg-panel');
+        cfgPanel.hidden = !lobby.cfgOpen;
+        setText(test('lan-cfg-toggle'), t('lan.cfgToggle', { arrow: lobby.cfgOpen ? '▴' : '▾' }));
+
+        const pwdRequired = Boolean(lobby.room?.passwordRequired);
+        setText(test('room-set-password'), pwdRequired ? t('lan.pwdUpdate') : t('lan.pwdSave'));
+        test('room-clear-password').hidden = !pwdRequired;
+
+        const nicSel = test('lan-nic-select');
+        const nicKey = getLocale() + '|' + lobby.nics.map((n) => n.address).join(',') + '|' + (lobby.lanStatus.address || '');
+        if (nicSel.dataset.key !== nicKey) {
+          nicSel.dataset.key = nicKey;
+          nicSel.innerHTML = lobby.nics.length
+            ? lobby.nics.map((nic) => `<option value="${esc(nic.address)}" ${nic.address === lobby.lanStatus.address ? 'selected' : ''}>${esc(formatNicLabel(nic))}</option>`).join('')
+            : `<option value="${esc(lobby.lanStatus.address || '')}">${esc(lobby.lanStatus.address || t('lan.nicLocalFallback'))}</option>`;
+        }
+
+        const kickAll = test('room-disconnect');
+        kickAll.hidden = fc < 1;
+        kickAll.disabled = fc < 1;
+        if (fc >= 1) setText(kickAll, t('lan.disconnectAll', { count: fc }));
+      }
+      syncCopyLabels();
+    } else {
+      renderLanJoinBody();
+    }
+  }
+
+  function renderDyeSwatches(selectedIndex, attr, styleMode = 'inline') {
+    if (styleMode === 'card') {
+      return `<div class="eq-dye-grid" role="radiogroup" aria-label="${esc(t('dye.chooseAria'))}">
+        ${GUEST_DYES.map((d) => {
+          const sel = Number(selectedIndex) === d.index;
+          const label = dyeName(d.index);
+          return `<button type="button" role="radio" aria-checked="${sel}" ${attr}="${d.index}" class="eq-dye-card${sel ? ' is-selected' : ''}" style="--dye:${d.hex}">
+            <span class="eq-dye-swatch">${sel ? '✓' : ''}</span>
+            <span class="eq-dye-name">${esc(label)}</span>
+          </button>`;
+        }).join('')}
+      </div>`;
+    }
+    return `<div class="eq-dye-row" role="radiogroup" aria-label="${esc(t('dye.chooseAria'))}">
+      ${GUEST_DYES.map((d) => {
+        const sel = Number(selectedIndex) === d.index;
+        const label = dyeName(d.index);
+        return `<button type="button" role="radio" aria-checked="${sel}" ${attr}="${d.index}" title="${esc(label)}" class="eq-dye-pill${sel ? ' is-selected' : ''}" style="--dye:${d.hex}">
+          <i class="eq-dye-dot"></i>${styleMode === 'compact' ? '' : `<span>${esc(label)}</span>`}
+        </button>`;
+      }).join('')}
+    </div>`;
+  }
+
+  function captureFocus(container) {
+    const active = document.activeElement;
+    if (!active || !container.contains(active)) return null;
+    const tid = active.getAttribute('data-testid');
+    if (!tid) return null;
+    return {
+      tid,
+      start: typeof active.selectionStart === 'number' ? active.selectionStart : null,
+      end: typeof active.selectionEnd === 'number' ? active.selectionEnd : null,
+    };
+  }
+  function restoreFocus(container, snap) {
+    if (!snap) return;
+    const next = container.querySelector(`[data-testid="${snap.tid}"]`);
+    if (!next || next.disabled) return;
+    next.focus({ preventScroll: true });
+    if (snap.start != null && typeof next.setSelectionRange === 'function') {
+      try { next.setSelectionRange(snap.start, snap.end ?? snap.start); } catch {}
+    }
+  }
+
+  let lastLanJoinKey = '';
+  let lastGuestKey = '';
+
+  function renderLanJoinBody() {
+    const joinBody = named('lan-join-body');
+    if (!joinBody || lobby.mode !== 'lan' || lobby.lanTab !== 'join') return;
+
+    const wOpt = primaryOption(primary);
+    const skinName = activeStylePresetName(styles, primary);
+    const key = JSON.stringify([
+      getLocale(),
+      lobby.desktopGuestState, lobby.joinPasswordRequired, lobby.joinError,
+      lobby.dgDye, primary, skinName,
+      lobby.room ? [lobby.room.map, lobby.room.phase, lobby.room.paused, lobby.room.botCount, lobby.room.botDifficulty, lobby.room.players] : null,
+    ]);
+    if (key === lastLanJoinKey && joinBody.firstElementChild) return;
+    lastLanJoinKey = key;
+    const focusSnap = captureFocus(joinBody);
+
+    if (lobby.desktopGuestState === 'waiting' && lobby.room) {
+      const info = localizedDistrict(lobby.room.map);
+      const selfPlayer = lobby.room.players.find((p) => p.id === lobby.sessionStatus?.id);
+      const otherFriends = lobby.room.players.filter((p) => p.kind !== 'bot' && p.id !== lobby.room.hostId && p.id !== lobby.sessionStatus?.id);
+      const hostPlayer = lobby.room.players.find((p) => p.id === lobby.room.hostId);
+      const hostName = displayActorName(hostPlayer?.name || '房主');
+      const selfName = selfPlayer?.name || lobby.dgNick || defaultNickForLocale();
+      const selfDye = selfPlayer?.appearance ?? lobby.dgDye;
+
+      joinBody.innerHTML = `<div class="eq-wait-box">
+        <div class="eq-wait-head">
+          <div class="eq-wait-thumb">${districtSvg(info.id)}</div>
+          <div class="eq-wait-meta">
+            <div class="eq-eyebrow">${esc(t('dg.roomConnected', { host: hostName }))}</div>
+            <strong>${esc(isEnglish() ? `${info.name} · ${info.code}` : `${info.name} · ${info.en}`)}</strong>
+          </div>
+          <span class="eq-pill-outline">${esc(t('dg.localRender'))}</span>
+        </div>
+        <div class="eq-wait-pulse"><i class="eq-dot-live"></i><span>${esc(lobby.room.paused ? t('dg.hostPaused') : t('dg.waitStart'))}</span></div>
+        <div class="eq-roster-bar">${renderRosterHtml({
+          hostLabel: t('dg.hostTag', { host: hostName }),
+          selfEntry: { name: selfName, hex: dyeHex(selfDye) },
+          friends: otherFriends,
+          botCount: lobby.room.botCount,
+          botDifficulty: lobby.room.botDifficulty,
+          passwordRequired: false,
+        })}</div>
+        <div class="eq-wait-profile">
+          <div class="eq-wait-profile-label">${esc(t('dg.waitProfileLabel'))}</div>
+          <div class="eq-wait-profile-row">
+            <input type="text" maxlength="24" class="eq-field" data-testid="dg-wait-nick" value="${esc(lobby.dgNick)}" placeholder="${esc(t('dg.waitNickPlaceholder'))}">
+            ${renderDyeSwatches(lobby.dgDye, 'data-dg-dye', 'compact')}
+          </div>
+        </div>
+        <div class="eq-wait-foot">
+          <div class="eq-wait-foot-left">
+            <button type="button" class="eq-config-button" data-eq="wait-open-bp">${esc(t('dg.waitLoadout', { weapon: wOpt.name, skin: skinName }))}</button>
+            <button type="button" class="eq-config-button" data-eq="wait-open-set">${esc(t('topbar.settings'))}</button>
+          </div>
+          <button type="button" class="eq-config-button eq-btn-danger-ghost" data-testid="dg-leave">${esc(t('dg.leaveRoom'))}</button>
+        </div>
+      </div>`;
+      restoreFocus(joinBody, focusSnap);
+      return;
+    }
+
+    const busy = lobby.desktopGuestState === 'connecting';
+    const needPwd = lobby.joinPasswordRequired || lobby.desktopGuestState === 'password';
+    const joinErr = translateServerMessage(lobby.joinError);
+    joinBody.innerHTML = `<form class="eq-join-form" data-eq="dg-join-form">
+      <div class="eq-join-lead-row">
+        <p class="eq-lan-off-sub">${esc(t('dg.lead'))}</p>
+        <span class="eq-pill-outline">${esc(t('dg.localRender'))}</span>
+      </div>
+      <div class="eq-cfg-field">
+        <label for="eq-dg-invite">${esc(t('dg.addrLabel'))}</label>
+        <div class="eq-cfg-input-row">
+          <input id="eq-dg-invite" type="text" class="eq-field eq-mono" data-testid="dg-invite" value="${esc(lobby.dgInvite)}" placeholder="${esc(t('dg.addrPlaceholder'))}" ${busy ? 'disabled' : ''}>
+          <button type="submit" class="eq-button eq-primary eq-btn-sm" data-testid="dg-connect" ${busy ? 'disabled' : ''}><span>${esc(busy ? t('dg.connecting') : t('dg.connect'))}</span></button>
+        </div>
+      </div>
+      ${needPwd ? `<div class="eq-cfg-field">
+        <label for="eq-dg-password">${esc(t('dg.pwdLabel'))}</label>
+        <input id="eq-dg-password" type="password" maxlength="128" class="eq-field" data-testid="dg-password" value="${esc(lobby.dgPassword)}" placeholder="${esc(t('dg.pwdPlaceholder'))}" autocomplete="off">
+      </div>` : ''}
+      ${joinErr ? `<p class="eq-inline-error" role="alert">${esc(joinErr)}</p>` : ''}
+      <div class="eq-join-profile-box">
+        <div class="eq-cfg-field">
+          <label for="eq-dg-nick">${esc(t('dg.nickLabel'))}</label>
+          <input id="eq-dg-nick" type="text" maxlength="24" class="eq-field" data-testid="dg-nick" value="${esc(lobby.dgNick)}" placeholder="${esc(t('dg.nickPlaceholder'))}">
+        </div>
+        <div class="eq-cfg-field">
+          <span>${esc(t('dg.dyeLabel'))}</span>
+          ${renderDyeSwatches(lobby.dgDye, 'data-dg-dye', 'inline')}
+        </div>
+      </div>
+    </form>`;
+    restoreFocus(joinBody, focusSnap);
+  }
+
+  function renderGuestStage() {
+    const show = isGuestMode && current === 'start';
+    guestBg.hidden = !show;
+    guestStage.hidden = !show;
+    if (!show) return;
+
+    const st = lobby.sessionStatus || {};
+    const summary = st.summary;
+    const room = lobby.room;
+    const mapId = room?.map || summary?.map || currentDistrict;
+    if (mapId && mapId !== currentDistrict) {
+      currentDistrict = shell.dataset.district = mapId;
+    }
+    const info = localizedDistrict(mapId);
+    guestSky.innerHTML = districtSvg(info.id, 'eq-guest-sky-svg');
+
+    clearTimeout(guestBackoffTimer);
+    const waitSec = st.retryUntil ? Math.max(0, Math.ceil((st.retryUntil - performance.now()) / 1000)) : 0;
+    if (waitSec > 0) {
+      guestBackoffTimer = setTimeout(renderGuestStage, Math.min(1000, st.retryUntil - performance.now() + 20));
+    }
+
+    const wOpt = primaryOption(primary);
+    const skinName = activeStylePresetName(styles, primary);
+    const guestKey = JSON.stringify([
+      getLocale(),
+      st.connection, Boolean(st.joining), st.problem, waitSec, Boolean(st.video),
+      summary ? [summary.map, summary.phase, summary.accepting, summary.joinable, summary.humans, summary.maxPlayers, summary.botCount, summary.botDifficulty, summary.passwordRequired, summary.hostName] : null,
+      room ? [room.map, room.phase, room.paused, room.botCount, room.botDifficulty, room.players] : null,
+      lobby.guestDye, primary, skinName, moveKeysLabel(), swapKeysLabel(),
+    ]);
+    if (guestKey === lastGuestKey && guestStage.firstElementChild) return;
+    lastGuestKey = guestKey;
+    const focusSnap = captureFocus(guestStage);
+
+    const coreStripHtml = `<div class="eq-guest-strip">
+      <span><kbd>${esc(moveKeysLabel())}</kbd> ${esc(t('strip.move'))}</span><i>·</i>
+      <span><kbd>${esc(t('hud.lmb'))}</kbd> ${esc(t('strip.fire'))}</span><i>·</i>
+      <span><kbd>${esc(t('hud.rmb'))}</kbd> ${esc(t('strip.aim'))}</span><i>·</i>
+      <span><kbd>${esc(swapKeysLabel())}</kbd> ${esc(t('strip.swap'))}</span>
+    </div>`;
+
+    // 1. Connecting skeleton (zero 2-room flash, zero "桌面房间")
+    if (!room && !summary && st.connection !== 'closed') {
+      guestStage.innerHTML = `<div class="eq-guest-card eq-glass" data-testid="guest-connecting">
+        <div class="eq-guest-head">
+          <div class="eq-brand eq-brand-sm">${marker}<div><strong>EMBER QUAY</strong><span>${esc(t('app.brandSub'))}</span></div></div>
+          <div class="eq-guest-head-right">${langToggleMarkup(true)}${lobbyUpdatesButton(true)}<span class="eq-pill-outline">${esc(t('guest.badgeJoin'))}</span></div>
+        </div>
+        <div class="eq-guest-skel">
+          <div class="eq-wait-pulse"><i class="eq-dot-amber"></i><span>${esc(t('guest.connecting'))}</span></div>
+          <div class="eq-skel-bar"></div>
+          <div class="eq-skel-pair"><i></i><i></i></div>
+          <p class="eq-muted-note">${esc(t('guest.connectingNote'))}</p>
+        </div>
+      </div>`;
+      return;
+    }
+
+    // 2. Active GuestWaiting (joined while room is in menu or paused)
+    if (room && (room.phase === 'menu' || room.paused)) {
+      const selfPlayer = room.players.find((p) => p.id === st.id);
+      const otherFriends = room.players.filter((p) => p.kind !== 'bot' && p.id !== room.hostId && p.id !== st.id);
+      const hostPlayer = room.players.find((p) => p.id === room.hostId);
+      const selfName = selfPlayer?.name || lobby.guestNick || displayActorName('玩家');
+      const selfDye = selfPlayer?.appearance ?? lobby.guestDye;
+      const renderBadge = st.video ? t('guest.hostRender') : t('guest.localRenderLowLat');
+
+      guestStage.innerHTML = `<div class="eq-guest-card eq-guest-card-wide eq-glass" data-testid="guest-waiting-card">
+        <div class="eq-wait-head">
+          <div class="eq-wait-thumb">${districtSvg(info.id)}</div>
+          <div class="eq-wait-meta">
+            <div class="eq-eyebrow">${esc(t('guest.joinedHost'))}</div>
+            <strong>${esc(isEnglish() ? `${info.name} · ${info.code}` : `${info.name} · ${info.en}`)}</strong>
+          </div>
+          <div class="eq-guest-head-right">${langToggleMarkup(true)}${lobbyUpdatesButton(true)}<span class="eq-pill-outline">${esc(renderBadge)}</span></div>
+        </div>
+        <div class="eq-wait-pulse" data-testid="guest-waiting-status"><i class="eq-dot-live"></i><span>${esc(room.paused ? t('dg.hostPaused') : t('dg.waitStart'))}</span></div>
+        <div class="eq-roster-bar">${renderRosterHtml({
+          hostLabel: displayActorName(hostPlayer?.name || '房主'),
+          selfEntry: { name: selfName, hex: dyeHex(selfDye) },
+          friends: otherFriends,
+          botCount: room.botCount,
+          botDifficulty: room.botDifficulty,
+          passwordRequired: false,
+        })}</div>
+        ${room.phase === 'menu' ? `<div class="eq-wait-profile">
+          <div class="eq-wait-profile-label">${esc(t('guest.waitProfileLabel'))}</div>
+          <div class="eq-wait-profile-row">
+            <input type="text" maxlength="24" class="eq-field" data-testid="guest-wait-nick" value="${esc(lobby.guestNick)}" placeholder="${esc(t('dg.waitNickPlaceholder'))}">
+            ${renderDyeSwatches(lobby.guestDye, 'data-guest-dye', 'compact')}
+          </div>
+        </div>` : ''}
+        <div class="eq-wait-foot">
+          <div class="eq-wait-foot-left">
+            <button type="button" class="eq-config-button" data-eq="wait-open-bp">${esc(t('dg.waitLoadout', { weapon: wOpt.name, skin: skinName }))}</button>
+            <button type="button" class="eq-config-button" data-eq="wait-open-set">${esc(t('topbar.settings'))}</button>
+          </div>
+          <button type="button" class="eq-config-button eq-btn-danger-ghost" data-testid="lan-leave">${esc(t('dg.leaveRoom'))}</button>
+        </div>
+      </div>`;
+      restoreFocus(guestStage, focusSnap);
+      return;
+    }
+
+    // 3. Jackbox Zero-WebGL Browser Guest Join Card
+    const disconnected = st.connection === 'closed';
+    const closed = !disconnected && summary && !summary.accepting;
+    const full = !disconnected && summary && summary.accepting && !summary.joinable;
+    const inMatch = summary?.phase === 'playing' || summary?.phase === 'loading';
+    const canSoloFallback = typeof WebGL2RenderingContext !== 'undefined';
+
+    if (disconnected || closed) {
+      const title = disconnected ? t('guest.disconnected') : t('guest.closedTitle');
+      const detail = disconnected
+        ? (translateServerMessage(st.problem) || t('guest.disconnectedDetail'))
+        : t('guest.closedDetail');
+      guestStage.innerHTML = `<div class="eq-guest-card eq-glass" data-testid="guest-join-card" data-connection="${esc(st.connection || 'closed')}">
+        <div class="eq-guest-head">
+          <div class="eq-brand eq-brand-sm">${marker}<div><strong>EMBER QUAY</strong><span>${esc(t('app.brandSub'))}</span></div></div>
+          <div class="eq-guest-head-right">${langToggleMarkup(true)}${lobbyUpdatesButton(true)}<span class="eq-pill-danger">${esc(disconnected ? t('guest.pillDisconnected') : t('guest.pillClosed'))}</span></div>
+        </div>
+        <div class="eq-guest-recovery">
+          <h2>${esc(title)}</h2>
+          <p>${esc(detail)}</p>
+          <div class="eq-guest-recovery-actions">
+            <button type="button" class="eq-button eq-primary eq-btn-sm" data-testid="lan-retry"><span>${esc(t('guest.retry'))}</span></button>
+            ${canSoloFallback ? `<button type="button" class="eq-config-button" data-testid="guest-fallback-solo">${esc(t('guest.soloFallback'))}</button>` : ''}
+          </div>
+        </div>
+        ${coreStripHtml}
+      </div>`;
+      return;
+    }
+
+    const humans = summary?.humans ?? 1;
+    const maxPlayers = summary?.maxPlayers ?? 4;
+    const botCount = normalizeBotCount(summary?.botCount ?? DEFAULT_BOT_COUNT);
+    const botDiffLabel = botDifficultyLabel(summary?.botDifficulty ?? DEFAULT_BOT_DIFFICULTY);
+    const aiText = botCount > 0 ? t('guest.aiSummary', { count: botCount, diff: botDiffLabel }) : t('bot.countNone');
+    const statusText = full ? t('guest.statusFull', { humans, max: maxPlayers }) : inMatch ? t('guest.statusInMatch') : t('guest.statusWaiting');
+    const statusCls = full ? 'eq-pill-danger' : inMatch ? 'eq-pill-warn' : 'eq-pill-live';
+    const problemText = translateServerMessage(st.problem);
+    const errText = waitSec > 0 ? t('guest.rateLimit', { problem: problemText || t('guest.rateLimitFallback'), sec: waitSec }) : problemText;
+    const joining = Boolean(st.joining);
+    const submitDisabled = full || joining || waitSec > 0 || st.connection !== 'open';
+
+    guestStage.innerHTML = `<form class="eq-guest-card eq-glass" data-testid="guest-join-card" data-eq="guest-join-form" data-connection="${esc(st.connection || 'open')}">
+      <div class="eq-guest-head">
+        <div class="eq-brand eq-brand-sm">${marker}<div><strong>EMBER QUAY</strong><span>${esc(t('app.brandSub'))}</span></div></div>
+        <div class="eq-guest-head-right">${langToggleMarkup(true)}${lobbyUpdatesButton(true)}<span class="eq-pill-outline">${esc(t('guest.badgeJoin'))}</span></div>
+      </div>
+      <div class="eq-guest-context">
+        <div class="eq-wait-thumb">${districtSvg(info.id)}</div>
+        <div class="eq-guest-context-info">
+          <div class="eq-guest-context-row">
+            <strong>${esc(info.name)}</strong>
+            <span class="${statusCls}">${esc(statusText)}</span>
+          </div>
+          <div class="eq-muted-note">${esc(t('guest.roomInfo', { host: displayActorName(summary?.hostName || '房主'), humans, max: maxPlayers, ai: aiText }))}</div>
+        </div>
+      </div>
+      <div class="eq-cfg-field">
+        <label for="eq-lan-name">${esc(t('guest.nickLabel'))}</label>
+        <input id="eq-lan-name" type="text" maxlength="24" class="eq-field" data-testid="lan-name" value="${esc(lobby.guestNick)}" placeholder="${esc(t('dg.nickPlaceholder'))}" autocomplete="nickname" ${full || joining ? 'disabled' : ''}>
+      </div>
+      <div class="eq-cfg-field">
+        <div class="eq-dye-head">
+          <span>${esc(t('guest.dyeTitle'))}</span>
+          <span class="eq-dye-selected"><i style="background:${dyeHex(lobby.guestDye)}"></i>${esc(t('dye.selected', { name: dyeName(lobby.guestDye) }))}</span>
+        </div>
+        ${renderDyeSwatches(lobby.guestDye, 'data-guest-dye', 'card')}
+      </div>
+      ${summary?.passwordRequired && !full ? `<div class="eq-cfg-field">
+        <label for="eq-lan-password" class="eq-label-accent">${esc(t('dg.pwdLabel'))}</label>
+        <input id="eq-lan-password" type="password" maxlength="128" class="eq-field" data-testid="lan-password" value="${esc(lobby.guestPassword)}" placeholder="${esc(t('dg.pwdPlaceholder'))}" autocomplete="off">
+      </div>` : ''}
+      ${errText ? `<p class="eq-inline-error eq-lan-error" role="alert">${esc(errText)}</p>` : `<p class="eq-inline-error eq-lan-error" role="alert" hidden></p>`}
+      ${full ? `<div class="eq-guest-full-actions">
+        <button type="button" class="eq-button eq-btn-full" disabled data-testid="lan-join">${esc(t('guest.fullButton', { humans, max: maxPlayers }))}</button>
+        <div class="eq-guest-recovery-actions">
+          <button type="button" class="eq-config-button" data-testid="lan-retry">${esc(t('guest.retry'))}</button>
+          ${canSoloFallback ? `<button type="button" class="eq-config-button" data-testid="guest-fallback-solo">${esc(t('guest.soloFallback'))}</button>` : ''}
+        </div>
+      </div>` : `<button type="submit" class="eq-button eq-primary eq-btn-full" data-testid="lan-join" ${submitDisabled ? 'disabled' : ''}><span>${esc(joining ? t('guest.joining') : inMatch ? t('guest.joinInMatch') : t('guest.joinMatch'))}</span>${arrow}</button>`}
+      ${coreStripHtml}
+    </form>`;
+    restoreFocus(guestStage, focusSnap);
+  }
+
+  function renderPausePanel() {
+    if (current !== 'pause') return;
+    const isHost = Boolean(roomSession?.view?.host);
+    const isGuest = Boolean(roomSession && !isHost) || legacyLan;
+    const isSolo = !roomSession && !legacyLan;
+    const liveMp = isMultiplayerLive();
+    const badge = test('pause-badge');
+    badge.classList.toggle('is-live', liveMp);
+    badge.innerHTML = liveMp
+      ? `<i class="eq-dot-danger"></i>${esc(t('pause.badgeLive'))}`
+      : esc(t('pause.badgePaused'));
+    const curInfo = localizedDistrict(currentDistrict);
+    setText(named('pause-map-label'), curInfo.name);
+    setText(named('pause-desc'), liveMp ? t('pause.descLive') : t('pause.descPaused'));
+
+    const copyBtn = test('pause-copy-invite');
+    copyBtn.hidden = !isHost;
+    if (isHost) {
+      if (lobby.lanStatus.hosting) {
+        syncCopyLabels();
+      } else {
+        copyBtn.innerHTML = `<span>${esc(t('lan.openInvite'))}</span><span class="eq-mono-accent">${esc(t('pause.playersCount', { count: 1 }))}</span>`;
+      }
+    }
+
+    named('pause-map-fold').hidden = isGuest;
+    named('pause-map-body').hidden = !lobby.pauseMapOpen;
+    test('pause-map-toggle').innerHTML = `<span>${esc(t('pause.changeMap', { map: curInfo.name }))}</span><span>${lobby.pauseMapOpen ? '▴' : '▾'}</span>`;
+    for (const btn of pauseMapButtons) {
+      const id = btn.dataset.pauseMap;
+      const sel = isHost ? id === lobby.pauseMapSelected : id === currentDistrict;
+      btn.setAttribute('aria-pressed', String(sel));
+      btn.disabled = isHost && id === currentDistrict;
+      setText(btn.querySelector('span'), localizedDistrict(id).name);
+    }
+    const confirmMapBtn = test('room-confirm');
+    const showConfirm = isHost && lobby.pauseMapOpen && lobby.pauseMapSelected && lobby.pauseMapSelected !== currentDistrict;
+    confirmMapBtn.hidden = !showConfirm;
+    if (showConfirm) {
+      setText(confirmMapBtn, t('pause.confirmMap', { map: localizedDistrict(lobby.pauseMapSelected).name }));
+    }
+
+    const roomFold = named('pause-room-fold');
+    roomFold.hidden = !isHost;
+    const roomBody = named('pause-room-body');
+    roomBody.hidden = !lobby.pauseCfgOpen;
+    test('pause-room-toggle').innerHTML = `<span>${esc(t('pause.roomMgr'))}</span><span>${lobby.pauseCfgOpen ? '▴' : '▾'}</span>`;
+    if (isHost && lobby.pauseCfgOpen) {
+      const fc = onlineFriendsCount();
+      const friends = (lobby.room?.players ?? []).filter((p) => p.kind !== 'bot' && p.id !== lobby.room.hostId);
+      const pwdRequired = Boolean(lobby.room?.passwordRequired);
+      roomBody.innerHTML = `<div class="eq-pause-room-mgr">
+        <form class="eq-cfg-field" data-eq="pause-pwd-form">
+          <label for="eq-pause-pwd">${esc(t('lan.pwdLabel'))}</label>
+          <div class="eq-cfg-input-row">
+            <input id="eq-pause-pwd" type="password" maxlength="128" placeholder="${esc(t('lan.pwdPlaceholder'))}" autocomplete="new-password" data-testid="pause-room-password">
+            <button type="submit" class="eq-config-button" data-testid="pause-set-password">${esc(pwdRequired ? t('lan.pwdUpdate') : t('lan.pwdSave'))}</button>
+            ${pwdRequired ? `<button type="button" class="eq-config-button eq-btn-danger-ghost" data-testid="pause-clear-password">${esc(t('lan.pwdClear'))}</button>` : ''}
+          </div>
+        </form>
+        ${lobby.lanStatus.hosting && lobby.nics.length ? `<div class="eq-cfg-field">
+          <label for="eq-pause-nic">${esc(t('lan.nicLabel'))}</label>
+          <select id="eq-pause-nic" data-testid="pause-nic-select">${lobby.nics.map((nic) => `<option value="${esc(nic.address)}" ${nic.address === lobby.lanStatus.address ? 'selected' : ''}>${esc(formatNicLabel(nic))}</option>`).join('')}</select>
+        </div>` : ''}
+        ${friends.length ? `<div class="eq-roster-bar">${renderRosterHtml({
+          hostLabel: t('lan.hostYou'),
+          selfEntry: null,
+          friends,
+          passwordRequired: false,
+          allowKick: true,
+        })}</div>` : ''}
+        <div class="eq-cfg-foot">
+          ${lobby.lanStatus.hosting
+            ? `<button type="button" class="eq-config-button" data-testid="pause-close-invite">${esc(t('lan.closeInvite'))}</button>`
+            : `<button type="button" class="eq-config-button" data-testid="pause-open-invite">${esc(t('lan.openInvite'))}</button>`}
+          ${fc >= 1 ? `<button type="button" class="eq-btn-danger" data-testid="pause-disconnect">${esc(t('lan.disconnectAll', { count: fc }))}</button>` : ''}
+        </div>
+      </div>`;
+    }
+
+    const pausePanel = find('[data-eq-panel="pause"]');
+    pausePanel.querySelector('[data-eq-action="restart"]').hidden = !isSolo;
+    pausePanel.querySelector('[data-eq-action="menu"]').hidden = !isSolo;
+    test('pause-return-room').hidden = !isHost;
+    test('pause-to-solo').hidden = !isHost;
+    pausePanel.querySelector('[data-eq-action="lobby"]').hidden = !isGuest;
+  }
+
+  function renderResultsPanel(details = {}) {
+    lastResultsDetails = details;
+    const isHost = Boolean(roomSession?.view?.host);
+    const isGuest = Boolean(roomSession && !isHost) || legacyLan;
+    const isSolo = !roomSession && !legacyLan;
+    const resPanel = find('[data-eq-panel="results"]');
+    const picker = resPanel.querySelector('[data-eq="district"]');
+    if (picker) picker.hidden = isGuest;
+    setText(named('results-map-label'), localizedDistrict(currentDistrict).name);
+
+    const ranked = rankedRows(details.rows ?? lastState?.rows ?? []);
+    const index = ranked.findIndex((row) => row.isPlayer);
+    const selfRow = ranked[index];
+    setText(named('rank'), details.rank ?? (index === -1 ? '—' : `${index + 1} / ${ranked.length}`));
+    setText(named('result-kills'), details.kills ?? selfRow?.kills ?? lastState?.kills ?? 0);
+    setText(named('result-deaths'), details.deaths ?? selfRow?.deaths ?? lastState?.deaths ?? 0);
+
+    const boardHost = named('results-board');
+    if (ranked.length) {
+      const showRole = Boolean(roomSession || legacyLan);
+      boardHost.innerHTML = `<table class="eq-res-table"><thead><tr><th>${esc(t('hud.colRank'))}</th><th>${esc(t('hud.colPlayer'))}</th>${showRole ? `<th>${esc(t('hud.colRole'))}</th>` : ''}<th>${esc(t('hud.colKills'))}</th><th>${esc(t('hud.colDeaths'))}</th></tr></thead><tbody>
+        ${ranked.map((row, i) => {
+          const dispName = displayActorName(row.name);
+          const nameCell = row.connected === false ? `${dispName}${t('hud.offlineSuffix')}` : dispName;
+          return `<tr class="${row.isPlayer ? 'eq-player-row' : ''}"><td>${String(i + 1).padStart(2, '0')}</td><td>${esc(nameCell)}</td>${showRole ? `<td>${esc(displayRole(row.role ?? ''))}</td>` : ''}<td>${row.kills ?? 0}</td><td>${row.deaths ?? 0}</td></tr>`;
+        }).join('')}
+      </tbody></table>`;
+    } else {
+      boardHost.innerHTML = '';
+    }
+
+    named('results-guest-note').hidden = !isGuest;
+    const replayBtn = test('replay');
+    replayBtn.hidden = isGuest;
+    setText(named('replay-lbl'), t('results.replay'));
+    test('results-return-room').hidden = !isHost;
+    test('results-menu').hidden = !isSolo;
+    test('results-to-solo').hidden = !isHost;
+    test('results-leave').hidden = !isGuest;
+  }
+
+  function renderReconnectOverlay() {
+    const rc = lobby.sessionStatus?.reconnecting;
+    if (!rc) {
+      reconnectOverlay.hidden = true;
+      if (rcInterval) { clearInterval(rcInterval); rcInterval = null; }
+      return;
+    }
+    reconnectOverlay.hidden = false;
+    const paint = () => {
+      const cur = lobby.sessionStatus?.reconnecting;
+      if (!cur) { reconnectOverlay.hidden = true; clearInterval(rcInterval); rcInterval = null; return; }
+      const rem = Math.max(0, (cur.deadline - performance.now()) / 1000);
+      setText(named('rc-cd'), `${rem.toFixed(1)}s`);
+      const bar = named('rc-bar');
+      if (bar) bar.style.width = `${clamp((rem / (RECONNECT_WINDOW_MS / 1000)) * 100, 0, 100).toFixed(1)}%`;
+      const stepsEl = named('rc-steps');
+      const idx = Math.max(0, (cur.attempt || 1) - 1);
+      stepsEl.innerHTML = RECONNECT_BACKOFF_MS.map((ms, i) => {
+        const cls = i === idx ? 'is-active' : i < idx ? 'is-done' : '';
+        const lbl = i === idx ? t('rc.trying') : i < idx ? t('rc.tried') : t('rc.standby');
+        return `<div class="eq-rc-step ${cls}"><span>${esc(t('rc.step', { n: i + 1, sec: (ms / 1000).toFixed(1) }))}</span><strong>${esc(lbl)}</strong></div>`;
+      }).join('');
+    };
+    paint();
+    if (!rcInterval) rcInterval = setInterval(paint, 120);
+  }
+
+  function renderLobbyAll() {
+    renderTopBar();
+    syncBotControls();
+    renderLanPanel();
+    renderGuestStage();
+    renderReconnectOverlay();
+    if (current === 'pause') renderPausePanel();
+  }
+
+  function setCapabilities(nextCaps) {
+    caps = { ...caps, ...nextCaps };
+    renderTopBar();
+  }
+
+  function setLobbyState(patch = {}) {
+    Object.assign(lobby, patch);
+    if (patch.sessionStatus && isGuestMode && !lobby.guestPrefilled) {
+      const saved = patch.sessionStatus.savedFriendProfile;
+      if (saved) {
+        lobby.guestNick = saved.name || '';
+        lobby.guestDye = Number.isInteger(saved.appearance) ? saved.appearance : 0;
+        lobby.guestPrefilled = true;
+      }
+    }
+    renderLobbyAll();
+  }
+
+  // --- Toast & 8s Undo Banner ---
+  let toastSeq = 0;
+  function toast(text, { dot = null, tone = 'd', ms = 3600 } = {}) {
+    const id = ++toastSeq;
+    const item = document.createElement('div');
+    item.className = `eq-toast eq-glass is-${tone}`;
+    item.dataset.toastId = String(id);
+    item.innerHTML = `${dot ? `<i class="eq-toast-dot" style="background:${esc(dot)}"></i>` : ''}<span>${esc(text)}</span>`;
+    toastLayer.append(item);
+    while (toastLayer.children.length > 4) toastLayer.firstElementChild.remove();
+    setTimeout(() => item.remove(), ms);
+  }
+
+  function clearUndoBanner() {
+    if (undoTimer) { clearInterval(undoTimer); undoTimer = null; }
+    undoLayer.replaceChildren();
+  }
+
+  function showUndoBanner(text, { actionLabel = t('main.undoReopen'), seconds = 8, onAction } = {}) {
+    clearUndoBanner();
+    let rem = seconds;
+    const bar = document.createElement('div');
+    bar.className = 'eq-undo-bar eq-glass';
+    bar.dataset.testid = 'undo-banner';
+    bar.innerHTML = `<div class="eq-undo-text"><strong data-eq="undo-sec">${rem}s</strong><span>${esc(text)}</span></div>
+      <button type="button" class="eq-pill-accent" data-testid="undo-action">${esc(actionLabel)}</button>`;
+    bar.querySelector('[data-testid="undo-action"]').addEventListener('click', () => {
+      clearUndoBanner();
+      onAction?.();
+    });
+    undoLayer.append(bar);
+    undoTimer = setInterval(() => {
+      rem -= 1;
+      if (rem <= 0) clearUndoBanner();
+      else setText(bar.querySelector('[data-eq="undo-sec"]'), `${rem}s`);
+    }, 1000);
+  }
+
+  function openConfirm({ title, body, keepLabel = t('confirm.keepLan'), confirmLabel = t('confirm.closeRoom'), onConfirm } = {}) {
+    pendingConfirm = onConfirm ?? null;
+    setText(named('confirm-title'), title);
+    setText(named('confirm-body'), body);
+    setText(test('confirm-keep'), keepLabel);
+    setText(test('confirm-ok'), confirmLabel);
+    if (!confirmDialog.open) confirmDialog.showModal();
+  }
+
+  function openSettings(open) {
+    const next = Boolean(open);
+    settingsDrawer.dataset.open = String(next);
+    settingsDrawer.setAttribute('aria-hidden', String(!next));
+  }
+
+  // --- Novice Front-60s FTUE ---
+  function clearOnboarding() {
+    for (const id of obTimers) clearTimeout(id);
+    obTimers = [];
+    obState.active = false;
+    obBanner.hidden = true;
+    obChecklist.hidden = true;
+  }
+
+  function startOnboarding() {
+    try {
+      if (localStorage.getItem(ONBOARDING_STORAGE_KEY) === 'done') return;
+      localStorage.setItem(ONBOARDING_STORAGE_KEY, 'done');
+    } catch { /* Proceed in-memory if storage blocked. */ }
+    clearOnboarding();
+    obState = { active: true, move: false, combat: false, swap: false };
+    setText(named('ob-move-key'), moveKeysLabel());
+    setText(named('ob-swap-key'), swapKeysLabel());
+    for (const row of obChecklist.querySelectorAll('.eq-ob-item')) row.classList.remove('is-done');
+    obBanner.hidden = false;
+    obChecklist.hidden = false;
+    obTimers.push(
+      setTimeout(() => { obBanner.hidden = true; }, 5000),
+      setTimeout(() => { obChecklist.hidden = true; obState.active = false; }, 20000),
+    );
+  }
+
+  function completeOnboardingStep(step) {
+    if (!obState.active || !['move', 'combat', 'swap'].includes(step) || obState[step]) return;
+    obState[step] = true;
+    const row = obChecklist.querySelector(`[data-ob-step="${step}"]`);
+    if (row) row.classList.add('is-done');
+    if (obState.move && obState.combat && obState.swap) {
+      obState.active = false;
+      obTimers.push(setTimeout(() => { obChecklist.hidden = true; }, 1800));
+    }
+  }
+
+  // --- Event wiring (all registered ONCE at createUI time — zero listener leaks!) ---
+  for (const button of mapButtons) {
+    button.addEventListener('click', () => {
+      if (button.dataset.map !== currentDistrict) onDistrict?.(button.dataset.map);
+    });
+  }
+  for (const button of lanMapButtons) {
+    button.addEventListener('click', () => {
+      if (button.dataset.lanMap !== currentDistrict) onDistrict?.(button.dataset.lanMap);
+    });
+  }
+  for (const button of pauseMapButtons) {
+    button.addEventListener('click', () => {
+      const id = button.dataset.pauseMap;
+      if (roomSession?.view?.host) {
+        lobby.pauseMapSelected = id;
+        renderPausePanel();
+      } else if (id !== currentDistrict) {
+        lobby.pauseMapOpen = false;
+        onDistrict?.(id);
+      }
+    });
+  }
+  test('room-confirm').addEventListener('click', () => {
+    if (roomSession?.view?.host && lobby.pauseMapSelected && lobby.pauseMapSelected !== currentDistrict) {
+      const target = lobby.pauseMapSelected;
+      lobby.pauseMapOpen = false;
+      lobby.pauseMapSelected = null;
+      onLanChangeMap?.(target);
+    }
+  });
+
+  modeSlot.addEventListener('click', (e) => {
+    const modeBtn = e.target.closest('[data-mode]');
+    if (modeBtn) {
+      onModeChange?.(modeBtn.dataset.mode);
+      return;
+    }
+    if (e.target.closest('[data-testid="web-lan-info"]')) {
+      if (!webLanDialog.open) webLanDialog.showModal();
+    }
+  });
+  test('web-lan-close').addEventListener('click', () => webLanDialog.close());
+
+  named('topbar-lan-jump').addEventListener('click', () => {
+    onModeChange?.('lan');
+    onLanTabChange?.('host');
+  });
+  named('topbar-copy').addEventListener('click', () => copyInviteText(lobby.lanStatus.invite));
+  test('lan-copy-invite').addEventListener('click', () => copyInviteText(lobby.lanStatus.invite));
+  test('lan-tab-host').addEventListener('click', () => onLanTabChange?.('host'));
+  test('lan-tab-join').addEventListener('click', () => onLanTabChange?.('join'));
+  test('lan-open-invite').addEventListener('click', () => onLanOpenInvite?.());
+  test('lan-help-toggle').addEventListener('click', () => { lobby.helpOpen = !lobby.helpOpen; renderLanPanel(); });
+  test('lan-cfg-toggle').addEventListener('click', () => { lobby.cfgOpen = !lobby.cfgOpen; renderLanPanel(); });
+  test('lan-cycle-nic').addEventListener('click', () => {
+    if (!lobby.nics.length) return;
+    const idx = lobby.nics.findIndex((n) => n.address === lobby.lanStatus.address);
+    const next = lobby.nics[(idx + 1) % lobby.nics.length];
+    if (next) onLanSwitchNic?.(next.address);
+  });
+  test('lan-nic-select').addEventListener('change', (e) => {
+    if (e.target.value) onLanSwitchNic?.(e.target.value);
+  });
+  named('lan-pwd-form').addEventListener('submit', (e) => {
+    e.preventDefault();
+    const input = test('room-password');
+    const val = input.value;
+    onLanSetPassword?.(val);
+    input.value = '';
+  });
+  test('room-clear-password').addEventListener('click', () => {
+    test('room-password').value = '';
+    onLanSetPassword?.('');
+  });
+  test('lan-close-invite').addEventListener('click', () => onLanCloseInvite?.());
+  test('room-disconnect').addEventListener('click', () => onLanDisconnectAll?.());
+  test('lan-start').addEventListener('click', () => {
+    clearFeedback();
+    onLanStartMatch?.(currentDistrict);
+  });
+  test('lan-roster').addEventListener('click', (e) => {
+    const kick = e.target.closest('[data-kick-id]');
+    if (kick) onLanKick?.(kick.dataset.kickId);
+  });
+
+  function applyBotConfig({ botCount: nextCount, botDifficulty: nextDiff, scope }) {
+    const currentCount = scope === 'lan' && lobby.room?.botCount !== undefined
+      ? normalizeBotCount(lobby.room.botCount) : normalizeBotCount(settings.botCount);
+    const currentDiff = scope === 'lan' && lobby.room?.botDifficulty !== undefined
+      ? normalizeBotDifficulty(lobby.room.botDifficulty) : normalizeBotDifficulty(settings.botDifficulty);
+    const botCount = nextCount !== undefined ? normalizeBotCount(nextCount) : currentCount;
+    const botDifficulty = nextDiff !== undefined ? normalizeBotDifficulty(nextDiff) : currentDiff;
+    const changed = botCount !== settings.botCount || botDifficulty !== settings.botDifficulty ||
+      (scope === 'lan' && lobby.room && (botCount !== lobby.room.botCount || botDifficulty !== lobby.room.botDifficulty));
+    if (!changed) return;
+    settings.botCount = botCount;
+    settings.botDifficulty = botDifficulty;
+    saveSettings(settings);
+    syncBotControls();
+    if (scope === 'lan') renderLanPanel();
+    onBotConfig?.({ botCount, botDifficulty, scope });
+  }
+  for (const scope of ['solo', 'lan']) {
+    const bar = test(`${scope}-bot-config`);
+    if (!bar) continue;
+    bar.addEventListener('click', (e) => {
+      const diffBtn = e.target.closest('[data-bot-diff]');
+      if (diffBtn && !diffBtn.disabled) {
+        applyBotConfig({ botDifficulty: diffBtn.dataset.botDiff, scope });
+        return;
+      }
+      const stepBtn = e.target.closest('[data-bot-step]');
+      if (stepBtn && !stepBtn.disabled) {
+        const base = scope === 'lan' && lobby.room?.botCount !== undefined
+          ? normalizeBotCount(lobby.room.botCount) : normalizeBotCount(settings.botCount);
+        applyBotConfig({ botCount: base + Number(stepBtn.dataset.botStep), scope });
+      }
+    });
+    const range = test(`${scope}-bot-range`);
+    range?.addEventListener('input', () => {
+      applyBotConfig({ botCount: Number(range.value), scope });
+    });
+  }
+
+  // Desktop Join / Waiting delegation
+  named('lan-join-body').addEventListener('submit', (e) => {
+    if (!e.target.matches('[data-eq="dg-join-form"]')) return;
+    e.preventDefault();
+    const inv = named('lan-join-body').querySelector('[data-testid="dg-invite"]');
+    const nick = named('lan-join-body').querySelector('[data-testid="dg-nick"]');
+    const pwd = named('lan-join-body').querySelector('[data-testid="dg-password"]');
+    if (inv) lobby.dgInvite = inv.value.trim();
+    if (nick) { lobby.dgNick = nick.value.trim() || defaultNickForLocale(); writeSavedDesktopNick(lobby.dgNick); }
+    if (pwd) lobby.dgPassword = pwd.value;
+    onDesktopGuestConnect?.({
+      address: lobby.dgInvite,
+      name: lobby.dgNick,
+      appearance: lobby.dgDye,
+      password: pwd ? lobby.dgPassword : undefined,
+    });
+    if (pwd) { pwd.value = ''; lobby.dgPassword = ''; }
+  });
+  named('lan-join-body').addEventListener('click', (e) => {
+    const dyeBtn = e.target.closest('[data-dg-dye]');
+    if (dyeBtn) {
+      lobby.dgDye = Number(dyeBtn.dataset.dgDye);
+      writeSavedDesktopDye(lobby.dgDye);
+      if (lobby.desktopGuestState === 'waiting') onProfileUpdate?.({ appearance: lobby.dgDye });
+      renderLanJoinBody();
+      return;
+    }
+    if (e.target.closest('[data-testid="dg-leave"]')) { onDesktopGuestLeave?.(); return; }
+    if (e.target.closest('[data-eq="wait-open-bp"]')) { openBackpackModal(); return; }
+    if (e.target.closest('[data-eq="wait-open-set"]')) { openSettings(true); return; }
+  });
+  named('lan-join-body').addEventListener('input', (e) => {
+    if (e.target.matches('[data-testid="dg-invite"]')) { lobby.dgInvite = e.target.value; lobby.joinError = ''; }
+    else if (e.target.matches('[data-testid="dg-nick"]')) { lobby.dgNick = e.target.value; writeSavedDesktopNick(e.target.value); }
+    else if (e.target.matches('[data-testid="dg-password"]')) { lobby.dgPassword = e.target.value; }
+    else if (e.target.matches('[data-testid="dg-wait-nick"]')) {
+      lobby.dgNick = e.target.value;
+      writeSavedDesktopNick(e.target.value);
+      clearTimeout(profileDebounce);
+      const val = e.target.value.trim();
+      if (val) profileDebounce = setTimeout(() => onProfileUpdate?.({ name: val }), 250);
+    }
+  });
+
+  // Browser Guest stage delegation
+  guestStage.addEventListener('submit', (e) => {
+    if (!e.target.matches('[data-eq="guest-join-form"]')) return;
+    e.preventDefault();
+    const nickEl = guestStage.querySelector('[data-testid="lan-name"]');
+    const pwdEl = guestStage.querySelector('[data-testid="lan-password"]');
+    if (nickEl) lobby.guestNick = nickEl.value.trim();
+    const pwd = pwdEl ? pwdEl.value : undefined;
+    if (pwdEl) { pwdEl.value = ''; lobby.guestPassword = ''; }
+    onGuestJoin?.({ name: lobby.guestNick, appearance: lobby.guestDye, password: pwd });
+  });
+  guestStage.addEventListener('click', (e) => {
+    const dyeBtn = e.target.closest('[data-guest-dye]');
+    if (dyeBtn) {
+      lobby.guestDye = Number(dyeBtn.dataset.guestDye);
+      if (lobby.room?.phase === 'menu') onProfileUpdate?.({ appearance: lobby.guestDye });
+      renderGuestStage();
+      return;
+    }
+    if (e.target.closest('[data-testid="lan-retry"]')) { onGuestRetry?.(); return; }
+    if (e.target.closest('[data-testid="guest-fallback-solo"]')) { onGuestFallbackSolo?.(); return; }
+    if (e.target.closest('[data-testid="lan-leave"]')) { onGuestLeave?.(); return; }
+    if (e.target.closest('[data-eq="wait-open-bp"]')) { openBackpackModal(); return; }
+    if (e.target.closest('[data-eq="wait-open-set"]')) { openSettings(true); return; }
+  });
+  guestStage.addEventListener('input', (e) => {
+    if (e.target.matches('[data-testid="lan-name"]')) lobby.guestNick = e.target.value;
+    else if (e.target.matches('[data-testid="lan-password"]')) lobby.guestPassword = e.target.value;
+    else if (e.target.matches('[data-testid="guest-wait-nick"]')) {
+      lobby.guestNick = e.target.value;
+      clearTimeout(profileDebounce);
+      const val = e.target.value.trim();
+      if (val) profileDebounce = setTimeout(() => onProfileUpdate?.({ name: val }), 250);
+    }
+  });
+
+  // Ready gate click (entire backdrop or button enters battle)
+  test('ready-gate').addEventListener('click', (e) => {
+    if (e.target.closest('[data-eq-action="lobby"]')) return;
+    clearFeedback();
+    onStart?.();
+  });
+
+  // Pause menu handlers
+  test('pause-copy-invite').addEventListener('click', () => {
+    if (lobby.lanStatus.hosting) copyInviteText(lobby.lanStatus.invite);
+    else onLanOpenInvite?.();
+  });
+  test('pause-backpack').addEventListener('click', () => openBackpackModal());
+  test('pause-settings').addEventListener('click', () => openSettings(true));
+  test('pause-map-toggle').addEventListener('click', () => {
+    lobby.pauseMapOpen = !lobby.pauseMapOpen;
+    if (!lobby.pauseMapOpen) lobby.pauseMapSelected = null;
+    renderPausePanel();
+  });
+  test('pause-room-toggle').addEventListener('click', () => {
+    lobby.pauseCfgOpen = !lobby.pauseCfgOpen;
+    renderPausePanel();
+  });
+  named('pause-room-body').addEventListener('submit', (e) => {
+    if (!e.target.matches('[data-eq="pause-pwd-form"]')) return;
+    e.preventDefault();
+    const inp = named('pause-room-body').querySelector('[data-testid="pause-room-password"]');
+    if (!inp) return;
+    onLanSetPassword?.(inp.value);
+    inp.value = '';
+  });
+  named('pause-room-body').addEventListener('click', (e) => {
+    if (e.target.closest('[data-testid="pause-clear-password"]')) { onLanSetPassword?.(''); return; }
+    if (e.target.closest('[data-testid="pause-close-invite"]')) { onLanCloseInvite?.(); return; }
+    if (e.target.closest('[data-testid="pause-open-invite"]')) { onLanOpenInvite?.(); return; }
+    if (e.target.closest('[data-testid="pause-disconnect"]')) { onLanDisconnectAll?.(); return; }
+    const kick = e.target.closest('[data-kick-id]');
+    if (kick) onLanKick?.(kick.dataset.kickId);
+  });
+  named('pause-room-body').addEventListener('change', (e) => {
+    if (e.target.matches('[data-testid="pause-nic-select"]') && e.target.value) onLanSwitchNic?.(e.target.value);
+  });
+  test('pause-return-room').addEventListener('click', () => onLanReturnToLobby?.());
+  test('pause-to-solo').addEventListener('click', () => onLanToSolo?.('pause'));
+
+  // Results extra buttons
+  test('results-return-room').addEventListener('click', () => onLanReturnToLobby?.());
+  test('results-to-solo').addEventListener('click', () => onLanToSolo?.('results'));
+  test('cancel-reconnect').addEventListener('click', () => onCancelReconnect?.());
+
+  // Top bar & Settings Drawer & Confirm Dialog
+  function openBackpackModal() {
+    openSettings(false);
+    backpack(true, primary);
+  }
+  test('open-backpack').addEventListener('click', openBackpackModal);
+  test('loadout-change').addEventListener('click', openBackpackModal);
+  test('open-settings').addEventListener('click', () => openSettings(settingsDrawer.dataset.open !== 'true'));
+  test('close-settings').addEventListener('click', () => openSettings(false));
+  settingsDrawer.addEventListener('click', (e) => {
+    if (e.target === settingsDrawer) openSettings(false);
+  });
+  test('confirm-keep').addEventListener('click', () => { pendingConfirm = null; confirmDialog.close(); });
+  test('confirm-ok').addEventListener('click', () => {
+    const fn = pendingConfirm;
+    pendingConfirm = null;
+    confirmDialog.close();
+    fn?.();
+  });
+
+  for (const menuBtn of shell.querySelectorAll('[data-eq-action="menu"]')) {
+    menuBtn.addEventListener('click', () => onMenu?.());
+  }
+
+  // Delegated EN/ZH toggle (top bar + guest cards) and Settings Language selector
+  shell.addEventListener('click', (e) => {
+    const langBtn = e.target.closest('[data-lang-pick]');
+    if (!langBtn) return;
+    setLocale(langBtn.dataset.langPick);
+  });
+  const languageSelect = test('language');
+  if (languageSelect) {
+    languageSelect.value = getLocale();
+    languageSelect.addEventListener('change', () => {
+      setLocale(languageSelect.value);
+    });
+  }
 
   document.addEventListener('mousemove', (event) => {
     if (!scopeActive) return;
@@ -638,39 +2084,36 @@ export function createUI(root, { district = 'cyber', lan = false, onLobby, onDis
   }, { passive: true });
 
   function setDistrict(id) {
-    const info = districtInfo(id);
-    const [title, subtitle] = info.en.split(' ');
+    const info = localizedDistrict(id);
     currentDistrict = shell.dataset.district = info.id;
     lastState = null;
     radarTime = -Infinity;
     setText(find('.eq-radar-label span'), info.radar);
-    radar.setAttribute('aria-label', info.radar.replace(/图$/, '') + '雷达');
+    radar.setAttribute('aria-label', t('hud.radarAria', { name: info.radar.replace(/图$/, '') }));
     setText(find('.eq-radar-caption span'), `${info.code}·${info.number}`);
-    setText(find('.eq-brand strong'), info.name);
-    setText(find('.eq-brand span'), info.en);
-    chapter.innerHTML = `<span>${info.number}</span><i></i><span>${info.chapter}</span>`;
-    const hero = find('.eq-hero');
-    hero.setAttribute('aria-label', info.en);
-    hero.innerHTML = `${title}<span>${subtitle}<span class="eq-title-stop">.</span></span>`;
-    find('.eq-hero-cn').innerHTML = `<i></i> ${[...info.name].join(' ')} <span>·</span> ${lan ? '联机死斗' : '单机死斗'}`;
-    find('[data-eq-panel="start"] .eq-description').innerHTML =
-      `${lan ? '与同一房间的玩家对战。' : info.description}<span>淘汰得分，阵亡后自动重生。</span>`;
-    find('.eq-footer-id').innerHTML = `${info.name} <i></i> ${info.code} / ${info.number}`;
+    chapter.innerHTML = `<span>${info.number}</span><i></i><span>${esc(info.chapter)}</span>`;
+    setText(named('district-name'), info.name);
+    setText(named('district-en'), isEnglish() ? `${info.code} // ${info.number}` : info.en);
+    setText(named('solo-desc'), legacyLan ? t('solo.legacyDesc') : info.description);
+    find('.eq-footer-id').innerHTML = `${esc(info.name)} <i></i> ${info.code} / ${info.number}`;
     setText(backpackDialog.querySelector('.eq-eyebrow'), `${info.code} / ${info.number} · FIELD LOADOUT`);
-    if (test('lan-entry')) test('lan-entry').href = '/?lan=1&map=' + currentDistrict;
     for (const button of mapButtons) {
       const selected = button.dataset.map === currentDistrict;
       button.setAttribute('aria-pressed', String(selected));
-      button.querySelector('span').hidden = !selected;
+      const cur = button.querySelector('.eq-mcard-cur');
+      if (cur) cur.hidden = !selected;
     }
+    renderLanPanel();
+    renderGuestStage();
+    if (current === 'pause') renderPausePanel();
+    if (current === 'results') setText(named('results-map-label'), info.name);
   }
-  setDistrict(district);
 
   const quality = test('quality');
   quality.value = settings.quality;
   quality.addEventListener('change', () => {
-    if(roomSession?.video){
-      if(quality.value==='fast')onQuality('fast');
+    if (roomSession?.video) {
+      if (quality.value === 'fast') onQuality?.('fast');
       return;
     }
     settings.quality = quality.value;
@@ -683,6 +2126,12 @@ export function createUI(root, { district = 'cyber', lan = false, onLobby, onDis
     settings.frameRate = frameRate.value;
     saveSettings(settings);
   });
+  const killFx = test('kill-fx');
+  killFx.value = settings.killFxQuality;
+  killFx.addEventListener('change', () => {
+    settings.killFxQuality = killFx.value;
+    saveSettings(settings);
+  });
   const autoRezoom = test('auto-rezoom');
   autoRezoom.value = settings.autoRezoom ? 'on' : 'off';
   autoRezoom.addEventListener('change', () => {
@@ -691,16 +2140,17 @@ export function createUI(root, { district = 'cyber', lan = false, onLobby, onDis
   });
   const autoOption = quality.querySelector('option[value="auto"]');
   function setAutoQuality(pick) {
-    const name = { ultra: '极清 2K 超采样', high: '极清', balanced: '均衡', fast: '流畅' }[pick];
-    autoOption.textContent = name ? `自动（当前：${name}）` : '自动（推荐）';
+    lastAutoQuality = pick ?? null;
+    const nameKey = { ultra: 'settings.q.ultra', high: 'settings.q.high', balanced: 'settings.q.balanced', fast: 'settings.q.fast' }[pick];
+    autoOption.textContent = nameKey ? t('settings.q.autoPick', { name: t(nameKey) }) : t('settings.q.auto');
   }
   const crosshairStyle = test('crosshair-style');
   const crosshairStyleKey = 'ember-quay.crosshair-style';
-  try { if (localStorage.getItem(crosshairStyleKey) === 'dot') crosshairStyle.value = 'dot'; } catch { /* Storage may be unavailable. */ }
+  try { if (localStorage.getItem(crosshairStyleKey) === 'dot') crosshairStyle.value = 'dot'; } catch {}
   cross.dataset.shape = crosshairStyle.value;
   crosshairStyle.addEventListener('change', () => {
     cross.dataset.shape = crosshairStyle.value;
-    try { localStorage.setItem(crosshairStyleKey, crosshairStyle.value); } catch { /* Keep the live choice. */ }
+    try { localStorage.setItem(crosshairStyleKey, crosshairStyle.value); } catch {}
   });
   for (const [key, handler, format] of [
     ['volume', onVolume, (x) => `${Math.round(x * 100)}%`],
@@ -724,130 +2174,107 @@ export function createUI(root, { district = 'cyber', lan = false, onLobby, onDis
   }
 
   function paintBindings() {
-    for (const [node, actions] of bindingHints) {
+    for (const node of shell.querySelectorAll('[data-bindings]')) {
+      const actions = node.dataset.bindings.split(' ');
       setText(node, actions.map((action) => keyLabel(settings.bindings[action])).join(' '));
     }
+    setText(named('strip-move'), moveKeysLabel());
+    setText(named('strip-swap'), swapKeysLabel());
+    setText(named('ob-move-key'), moveKeysLabel());
+    setText(named('ob-swap-key'), swapKeysLabel());
     for (const button of bindingButtons) {
       button.classList.toggle('is-editing', button.dataset.bindAction === editing);
     }
     cancelBinding.hidden = !editing;
     swapBinding.hidden = !conflict;
-  }
-
-  function bindingMessage(text, warning = false) {
-    setText(bindingStatus, text);
-    bindingStatus.classList.toggle('is-warning', warning);
-  }
-
-  function endBinding(text, restoreFocus = true) {
-    const action = editing;
-    editing = conflict = null;
-    paintBindings();
-    bindingMessage(text);
-    if (restoreFocus && action) {
-      bindingButtons.find((button) => button.dataset.bindAction === action)?.focus();
+    bindingStatus.classList.toggle('is-warning', Boolean(conflict));
+    if (conflict) {
+      setText(bindingStatus, t('bind.conflict', { key: keyLabel(conflict.code), action: bindingLabel(conflict.other) }));
+    } else if (editing) {
+      setText(bindingStatus, t('bind.prompt', { action: bindingLabel(editing) }));
+    } else {
+      setText(bindingStatus, '');
     }
+    renderGuestStage();
   }
-
-  for (const button of bindingButtons) button.addEventListener('click', () => {
-    editing = button.dataset.bindAction;
+  function stopBinding() {
+    editing = null;
     conflict = null;
     paintBindings();
-    bindingMessage(`正在设置「${BINDING_LABELS[editing]}」：请按下新键，或按 Esc 取消。`);
-    button.focus();
-  });
-  test('edit-bindings').addEventListener('click', () => bindingDialog.showModal());
-  named('close-bindings').addEventListener('click', () => bindingDialog.close());
-  bindingDialog.addEventListener('close', () => endBinding('请选择要修改的键位。', false));
+  }
+  function openBindingsDialog() {
+    openSettings(false);
+    stopBinding();
+    if (!bindingDialog.open) bindingDialog.showModal();
+  }
+  test('edit-bindings').addEventListener('click', openBindingsDialog);
+  named('drawer-bindings').addEventListener('click', openBindingsDialog);
+  named('close-bindings').addEventListener('click', () => { stopBinding(); bindingDialog.close(); });
   bindingDialog.addEventListener('cancel', (event) => {
     if (!editing) return;
     event.preventDefault();
-    endBinding('已取消，未修改键位。');
+    stopBinding();
   });
-  cancelBinding.addEventListener('click', () => endBinding('已取消，未修改键位。'));
+  bindingDialog.addEventListener('close', stopBinding);
+  for (const button of bindingButtons) {
+    button.addEventListener('click', () => {
+      editing = button.dataset.bindAction;
+      conflict = null;
+      paintBindings();
+    });
+  }
+  cancelBinding.addEventListener('click', stopBinding);
+  swapBinding.addEventListener('click', () => {
+    if (!conflict) return;
+    const { action, other, code } = conflict;
+    settings.bindings[other] = settings.bindings[action];
+    settings.bindings[action] = code;
+    saveSettings(settings);
+    stopBinding();
+  });
   named('reset-bindings').addEventListener('click', () => {
     Object.assign(settings.bindings, DEFAULT_BINDINGS);
     saveSettings(settings);
-    endBinding('已恢复默认键位。', false);
+    stopBinding();
   });
-  swapBinding.addEventListener('click', () => {
-    if (!editing || !conflict) return;
-    [settings.bindings[editing], settings.bindings[conflict]] = [settings.bindings[conflict], settings.bindings[editing]];
-    saveSettings(settings);
-    endBinding(`已交换「${BINDING_LABELS[editing]}」和「${BINDING_LABELS[conflict]}」的键位。`);
-  });
-  bindingDialog.addEventListener('keydown', (event) => {
-    if (!editing || event.isComposing) return;
-    const { code } = event;
-    // Do not intercept browser shortcuts; a standalone Control key can itself be bound.
-    const controlKey = code === 'ControlLeft' || code === 'ControlRight';
-    if (event.altKey || event.metaKey || (event.ctrlKey && !controlKey)) return;
-    // During conflict resolution, keep keyboard navigation and button activation available.
-    if (conflict && !event.repeat && ['Tab', 'Enter', 'NumpadEnter', 'Space'].includes(code)) return;
+  window.addEventListener('keydown', (event) => {
+    if (!editing || !bindingDialog.open) return;
     event.preventDefault();
-    event.stopPropagation();
+    event.stopImmediatePropagation();
     if (event.repeat) return;
-    if (code === 'Escape') {
-      endBinding('已取消，未修改键位。');
-      return;
-    }
-    const taken = Object.keys(settings.bindings).find((action) => action !== editing && settings.bindings[action] === code);
-    if ((isBindingCode(code) && !isBindingCode(code, editing)) || (taken && !isBindingCode(settings.bindings[editing], taken))) {
+    if (event.code === 'Escape') { stopBinding(); return; }
+    if (!isBindingCode(event.code)) {
       conflict = null;
       paintBindings();
-      bindingMessage('主键区 1 / 2 在背包内用于选枪，请为背包选择其他按键。', true);
+      bindingStatus.classList.add('is-warning');
+      setText(bindingStatus, t('bind.invalid'));
       return;
     }
-    if (!isBindingCode(code)) {
-      if (!conflict) bindingMessage('此键或组合键不可绑定，请换一个键。', true);
-      return;
-    }
-    if (taken) {
-      conflict = taken;
+    const other = Object.keys(BINDING_LABELS).find((action) => action !== editing && settings.bindings[action] === event.code);
+    if (other) {
+      conflict = { action: editing, other, code: event.code };
       paintBindings();
-      bindingMessage(`${keyLabel(code)} 已用于「${BINDING_LABELS[taken]}」。按其他键重试，或选择交换键位。`, true);
-      swapBinding.focus();
       return;
     }
-    settings.bindings[editing] = code;
+    settings.bindings[editing] = event.code;
     saveSettings(settings);
-    endBinding(`已将「${BINDING_LABELS[editing]}」设为 ${keyLabel(code)}。`);
+    stopBinding();
   }, true);
-  endBinding('请选择要修改的键位。', false);
 
-  const clearKillBadgeMotion = () => {
-    for (const anim of badgeAnims) {
-      try { anim.cancel(); } catch { /* Animation already ended. */ }
-    }
-    badgeAnims = [];
-    killBadge.classList.remove('is-active', 'is-holding', 'is-double-ring');
-    killBadgeParticles.replaceChildren();
-  };
-
-  // Start the hold only once the entrance was presented. Wall-clock timers
-  // can expire before the first paint during a long WebGL frame.
-  killBadge.addEventListener('animationend', event => {
-    if (event.target !== killBadge || killBadge.hidden) return;
-    if (event.animationName === 'eq-kb-enter' || event.animationName === 'eq-kb-enter-reduced') {
-      killBadge.classList.add('is-holding');
-    } else if (killBadge.classList.contains('is-holding') &&
-        (event.animationName === 'eq-kb-exit' || event.animationName === 'eq-kb-exit-reduced')) {
-      clearKillBadgeMotion();
-      killBadge.hidden = true;
-      killBadge.dataset.active = 'false';
+  // Close settings drawer on Escape when open outside dialogs
+  window.addEventListener('keydown', (event) => {
+    if (event.code === 'Escape' && settingsDrawer.dataset.open === 'true' && !bindingDialog.open && !backpackDialog.open && !confirmDialog.open && !updatesDialog.open) {
+      event.preventDefault();
+      openSettings(false);
     }
   });
 
+  function clearKillBadgeMotion() {
+    killBadgeEngine.clearMotion();
+  }
+
   function resetKillBadge() {
-    clearKillBadgeMotion();
-    killStreak = 0;
-    killBadge.hidden = true;
-    killBadge.dataset.streak = '0';
-    killBadge.dataset.headshot = 'false';
-    killBadge.dataset.weapon = 'rifle';
-    killBadge.dataset.killType = 'normal';
-    killBadge.dataset.tier = '1';
-    killBadge.dataset.active = 'false';
+    killBadgeEngine.reset();
   }
 
   const clearFeedback = () => {
@@ -858,6 +2285,7 @@ export function createUI(root, { district = 'cyber', lan = false, onLobby, onDis
     hitPulse?.cancel();
     damage.classList.remove('is-active');
   };
+
   test('start').addEventListener('click', () => {
     clearFeedback();
     onStart?.();
@@ -866,19 +2294,34 @@ export function createUI(root, { district = 'cyber', lan = false, onLobby, onDis
   for (const button of shell.querySelectorAll('[data-eq-action="restart"]')) {
     button.addEventListener('click', () => {
       clearFeedback();
-      onRestart?.();
+      if (roomSession?.view?.host) onLanStartMatch?.(currentDistrict);
+      else onRestart?.();
     });
   }
-
   for (const button of shell.querySelectorAll('[data-eq-action="lobby"]')) {
     button.addEventListener('click', () => onLobby?.());
   }
 
-  const requestCloseBackpack = () => onCloseBackpack?.();
+  const requestCloseBackpack = () => {
+    const fromLobby = !matchScreen(current);
+    if (fromLobby) {
+      if (backpackDialog.open) backpackDialog.close();
+      onCloseBackpack?.({ fromLobby: true });
+    } else {
+      onCloseBackpack?.({ fromLobby: false });
+    }
+  };
   test('backpack-close').addEventListener('click', requestCloseBackpack);
-  for (const { kind, button } of primaryCards) button.addEventListener('click', () => onPrimary?.(kind));
+  for (const { kind, button } of primaryCards) {
+    button.addEventListener('click', () => {
+      const fromLobby = !matchScreen(current);
+      setPrimary(kind);
+      onPrimary?.(kind, { fromLobby });
+    });
+  }
+
   function paintStyles() {
-    setText(sidearmName, getStyleMeta('pistol', styles.pistol).name);
+    setText(sidearmName, localizedStyleMeta('pistol', styles.pistol).name);
     pistolArmoryLink.setAttribute('href', `./armory.html?category=pistol&view=orbit&pistol=${styles.pistol}`);
     for (const button of styleButtons) {
       button.setAttribute('aria-pressed', String(styles[button.dataset.styleCat] === button.dataset.styleId));
@@ -888,6 +2331,9 @@ export function createUI(root, { district = 'cyber', lan = false, onLobby, onDis
       const active = Boolean(preset && Object.entries(preset.styles).every(([key, value]) => styles[key] === value));
       button.setAttribute('aria-pressed', String(active));
     }
+    updateLoadoutChip();
+    renderGuestStage();
+    renderLanJoinBody();
   }
   function applyStyleChange(next) {
     Object.assign(styles, saveStyles(next));
@@ -917,6 +2363,8 @@ export function createUI(root, { district = 'cyber', lan = false, onLobby, onDis
     });
   }
   paintStyles();
+  paintBackpackSelection();
+
   backpackDialog.addEventListener('cancel', (event) => {
     event.preventDefault();
     requestCloseBackpack();
@@ -940,21 +2388,25 @@ export function createUI(root, { district = 'cyber', lan = false, onLobby, onDis
       const option = primaryCards.find((item) => code === item.code);
       if (!option) return;
       event.preventDefault();
-      if (!event.repeat) onPrimary?.(option.kind);
+      if (!event.repeat) {
+        const fromLobby = !matchScreen(current);
+        setPrimary(option.kind);
+        onPrimary?.(option.kind, { fromLobby });
+      }
     }
   }, true);
 
   function backpack(open, next = primary) {
-    if (!open || !matchScreen(current)) {
+    if (!open) {
       if (backpackDialog.open) backpackDialog.close();
     } else {
       primary = next === 'sniper' ? 'sniper' : 'rifle';
-      for (const { kind, button } of primaryCards) {
-        const active = kind === primary;
-        button.setAttribute('aria-pressed', String(active));
-        setText(button.querySelector('.eq-primary-status > span'), active ? '已装配' : '选用');
-      }
+      paintBackpackSelection();
       paintStyles();
+      const desc = find('#eq-backpack-description');
+      setText(desc, matchScreen(current) && isMultiplayerLive()
+        ? t('bp.descLive')
+        : t('bp.desc'));
       if (!backpackDialog.open) {
         backpackDialog.showModal();
         primaryCards.find(({ kind }) => kind === primary)?.button.focus({ preventScroll: true });
@@ -963,25 +2415,22 @@ export function createUI(root, { district = 'cyber', lan = false, onLobby, onDis
     if (lastState && matchScreen(current)) update(lastState);
   }
 
-  function setText(node, value) {
-    const text = String(value ?? '');
-    if (node.textContent !== text) node.textContent = text;
-  }
-
   function rankedRows(rows = []) {
     return [...rows].sort((a, b) => (b.kills ?? 0) - (a.kills ?? 0) || (a.deaths ?? 0) - (b.deaths ?? 0));
   }
 
   function paintBoard(rows) {
     const ranked = rankedRows(rows);
-    const signature = JSON.stringify(ranked.map((row) => [row.name, row.kills, row.deaths, row.isPlayer, row.role, row.connected]));
+    const hasLanCols = Boolean(roomSession || legacyLan);
+    const signature = JSON.stringify([getLocale(), hasLanCols, ranked.map((row) => [row.name, row.kills, row.deaths, row.isPlayer, row.role, row.connected])]);
     if (signature === boardKey) return;
     boardKey = signature;
     tbody.replaceChildren(...ranked.map((row, i) => {
       const tr = document.createElement('tr');
       tr.classList.toggle('eq-player-row', Boolean(row.isPlayer));
-      const name = row.connected === false ? `${row.name}（掉线）` : row.name;
-      for (const value of [String(i + 1).padStart(2, '0'), name, ...(lan ? [row.role] : []), row.kills ?? 0, row.deaths ?? 0]) {
+      const disp = displayActorName(row.name);
+      const name = row.connected === false ? `${disp}${t('hud.offlineSuffix')}` : disp;
+      for (const value of [String(i + 1).padStart(2, '0'), name, ...(hasLanCols ? [displayRole(row.role)] : []), row.kills ?? 0, row.deaths ?? 0]) {
         const td = document.createElement('td');
         setText(td, value);
         tr.append(td);
@@ -1049,100 +2498,136 @@ export function createUI(root, { district = 'cyber', lan = false, onLobby, onDis
     ctx.restore();
   }
 
-  let roomSession;
+  function restoreQualityOptions() {
+    quality.querySelector('[value="stream"]')?.remove();
+    for (const option of quality.options) option.hidden = false;
+    quality.querySelector('[value="fast"]').textContent = t('settings.q.fast');
+    setText(named('quality-label'), t('settings.quality'));
+    quality.value = settings.quality;
+  }
+
   function localRendering() {
     quality.querySelector('[value="stream"]')?.remove();
-    for(const option of quality.options)option.hidden=false;
-    quality.querySelector('[value="fast"]').textContent='流畅';
-    // This session's fallback must not overwrite the solo preset.
-    quality.value='fast';
+    for (const option of quality.options) option.hidden = false;
+    quality.querySelector('[value="fast"]').textContent = t('settings.q.fast');
+    setText(named('quality-label'), t('settings.quality'));
+    // This session's video fallback must not overwrite the solo preset.
+    quality.value = 'fast';
   }
+
+  function syncQualityLabels() {
+    setAutoQuality(lastAutoQuality);
+    const optUltra = quality.querySelector('[value="ultra"]');
+    const optHigh = quality.querySelector('[value="high"]');
+    const optBalanced = quality.querySelector('[value="balanced"]');
+    const optFast = quality.querySelector('[value="fast"]');
+    const optStream = quality.querySelector('[value="stream"]');
+    if (optUltra) optUltra.textContent = t('settings.q.ultra');
+    if (optHigh) optHigh.textContent = t('settings.q.high');
+    if (optBalanced) optBalanced.textContent = t('settings.q.balanced');
+    if (optStream) {
+      optStream.textContent = t('guest.hostRender');
+      if (optFast) optFast.textContent = t('guest.localRenderLowLat');
+      setText(named('quality-label'), t('settings.renderMode'));
+    } else {
+      if (optFast) optFast.textContent = t('settings.q.fast');
+      setText(named('quality-label'), t('settings.quality'));
+    }
+  }
+
   function setRoom(session) {
     roomSession = session;
-    if(session?.video){
-      quality.prepend(new Option('房主渲染（视频）','stream'));
-      quality.value='stream';
-      for(const option of quality.options)option.hidden=!['stream','fast'].includes(option.value);
-      quality.querySelector('[value="fast"]').textContent='切换到本机流畅';
-    }else if(session?.localVideoFallback)localRendering();
-    lan = Boolean(session);
-    if (lan) shell.dataset.room = session.view?.host ? 'host' : 'friend';
-    else delete shell.dataset.room;
-    shell.inert = lan;
-    clearFeedback();
-    const pause = find('[data-eq-panel="pause"]');
-    for (const node of shell.querySelectorAll('.eq-district, .eq-lan-entry, [data-eq-action="restart"], [data-eq-action="menu"]')) node.hidden = lan;
-    for (const node of shell.querySelectorAll('[data-eq-action="lobby"]')) node.textContent = '离开房间';
-    test('start').querySelector('span').lastChild.textContent = lan ? ' 进入对局' : ' 开始对局';
-    setText(find('.eq-clock .eq-eyebrow'), lan ? '联机死斗' : '个人死斗');
-    setText(find('.eq-mast-tag strong'), lan ? 'LAN 对战' : '本地对局');
-    setText(find('.eq-mast-tag span'), lan ? 'LOCAL NETWORK' : 'OFFLINE / PC');
-    find('.eq-shortcuts').lastChild.textContent = lan ? ' 对局菜单' : ' 暂停';
-    pause.querySelector('h1').firstChild.textContent = lan ? '对局菜单' : '对局暂停';
-    if (!lan) setText(pause.querySelector('p'), '点击继续对局以重新锁定鼠标。');
-    if (board.classList.contains('eq-board-lan') !== lan) {
-      board.classList.toggle('eq-board-lan', lan);
-      const row = board.querySelector('thead tr');
-      if (lan) row.children[1].insertAdjacentHTML('afterend', '<th scope="col">角色</th>');
-      else row.children[2].remove();
+    if (session?.video) {
+      if (!quality.querySelector('[value="stream"]')) {
+        quality.prepend(new Option(t('guest.hostRender'), 'stream'));
+      }
+      quality.value = 'stream';
+      for (const option of quality.options) option.hidden = !['stream', 'fast'].includes(option.value);
+      quality.querySelector('[value="fast"]').textContent = t('guest.localRenderLowLat');
+      setText(named('quality-label'), t('settings.renderMode'));
+    } else if (session?.localVideoFallback) {
+      localRendering();
+    } else {
+      restoreQualityOptions();
     }
+    const isLan = Boolean(session || legacyLan);
+    if (session) shell.dataset.room = session.view?.host ? 'host' : 'friend';
+    else delete shell.dataset.room;
+    shell.inert = false; // NEVER lock .eq-ui inert!
+    clearFeedback();
+    setText(find('.eq-clock .eq-eyebrow'), isLan ? t('hud.modeLan') : t('hud.modeSolo'));
+    setText(named('hud-esc-label'), isMultiplayerLive() ? t('hud.matchMenu') : t('hud.pause'));
+    if (board.classList.contains('eq-board-lan') !== isLan) {
+      board.classList.toggle('eq-board-lan', isLan);
+      const row = board.querySelector('thead tr');
+      if (isLan) row.children[1].insertAdjacentHTML('afterend', `<th scope="col" data-eq="th-role">${esc(t('hud.colRole'))}</th>`);
+      else if (row.children.length > 4) row.children[2].remove();
+    }
+    renderLobbyAll();
   }
 
   function screen(kind, details = {}) {
     if (roomSession && details.loading) clearFeedback();
-    if (roomSession && (kind === 'pause' || kind === 'start')) {
-      const target = find(`[data-eq-panel="${kind}"]`);
-      if (kind === 'pause') setText(target.querySelector('p'), roomSession.room?.paused
-        ? '对局已暂停。点击继续以恢复对局。' : '联机对局仍在进行。点击继续对局以重新锁定鼠标。');
-      roomSession.menu.mountControls(target);
-    }
     menu.inert = Boolean(details.loading);
-    if (kind === 'results') {
-      const ranked = rankedRows(details.rows ?? lastState?.rows);
-      const index = ranked.findIndex((row) => row.isPlayer);
-      const player = ranked[index];
-      setText(named('rank'), details.rank ?? (index === -1 ? '—' : `${index + 1} / ${ranked.length}`));
-      setText(named('result-kills'), details.kills ?? player?.kills ?? lastState?.kills ?? 0);
-      setText(named('result-deaths'), details.deaths ?? player?.deaths ?? lastState?.deaths ?? 0);
+    if (kind === 'loading') {
+      setText(named('loading-title'), details.title ?? details.message ?? t('loading.titleMap', { map: localizedDistrict(currentDistrict).name }));
+      setText(named('loading-sub'), details.sub ?? t('loading.sub'));
+    }
+    if (kind === 'ready_gate') {
+      setText(named('ready-source'), details.source ?? t('ready.sourceSynced'));
+      setText(named('ready-sub'), details.message ?? t('ready.sub'));
+      test('ready-leave').hidden = !Boolean(roomSession && !roomSession.view?.host);
     }
     if (kind === 'error') {
-      setText(named('error-title'), details.title ?? '无法进入对局');
-      setText(named('error-message'), details.message ?? details.error?.message ?? details.error ?? '游戏未能启动。请尝试刷新页面。');
+      const errTitleEl = named('error-title');
+      if (errTitleEl) errTitleEl.innerHTML = `${esc(details.title ?? t('error.title'))}<span>.</span>`;
+      const rawErr = details.message ?? details.error?.message ?? details.error ?? t('error.default');
+      setText(named('error-message'), translateServerMessage(rawErr));
+      const errLobby = find('[data-eq-panel="error"] [data-eq-action="lobby"]');
+      if (errLobby) errLobby.hidden = !(roomSession || legacyLan);
     }
     const message = kind === 'error' ? '' : (details.message ?? '');
     setText(menuMessage, message);
-    menuMessage.hidden = !message;
-    if (current === kind) return;
-    if (bindingDialog.open) bindingDialog.close();
-    const play = matchScreen(kind);
-    const leavingBackpack = current === 'backpack' && kind === 'playing';
+    menuMessage.hidden = !message || kind === 'loading' || kind === 'ready_gate';
+
+    const prev = current;
     current = kind;
     shell.dataset.screen = kind;
-    if (!play || leavingBackpack) backpack(false);
-    menu.hidden = play;
-    hud.hidden = !play;
-    controls.hidden = kind === 'error';
-    instructions.hidden = kind === 'error';
-    chapter.hidden = kind === 'error';
-    for (const panel of panels) panel.hidden = panel.dataset.eqPanel !== kind;
-    if (play) {
-      board.hidden = true;
-      radarTime = -Infinity;
-      if (menu.contains(document.activeElement)) document.activeElement.blur();
-      if (lastState) update(lastState);
-    } else {
-      if (kind === 'start' || kind === 'results') resetKillBadge();
-      else {
-        clearKillBadgeMotion();
-        killBadge.hidden = true;
-        killBadge.dataset.active = 'false';
+
+    if (kind === 'results') renderResultsPanel(details);
+    if (kind === 'pause') renderPausePanel();
+    if (prev !== kind) {
+      if (kind === 'results') onResult?.(Boolean(rankedRows(details.rows ?? lastState?.rows)[0]?.isPlayer));
+      if (kind === 'ready_gate') onReady?.();
+      if (updatesDialog.open) updatesDialog.close();
+      if (bindingDialog.open) bindingDialog.close();
+      openSettings(false);
+      const play = matchScreen(kind);
+      const leavingBackpack = prev === 'backpack' && kind === 'playing';
+      if (!play || leavingBackpack) backpack(false);
+      menu.hidden = play;
+      hud.hidden = !play;
+      for (const panel of panels) panel.hidden = panel.dataset.eqPanel !== kind;
+      if (play) {
+        board.hidden = true;
+        radarTime = -Infinity;
+        if (menu.contains(document.activeElement)) document.activeElement.blur();
+        if (lastState) update(lastState);
+      } else {
+        if (kind === 'start' || kind === 'results') resetKillBadge();
+        else {
+          clearKillBadgeMotion();
+          killBadge.hidden = true;
+          killBadge.dataset.active = 'false';
+        }
+        hitPulse?.cancel();
+        setCrosshair('hidden', 'neutral');
+        scopeSwayX = scopeSwayY = 0;
+        lastScopeTick = null;
+        menuScroll.scrollTop = 0;
       }
-      hitPulse?.cancel();
-      setCrosshair('hidden', 'neutral');
-      scopeSwayX = scopeSwayY = 0;
-      lastScopeTick = null;
-      menuScroll.scrollTop = 0;
     }
+    renderLobbyAll();
   }
 
   function update(state) {
@@ -1158,13 +2643,12 @@ export function createUI(root, { district = 'cyber', lan = false, onLobby, onDis
     const dead = Boolean(state.dead);
     hud.classList.toggle('is-dead', dead);
     if (dead) {
-      if (!wasDead || killStreak > 0 || !killBadge.hidden) resetKillBadge();
+      if (!wasDead || killBadgeEngine.getStreak() > 0 || !killBadge.hidden) resetKillBadge();
       damage.classList.remove('is-active');
       if (!wasDead) hitPulse?.cancel();
     }
     wasDead = dead;
     if (scoped) {
-      // UI repaints with the same simulation state must not advance optics.
       const scopeDt = lastScopeTick === null ? 0 : clamp(state.elapsed - lastScopeTick, 0, 0.1);
       const decay = Math.exp(-scopeDt * 7.5);
       scopeSwayX *= decay;
@@ -1181,7 +2665,6 @@ export function createUI(root, { district = 'cyber', lan = false, onLobby, onDis
     } else {
       scopeSwayX = scopeSwayY = 0;
     }
-    // The shot already closed simulation aim. The camera hides the overlay later this tick.
     if (shouldTriggerScopeFire(scopeActive, lastSniperShot, state.sniperShots)) {
       scopeOverlay.triggerFire();
       onScopeFire?.();
@@ -1193,23 +2676,24 @@ export function createUI(root, { district = 'cyber', lan = false, onLobby, onDis
     setText(hp, Math.max(0, life));
     health.classList.toggle('is-low', life <= 30);
     healthBar.style.setProperty('--eq-health', `${clamp(life, 0, 100)}%`);
-    setText(named('posture'), state.crouched ? '姿势 / 蹲下' : '姿势 / 站立');
+    setText(named('posture'), state.crouched ? t('hud.postureCrouched') : t('hud.postureStanding'));
     const knife = state.weapon === 'knife';
     const pistol = state.weapon === 'pistol';
-    setText(weaponSlot, knife ? '近战武器' : pistol ? getStyleMeta('pistol', styles.pistol).name : primaryOptions[sniper ? 1 : 0].name);
+    setText(weaponSlot, knife ? t('hud.meleeSlot') : pistol ? localizedStyleMeta('pistol', styles.pistol).name : primaryOption(sniper ? 'sniper' : 'rifle').name);
     setText(weaponSlotEn, knife ? '03 / MELEE' : pistol ? '02 / SIDEARM' : sniper ? 'PRIMARY / SR' : 'PRIMARY / AR');
     weaponAmmo.hidden = knife;
     knifeName.hidden = !knife;
+    setText(knifeName, t('weapon.knife.name'));
     if (!knife) {
       setText(ammo, state.ammo ?? 0);
       setText(reserve, state.reserve ?? 0);
     }
     loadout.classList.toggle('is-low', !knife && (state.ammo ?? 0) <= (sniper ? 1 : pistol ? 3 : 5));
-    const knifeHint = `左键轻挥 · 右键重刺 · ${keyLabel(settings.bindings.inspect)} 转刀`;
-    setText(weaponState, state.dead ? '等待重生' : state.equipping ? '切换中…' : knife ? knifeHint : state.reloading ? '换弹中…'
-      : state.ammo === 0 && state.reserve === 0 ? '弹药耗尽' : state.ammo === 0 ? `按 ${keyLabel(settings.bindings.reload)} 换弹`
-        : sniper && sniperCharge < 1 ? (state.rezoom ? '拉栓中 · 右键取消回镜' : '拉栓中…')
-          : sniper ? (scoped ? '右键关镜' : '右键开镜') : pistol ? '半自动 · 按住右键瞄准' : '弹匣 / 备弹');
+    const knifeHint = t('hud.knifeHint', { key: keyLabel(settings.bindings.inspect) });
+    setText(weaponState, state.dead ? t('hud.waitingRespawn') : state.equipping ? t('hud.equipping') : knife ? knifeHint : state.reloading ? t('hud.reloading')
+      : state.ammo === 0 && state.reserve === 0 ? t('hud.ammoEmpty') : state.ammo === 0 ? t('hud.pressReload', { key: keyLabel(settings.bindings.reload) })
+        : sniper && sniperCharge < 1 ? (state.rezoom ? t('hud.boltingCancel') : t('hud.bolting'))
+          : sniper ? (scoped ? t('hud.rmbUnscope') : t('hud.rmbScope')) : pistol ? t('hud.sidearmHint') : t('hud.magReserve'));
     setText(timer, clock(state.time));
     matchClock.classList.toggle('is-ending', (state.time ?? 0) <= 20);
     setText(kills, state.kills ?? 0);
@@ -1230,7 +2714,6 @@ export function createUI(root, { district = 'cyber', lan = false, onLobby, onDis
     if (cross.hidden !== hidden) cross.hidden = hidden;
   }
 
-  // Switch the scope and reticle together on the camera tick; keep the stats/radar throttled.
   function setCrosshair(display, tone, showScope = false) {
     const switchScope = scopeActive !== showScope;
     const switchCross = crossDisplay !== display;
@@ -1253,13 +2736,11 @@ export function createUI(root, { district = 'cyber', lan = false, onLobby, onDis
 
   function flash(node) {
     node.classList.remove('is-active');
-    void node.offsetWidth; // Restart feedback even when several hits land in quick succession.
+    void node.offsetWidth;
     node.classList.add('is-active');
   }
 
   function impact(head = false) {
-    // Restart on the confirmed event, without forcing layout via offsetWidth.
-    // The center stays empty, including when the regular reticle is hidden.
     hitPulse?.cancel();
     hit.classList.toggle('is-head', head);
     hitPulse = reducedMotion.matches
@@ -1272,11 +2753,16 @@ export function createUI(root, { district = 'cyber', lan = false, onLobby, onDis
       ], { duration: head ? 240 : 190 });
   }
 
-  // Optional relative direction in radians: 0 = front, positive turns toward the right.
   function hurt(direction) {
     damage.classList.toggle('is-directed', Number.isFinite(direction));
     if (Number.isFinite(direction)) damage.style.setProperty('--eq-direction', `${direction}rad`);
     flash(damage);
+  }
+
+  function paintFeedGlyph(glyph) {
+    const label = t(glyph.dataset.feedLabel);
+    glyph.setAttribute('aria-label', label);
+    glyph.title = label;
   }
 
   function killfeed({ killer, victim, head = false, local = false, weapon }) {
@@ -1287,17 +2773,16 @@ export function createUI(root, { district = 'cyber', lan = false, onLobby, onDis
     const source = document.createElement('span');
     const target = document.createElement('span');
     const glyph = document.createElement('span');
-    setText(source, killer);
-    setText(target, victim);
+    setText(source, displayActorName(killer));
+    setText(target, displayActorName(victim));
     glyph.className = 'eq-feed-icon';
     glyph.classList.toggle('is-head', head);
     glyph.classList.toggle('is-pistol', pistol);
     glyph.innerHTML = pistol ? sidearmGlyph + (head ? reticle : '') : head ? reticle : arrow;
     if (pistol || head) {
-      const label = pistol ? (head ? '手枪爆头' : '手枪击杀') : '爆头';
+      glyph.dataset.feedLabel = pistol ? (head ? 'hud.sidearmHeadshot' : 'hud.sidearmKill') : 'hud.headshotAria';
       glyph.setAttribute('role', 'img');
-      glyph.setAttribute('aria-label', label);
-      glyph.title = label;
+      paintFeedGlyph(glyph);
     }
     row.append(source, glyph, target);
     feed.prepend(row);
@@ -1305,93 +2790,19 @@ export function createUI(root, { district = 'cyber', lan = false, onLobby, onDis
     window.setTimeout(() => row.remove(), 5800);
   }
 
-  function spawnKillBadgeSparks(tier, cfg, type) {
-    if (reducedMotion.matches) return;
-    const count = cfg.sparkCount + (type === 'headshot' ? 4 : 0);
-    const colors = [cfg.edge, cfg.primary, cfg.secondary];
-    if (type === 'headshot') colors.push('#ff3b4f', '#ffd559');
-    if (type === 'knife') colors.push('#ffffff', '#c47dff');
-    if (type === 'sniper') colors.push('#6ef7ff', '#ffffff');
-    for (let i = 0; i < count; i++) {
-      const spark = document.createElement('i');
-      spark.className = 'eq-kb-spark';
-      const angle = ((i / count) * Math.PI * 2) + (i % 2 === 0 ? 0.14 : -0.14);
-      const dist = 46 + tier * 14 + ((i * 23) % 30);
-      const tx = Math.cos(angle) * dist;
-      const ty = Math.sin(angle) * dist * 0.62;
-      const deg = (Math.atan2(ty, tx) * 180) / Math.PI;
-      spark.style.setProperty('--sp-color', colors[i % colors.length]);
-      spark.style.setProperty('--sp-w', `${6 + (i % 4) * 3}px`);
-      spark.style.setProperty('--sp-h', `${2 + (tier >= 4 ? 1 : 0)}px`);
-      killBadgeParticles.append(spark);
-      if (typeof spark.animate === 'function') {
-        badgeAnims.push(spark.animate(
-          [
-            { opacity: 1, transform: `translate(0px, 0px) rotate(${deg}deg) scaleX(0.4)` },
-            { opacity: 0.95, transform: `translate(${tx * 0.65}px, ${ty * 0.65}px) rotate(${deg}deg) scaleX(1.35)`, offset: 0.35 },
-            { opacity: 0, transform: `translate(${tx}px, ${ty}px) rotate(${deg}deg) scaleX(0.35)` },
-          ],
-          { duration: 350 + tier * 32 + (i % 3) * 50, easing: 'cubic-bezier(0.14, 0.84, 0.25, 1)', fill: 'forwards' }
-        ));
-      }
-    }
-  }
-
-  function showKillBadge({ headshot = false, head, weapon = 'rifle', streak, victim = '' } = {}) {
-    clearKillBadgeMotion();
-    const isHead = Boolean(headshot || head);
-    const normWeapon = ['knife', 'sniper', 'pistol'].includes(weapon) ? weapon : 'rifle';
-    const nextStreak = Number.isFinite(streak) && streak > 0 ? Math.floor(streak) : killStreak + 1;
-    killStreak = nextStreak;
-
-    const tier = Math.min(5, Math.max(1, nextStreak));
-    const killType = isHead ? 'headshot' : normWeapon === 'rifle' ? 'normal' : normWeapon;
-    const cfg = KB_TIERS[tier];
-    const typeMeta = KB_TYPES[killType];
-
-    killBadge.dataset.streak = String(nextStreak);
-    killBadge.dataset.headshot = isHead ? 'true' : 'false';
-    killBadge.dataset.weapon = normWeapon;
-    killBadge.dataset.killType = killType;
-    killBadge.dataset.tier = String(tier);
-    killBadge.dataset.active = 'true';
-
-    const accent = typeMeta.hot || cfg.primary;
-    killBadge.style.setProperty('--kb-accent', accent);
-    killBadge.style.setProperty('--kb-hot', typeMeta.hotGold || cfg.edge);
-    killBadge.style.setProperty('--kb-glow', isHead ? '#ff465588' : cfg.glow);
-    killBadge.style.setProperty('--kb-shadow', isHead ? '#ff404a78' : cfg.shadow);
-    killBadge.style.setProperty('--kb-line', `${accent}66`);
-    killBadge.style.setProperty('--kb-line-soft', `${accent}28`);
-    killBadge.style.setProperty('--kb-text', cfg.edge);
-    killBadge.style.setProperty('--kb-slam', String(cfg.slamScale));
-    killBadge.style.setProperty('--kb-ring-scale', String(cfg.ringScale));
-    killBadge.style.setProperty('--kb-type-bg', typeMeta.pillBg);
-    killBadge.style.setProperty('--kb-type-border', typeMeta.pillBorder);
-    killBadge.style.setProperty('--kb-type-ink', typeMeta.pillInk);
-
-    killBadgeGlyph.innerHTML = buildKillBadgeSvg({ streak: nextStreak, tier, type: killType });
-
-    const titleText = nextStreak > 5 ? `${nextStreak}连杀 · 超神` : cfg.cn;
-    const subText = nextStreak > 5 ? `UNSTOPPABLE · ×${nextStreak}` : `${cfg.en} · ×${nextStreak}`;
-    const pillText = isHead
-      ? (normWeapon === 'rifle' ? '爆头' : `爆头 · ${KB_TYPES[normWeapon].pill}`)
-      : typeMeta.pill;
-    setText(killBadgeTitle, titleText);
-    setText(killBadgeSub, subText);
-    if (pillText) {
-      setText(killBadgePill, pillText);
-      killBadgePill.hidden = false;
-    } else {
-      killBadgePill.hidden = true;
-    }
-    killBadge.setAttribute('aria-label', `${titleText}${pillText ? ` ${pillText}` : ''}${victim ? ` ${victim}` : ''}`);
-
-    killBadge.hidden = false;
-    void killBadge.offsetWidth; // Guarantee instant restart of CSS @keyframes on rapid multi-kills.
-    killBadge.classList.add('is-active');
-    if (tier >= 2 || isHead) killBadge.classList.add('is-double-ring');
-    spawnKillBadgeSparks(tier, cfg, killType);
+  function showKillBadge({ headshot = false, head, weapon = 'rifle', skin, streak, victim = '', playbackRate } = {}) {
+    const normWeapon = normalizeWeapon(weapon);
+    const fallbackSkin = normalizeSkin(styles[normWeapon] ?? DEFAULT_STYLES[normWeapon]);
+    const resolvedSkin = KILL_BADGE_SKIN_IDS.includes(skin) ? skin : fallbackSkin;
+    return killBadgeEngine.trigger({
+      headshot,
+      head,
+      weapon: normWeapon,
+      skin: resolvedSkin,
+      streak,
+      victim: displayActorName(victim),
+      playbackRate,
+    });
   }
 
   function notice(text) {
@@ -1401,10 +2812,6 @@ export function createUI(root, { district = 'cyber', lan = false, onLobby, onDis
     if (text) noticeTimeout = window.setTimeout(() => { callout.hidden = true; }, 2200);
   }
 
-  // The first HUD frame costs Chromium a one-time layout (~47 ms) and, for the first radar
-  // paint, GPU-process raster pipeline setup (~110-136 ms), both measured on match entry.
-  // Showing the HUD nearly transparent and painting the radar once during loading moves both
-  // there; entering the match resets radarTime, so the real radar repaints on its first update.
   async function warmHud(radarState, frames = 3) {
     if (!hud.hidden) return;
     hud.classList.add('is-warming');
@@ -1413,17 +2820,325 @@ export function createUI(root, { district = 'cyber', lan = false, onLobby, onDis
       if (radarState) paintRadar(radarState);
       for (let i = 0; i < frames; i++) await new Promise((resolve) => requestAnimationFrame(resolve));
     } finally {
-      // Leave the canvas as blank as before the warmup; only the raster pipelines persist.
       if (radarState) radarContext?.clearRect(0, 0, radar.width, radar.height);
       hud.hidden = !matchScreen(current);
       hud.classList.remove('is-warming');
     }
   }
 
+  function applyLocale() {
+    const lang = getLocale();
+    const en = isEnglish(lang);
+
+    // Language toggle controls & settings select
+    for (const grp of shell.querySelectorAll('.eq-lang-toggle')) {
+      grp.setAttribute('aria-label', t('lang.switchAria'));
+    }
+    for (const btn of shell.querySelectorAll('[data-lang-pick]')) {
+      btn.setAttribute('aria-pressed', String(btn.dataset.langPick === lang));
+    }
+    if (languageSelect) languageSelect.value = lang;
+
+    // Default desktop guest nick switches if user hasn't customized it
+    if (lobby.dgNick === '余烬特工' || lobby.dgNick === 'Ember Agent') {
+      let saved = null;
+      try { saved = localStorage.getItem(DESKTOP_NICK_KEY); } catch {}
+      if (!saved) lobby.dgNick = defaultNickForLocale(lang);
+    }
+
+    // Masthead & top actions
+    setText(named('brand-sub'), t('app.brandSub'));
+    setText(named('top-bp-lbl'), t('topbar.loadout'));
+    setText(named('top-set-lbl'), t('topbar.settings'));
+
+    // HUD static labels
+    const isLan = Boolean(roomSession || legacyLan);
+    setText(named('radar-prox'), t('hud.radarProximity'));
+    setText(find('.eq-clock .eq-eyebrow'), isLan ? t('hud.modeLan') : t('hud.modeSolo'));
+    setText(named('hud-kills-lbl'), t('hud.kills'));
+    setText(named('hud-deaths-lbl'), t('hud.deaths'));
+    setText(obBanner, t('hud.obBanner'));
+    feed.setAttribute('aria-label', t('hud.feedAria'));
+    for (const glyph of feed.querySelectorAll('[data-feed-label]')) paintFeedGlyph(glyph);
+    setText(named('respawn-eyebrow'), t('hud.respawning'));
+    setText(named('respawn-unit'), t('hud.respawnUnit'));
+    const respawnTip = named('respawn-tip');
+    if (respawnTip) respawnTip.innerHTML = esc(t('hud.respawnTip', { key: '__KEY__' })).replace('__KEY__', '<kbd data-bindings="backpack"></kbd>');
+    setText(named('ob-move-lbl'), t('hud.obMove'));
+    const obCombat = named('ob-combat-lbl');
+    if (obCombat) {
+      obCombat.innerHTML = esc(t('hud.obCombat', { lmb: '__LMB__', rmb: '__RMB__' }))
+        .replace('__LMB__', `<kbd>${esc(t('hud.lmb'))}</kbd>`)
+        .replace('__RMB__', `<kbd>${esc(t('hud.rmb'))}</kbd>`);
+    }
+    setText(named('ob-swap-lbl'), t('hud.obSwap'));
+    setText(named('hud-vitals-lbl'), t('hud.vitals'));
+    setText(named('hud-hp-lbl'), t('hud.hp'));
+    setText(knifeName, t('weapon.knife.name'));
+    setText(named('hud-sc-scores'), t('hud.shortcutScores'));
+    setText(named('hud-sc-bp'), t('hud.shortcutLoadout'));
+    setText(named('hud-esc-label'), isMultiplayerLive() ? t('hud.matchMenu') : t('hud.pause'));
+    board.setAttribute('aria-label', t('hud.boardAria'));
+    setText(named('board-title'), t('hud.boardTitle'));
+    setText(named('board-hold'), t('hud.boardHold'));
+    setText(named('th-rank'), t('hud.colRank'));
+    setText(named('th-player'), t('hud.colPlayer'));
+    setText(named('th-role'), t('hud.colRole'));
+    setText(named('th-kills'), t('hud.colKills'));
+    setText(named('th-deaths'), t('hud.colDeaths'));
+
+    // Solo start panel & all district pickers
+    setText(named('rules-mode'), t('solo.rulesMode'));
+    setText(named('rules-win'), t('solo.rulesWin'));
+    setText(named('rules-respawn'), t('solo.rulesRespawn'));
+    for (const picker of shell.querySelectorAll('[data-label-key]')) {
+      const lbl = t(picker.dataset.labelKey);
+      picker.setAttribute('aria-label', lbl);
+      setText(picker.querySelector('strong'), lbl);
+    }
+    for (const btn of [...mapButtons, ...lanMapButtons]) {
+      const id = btn.dataset.map || btn.dataset.lanMap;
+      const info = localizedDistrict(id);
+      btn.setAttribute('aria-label', info.name);
+      setText(btn.querySelector('.eq-mcard-name'), info.name);
+      setText(btn.querySelector('.eq-mcard-cur'), t('solo.mapCurrent'));
+    }
+    setText(test('loadout-change'), t('solo.change'));
+    setText(named('start-label'), legacyLan ? t('solo.enter') : t('solo.start'));
+    setText(named('start-hint'), legacyLan ? '' : t('solo.startHint'));
+    setText(named('legacy-leave-btn'), t('solo.leaveLegacy'));
+
+    // LAN host panel static elements
+    named('lan-subseg')?.setAttribute('aria-label', t('lan.modeAria'));
+    setText(test('lan-tab-host'), t('lan.tabHost'));
+    setText(test('lan-tab-join'), t('lan.tabJoin'));
+    setText(named('lan-off-lead'), t('lan.offLead'));
+    setText(named('lan-off-sub'), t('lan.offSub'));
+    setText(named('lan-open-invite-lbl'), t('lan.openInvite'));
+    test('lan-invite')?.setAttribute('aria-label', t('lan.inviteAria'));
+    setText(named('lan-help-title'), t('lan.helpTitle'));
+    setText(named('lan-help-s1'), t('lan.helpStep1Lead'));
+    setText(test('lan-cycle-nic'), t('lan.helpCycleNic'));
+    setText(named('lan-help-s2'), t('lan.helpStep2'));
+    setText(named('lan-help-s3'), t('lan.helpStep3'));
+    setText(named('lan-start-lbl'), t('solo.start'));
+    setText(named('lan-pwd-lbl'), t('lan.pwdLabel'));
+    const roomPwd = test('room-password');
+    if (roomPwd) roomPwd.placeholder = t('lan.pwdPlaceholder');
+    setText(test('room-clear-password'), t('lan.pwdClear'));
+    setText(named('lan-nic-lbl'), t('lan.nicLabel'));
+    setText(test('lan-close-invite'), t('lan.closeInvite'));
+
+    // Ready gate & Pause & Results & Error static elements
+    setText(named('ready-title'), t('ready.title'));
+    setText(named('ready-enter-lbl'), t('ready.enter'));
+    setText(test('ready-leave'), t('dg.leaveRoom'));
+    setText(named('pause-resume-lbl'), t('pause.resume'));
+    setText(named('pause-bp-lbl'), t('pause.loadout'));
+    setText(test('pause-settings'), t('topbar.settings'));
+    setText(named('pause-restart-btn'), t('pause.restart'));
+    setText(named('pause-menu-btn'), t('pause.backMenu'));
+    setText(test('pause-return-room'), t('pause.returnRoom'));
+    setText(test('pause-to-solo'), t('pause.toSolo'));
+    setText(named('pause-leave-btn'), t('dg.leaveRoom'));
+
+    const resTitle = named('results-title');
+    if (resTitle) resTitle.innerHTML = `${esc(t('results.title'))}<span>.</span>`;
+    named('results-summary')?.setAttribute('aria-label', t('results.aria'));
+    setText(named('res-rank-lbl'), t('hud.colRank'));
+    setText(named('res-kills-lbl'), t('hud.colKills'));
+    setText(named('res-deaths-lbl'), t('hud.colDeaths'));
+    setText(named('results-guest-note'), t('results.guestNote'));
+    setText(named('replay-lbl'), t('results.replay'));
+    setText(test('results-return-room'), t('results.returnRoom'));
+    setText(test('results-menu'), t('pause.backMenu'));
+    setText(test('results-to-solo'), t('pause.toSolo'));
+    setText(test('results-leave'), t('dg.leaveRoom'));
+    setText(named('error-lobby-lbl'), t('error.backLan'));
+
+    // Footer control strip
+    setText(named('strip-move-lbl'), t('strip.move'));
+    setText(named('strip-lmb-key'), t('hud.lmb'));
+    setText(named('strip-fire-lbl'), t('strip.fire'));
+    setText(named('strip-rmb-key'), t('hud.rmb'));
+    setText(named('strip-aim-lbl'), t('strip.aim'));
+    setText(named('strip-swap-lbl'), t('strip.swap'));
+    setText(test('edit-bindings'), t('strip.allControls'));
+
+    // Settings drawer
+    named('settings-aside')?.setAttribute('aria-label', t('settings.aria'));
+    setText(named('settings-title'), t('settings.title'));
+    test('close-settings')?.setAttribute('aria-label', t('settings.closeAria'));
+    setText(named('lang-setting-label'), t('lang.label'));
+    syncQualityLabels();
+    setText(named('fps-label'), t('settings.frameRate'));
+    const fpsFull = frameRate.querySelector('[value="full"]');
+    const fpsHalf = frameRate.querySelector('[value="half"]');
+    if (fpsFull) fpsFull.textContent = t('settings.fps.full');
+    if (fpsHalf) fpsHalf.textContent = t('settings.fps.half');
+    setText(named('vol-label'), t('settings.volume'));
+    setText(named('sens-label'), t('settings.sensitivity'));
+    setText(named('kill-fx-label'), t('settings.killFx'));
+    const kfxFull = killFx.querySelector('[value="full"]');
+    const kfxClean = killFx.querySelector('[value="clean"]');
+    const kfxOff = killFx.querySelector('[value="off"]');
+    if (kfxFull) kfxFull.textContent = t('settings.killFx.full');
+    if (kfxClean) kfxClean.textContent = t('settings.killFx.clean');
+    if (kfxOff) kfxOff.textContent = t('settings.killFx.off');
+    setText(named('cross-label'), t('settings.crosshair'));
+    const crossCross = crosshairStyle.querySelector('[value="cross"]');
+    const crossDot = crosshairStyle.querySelector('[value="dot"]');
+    if (crossCross) crossCross.textContent = t('settings.crosshair.cross');
+    if (crossDot) crossDot.textContent = t('settings.crosshair.dot');
+    setText(named('rezoom-label'), t('settings.autoRezoom'));
+    const rzOn = autoRezoom.querySelector('[value="on"]');
+    const rzOff = autoRezoom.querySelector('[value="off"]');
+    if (rzOn) rzOn.textContent = t('settings.on');
+    if (rzOff) rzOff.textContent = t('settings.off');
+    setText(named('controls-label'), t('settings.controls'));
+    setText(named('drawer-bindings'), t('settings.editBindings'));
+    setText(named('armory-label'), t('settings.armory'));
+    setText(named('armory-open-link'), t('settings.openArmory'));
+    setText(named('desktop-f11-text'), t('settings.f11Hint'));
+
+    // Reconnect overlay
+    setText(named('rc-title'), t('rc.title'));
+    setText(named('rc-desc'), t('rc.desc'));
+    setText(test('cancel-reconnect'), t('rc.cancel'));
+
+    // Backpack dialog
+    setText(named('bp-title-text'), t('bp.title'));
+    test('backpack-close')?.setAttribute('aria-label', t('bp.closeAria'));
+    setText(named('bp-close-text'), t('bp.close'));
+    setText(find('#eq-backpack-description'), matchScreen(current) && isMultiplayerLive() ? t('bp.descLive') : t('bp.desc'));
+    for (const kind of ['rifle', 'sniper']) {
+      const opt = primaryOption(kind);
+      setText(named(`primary-role-${kind}`), opt.role);
+      setText(named(`primary-name-${kind}`), opt.name);
+      setText(named(`primary-desc-${kind}`), opt.description);
+    }
+    setText(named('sidearm-equipped'), t('bp.sidearmEquipped'));
+    setText(sidearmName, localizedStyleMeta('pistol', styles.pistol).name);
+    setText(named('sidearm-stats'), t('bp.sidearmStats', LAN_WEAPONS.pistol));
+    setText(pistolArmoryLink, t('bp.sidearmArmory'));
+    named('sidearm-shortcut').innerHTML = esc(t('bp.sidearmShortcut', { key: '__KEY__' }))
+      .replace('__KEY__', '<kbd data-bindings="pistol"></kbd>');
+    named('style-picker')?.setAttribute('aria-label', t('bp.styleHeading'));
+    setText(named('style-heading'), t('bp.styleHeading'));
+    named('preset-pills')?.setAttribute('aria-label', t('bp.presetsAria'));
+    for (const btn of presetButtons) {
+      const preset = STYLE_PRESETS.find((item) => item.id === btn.dataset.stylePreset);
+      if (preset) setText(btn, localizedStylePresetName(preset));
+    }
+    for (const group of backpackDialog.querySelectorAll('[data-style-options]')) {
+      const key = group.dataset.styleOptions;
+      const label = t(`style.cat.${key}`);
+      setText(named(`style-cat-lbl-${key}`), label);
+      group.setAttribute('aria-label', t('bp.catAria', { label }));
+    }
+    for (const btn of styleButtons) {
+      const meta = localizedStyleMeta(btn.dataset.styleCat, btn.dataset.styleId);
+      if (meta) {
+        btn.title = `${meta.name} · ${meta.desc}`;
+        setText(btn.querySelector('.eq-style-name'), meta.name);
+      }
+    }
+    const bpFootSel = named('bp-footer-select');
+    if (bpFootSel) {
+      bpFootSel.innerHTML = esc(t('bp.footerSelect', { k1: '__K1__', k2: '__K2__' }))
+        .replace('__K1__', '<kbd>1</kbd>')
+        .replace('__K2__', '<kbd>2</kbd>');
+    }
+    setText(named('bp-footer-armory'), t('bp.footerArmory'));
+    const bpFootClose = named('bp-footer-close');
+    if (bpFootClose) {
+      bpFootClose.innerHTML = esc(t('bp.footerClose', { kb: '__KB__', esc: '__ESC__' }))
+        .replace('__KB__', '<kbd data-bindings="backpack"></kbd>')
+        .replace('__ESC__', '<kbd>Esc</kbd>');
+    }
+
+    // Keybindings dialog
+    setText(find('#eq-binding-title'), t('bind.title'));
+    setText(named('close-bindings'), t('bp.close'));
+    setText(named('bind-desc'), t('bind.desc'));
+    for (const action of Object.keys(BINDING_LABELS)) {
+      setText(find(`#eq-bind-label-${action}`), bindingLabel(action));
+    }
+    setText(named('reset-bindings'), t('bind.reset'));
+    setText(cancelBinding, t('bind.cancel'));
+    setText(swapBinding, t('bind.swap'));
+
+    // Confirmation dialog defaults (when not open)
+    if (!confirmDialog.open) {
+      setText(named('confirm-title'), t('confirm.title'));
+      setText(test('confirm-keep'), t('confirm.cancel'));
+      setText(test('confirm-ok'), t('confirm.ok'));
+    }
+
+    // Pure-Web LAN Info dialog
+    setText(find('#eq-weblan-title'), t('weblan.title'));
+    const wl1 = named('weblan-body1');
+    if (wl1) wl1.innerHTML = t('weblan.body1');
+    setText(named('weblan-body2'), t('weblan.body2'));
+    setText(test('web-lan-close'), t('weblan.ok'));
+
+    // Invalidate memoized panels & refresh active views
+    lastLanJoinKey = '';
+    lastGuestKey = '';
+    boardKey = '';
+    const savedLastState = lastState;
+    setDistrict(currentDistrict);
+    lastState = savedLastState;
+    paintBackpackSelection();
+    paintBindings();
+    renderLobbyAll();
+    if (current === 'results' && lastResultsDetails) renderResultsPanel(lastResultsDetails);
+    if (lastState && matchScreen(current)) update(lastState);
+    void en;
+  }
+
+  onLocaleChange(applyLocale);
+  applyLocale();
   screen('start');
+
   return {
     get quality() { return quality.value; },
-    screen, setRoom, localRendering, setDistrict, update, warmHud, setCrosshair, backpack, impact, hurt, killfeed, notice,
-    showKillBadge, resetKillBadge, syncStylesFromStorage, settings, styles, setAutoQuality,
+    killFxQuality: () => settings.killFxQuality,
+    get primary() { return primary; },
+    get guestMode() { return isGuestMode; },
+    setGuestMode(next) {
+      isGuestMode = Boolean(next);
+      shell.dataset.guestMode = isGuestMode ? '1' : '0';
+      renderLobbyAll();
+    },
+    screen,
+    setRoom,
+    setCapabilities,
+    setLobbyState,
+    setPrimary,
+    localRendering,
+    setDistrict,
+    update,
+    warmHud,
+    setCrosshair,
+    backpack,
+    openSettings,
+    openConfirm,
+    toast,
+    showUndoBanner,
+    clearUndoBanner,
+    startOnboarding,
+    completeOnboardingStep,
+    clearOnboarding,
+    impact,
+    hurt,
+    killfeed,
+    notice,
+    showKillBadge,
+    resetKillBadge,
+    syncStylesFromStorage,
+    settings,
+    styles,
+    setAutoQuality,
   };
 }

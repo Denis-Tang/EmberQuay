@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { Raycaster, Scene, Vector3 } from 'three';
+import { Color, Raycaster, Scene, Vector3 } from 'three';
 import { createBotModelKit } from '../src/bot-model.js';
 import { point, pivot } from '../src/characters/tailoring.js';
 import { createLanActors } from '../src/lan-actors.js';
 import { createSnapshotBuffer } from '../src/lan-interp.js';
-import { advanceFootstep } from '../src/footsteps.js';
+import { advanceFootstep, createLanFootsteps } from '../src/footsteps.js';
 import { traceLanHitboxes } from '../src/lan-hitboxes.js';
 
 const peer = (id, kind, appearance) => ({
@@ -13,11 +13,10 @@ const peer = (id, kind, appearance) => ({
   x: 0, y: 0, z: 0, yaw: 0, pitch: 0, crouch: 0,
 });
 
-test('LAN footsteps follow interpolated BOT and human travel, excluding self and discontinuities', t => {
+test('LAN footsteps follow interpolated BOT and human travel without meshes, excluding self and discontinuities', () => {
   const steps = [], expected = [];
   const onStep = (p,speed) => steps.push([p.id,p.x,speed]);
-  const kit = createBotModelKit(), remote = createLanActors(new Scene(), kit, onStep);
-  t.after(() => kit.dispose());
+  const remote = createLanFootsteps(onStep);
   const buffer = createSnapshotBuffer({tickMs:100, delayMs:100});
   const peers = [peer('me','human',0), peer('bot','bot',0), peer('other','human',1)];
   for (let tick=0; tick<=10; tick++) {
@@ -46,6 +45,22 @@ test('LAN footsteps follow interpolated BOT and human travel, excluding self and
   assert.equal(steps.length, 6, 'no teleport, respawn, airborne or crouched steps');
 });
 
+test('land once after a real fall, never after a lifecycle cut or on a crouched peer', () => {
+  const events=[];
+  const feet=createLanFootsteps((p,speed,contact)=>events.push([p.id,contact]));
+  const update=props=>feet.update([{...peer('guest','human',0),grounded:true,...props}],'me',1/60);
+  const falling={grounded:false,vy:-4,y:.09};
+  update(falling); update({}); update({});
+  assert.deepEqual(events,[['guest','land']]);
+  for(const interruption of [{staged:true},{connected:false},{alive:false}]) {
+    update(falling); update(interruption); update({});
+  }
+  update(falling); update({crouch:1});
+  update(falling); feet.reset(); update({});
+  update(falling); update({deaths:1});
+  assert.equal(events.length,1);
+});
+
 test('LAN warmup hides real models, then reuses them for entry, late joins and seat turnover', t => {
   const scene = new Scene(), kit = createBotModelKit(), remote = createLanActors(scene, kit);
   t.after(() => kit.dispose());
@@ -56,7 +71,7 @@ test('LAN warmup hides real models, then reuses them for entry, late joins and s
   const pool = remote.prime(peers, self.id);
   const warmed = new Set(pool.children);
   assert.equal(pool.parent, scene);
-  assert.equal(warmed.size, 4, 'one BOT and all three other human seats');
+  assert.equal(warmed.size, 13, 'one BOT and all three archetypes per human dye');
   assert.ok([...warmed].every(root => !root.visible && root.getObjectByProperty('isSkinnedMesh', true)));
   assert.deepEqual(remote.actors, []);
   assert.equal(remote.muzzle(bot.id, new Vector3()), undefined);
@@ -149,4 +164,48 @@ test('LAN pistol uses a single compact prop with its own muzzle, hand pose and r
   assert.equal(visualMuzzle.parent, carbine);
   assert.ok(carbine.visible && !pistol.visible);
   assert.ok(visualMuzzle.children.every(mesh => !mesh.visible));
+});
+
+test('LAN models use the selected archetype, keep the seat dye and reuse warmed variants', t => {
+  const scene = new Scene(), kit = createBotModelKit(), remote = createLanActors(scene, kit);
+  t.after(() => kit.dispose());
+  const cloth = root => root.getObjectByProperty('isSkinnedMesh', true).geometry.getAttribute('color');
+  const undyed = cloth(kit.create(0,{remote:true,archetype:'luminous'}).root);
+  const create = t.mock.method(kit, 'create');
+  const self = peer('me','human',1), a = peer('a','human',0), b = peer('b','human',0);
+  const pool = remote.prime([self,a,b],self.id);
+  const warmed = new Set(pool.children);
+  assert.equal(warmed.size,15,'two same-dye seats reserve two of each variant');
+  pool.removeFromParent();
+  const update = (peers, archetypes) => {
+    remote.update(peers,self.id,1/60);
+    const models = remote.actors.map(actor => actor.model);
+    assert.deepEqual(models.map(model => model.archetype),archetypes);
+    assert.equal(create.mock.callCount(),warmed.size);
+    assert.ok(models.every(model => warmed.has(model.root)));
+    return models;
+  };
+  const [legacy] = update([a],['tactical']);
+  const [explicit] = update([{...a,handStyle:'tactical'}],['tactical']);
+  assert.equal(explicit,legacy,'legacy and identical explicit archetypes use the same model');
+  const picked = [a,b].map(p => ({...p,handStyle:'luminous',weapon:'pistol'}));
+  const [first,second] = update(picked,['luminous','luminous']);
+  assert.notEqual(first.root,second.root);
+  assert.equal(first.visualMuzzle.parent.geometry,second.visualMuzzle.parent.geometry,
+    'sidearms for matching archetype palettes share geometry');
+  const dye = new Vector3(...new Color(0x3c8aa8).toArray());
+  const weights = new Vector3(.2126,.7152,.0722);
+  const base = new Vector3(undyed.getX(0),undyed.getY(0),undyed.getZ(0));
+  const colors = cloth(first.root);
+  const expected = base.clone().multiplyScalar(.2).addScaledVector(dye,.8*base.dot(weights)/dye.dot(weights));
+  assert.ok(new Vector3(colors.getX(0),colors.getY(0),colors.getZ(0)).distanceTo(expected)<1e-6);
+  const [otherDye] = update([{...picked[0],appearance:1}],['luminous']);
+  assert.notDeepEqual(cloth(otherDye.root).array,colors.array);
+  update([{...a,handStyle:'shadow'}],['shadow']);
+  assert.equal(update([{...a,handStyle:'unknown'}],['tactical'])[0],legacy);
+  remote.detach();
+  const next = new Scene();
+  assert.equal(remote.prime([self,a,b],self.id,next),pool);
+  pool.removeFromParent();
+  update(picked,['luminous','luminous']);
 });

@@ -1,24 +1,34 @@
-import { roomTransition } from './room-state.js';
+import { RECONNECT_BACKOFF_MS, RECONNECT_WINDOW_MS, connectLanSession, openDesktopRoomSession, reconnectDelay, roomTransition } from './room-state.js';
 import { createRoomMenu } from './room-menu.js';
 import { loadLanLayout } from './lan-layout.js';
 import { LAN_INPUT_PROTOCOL } from './lan-movement.js';
 import { createSnapshotBuffer, lanInterpolationOptions } from './lan-interp.js';
 import { desktopServer } from './lan-endpoint.js';
-import { DISTRICT_IDS, districtInfo, isDistrict } from './districts.js';
+import { DISTRICT_IDS, districtInfo, isDistrict, localizedDistrict } from './districts.js';
+import {
+  BOT_COUNT_MAX, BOT_COUNT_MIN, BOT_DIFFICULTY_IDS, BOT_DIFFICULTY_META,
+  DEFAULT_BOT_COUNT, DEFAULT_BOT_DIFFICULTY, botDifficultyLabel, isBotCount, isBotDifficulty,
+} from './bot-gunner.js';
+import {
+  displayActorName, displayRole, getLocale, isEnglish, onLocaleChange, setLocale, t, translateServerMessage,
+} from './i18n.js';
 import './lan.css';
+
+export { connectLanSession, openDesktopRoomSession };
 
 const SESSION_KEY = 'emberquay.lan.session';
 const NAME_KEY = 'emberquay.lan.name';
 const NAME_LIMIT = 24;
 const ROOM_IDS = ['1', '2'];
-const PHASE_NAMES = { empty: '可创建', lobby: '等待开局', playing: '正在进行', results: '本局结算' };
+const PRIMARIES = ['rifle', 'sniper'];
 const DISCONNECTED = '联机连接已断开。请确认房主的服务器仍在运行。';
 const validName = name => Boolean(name && [...name].length <= NAME_LIMIT && !/[\p{Cc}\p{Bidi_Control}]/u.test(name));
+const validPrimary = value => PRIMARIES.includes(value);
 const clock = seconds => {
   const time = Math.max(0, Math.ceil(seconds));
   return `${Math.floor(time / 60)}:${String(time % 60).padStart(2, '0')}`;
 };
-const setText = (node, text) => { if (node.textContent !== text) node.textContent = text; };
+const setText = (node, text) => { if (node && node.textContent !== text) node.textContent = text; };
 
 function savedSession() {
   try {
@@ -50,14 +60,15 @@ function friendForm(form, name, origin) {
   const fields = document.createElement('div');
   fields.className = 'eq-lan-fields';
   fields.innerHTML = `
-    <label>外观 <select data-testid="lan-appearance">
-      <option value="0">海蓝</option><option value="1">砖红</option>
-      <option value="2">紫罗兰</option><option value="3">金黄</option>
+    <label><span data-lan-i18n="appearance">${t('legacy.appearanceLabel')}</span> <select data-testid="lan-appearance">
+      <option value="0">${t('dye.0')}</option><option value="1">${t('dye.1')}</option>
+      <option value="2">${t('dye.2')}</option><option value="3">${t('dye.3')}</option>
     </select></label>
-    <input type="password" data-testid="lan-password" placeholder="房间密码" aria-label="房间密码"
+    <input type="password" data-testid="lan-password" placeholder="${t('legacy.pwdPlaceholder')}" aria-label="${t('legacy.pwdPlaceholder')}"
       maxlength="128" autocomplete="off" required disabled hidden>`;
   form.querySelector('.eq-lan-fields').before(fields);
   const appearance = fields.querySelector('select'), password = fields.querySelector('input');
+  const appearanceLabel = fields.querySelector('[data-lan-i18n="appearance"]');
   let profile;
   function read() {
     try { return JSON.parse(localStorage.getItem(key)) ?? profile; }
@@ -69,9 +80,22 @@ function friendForm(form, name, origin) {
     appearance.value = String(profile?.appearance ?? 0);
     password.value = '';
   }
+  function applyLocale() {
+    setText(appearanceLabel, t('legacy.appearanceLabel'));
+    if (appearance?.options) {
+      for (let i = 0; i < appearance.options.length; i++) {
+        appearance.options[i].textContent = t(`dye.${i}`);
+      }
+    }
+    if (password) {
+      password.placeholder = t('legacy.pwdPlaceholder');
+      password.setAttribute?.('aria-label', t('legacy.pwdPlaceholder'));
+    }
+  }
   prefill();
   return {
     prefill,
+    applyLocale,
     requirePassword(required) {
       password.hidden = password.disabled = !required;
       if (!required) password.value = '';
@@ -90,63 +114,85 @@ function friendForm(form, name, origin) {
   };
 }
 
-export function openLanLobby(root, { district = 'cyber', owner = null, onSolo } = {}) {
+export function openLanLobby(root, { district = 'cyber', owner = null, onSolo, primary = 'rifle', video: videoPref = 'auto', serverUrl = null } = {}) {
   const panel = document.createElement('section');
   panel.className = 'eq-lan';
   panel.setAttribute('aria-labelledby', 'eq-lan-title');
+  const initLang = getLocale();
   panel.innerHTML = `
     <div class="eq-lan-shell">
       <header class="eq-lan-header">
-        <div><p class="eq-lan-kicker">EMBER QUAY / LAN ARENAS</p><h1 id="eq-lan-title">局域网大厅</h1></div>
-        <a class="eq-lan-back" data-testid="lan-back">返回单机</a>
+        <div><p class="eq-lan-kicker">EMBER QUAY / LAN ARENAS</p><h1 id="eq-lan-title">${t('legacy.title')}</h1></div>
+        <div class="eq-lan-head-actions">
+          <div class="eq-lan-lang" role="group" aria-label="${t('lang.switchAria')}" data-testid="lan-lang-toggle">
+            <button type="button" data-testid="lan-lang-zh" aria-pressed="${initLang === 'zh'}">中文</button>
+            <button type="button" data-testid="lan-lang-en" aria-pressed="${initLang === 'en'}">EN</button>
+          </div>
+          <a class="eq-lan-back" data-testid="lan-back">${t('legacy.backSolo')}</a>
+        </div>
       </header>
       <p class="eq-lan-status" role="status" data-testid="lan-status"></p>
       <p class="eq-lan-error" role="alert" hidden></p>
-      <button class="eq-lan-retry" type="button" data-testid="lan-retry" hidden>重试连接</button>
-      <div class="eq-lan-rooms" role="group" aria-label="选择房间" data-testid="lan-rooms">
+      <button class="eq-lan-retry" type="button" data-testid="lan-retry" hidden>${t('guest.retry')}</button>
+      <div class="eq-lan-rooms" role="group" aria-label="${t('legacy.roomsAria')}" data-testid="lan-rooms">
         ${ROOM_IDS.map(id => `<button class="eq-lan-room" type="button" data-testid="lan-room-${id}" aria-pressed="false">
-          <span class="eq-lan-room-title"><strong>房间 ${id}</strong><b data-room="phase">等待服务器</b></span>
-          <span data-room="host">房主：—</span><span data-room="map">地图：—</span>
-          <span data-room="humans">真人：—</span><span data-room="bots">BOT：—</span>
-          <span data-room="time">剩余时间：—</span><span data-room="availability"></span>
+          <span class="eq-lan-room-title"><strong data-testid="lan-room-title-${id}">${t('legacy.roomTitle', { id })}</strong><b data-room="phase">${t('legacy.waitServer')}</b></span>
+          <span data-room="host">${t('legacy.hostLine', { host: '—' })}</span><span data-room="map">${t('legacy.mapLine', { map: '—' })}</span>
+          <span data-room="humans">${t('legacy.humansLine', { val: '—' })}</span><span data-room="bots">${t('legacy.botsLine', { val: '—' })}</span>
+          <span data-room="time">${t('legacy.timeLine', { time: '—' })}</span><span data-room="availability"></span>
         </button>`).join('')}
       </div>
       <div class="eq-lan-grid">
         <section class="eq-lan-card">
-          <h2>加入房间</h2>
+          <h2 data-testid="lan-h-join">${t('legacy.joinTitle')}</h2>
           <form class="eq-lan-form">
-            <label for="eq-lan-name">昵称</label>
+            <label for="eq-lan-name" data-testid="lan-lbl-name">${t('legacy.nickLabel')}</label>
             <div class="eq-lan-fields">
-              <input id="eq-lan-name" data-testid="lan-name" placeholder="输入你的昵称" autocomplete="nickname" required>
-              <button type="submit" data-testid="lan-join">创建 / 加入</button>
+              <input id="eq-lan-name" data-testid="lan-name" placeholder="${t('dg.nickPlaceholder')}" autocomplete="nickname" required>
+              <button type="submit" data-testid="lan-join">${t('legacy.joinCreate')}</button>
             </div>
-            <p>昵称最长 24 个字符。空房由首位加入的玩家创建；进行中可以加入有真人空位的对局，保留全部 BOT。</p>
+            <p data-testid="lan-form-hint">${t('legacy.formHint')}</p>
             <button class="eq-lan-retry" type="button" data-testid="lan-resume" hidden></button>
           </form>
           <div class="eq-lan-membership" hidden>
             <p class="eq-lan-joined"></p>
-            <button type="button" data-testid="lan-leave">离开房间</button>
+            <button type="button" data-testid="lan-leave">${t('dg.leaveRoom')}</button>
           </div>
-          <label for="eq-lan-invite">邀请地址</label>
+          <label for="eq-lan-invite" data-testid="lan-lbl-invite">${t('legacy.inviteAddr')}</label>
           <div class="eq-lan-invite-row">
             <input id="eq-lan-invite" data-testid="lan-invite" readonly aria-describedby="eq-lan-invite-help">
-            <button type="button" data-testid="lan-copy-invite">复制</button>
+            <button type="button" data-testid="lan-copy-invite">${t('topbar.copy')}</button>
           </div>
           <p id="eq-lan-invite-help"></p>
         </section>
         <section class="eq-lan-card">
-          <h2>房间成员 <span class="eq-lan-count"></span></h2>
-          <p class="eq-lan-empty">加入房间后查看成员</p>
+          <h2><span data-testid="lan-h-members">${t('legacy.membersTitle')}</span> <span class="eq-lan-count"></span></h2>
+          <p class="eq-lan-empty">${t('legacy.membersEmpty')}</p>
           <ul class="eq-lan-player-list" data-testid="lan-player-list"></ul>
           <section class="eq-lan-results" hidden>
-            <h2>本局战绩</h2>
+            <h2 data-testid="lan-h-scores">${t('legacy.scoresTitle')}</h2>
             <ol class="eq-lan-player-list" data-testid="lan-results"></ol>
           </section>
-          <h2>选择地图</h2>
-          <div class="eq-lan-maps" role="group" aria-label="地图">
-            ${DISTRICT_IDS.map(id => `<button type="button" data-testid="lan-map-${id}" aria-pressed="false">${districtInfo(id).name}</button>`).join('')}
+          <h2 data-testid="lan-h-maps">${t('solo.pickMap')}</h2>
+          <div class="eq-lan-maps" role="group" aria-label="${t('legacy.mapsAria')}" data-testid="lan-maps-group">
+            ${DISTRICT_IDS.map(id => `<button type="button" data-testid="lan-map-${id}" aria-pressed="false">${localizedDistrict(id).name}</button>`).join('')}
           </div>
-          <button class="eq-lan-start" type="button" data-testid="lan-start">开始对局</button>
+          <div class="eq-lan-bots" data-testid="lan-bot-config">
+            <label><span data-testid="lan-lbl-bot-diff">${t('bot.difficulty')}</span>
+              <select data-testid="lan-bot-difficulty">
+                ${BOT_DIFFICULTY_IDS.map(id => `<option value="${id}">${botDifficultyLabel(id)}</option>`).join('')}
+              </select>
+            </label>
+            <label><span data-testid="lan-lbl-bot-count">${t('bot.count')}</span>
+              <select data-testid="lan-bot-count">
+                ${Array.from({ length: BOT_COUNT_MAX - BOT_COUNT_MIN + 1 }, (_, i) => {
+                  const n = BOT_COUNT_MIN + i;
+                  return `<option value="${n}">${n === 0 ? t('legacy.noAiOpt') : t('bot.countVal', { count: n })}</option>`;
+                }).join('')}
+              </select>
+            </label>
+          </div>
+          <button class="eq-lan-start" type="button" data-testid="lan-start">${t('solo.start')}</button>
         </section>
       </div>
     </div>`;
@@ -154,10 +200,13 @@ export function openLanLobby(root, { district = 'cyber', owner = null, onSolo } 
   const name = test('name'), join = test('join'), status = test('status'), retry = test('retry');
   const invite = test('invite'), back = test('back'), list = test('player-list'), start = test('start');
   const resumeButton = test('resume'), leave = test('leave');
+  const botDifficultySelect = test('bot-difficulty'), botCountSelect = test('bot-count');
+  const botConfigBox = test('bot-config');
+  const langToggle = test('lang-toggle'), langZh = test('lang-zh'), langEn = test('lang-en');
   const roomCards = ROOM_IDS.map(id => {
     const button = test(`room-${id}`);
     const fields = Object.fromEntries([...button.querySelectorAll('[data-room]')].map(node => [node.dataset.room, node]));
-    return { id, button, fields };
+    return { id, button, fields, title: test(`room-title-${id}`) };
   });
   const mapButtons = DISTRICT_IDS.map(id => [id, test(`map-${id}`)]);
   const form = panel.querySelector('form'), membership = panel.querySelector('.eq-lan-membership');
@@ -166,7 +215,7 @@ export function openLanLobby(root, { district = 'cyber', owner = null, onSolo } 
   const resultList = test('results'), resultSection = resultList.parentElement;
   const here = new URL(location.href);
   // The desktop app keeps its own app:// page and names the host with ?server=http://IPv4:port.
-  const server = desktopServer(here);
+  const server = serverUrl ? new URL(String(serverUrl)) : desktopServer(here);
   const origin = server ?? here;
   const returnUrl = new URL(here);
   returnUrl.searchParams.delete('lan');
@@ -175,33 +224,39 @@ export function openLanLobby(root, { district = 'cyber', owner = null, onSolo } 
   back.href = returnUrl.href;
   invite.value = new URL('/?lan=1', origin).href;
   const localOnly = ['localhost', '127.0.0.1', '[::1]'].includes(origin.hostname);
-  panel.querySelector('#eq-lan-invite-help').textContent = localOnly
-    ? '当前是本机地址，队友无法使用。请用房主的局域网 IP 打开游戏，再分享这里的地址。'
-    : '点「复制」后发给同一局域网的朋友，对方用 Chrome 或 Edge 打开就能加入。两场对局共用此地址。';
+  const inviteHelp = panel.querySelector('#eq-lan-invite-help');
+  inviteHelp.textContent = t(localOnly ? 'legacy.inviteLocalHelp' : 'legacy.inviteLanHelp');
   const endpoint = new URL('/ws', origin);
   endpoint.protocol = origin.protocol === 'https:' ? 'wss:' : 'ws:';
 
   let socket, connection = 'idle', joining = null, problem = '';
   let resume = owner ? null : savedSession(), id = null, roomId = null, room = null;
   let single = Boolean(owner), view, menu, friend, warning, retryTimer, retryUntil = 0;
+  let reconnecting = null, reconnectTimer = null, reconnectDeadlineTimer = null;
+  let chosenPrimary = validPrimary(primary) ? primary : 'rifle';
   const emptyCache = () => ({ latest: null, events: [], seq: 0, snapshots: createSnapshotBuffer() });
   let cache = emptyCache();
   let rooms = null, selected = resume?.roomId ?? ROOM_IDS[0], preselectedMap = district;
+  let preselectedBotCount = null, preselectedBotDifficulty = null;
   let pending = null, handedOff = false, left = false;
   let layoutCheck = null, layoutProblem = '', rosterKey = '';
   // The DOM limit counts UTF-16 units; the server limit counts Unicode code points.
   name.maxLength = 2 * NAME_LIMIT;
   name.value = savedName() ?? resume?.name ?? '';
-  const roomListeners = new Set(), disconnectListeners = new Set();
-  let canVideo = typeof RTCPeerConnection === 'function' && (owner
+  const roomListeners = new Set(), disconnectListeners = new Set(), statusListeners = new Set();
+  let canVideo = videoPref !== false && typeof RTCPeerConnection === 'function' && (owner
     ? typeof HTMLCanvasElement.prototype.captureStream === 'function'
     : typeof HTMLVideoElement.prototype.getVideoPlaybackQuality === 'function' && here.searchParams.get('render') !== 'local');
-  let video = false, receiveVideo;
+  let video = false, fellBackToLocal = false, receiveVideo;
   let resolve;
   const ready = new Promise(done => { resolve = done; });
 
   const socketOpen = () => Boolean(socket && socket.readyState === WebSocket.OPEN);
   const selectedRoom = () => rooms?.get(selected);
+  function clearReconnectTimers() {
+    if (reconnectTimer != null) { clearTimeout(reconnectTimer); reconnectTimer = null; }
+    if (reconnectDeadlineTimer != null) { clearTimeout(reconnectDeadlineTimer); reconnectDeadlineTimer = null; }
+  }
 
   // Reloading the lobby is not an explicit leave: the saved token still applies.
   const closeForNavigation = () => socket?.close();
@@ -220,11 +275,12 @@ export function openLanLobby(root, { district = 'cyber', owner = null, onSolo } 
     get video() { return video && !owner; },
     get broadcast() { return video && Boolean(owner); },
     onVideo(listener) { receiveVideo = listener; },
-    get localVideoFallback() { return single && !owner && !video; },
+    get localVideoFallback() { return fellBackToLocal; },
     disableVideo() {
       if (!video || owner) return;
       session.signal(room?.hostId, 'stop');
       canVideo = video = false;
+      fellBackToLocal = true;
     },
     signal(to, kind, data) {
       if (!video || room?.phase !== 'playing') return false;
@@ -239,9 +295,66 @@ export function openLanLobby(root, { district = 'cyber', owner = null, onSolo } 
     get single() { return single; },
     get view() { return view; },
     get menu() { return menu; },
+    get primary() { return chosenPrimary; },
+    get reconnecting() { return reconnecting ? { ...reconnecting } : null; },
     command(type, map) { return send({ type, map, matchId: room.matchId }); },
-    confirmLayout(layoutVersion) {
-      return send({ type: 'layout', map: room.map, matchId: room.matchId, layoutVersion });
+    pause() { return Boolean(room?.phase === 'playing' && send({ type: 'pause', matchId: room.matchId })); },
+    resume() { return Boolean(room?.phase === 'playing' && send({ type: 'resume', matchId: room.matchId })); },
+    startMatch(targetMap) {
+      if (id == null) return false;
+      return send({ type: 'start', ...(single && targetMap !== undefined ? { map: targetMap } : {}) });
+    },
+    changeMap(targetMap) {
+      if (id == null || !room || !isDistrict(targetMap)) return false;
+      if (single && room.phase === 'playing') return send({ type: 'changeMap', map: targetMap, matchId: room.matchId });
+      if (room.phase === 'menu' || room.phase === 'lobby') return send({ type: 'map', map: targetMap });
+      return false;
+    },
+    returnToLobby() {
+      if (id == null || !room) return false;
+      if (single && (room.phase === 'playing' || room.phase === 'loading')) {
+        return send({ type: 'lobby', matchId: room.matchId });
+      }
+      if (room.phase === 'results') return send({ type: 'lobby' });
+      return false;
+    },
+    setBotConfig({ botCount, botDifficulty } = {}) {
+      if (id == null) return false;
+      const payload = { type: 'botConfig' };
+      if (botCount !== undefined) {
+        if (!isBotCount(botCount)) return false;
+        payload.botCount = botCount;
+      }
+      if (botDifficulty !== undefined) {
+        if (!isBotDifficulty(botDifficulty)) return false;
+        payload.botDifficulty = botDifficulty;
+      }
+      if (payload.botCount === undefined && payload.botDifficulty === undefined) return false;
+      return send(payload);
+    },
+    setPrimary(next) {
+      if (!validPrimary(next)) return false;
+      chosenPrimary = next;
+      if (id != null && (room?.phase === 'menu' || room?.phase === 'lobby')) {
+        return send({ type: 'profile', primary: chosenPrimary });
+      }
+      return true;
+    },
+    updateProfile({ name: nextName, appearance, primary: nextPrimary } = {}) {
+      if (nextPrimary !== undefined) {
+        if (!validPrimary(nextPrimary)) return false;
+        chosenPrimary = nextPrimary;
+      }
+      if (id == null || !room || (room.phase !== 'menu' && room.phase !== 'lobby')) return false;
+      const payload = { type: 'profile' };
+      if (nextName !== undefined) payload.name = nextName;
+      if (appearance !== undefined) payload.appearance = appearance;
+      if (nextPrimary !== undefined) payload.primary = nextPrimary;
+      return send(payload);
+    },
+    confirmLayout(layoutVersion, overridePrimary) {
+      const p = validPrimary(overridePrimary) ? overridePrimary : chosenPrimary;
+      return send({ type: 'layout', map: room.map, matchId: room.matchId, layoutVersion, ...(p !== 'rifle' && { primary: p }) });
     },
     get connected() { return socketOpen(); },
     sampleRemote(now) { return cache.snapshots.sample(now); },
@@ -255,9 +368,24 @@ export function openLanLobby(root, { district = 'cyber', owner = null, onSolo } 
       if (!send({ ...fields, type: 'input', seq: cache.seq + 1, ...(single && { matchId: room.matchId }) })) return false;
       return ++cache.seq;
     },
-    requestLobby() { return id != null && send({ type: 'lobby' }); },
+    requestLobby() {
+      if (single && (room?.phase === 'playing' || room?.phase === 'loading')) {
+        return id != null && send({ type: 'lobby', matchId: room.matchId });
+      }
+      return id != null && send({ type: 'lobby' });
+    },
+    cancelReconnect() {
+      clearReconnectTimers();
+      reconnecting = null;
+      const stale = socket;
+      socket = null;
+      try { stale?.close(1000, '已取消重连'); } catch {}
+      returnToJoin('', false);
+    },
     leave() {
       if (left) return;
+      clearReconnectTimers();
+      reconnecting = null;
       if (single && !owner) {
         send({ type: 'leave' });
         closeForNavigation();
@@ -266,6 +394,7 @@ export function openLanLobby(root, { district = 'cyber', owner = null, onSolo } 
         return;
       }
       left = true;
+      unsubLocale?.();
       if (!owner) saveSession(null);
       menu?.dispose();
       if (id != null) send({ type: 'leave' });
@@ -275,10 +404,15 @@ export function openLanLobby(root, { district = 'cyber', owner = null, onSolo } 
       panel.remove();
       roomListeners.clear();
       disconnectListeners.clear();
+      statusListeners.clear();
     },
     onRoomChange(listener) {
       roomListeners.add(listener);
       return () => roomListeners.delete(listener);
+    },
+    onStatus(listener) {
+      statusListeners.add(listener);
+      return () => statusListeners.delete(listener);
     },
     onDisconnect(listener) {
       disconnectListeners.add(listener);
@@ -290,25 +424,27 @@ export function openLanLobby(root, { district = 'cyber', owner = null, onSolo } 
   const ownLayoutReady = () => room?.players.some(player => player.id === id && player.ready === true && player.connected !== false);
   const allLayoutsReady = () => room?.players.every(player => player.kind === 'bot' || player.connected === false || player.ready === true);
   const canStart = () => isHost() && room.phase === 'lobby' && ownLayoutReady() && allLayoutsReady();
-  const role = player => player.kind === 'bot' ? 'BOT' : player.id === room?.hostId ? '房主' : '玩家';
+  const role = player => displayRole(player.kind === 'bot' ? 'BOT' : player.id === room?.hostId ? '房主' : '玩家');
 
   function renderRoster(summary) {
     const { latest } = cache;
     const players = room?.players ?? [];
     const online = players.filter(player => player.kind !== 'bot' && player.connected !== false).length;
     const bots = room?.botCount ?? summary?.botCount ?? 0;
-    setText(count, room ? `真人 ${online}/${summary?.maxPlayers ?? 4} · BOT ${bots}` : '');
+    const diff = room?.botDifficulty ?? summary?.botDifficulty ?? DEFAULT_BOT_DIFFICULTY;
+    const diffSuffix = bots ? (isEnglish() ? ` (${botDifficultyLabel(diff)})` : `（${botDifficultyLabel(diff)}）`) : '';
+    setText(count, room ? t('legacy.memberCount', { online, max: summary?.maxPlayers ?? 4, bots, diff: diffSuffix }) : '');
     empty.hidden = Boolean(room);
     const result = room?.phase === 'results' && latest?.over ? latest.players : null;
-    const key = JSON.stringify([players, room?.hostId, room?.phase, bots, result]);
+    const key = JSON.stringify([getLocale(), players, room?.hostId, room?.phase, bots, diff, result]);
     if (rosterKey === key) return;
     rosterKey = key;
-    const row = (label, role, detail, connected = true) => {
+    const row = (label, roleLabel, detail, connected = true) => {
       const li = document.createElement('li');
       const caption = document.createElement('span'), badge = document.createElement('span'), info = document.createElement('span');
       caption.textContent = label;
       badge.className = 'eq-lan-role';
-      badge.textContent = role;
+      badge.textContent = roleLabel;
       info.className = 'eq-lan-member-status';
       info.textContent = detail;
       li.dataset.connected = String(connected);
@@ -316,28 +452,33 @@ export function openLanLobby(root, { district = 'cyber', owner = null, onSolo } 
       return li;
     };
     const rows = players.map(player => {
-      if (player.kind === 'bot') return row(player.name, role(player), '');
+      if (player.kind === 'bot') return row(displayActorName(player.name), role(player), '');
       const connected = player.connected !== false;
-      const item = row(player.name, role(player), [player.id === id && '你', connected ? '在线' : '掉线',
-        connected && room.phase !== 'results' && room.phase !== 'menu' && (player.ready ? '地图已确认' : '地图待确认'),
-        connected && owner && player.id !== room.hostId && (player.video ? '房主渲染' : '本机渲染')].filter(Boolean).join(' · '), connected);
+      const item = row(displayActorName(player.name), role(player), [
+        player.id === id && displayActorName('你'),
+        t(connected ? 'legacy.online' : 'legacy.offline'),
+        connected && room.phase !== 'results' && room.phase !== 'menu' && t(player.ready ? 'legacy.mapReady' : 'legacy.mapPending'),
+        connected && owner && player.id !== room.hostId && t(player.video ? 'legacy.hostRender' : 'legacy.localRender'),
+      ].filter(Boolean).join(' · '), connected);
       if (owner && player.stats) {
         const { games, kills, deaths, wins } = player.stats;
         const stats = document.createElement('span'), kick = document.createElement('button');
         stats.className = 'eq-friend-stats';
-        stats.textContent = `${games} 局 · ${kills} 淘汰 · ${deaths} 阵亡 · ${wins} 胜`;
+        stats.textContent = t('lan.statsTooltip', { games, kills, deaths, wins });
         kick.type = 'button';
-        kick.textContent = '移出';
+        kick.textContent = t('lan.kick');
         kick.onclick = () => send({ type: 'kick', id: player.id });
         item.append(stats, kick);
       }
       return item;
     });
-    if (room && bots && !players.some(player => player.kind === 'bot')) rows.push(row(`${bots} 名 AI 对手`, 'BOT', '固定编制'));
+    if (room && bots && !players.some(player => player.kind === 'bot')) {
+      rows.push(row(t('legacy.aiOpponents', { count: bots }), 'BOT', t('legacy.aiDiff', { diff: botDifficultyLabel(diff) })));
+    }
     list.replaceChildren(...rows);
     resultSection.hidden = !result;
     resultList.replaceChildren(...[...(result ?? [])].sort((a, b) => b.kills - a.kills || a.deaths - b.deaths).map((player, index) =>
-      row(`${index + 1}. ${player.name}`, role(player), `${player.kills} 淘汰 · ${player.deaths} 阵亡`, player.connected !== false)));
+      row(`${index + 1}. ${displayActorName(player.name)}`, role(player), t('legacy.scoreLine', { kills: player.kills, deaths: player.deaths }), player.connected !== false)));
   }
 
   function render() {
@@ -346,6 +487,7 @@ export function openLanLobby(root, { district = 'cyber', owner = null, onSolo } 
     panel.dataset.rooms = rooms ? 'ready' : 'pending';
     if (left) return;
     if (single) {
+      botConfigBox.hidden = true;
       menu ??= createRoomMenu(panel, session, { owner, onSolo, send });
       if (!owner) friend ??= friendForm(form, name, origin.origin);
       const summary = selectedRoom();
@@ -355,7 +497,10 @@ export function openLanLobby(root, { district = 'cyber', owner = null, onSolo } 
       clearTimeout(retryTimer);
       if (wait) retryTimer = setTimeout(render, Math.min(1000, retryUntil - performance.now()));
       renderRoster(summary);
-      menu.render({ connection, joining, summary, wait, warning, problem: layoutProblem || problem });
+      const nextStatus = { connection, joining, summary, wait, warning, reconnecting: reconnecting ? { ...reconnecting } : null,
+        problem: layoutProblem || problem };
+      menu.render(nextStatus);
+      for (const listener of statusListeners) listener(nextStatus);
       return;
     }
     if (handedOff) return;
@@ -363,52 +508,72 @@ export function openLanLobby(root, { district = 'cyber', owner = null, onSolo } 
     const open = connection === 'open', busy = connection === 'connecting' || Boolean(joining);
     const summary = selectedRoom(), phase = room?.phase;
     let message;
-    if (connection === 'closed') message = `${DISCONNECTED} 你可以重试连接，或返回单机。`;
-    else if (connection === 'connecting') message = '正在连接联机服务器…';
-    else if (joining) message = joining.token ? `正在恢复房间 ${joining.roomId}…` : `正在加入房间 ${joining.roomId}…`;
-    else if (id == null) message = rooms ? '选择一场对局，输入昵称后创建或加入。' : '正在获取房间列表…';
-    else if (!room) message = '已加入，正在同步房间…';
-    else if (phase === 'results') message = isHost()
-      ? '本局已结束。返回等待区后可以选图并开启下一局。' : '本局已结束，等待房主返回等待区。';
-    else if (!ownLayoutReady()) message = layoutProblem ? '当前地图尚未确认。' : '正在确认当前地图布局…';
-    else if (phase === 'playing') message = '对局正在进行，正在同步你的玩家状态…';
-    else if (!isHost()) message = '已加入，等待房主选图并开始对局。';
-    else if (!allLayoutsReady()) message = '等待在线玩家确认当前地图。';
-    else message = '房间就绪。可单人开局，也可等待朋友加入。';
+    if (connection === 'closed') message = t('legacy.stClosed', { disc: translateServerMessage(DISCONNECTED) });
+    else if (connection === 'connecting') message = t('legacy.stConnecting');
+    else if (joining) message = t(joining.token ? 'legacy.stResuming' : 'legacy.stJoining', { id: joining.roomId });
+    else if (id == null) message = t(rooms ? 'legacy.stPickRoom' : 'legacy.stFetching');
+    else if (!room) message = t('legacy.stSyncing');
+    else if (phase === 'results') message = t(isHost() ? 'legacy.stResultsHost' : 'legacy.stResultsGuest');
+    else if (!ownLayoutReady()) message = t(layoutProblem ? 'legacy.stLayoutPending' : 'legacy.stLayoutCheck');
+    else if (phase === 'playing') message = t('legacy.stPlayingSync');
+    else if (!isHost()) message = t('legacy.stWaitHost');
+    else if (!allLayoutsReady()) message = t('legacy.stWaitConfirm');
+    else message = t('legacy.stReady');
     setText(status, message);
 
-    setText(error, layoutProblem || problem);
-    error.hidden = !(layoutProblem || problem);
+    const errMsg = translateServerMessage(layoutProblem || problem);
+    setText(error, errMsg);
+    error.hidden = !errMsg;
     retry.hidden = connection !== 'closed';
-    for (const { id: key, button, fields } of roomCards) {
+    for (const { id: key, button, fields, title } of roomCards) {
       const entry = rooms?.get(key);
       button.setAttribute('aria-pressed', String(selected === key));
       button.disabled = !entry || busy || id != null;
       button.dataset.phase = entry?.phase ?? '';
-      setText(fields.phase, PHASE_NAMES[entry?.phase] ?? '等待服务器');
-      setText(fields.host, `房主：${entry?.hostName ?? '—'}`);
+      setText(title, t('legacy.roomTitle', { id: key }));
+      const phaseKey = entry?.phase ? `legacy.phase.${entry.phase}` : 'legacy.waitServer';
+      setText(fields.phase, t(phaseKey));
+      setText(fields.host, t('legacy.hostLine', { host: entry?.hostName ? displayActorName(entry.hostName) : '—' }));
       const map = entry?.phase === 'empty' && selected === key ? preselectedMap : entry?.map;
-      setText(fields.map, `地图：${isDistrict(map) ? districtInfo(map).name : '—'}`);
-      setText(fields.humans, `真人：${entry ? `${entry.humans}/${entry.maxPlayers}` : '—'}`);
-      setText(fields.bots, `BOT：${entry?.botCount ?? '—'}`);
-      setText(fields.time, `剩余时间：${Number.isFinite(entry?.time) ? clock(entry.time) : '—'}`);
-      setText(fields.availability, entry && !entry.joinable ? '暂不可加入' : '');
+      setText(fields.map, t('legacy.mapLine', { map: isDistrict(map) ? localizedDistrict(map).name : '—' }));
+      setText(fields.humans, t('legacy.humansLine', { val: entry ? `${entry.humans}/${entry.maxPlayers}` : '—' }));
+      const cardBots = entry?.phase === 'empty' && selected === key && preselectedBotCount !== null ? preselectedBotCount : entry?.botCount;
+      const cardDiff = entry?.phase === 'empty' && selected === key && preselectedBotDifficulty !== null ? preselectedBotDifficulty : entry?.botDifficulty;
+      const botsVal = cardBots == null
+        ? '—'
+        : (cardBots > 0 ? (isEnglish() ? `${cardBots} (${botDifficultyLabel(cardDiff)})` : `${cardBots}（${botDifficultyLabel(cardDiff)}）`) : '0');
+      setText(fields.bots, t('legacy.botsLine', { val: botsVal }));
+      setText(fields.time, t('legacy.timeLine', { time: Number.isFinite(entry?.time) ? clock(entry.time) : '—' }));
+      setText(fields.availability, entry && !entry.joinable ? t('legacy.unavailable') : '');
     }
     form.hidden = id != null;
     name.disabled = busy;
     join.disabled = busy || !open || !summary?.joinable;
-    setText(join, ({ empty: '创建房间', lobby: '加入房间', playing: '加入进行中的对局', results: '加入结算区' })[summary?.phase] ?? '创建 / 加入');
+    const joinKey = ({ empty: 'legacy.createRoom', lobby: 'legacy.joinTitle', playing: 'guest.joinInMatch', results: 'legacy.joinResults' })[summary?.phase] ?? 'legacy.joinCreate';
+    setText(join, t(joinKey));
     resumeButton.hidden = !resume;
     resumeButton.disabled = !open || busy;
-    setText(resumeButton, resume ? `恢复房间 ${resume.roomId}` : '');
+    setText(resumeButton, resume ? t('legacy.resumeRoom', { id: resume.roomId }) : '');
     membership.hidden = id == null;
-    setText(joined, id == null ? '' : `已加入房间 ${roomId}${resume?.name ? ` · ${resume.name}` : ''}${isHost() ? ' · 房主' : ''}`);
+    setText(joined, id == null ? '' : t('legacy.joinedSummary', {
+      id: roomId,
+      name: resume?.name ? ` · ${displayActorName(resume.name)}` : '',
+      host: isHost() ? t('legacy.hostSuffix') : '',
+    }));
     renderRoster(summary);
+    const canConfigure = open && !busy && (id == null ? summary?.phase === 'empty' && summary.joinable : isHost() && (phase === 'lobby' || phase === 'results'));
     for (const [map, button] of mapButtons) {
       button.setAttribute('aria-pressed', String((room?.map ?? (summary?.phase === 'empty' ? preselectedMap : summary?.map)) === map));
       button.disabled = !open || busy || !(id == null ? summary?.phase === 'empty' && summary.joinable : isHost() && phase === 'lobby');
     }
-    setText(start, phase === 'results' ? '返回等待区' : '开始对局');
+    const shownBots = room?.botCount ?? (summary?.phase === 'empty' && preselectedBotCount !== null ? preselectedBotCount : summary?.botCount ?? DEFAULT_BOT_COUNT);
+    const shownDiff = room?.botDifficulty ?? (summary?.phase === 'empty' && preselectedBotDifficulty !== null ? preselectedBotDifficulty : summary?.botDifficulty ?? DEFAULT_BOT_DIFFICULTY);
+    botConfigBox.hidden = false;
+    botCountSelect.value = String(shownBots);
+    botDifficultySelect.value = shownDiff;
+    botCountSelect.disabled = !canConfigure;
+    botDifficultySelect.disabled = !canConfigure;
+    setText(start, t(phase === 'results' ? 'legacy.backToWait' : 'solo.start'));
     start.disabled = !open || !(canStart() || (isHost() && phase === 'results'));
   }
 
@@ -417,6 +582,7 @@ export function openLanLobby(root, { district = 'cyber', owner = null, onSolo } 
     if (handedOff || left || id == null || room?.phase !== 'playing' || !ownLayoutReady() || !latest || latest.over ||
       latest.matchId !== room.matchId || !latest.players.some(player => player?.id === id && player.connected !== false)) return;
     handedOff = true;
+    unsubLocale?.();
     panel.remove();
     resolve(session);
   }
@@ -524,7 +690,8 @@ export function openLanLobby(root, { district = 'cyber', owner = null, onSolo } 
   function requestJoin(request) {
     if (!socketOpen() || joining || id != null) return;
     problem = '';
-    if (send({ type: 'join', protocol: LAN_INPUT_PROTOCOL, ...(single && canVideo && { video: true }), ...request })) {
+    if (send({ type: 'join', protocol: LAN_INPUT_PROTOCOL, ...(single && canVideo && { video: true }),
+      ...(chosenPrimary !== 'rifle' && { primary: chosenPrimary }), ...request })) {
       joining = { roomId: request.roomId, name: request.name, token: request.token };
     }
     else problem = '无法发送加入请求，请重试。';
@@ -536,9 +703,12 @@ export function openLanLobby(root, { district = 'cyber', owner = null, onSolo } 
   }
 
   function returnToJoin(reason, reconnect) {
+    clearReconnectTimers();
+    reconnecting = null;
     connection = 'closed';
     problem = reason;
     id = roomId = room = view = joining = resume = null;
+    video = false;
     if (!owner) saveSession(null);
     friend?.prefill();
     cache = emptyCache();
@@ -547,7 +717,50 @@ export function openLanLobby(root, { district = 'cyber', owner = null, onSolo } 
     if (reconnect) connect();
   }
 
-  async function connect() {
+  function scheduleGuestReconnect(reason) {
+    const at = performance.now();
+    if (!reconnecting) {
+      reconnecting = {
+        attempt: 0,
+        maxAttempts: RECONNECT_BACKOFF_MS.length,
+        startedAt: at,
+        deadline: at + RECONNECT_WINDOW_MS,
+        nextRetryAt: 0,
+        reason: reason || DISCONNECTED,
+      };
+      id = roomId = room = view = null;
+      video = false;
+      cache = emptyCache();
+      for (const listener of roomListeners) listener(null);
+    }
+    const remaining = reconnecting.deadline - at;
+    const delay = reconnectDelay(reconnecting.attempt, remaining);
+    if (delay === null) {
+      returnToJoin('重连超时，请重新加入房间。', false);
+      return;
+    }
+    reconnecting.attempt += 1;
+    reconnecting.nextRetryAt = at + delay;
+    clearReconnectTimers();
+    reconnectDeadlineTimer = setTimeout(() => {
+      if (left || !reconnecting) return;
+      const stale = socket;
+      socket = null;
+      try { stale?.close(); } catch {}
+      returnToJoin('重连超时，请重新加入房间。', false);
+    }, Math.max(0, reconnecting.deadline - at));
+    reconnectTimer = setTimeout(() => {
+      reconnectTimer = null;
+      if (!left && reconnecting) connect({ keepReconnect: true });
+    }, delay);
+    render();
+  }
+
+  async function connect({ keepReconnect = false } = {}) {
+    if (!keepReconnect) {
+      clearReconnectTimers();
+      reconnecting = null;
+    }
     connection = 'connecting';
     joining = null;
     problem = '';
@@ -604,6 +817,8 @@ export function openLanLobby(root, { district = 'cyber', owner = null, onSolo } 
           render();
           return;
         }
+        clearReconnectTimers();
+        reconnecting = null;
         id = message.id;
         video = single && canVideo && message.video === true;
         roomId = selected = message.roomId;
@@ -632,9 +847,11 @@ export function openLanLobby(root, { district = 'cyber', owner = null, onSolo } 
           render();
           return;
         }
-        if (id == null && joining?.token && (message.code === 'resume' || message.code === 'online')) {
+        if (id == null && joining?.token && (message.code === 'resume' || message.code === 'online' || message.code === 'closed')) {
           resume = null;
           saveSession(null);
+          clearReconnectTimers();
+          reconnecting = null;
         }
         joining = null;
         if (single && message.retryMs > 0) retryUntil = performance.now() + message.retryMs;
@@ -644,14 +861,21 @@ export function openLanLobby(root, { district = 'cyber', owner = null, onSolo } 
     });
     ws.addEventListener('close', event => {
       if (socket !== ws || left) return;
+      const wasSeated = id != null;
       socket = null;
       connection = 'closed';
       joining = null;
       if (single) {
-        if (event.code !== 1000 && id && (owner || resume)) {
+        if (event.code === 1000) {
+          returnToJoin(event.reason || problem || DISCONNECTED, false);
+        } else if (owner && wasSeated) {
           connect();
           for (const listener of roomListeners) listener(null);
-        } else returnToJoin(event.reason || problem || DISCONNECTED, false);
+        } else if (!owner && resume?.token && (wasSeated || reconnecting)) {
+          scheduleGuestReconnect(event.reason || problem || DISCONNECTED);
+        } else {
+          returnToJoin(event.reason || problem || DISCONNECTED, false);
+        }
       } else if (handedOff) {
         for (const listener of disconnectListeners) listener(DISCONNECTED);
       } else {
@@ -683,7 +907,14 @@ export function openLanLobby(root, { district = 'cyber', owner = null, onSolo } 
       render();
       return;
     }
-    requestJoin({ roomId: summary.id, name: nickname, ...friend?.request(), ...(summary.phase === 'empty' ? { map: preselectedMap } : {}) });
+    requestJoin({
+      roomId: summary.id, name: nickname, ...friend?.request(),
+      ...(summary.phase === 'empty' ? {
+        map: preselectedMap,
+        ...(preselectedBotCount !== null && { botCount: preselectedBotCount }),
+        ...(preselectedBotDifficulty !== null && { botDifficulty: preselectedBotDifficulty }),
+      } : {}),
+    });
   });
   for (const [map, button] of mapButtons) {
     button.addEventListener('click', () => {
@@ -694,6 +925,26 @@ export function openLanLobby(root, { district = 'cyber', owner = null, onSolo } 
       } else if (isHost() && room.phase === 'lobby' && room.map !== map) send({ type: 'map', map });
     });
   }
+  botDifficultySelect.addEventListener('change', () => {
+    const next = botDifficultySelect.value;
+    if (!isBotDifficulty(next)) return;
+    if (id == null && selectedRoom()?.phase === 'empty') {
+      preselectedBotDifficulty = next;
+      render();
+    } else if (isHost() && (room.phase === 'lobby' || room.phase === 'results') && room.botDifficulty !== next) {
+      session.setBotConfig({ botDifficulty: next });
+    }
+  });
+  botCountSelect.addEventListener('change', () => {
+    const next = Number(botCountSelect.value);
+    if (!isBotCount(next)) return;
+    if (id == null && selectedRoom()?.phase === 'empty') {
+      preselectedBotCount = next;
+      render();
+    } else if (isHost() && (room.phase === 'lobby' || room.phase === 'results') && room.botCount !== next) {
+      session.setBotConfig({ botCount: next });
+    }
+  });
   start.addEventListener('click', () => {
     if (single) return menu.start();
     if (isHost() && room.phase === 'results') session.requestLobby();
@@ -712,8 +963,8 @@ export function openLanLobby(root, { district = 'cyber', owner = null, onSolo } 
     let copied = false;
     try { await navigator.clipboard.writeText(invite.value); copied = true; } catch {}
     if (!copied) try { copied = document.execCommand('copy'); } catch {}
-    copyInvite.textContent = copied ? '已复制' : '请按 Ctrl+C';
-    setTimeout(() => { copyInvite.textContent = '复制'; }, 1800);
+    copyInvite.textContent = copied ? t('topbar.copied') : t('legacy.copyCtrlC');
+    setTimeout(() => { copyInvite.textContent = t('topbar.copy'); }, 1800);
   });
   back.addEventListener('click', event => {
     if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
@@ -722,6 +973,53 @@ export function openLanLobby(root, { district = 'cyber', owner = null, onSolo } 
     session.leave();
     location.assign(back.href);
   });
+  function applyStaticLocale() {
+    const lang = getLocale();
+    langToggle?.setAttribute?.('aria-label', t('lang.switchAria'));
+    langZh?.setAttribute?.('aria-pressed', String(lang === 'zh'));
+    langEn?.setAttribute?.('aria-pressed', String(lang === 'en'));
+    if (!single) {
+      setText(panel.querySelector('#eq-lan-title'), t('legacy.title'));
+      setText(back, t('legacy.backSolo'));
+      setText(test('h-join'), t('legacy.joinTitle'));
+      setText(test('form-hint'), t('legacy.formHint'));
+    }
+    setText(retry, t('guest.retry'));
+    test('rooms')?.setAttribute?.('aria-label', t('legacy.roomsAria'));
+    setText(test('lbl-name'), t('legacy.nickLabel'));
+    if (name) name.placeholder = t('dg.nickPlaceholder');
+    setText(leave, t('dg.leaveRoom'));
+    setText(test('lbl-invite'), t('legacy.inviteAddr'));
+    setText(copyInvite, t('topbar.copy'));
+    setText(inviteHelp, t(localOnly ? 'legacy.inviteLocalHelp' : 'legacy.inviteLanHelp'));
+    setText(test('h-members'), t('legacy.membersTitle'));
+    setText(empty, t('legacy.membersEmpty'));
+    setText(test('h-scores'), t('legacy.scoresTitle'));
+    setText(test('h-maps'), t('solo.pickMap'));
+    test('maps-group')?.setAttribute?.('aria-label', t('legacy.mapsAria'));
+    for (const [mapId, btn] of mapButtons) setText(btn, localizedDistrict(mapId).name);
+    setText(test('lbl-bot-diff'), t('bot.difficulty'));
+    setText(test('lbl-bot-count'), t('bot.count'));
+    if (botDifficultySelect?.options) {
+      for (let i = 0; i < botDifficultySelect.options.length; i++) {
+        const opt = botDifficultySelect.options[i];
+        opt.textContent = botDifficultyLabel(opt.value);
+      }
+    }
+    if (botCountSelect?.options) {
+      for (let i = 0; i < botCountSelect.options.length; i++) {
+        const opt = botCountSelect.options[i];
+        const n = Number(opt.value);
+        opt.textContent = n === 0 ? t('legacy.noAiOpt') : t('bot.countVal', { count: n });
+      }
+    }
+    friend?.applyLocale?.();
+    rosterKey = '';
+    render();
+  }
+  langZh?.addEventListener?.('click', () => setLocale('zh'));
+  langEn?.addEventListener?.('click', () => setLocale('en'));
+  const unsubLocale = onLocaleChange(applyStaticLocale);
   root.append(panel);
   window.addEventListener('pagehide', closeForNavigation);
   connect();

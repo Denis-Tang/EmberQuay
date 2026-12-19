@@ -1,0 +1,246 @@
+name: Preview Release (Windows)
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Preview semver version (must match x.y.z-preview.n, e.g. 1.4.0-preview.1)'
+        required: true
+        default: '1.4.1-preview.9'
+        type: string
+      notes:
+        description: 'Optional extra changelog note for this preview build'
+        required: false
+        default: ''
+        type: string
+      dry_run:
+        description: 'Rehearsal: build and check everything, never publish (any branch allowed)'
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+env:
+  PREVIEW_VERSION: ${{ inputs.version }}
+  PREVIEW_DRY_RUN: ${{ inputs.dry_run }}
+
+concurrency:
+  group: preview-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 90
+    outputs:
+      artifact: &artifact preview-windows-${{ github.run_attempt }}
+    env:
+      PREVIEW_NOTES: ${{ inputs.notes }}
+      ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+      PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
+    steps:
+      - &validate
+        name: Require main and a preview version
+        shell: pwsh
+        run: |
+          if ($env:GITHUB_REF -cne 'refs/heads/main' -and $env:PREVIEW_DRY_RUN -cne 'true') {
+            throw '请先合并 PR，再从 main 发布体验服。Merge the PR first and release from main.'
+          }
+          if ($env:PREVIEW_VERSION -notmatch '^\d+\.\d+\.\d+-preview\.\d+$') {
+            throw "Invalid preview version '$env:PREVIEW_VERSION'. Expected format like 1.4.0-preview.1"
+          }
+
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install dependencies (npmjs CDN with lockfile integrity)
+        shell: pwsh
+        run: |
+          $lock = Get-Content -Raw -Path package-lock.json
+          $lock = $lock.Replace('https://registry.npmmirror.com/', 'https://registry.npmjs.org/')
+          Set-Content -Path package-lock.json -Value $lock -NoNewline
+          npm ci --registry=https://registry.npmjs.org --no-audit --no-fund
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          git checkout -- package-lock.json
+
+      # test:poses already includes test:jump.
+      - name: Test and build the preview client
+        shell: pwsh
+        run: |
+          node --test scripts/test-desktop.mjs scripts/test-desktop-package-graph.mjs scripts/test-update-policy.mjs &&
+            npm run gate:notes &&
+            npm run test:poses &&
+            npm run test:replay &&
+            npm run build:client
+
+      - name: Package isolated Windows Preview installer & portable zip
+        shell: pwsh
+        run: |
+          npx electron-builder --win --x64 --publish never --config desktop/preview-builder.json "-c.extraMetadata.version=$env:PREVIEW_VERSION"
+
+      - name: Verify preview artifacts and preview.yml metadata
+        shell: pwsh
+        run: |
+          $ver = $env:PREVIEW_VERSION
+          $setup = "release/preview/EmberQuay-Preview-Setup-$ver.exe"
+          $blockmap = "$setup.blockmap"
+          $yml = "release/preview/preview.yml"
+          $zip = "release/preview/EmberQuay-Preview-$ver-win-x64.zip"
+
+          foreach ($path in @($setup, $blockmap, $yml, $zip)) {
+            if (-not (Test-Path $path)) { throw "Missing expected artifact: $path" }
+          }
+
+          $ymlText = Get-Content -Raw -Path $yml
+          if ($ymlText -notmatch [regex]::Escape("version: $ver")) {
+            throw "preview.yml does not declare version: $ver`n$ymlText"
+          }
+          if ($ymlText -notmatch [regex]::Escape("EmberQuay-Preview-Setup-$ver.exe")) {
+            throw "preview.yml does not reference EmberQuay-Preview-Setup-$ver.exe`n$ymlText"
+          }
+
+          node -e '
+            const fs = require("node:fs");
+            const crypto = require("node:crypto");
+            const ver = process.env.PREVIEW_VERSION;
+            const notes = (process.env.PREVIEW_NOTES || "").trim();
+            const lobby = require("./src/release-notes.json")[ver].zh;
+            const sha = (process.env.GITHUB_SHA || "").slice(0, 7);
+            const hash = p => crypto.createHash("sha256").update(fs.readFileSync(p)).digest("hex");
+            const setup = `release/preview/EmberQuay-Preview-Setup-${ver}.exe`;
+            const zip = `release/preview/EmberQuay-Preview-${ver}-win-x64.zip`;
+            const lines = [
+              `## 余烬港 体验服 ${ver}（Windows Pre-release）`,
+              "",
+              `基于提交 \`${sha}\` 在 GitHub 官方 Windows 环境原生构建。`,
+              "", `### ${lobby.title}`, ...lobby.items.map(item => `- ${item}`), "", lobby.thanks,
+              ...(notes ? ["", "### 补充说明", notes] : []),
+              "",
+              "### 体验服特性",
+              `- **与正式版完全隔离**：独立安装目录 \`%LOCALAPPDATA%\\Programs\\ember-quay-preview\`、独立存档/设置 \`%APPDATA%\\Ember Quay Preview\`、独立桌面快捷方式「余烬港 体验服 Ember Quay Preview」，窗口标题带 \`[体验服 ${ver}]\` 前缀，不覆盖正式版。`,
+              "- **单实例运行**：重复双击体验服图标会自动唤起已运行的体验服窗口，不会重复多开。",
+              "- **体验服专属自动更新**：可在大厅关闭自动下载和退出时安装。默认在后台检测并下载后续 `v*-preview.*` 体验服更新（`preview.yml` 通道），不会拉取正式版更新；正式版客户端也不会误收体验服更新。",
+              "",
+              "### 下载方式（Windows 64 位，二选一）",
+              `- **\`EmberQuay-Preview-Setup-${ver}.exe\`（推荐，支持自动更新）**：双击一键安装，无需管理员权限，后续体验服发新版会自动更新，可随时在系统「应用」列表独立卸载。`,
+              `- **\`EmberQuay-Preview-${ver}-win-x64.zip\`（绿色免安装）**：解压后双击 \`EmberQuay-Preview.exe\` 即可试玩。`,
+              "",
+              "> 安装包暂未做代码签名，首次运行时 Windows SmartScreen 可能提示「已保护你的电脑」，点击「更多信息 → 仍要运行」即可。",
+              "",
+              "### SHA-256 校验值",
+              "```text",
+              `${hash(setup)}  EmberQuay-Preview-Setup-${ver}.exe`,
+              `${hash(zip)}  EmberQuay-Preview-${ver}-win-x64.zip`,
+              "```",
+              ""
+            ];
+            fs.writeFileSync("release/preview/RELEASE_NOTES.tmp.md", lines.join("\n"), "utf8");
+          '
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: *artifact
+          if-no-files-found: error
+          compression-level: 0
+          path: |
+            release/preview/EmberQuay-Preview-Setup-${{ inputs.version }}.exe
+            release/preview/EmberQuay-Preview-Setup-${{ inputs.version }}.exe.blockmap
+            release/preview/EmberQuay-Preview-${{ inputs.version }}-win-x64.zip
+            release/preview/preview.yml
+            release/preview/RELEASE_NOTES.tmp.md
+
+  find:
+    runs-on: windows-latest
+    permissions:
+      contents: read
+      actions: read
+      checks: read
+      pull-requests: read
+    outputs:
+      run_id: ${{ steps.find.outputs.run_id }}
+    steps:
+      - *validate
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - id: find
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $run = node scripts/preview-map-gate.mjs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          "run_id=$run" >> $env:GITHUB_OUTPUT
+
+  wait:
+    needs: find
+    if: ${{ needs.find.outputs.run_id != '' }}
+    runs-on: windows-latest
+    timeout-minutes: 90
+    permissions:
+      actions: read
+      checks: read
+    steps:
+      - name: Require a successful PR map run
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          RUN_ID: ${{ needs.find.outputs.run_id }}
+        run: |
+          gh run watch $env:RUN_ID --exit-status --interval 30 --compact
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $result = gh run view $env:RUN_ID --json conclusion --jq .conclusion
+          if ($LASTEXITCODE -or $result -cne 'success') { throw "Map run $env:RUN_ID ended with '$result'" }
+
+  gates:
+    needs: find
+    if: ${{ needs.find.outputs.run_id == '' }}
+    uses: ./.github/workflows/map-materials.yml
+
+  publish:
+    needs: [build, find, wait, gates]
+    if: >-
+      ${{ !cancelled() && !inputs.dry_run && needs.build.result == 'success' && needs.find.result == 'success' &&
+          ((needs.wait.result == 'success' && needs.gates.result == 'skipped') ||
+           (needs.wait.result == 'skipped' && needs.gates.result == 'success')) }}
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: ${{ needs.build.outputs.artifact }}
+          path: release/preview
+
+      - name: Publish GitHub Pre-release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        shell: pwsh
+        run: |
+          $ver = $env:PREVIEW_VERSION
+          $tag = "v$ver"
+          $setup = "release/preview/EmberQuay-Preview-Setup-$ver.exe"
+          $blockmap = "$setup.blockmap"
+          $yml = "release/preview/preview.yml"
+          $zip = "release/preview/EmberQuay-Preview-$ver-win-x64.zip"
+
+          gh release create $tag $setup $blockmap $yml $zip `
+            --target $env:GITHUB_SHA `
+            --prerelease `
+            --title "Ember Quay 体验服 $ver" `
+            --notes-file release/preview/RELEASE_NOTES.tmp.md

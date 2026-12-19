@@ -6,25 +6,34 @@
 //
 // Usage:
 //   npm run verify:visual -- --out .cache/visual-check [--mode base|full] [--maps all]
+//   npm run verify:visual -- --mode tour --maps arcade,cyber --out .cache/tour-review
+//   npm run verify:visual -- --stage --out .cache/knife/background --size 1600x1000
+//   npm run verify:visual -- --knife preview.html --out .cache/knife/review [--frames]
 import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { parseArgs } from 'node:util';
-import { createRequire } from 'node:module';
+import { pathToFileURL } from 'node:url';
+import { launchSilent } from './silent-browser.mjs';
 import { createServer } from 'vite';
-import { loadDistrict } from '../src/districts.js';
+import { districtInfo, loadDistrict } from '../src/districts.js';
 import { gateMaps } from './gate-maps.mjs';
 import { visualStaging } from './visual-staging.mjs';
 
-const { chromium } = createRequire(import.meta.url)('playwright-core');
+
 const { values: opt } = parseArgs({
   options: {
     out: { type: 'string' },
     maps: { type: 'string' },
+    knife: { type: 'string' },
+    stage: { type: 'boolean' },
+    frames: { type: 'boolean' },
     mode: { type: 'string', default: 'full' },
     size: { type: 'string', default: '1280x720' },
   },
 });
+if (opt.frames && !opt.knife) throw new Error('--frames requires --knife file.html');
+if (opt.stage && opt.knife) throw new Error('Choose --stage or --knife file.html');
 const maps = gateMaps(opt.maps);
 if (!opt.out) throw new Error('--out is required');
 if (existsSync(opt.out)) throw new Error(`refusing to overwrite existing evidence: ${opt.out}`);
@@ -37,6 +46,15 @@ const executablePath = [
 if (!executablePath) throw new Error('No Chromium executable found');
 
 const server = await createServer({
+  // A fulfilled navigation has no loopback address space in recent Chromium.
+  // Serve the fixture from Vite so imports have the same origin as the game.
+  plugins: [{ name: 'hud-motion-fixture', configureServer(dev) {
+    dev.middlewares.use('/hud-check', (_req, response) => {
+      response.setHeader('Content-Type', 'text/html; charset=utf-8');
+      response.end('<!doctype html><html lang="zh"><meta charset="utf-8">' +
+        '<link rel="stylesheet" href="/src/style.css"><div id="app"></div></html>');
+    });
+  } }],
   cacheDir: 'node_modules/.vite-visual',
   mode: 'development',
   logLevel: 'error',
@@ -45,7 +63,8 @@ const server = await createServer({
 await server.listen();
 const url = new URL(server.resolvedUrls.local[0]).origin;
 let browser;
-const report = { createdAt: new Date().toISOString(), mode: opt.mode, size: [width, height], shots: [], metrics: {} };
+const mode = opt.stage ? 'stage' : opt.frames ? 'frames' : opt.knife ? 'knife' : opt.mode;
+const report = { createdAt: new Date().toISOString(), mode, size: [width, height], shots: [], metrics: {} };
 
 async function newSafePage(browserInstance) {
   const context = await browserInstance.newContext({ viewport: { width, height }, deviceScaleFactor: 1 });
@@ -79,10 +98,6 @@ async function newSafePage(browserInstance) {
 async function checkHudMotion(browserInstance) {
   const { context, page, errors } = await newSafePage(browserInstance);
   try {
-    await page.route(url + '/hud-check', route => route.fulfill({
-      contentType: 'text/html', body: '<!doctype html><html lang="zh"><meta charset="utf-8">' +
-        '<link rel="stylesheet" href="/src/style.css"><div id="app"></div></html>',
-    }));
     await page.goto(url + '/hud-check');
     await page.evaluate(async () => {
       const { createUI } = await import('/src/ui.js');
@@ -134,8 +149,51 @@ async function checkHudMotion(browserInstance) {
 }
 
 try {
-  browser = await chromium.launch({ executablePath, headless: true });
+  browser = await launchSilent({ executablePath });
   await mkdir(opt.out, { recursive: true });
+  if (mode === 'tour') {
+    await captureTour();
+  } else if (opt.knife || opt.stage) {
+    const { captureKnifeReview } = await import('./knife-review/verify.mjs');
+    await captureKnifeReview(await newSafePage(browser), url, opt, report);
+  } else {
+    await captureStandard();
+  }
+  await writeFile(`${opt.out}/report.json`, JSON.stringify(report, null, 2) + '\n');
+  console.log(`Captured ${report.shots.length} shots into ${opt.out}`);
+} finally {
+  await browser?.close();
+  await server.close();
+}
+
+// Use the self-contained file and its documented hash links. Check that a
+// failed WebGL load didn't quietly fall back to the still photograph.
+async function captureTour() {
+  const tour = pathToFileURL('.cache/EmberQuay-Maps.html').href;
+  for (const map of maps) {
+    const {context, page, errors} = await newSafePage(browser);
+    try {
+      await page.route(tour, route => route.continue());
+      for (const view of ['view', 'compare', 'walk']) {
+        await page.goto(tour + '#' + map + '/vista/' + view);
+        await page.waitForFunction(([name, view]) => {
+          const {ready, mode} = document.querySelector('#app').dataset;
+          const hd = id => document.querySelector(id).naturalWidth > 384;
+          return ready === 'true' && mode === view && document.querySelector('#name').textContent === name &&
+            (view === 'walk' ? document.querySelector('#world').width > 300 :
+              hd('#after') && (view !== 'compare' || hd('#before')));
+        }, [districtInfo(map).name, view]);
+        const file = map + '-' + view + '.png';
+        await page.screenshot({path: opt.out + '/' + file, animations:'disabled'});
+        assert.equal(await page.evaluate(() => window.__pointerLockAttempts), 0);
+        assert.deepEqual(errors, []);
+        report.shots.push(file);
+      }
+    } finally { await context.close(); }
+  }
+}
+
+async function captureStandard() {
   if (opt.mode === 'full') report.metrics.hudMotion = await checkHudMotion(browser);
 
   // -------------------------------------------------------------------------
@@ -143,9 +201,17 @@ try {
   // -------------------------------------------------------------------------
   {
     const { context, page, errors } = await newSafePage(browser);
+    // Sample the actual armory at fixed times. Its renderer caps dt at 50 ms
+    // and GPU readback can outlast the entire action on a software renderer.
+    const start = new Date('2026-01-01T00:00:00Z');
+    await page.clock.install({ time: start });
+    await page.clock.pauseAt(new Date(start.getTime() + 1000));
+    const advanceArmory = async ms => {
+      for (; ms > 0; ms -= 50) await page.clock.fastForward(Math.min(50, ms));
+    };
     await page.goto(`${url}/armory.html`, { waitUntil: 'domcontentloaded' });
     await page.waitForFunction(() => Boolean(window.__ARMORY__), undefined, { timeout: 60000 });
-    await page.waitForTimeout(450);
+    await advanceArmory(650);
 
     const shotArmory = async (name, hideUi = true) => {
       await page.evaluate((hide) => {
@@ -167,14 +233,27 @@ try {
       window.__ARMORY__.setViewMode('fps');
       window.__ARMORY__.setStyles({ hand: 'shadow', knife: 'luminous' });
     });
-    await page.waitForTimeout(250);
+    await advanceArmory(650);
     await shotArmory('knife-idle-fps');
 
-    // Knife heavy stab peak frame (capture mid-thrust!)
+    const inspect = page.locator('.armory-action-btn[data-action="inspect"]');
+    await page.evaluate(() => window.__ARMORY__.triggerAction('inspect'));
+    await advanceArmory(1750);
+    assert.ok(await inspect.evaluate(btn => btn.classList.contains('is-active')));
+    await shotArmory('knife-inspect-fps');
+
+    // Confirm a heavy action also cancels the held inspection in the live UI.
     await page.evaluate(() => window.__ARMORY__.triggerAction('heavy'));
-    await page.waitForTimeout(160);
+    assert.equal(await inspect.evaluate(btn => btn.classList.contains('is-active')), false);
+    await advanceArmory(130);
+    await shotArmory('knife-heavy-high');
+    await advanceArmory(100);
     await shotArmory('knife-heavy-peak');
-    await page.waitForTimeout(550);
+    await advanceArmory(500);
+    await page.evaluate(() => window.__ARMORY__.triggerAction('slash'));
+    await advanceArmory(122);
+    await shotArmory('knife-light-reach');
+    await page.clock.resume();
 
     // Rifle luminous multi-phase (t0 and t1 for flow check) + shadow + tactical
     await page.evaluate(() => {
@@ -287,10 +366,4 @@ try {
     if (errors.length) throw new Error(`${map} errors: ${errors.join(' | ')}`);
     await context.close();
   }
-
-  await writeFile(`${opt.out}/report.json`, JSON.stringify(report, null, 2) + '\n');
-  console.log(`Captured ${report.shots.length} shots into ${opt.out}`);
-} finally {
-  await browser?.close();
-  await server.close();
 }

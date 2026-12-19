@@ -24,7 +24,7 @@ export function createGuestCameras(session, refreshMs) {
   const seats = new Map();
   const body = new T.Group();
   const host = createLanActors(body);
-  const camera = new T.PerspectiveCamera(65, 16/9, .045, 265);
+  const camera = new T.PerspectiveCamera(65, 16/9, .12, 265);
   // A high-refresh host can dip below 120 Hz while still feeding every
   // camera at 60 Hz. Reserve 90 Hz on fast displays, not the panel maximum.
   const hostTarget = Math.min(90, 1000 / (refreshMs ?? 1000 / 60));
@@ -90,7 +90,7 @@ export function createGuestCameras(session, refreshMs) {
     seat.previous = now;
     seat.ads = T.MathUtils.damp(seat.ads, p.aim&&p.alive?1:0, 15, dt);
     if (p.aim) seat.zoom = p.weapon;
-    camera.fov = gameplayFov(seat.zoom,seat.ads,p.sprint);
+    camera.fov = gameplayFov(seat.zoom,seat.ads);
     camera.updateProjectionMatrix();
     camera.position.set(p.x,p.y+eyeHeight(p.crouch),p.z);
     const look = guestLook(p,seat.look,now);

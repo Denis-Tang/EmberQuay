@@ -19,7 +19,7 @@ Ember Quay 的 Windows 桌面版用 [Electron](https://www.electronjs.org/) 打�
 - **页面来源固定为 `app://ember-quay/`。** 设置存在 `localStorage` 里，来源和数据目录（`%APPDATA%\Ember Quay`）不随版本改变，所以升级后设置还在。已用 rc.3 升级到 rc.4 实测验证。
 - **单实例**：同一 Windows 用户再次打开时，第二个进程直接退出，并把已经打开的窗口调到前台。
 - **局域网。** 房主从桌面版的「局域网大厅」进入自己的房间，勾选「允许朋友加入」，选网卡后点「开启邀请」。房主通过私有回环连接控制房间，朋友用 Chrome 或 Edge 打开所选网卡的 4174 端口邀请链接。关掉邀请不会中断已在房间的玩家。
-- **更新**：启动 15 秒后检查一次，之后每 4 小时检查一次，有新版本就在后台下载。下载完成后，在主菜单或结算页提示；退出游戏时自动安装，也可以点「立即重启更新」。开房期间不安装。安装前会先把设置写入磁盘。
+- **更新**：大厅 →「版本与更新」可查看当前版本的变化，桌面安装版还可随时点「检查更新」。默认启动 15 秒后检查一次，之后每 4 小时检查一次，发现新版自动下载，确认退出后安装。关闭「自动下载，退出游戏时安装」会取消进行中的自动下载，即使已下载也不会在退出时安装。仍可检查、单次下载和主动重启安装。偏好保存在用户数据目录的 `update-settings.json`，正式版和体验服互不影响。
 - **权限**：只允许鼠标锁定和全屏。页面不能导航到 `app://` 以外的地址，只允许打开军械库这一个新窗口。
 
 ## 房主渲染
@@ -66,6 +66,12 @@ npm run desktop:smoke    # 开发版
 
 带值的参数请写成 `--key=value`。实测发现，把 `http://…` 作为一个单独的参数传入时，Electron 会立即退出（退出码 -1，没有任何输出）。
 
+### 大厅更新说明门禁
+
+发版前在 `src/release-notes.json` 按完整版本号新增 `zh` 和 `en`。写一个短标题、1–4 条玩家能感受到的变化，最后给一句感谢或祝福。`npm run gate:notes` 校验版本、字数、双语条目数量、重复内容、常见技术词和收尾；是否准确、自然仍须对照实际改动审阅。未通过不能构建，不会在玩家进大厅时强制弹窗。
+
+正式版取 `package.json`，本地 `npm run dist:preview` 取 `desktop/preview-builder.json` 的 `extraMetadata.version`，云端体验服取 `PREVIEW_VERSION`。Vite 将对应说明嵌入游戏，离线也能看。云端体验服发布页复用同一份中文说明。运行 `npm run test:desktop` 检查更新策略，离屏自检查验大厅入口。
+
 ### 更新流程自检
 
 ```bash
@@ -101,3 +107,25 @@ git tag v1.1.0 && git push origin v1.1.0
 gh release create v1.1.0 release/EmberQuay-Setup-1.1.0.exe release/EmberQuay-Setup-1.1.0.exe.blockmap release/latest.yml \
   --title "Ember Quay 1.1.0" --notes-file RELEASE_NOTES.md
 ```
+
+## 体验服（`preview` 通道）
+
+体验服使用独立打包配置 [`desktop/preview-builder.json`](preview-builder.json)（版本号形如 `1.4.0-preview.1`），与正式版完全并行共存：
+
+- **独立安装与单实例**：安装到 `%LOCALAPPDATA%\Programs\ember-quay-preview`，数据目录与单实例锁位于 `%APPDATA%\Ember Quay Preview`，桌面快捷方式为「余烬港 体验服 Ember Quay Preview」，窗口标题带有 `[体验服 <版本>]` 前缀。重复打开体验服仍会触发单实例锁并切回已有体验服窗口，不会与正式版互相覆盖或争抢锁。
+- **独立自动更新**：版本含 `-preview` 标识时，`updater.mjs` 启用自定义 `preview` 通道（`allowPrerelease = true`、`channel = 'preview'`、`allowDowngrade = false`），仅跟踪 GitHub Pre-release 中带 `-preview` 标签的版本与 `preview.yml`，绝不会拉取正式版 `latest.yml`；正式版客户端也只跟踪非 Pre-release 的最新正式版，双方互不串线。
+- **本地打包**：`npm run dist:preview`（输出至 `release/preview/`，包含 `EmberQuay-Preview-Setup-<版本>.exe`、`.blockmap`、`preview.yml` 与免安装 `.zip`）。
+- **云端自动发版**：通过 GitHub Actions 手动工作流 `.github/workflows/preview-release.yml` 在 `windows-latest` 上校验、打包并发布 `v<版本>` Pre-release（含 `preview.yml` 与 `.blockmap`，供已安装体验服自动检查更新）。
+
+### 体验服怎样复用 PR 检查
+
+先合并 PR，再从 `main` 手动触发 Preview Release。云端构建安装包，同时由 `scripts/preview-map-gate.mjs` 核对 PR。只有构建和地图检查都通过后，发布任务才会下载本次构建的产物并以写权限创建预发布。
+
+- 仅复用本仓库面向 `main` 的 `map-materials.yml` 最新一次对应检查。PR 的目标提交须已包含在分支中，避免把合并测试里额外的改动算进来。合并提交还须与 PR 分支有完全相同的文件树，才可使用分支的结果。
+- 检查已通过就沿用，正在跑就等它完成。失败或取消会停止发布。没有对应检查、代码不一致或无法查询时，直接对打包提交调用 `map-materials.yml`，并行运行完整矩阵。
+- 勾选 `dry_run` 是演练：任何分支都可触发，构建、打包和地图检查照常执行，但发布任务一定跳过，不会推送给玩家。改发布流程后先用它验证。
+- `test:poses` 已包含跳跃测试。预构建与常规构建共用 `build:client` 执行对局模拟、Vite 和打包图片校验。单独运行这一步不能作为发布依据。常规 `npm run build`、本地打包与正式版的全图检查保持不变。
+- 本地体验包通过 `npm run build -- --mode local-preview` 选择大厅说明。`build` 末尾的 `--` 将参数转发给 Vite，图片校验由 `postbuild:client` 单独执行。
+
+这条路径仍然生成 Windows 客户端，已安装的体验服可以按分块下载差异，退出后安装。验证复用逻辑可运行 `node --test scripts/test-preview-map-gate.mjs`，不需要触发发版。
+

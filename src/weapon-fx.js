@@ -1,5 +1,18 @@
 import * as THREE from 'three';
 
+// A hard warp/weft switch puts a height step under dFdx/dFdy. Blend the
+// diagonal crossover continuously and fade the relief before it undersamples.
+export const carbonTwillGLSL = `
+  vec2 eqCarbonTwill2D(vec2 p) {
+    float footprint = length(fwidth(p));
+    float warp = sin((p.x + p.y) * 1.5707963);
+    vec2 tow = -cos(p * 6.2831853);
+    float relief = mix(tow.y, tow.x, 0.5 + 0.5 * warp);
+    return vec2(0.16 * relief * (1.0 - smoothstep(0.12, 0.50, footprint)),
+                warp * (1.0 - smoothstep(0.25, 0.85, footprint)));
+  }
+`;
+
 const UP = new THREE.Vector3(0, 1, 0);
 
 // Procedural AAA studio-lit viewmodel surface shader:
@@ -87,20 +100,7 @@ export function studioFinish(color, roughness, metalness = 0, {
           return 0.38 * (w.x + w.y) + 0.24 * w.x * w.y;
         }
 
-        vec2 eqCarbonTwill2D(vec2 p) {
-          float aa = 1.0 - smoothstep(0.25, 0.85, length(fwidth(p)));
-          vec2 cell = floor(p);
-          vec2 f = fract(p);
-          float diag = mod(cell.x + cell.y, 4.0);
-          float isWarp = step(diag, 1.5);
-          float tow = isWarp > 0.5
-            ? sin(f.x * 3.14159) * (0.86 + 0.14 * sin(f.y * 3.14159))
-            : sin(f.y * 3.14159) * (0.86 + 0.14 * sin(f.x * 3.14159));
-          float h = (tow - 0.62) * aa;
-          float orient = (isWarp * 2.0 - 1.0) * aa;
-          return vec2(h, orient);
-        }
-
+        ${carbonTwillGLSL}
         float eqDiamondGrip2D(vec2 p) {
           float aa = 1.0 - smoothstep(0.25, 0.80, length(fwidth(p)));
           vec2 q = vec2(p.x + p.y, p.x - p.y);
@@ -548,13 +548,15 @@ export function createBladeTrail(colorCore = 0xdffbff, colorAura = 0x35dfff, seg
     fragmentShader: `varying vec2 vUv; varying float vEnergy;
       uniform vec3 cCore, cAura;
       void main() {
-        float fadeTail = pow(1.0 - vUv.x, 1.65);
-        float edgeHot = pow(vUv.y, 2.4);
-        float widthMask = smoothstep(0.0, 0.25, vUv.y) * (1.0 - smoothstep(0.95, 1.0, vUv.y) * 0.25);
-        vec3 col = mix(cAura, cCore, edgeHot);
-        float alpha = fadeTail * widthMask * vEnergy;
+        float fadeTail = pow(1.0 - vUv.x, 2.05);
+        float tipArc = pow(vUv.y, 4.2);
+        float bodySheen = pow(vUv.y, 1.85) * 0.48;
+        float streak = 0.84 + 0.16 * sin(vUv.y * 28.0 - vUv.x * 16.0);
+        float widthMask = smoothstep(0.06, 0.34, vUv.y) * (1.0 - smoothstep(0.96, 1.0, vUv.y) * 0.22);
+        vec3 col = mix(cAura, cCore, clamp(tipArc * 1.15, 0.0, 1.0));
+        float alpha = fadeTail * (bodySheen + tipArc * 0.85) * widthMask * streak * vEnergy;
         if (alpha < 0.004) discard;
-        gl_FragColor = vec4(col * (0.95 + 0.75 * edgeHot), clamp(alpha, 0.0, 0.92));
+        gl_FragColor = vec4(col * (0.95 + 0.85 * tipArc), clamp(alpha, 0.0, 0.88));
         #include <colorspace_fragment>
       }`,
   });
@@ -596,14 +598,15 @@ export function createBladeTrail(colorCore = 0xdffbff, colorAura = 0x35dfff, seg
     geometry.attributes.aEnergy.needsUpdate = true;
   }
 
-  function push(tip, heel, energy) {
+  function push(tip, heel, energy, elapsedSamples = 1) {
     if (!initialized) {
       reset(tip, heel);
     }
+    const decay = Math.pow(0.87, elapsedSamples);
     for (let i = segments - 1; i > 0; i--) {
       tipHistory[i].copy(tipHistory[i - 1]);
       heelHistory[i].copy(heelHistory[i - 1]);
-      energyHistory[i] = energyHistory[i - 1] * 0.87;
+      energyHistory[i] = energyHistory[i - 1] * decay;
     }
     tipHistory[0].copy(tip);
     heelHistory[0].copy(heel);

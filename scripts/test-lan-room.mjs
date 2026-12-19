@@ -6,9 +6,11 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, test } from 'node:test';
 import { WebSocket } from 'ws';
-import { startLanServer } from '../server/index.mjs';
+import { deliver, listenRoom, startLanServer } from '../server/index.mjs';
 import { createLanRoom } from '../server/lan-room.mjs';
 import { createMatch } from '../server/match.mjs';
+import { createRoomCore } from '../server/room-core.mjs';
+import { openRoomStore } from '../server/room-store.mjs';
 import { loadLanWorld } from '../server/lan-world.mjs';
 import { loadLanLayout } from '../src/lan-layout.js';
 import { GATE_MAPS } from './gate-maps.mjs';
@@ -168,6 +170,38 @@ for (const [i, map] of GATE_MAPS.entries()) {
   });
 }
 
+test('LAN broadcasts validated hand styles without changing room dyes or requiring the field', { timeout: 15000 }, async t => {
+  const { url } = await serve(t, { botCount: 0 });
+  const [host, guest] = await Promise.all([client(url), client(url)]);
+  const owner = await enter(host, '房主', { map: 'cyber' });
+  const other = await enter(guest, '访客');
+  const lobby = await confirmLayouts(host, [host, guest], 'cyber');
+  const dyes = [playerIn(lobby, owner.id).appearance, playerIn(lobby, other.id).appearance];
+  host.send({ type: 'start' });
+  await Promise.all([host.wait('state'), guest.wait('state')]);
+  host.send(input(0, { handStyle: { id: 'luminous' } }));
+  guest.send(input(0));
+  const initial = await guest.wait('state', s => s.players.every(p => p.ack === 0));
+  assert.ok(initial.players.every(p => !Object.hasOwn(p, 'handStyle')));
+  const updates = [
+    [{ handStyle: 'luminous' }, 'luminous'],
+    [{ handStyle: 'unknown' }, 'luminous'],
+    [{}, 'luminous'],
+    [{ handStyle: 'tactical' }, 'tactical'],
+    [{ handStyle: 'shadow' }, 'shadow'],
+  ];
+  for (const [i, [fields, style]] of updates.entries()) {
+    const seq = i + 1;
+    if (seq === 3) host.send(input(1, { handStyle: 'shadow' }));
+    host.send(input(seq, fields));
+    const state = await guest.wait('state', s => playerIn(s, owner.id)?.ack === seq);
+    const a = playerIn(state, owner.id), b = playerIn(state, other.id);
+    assert.equal(a.handStyle, style);
+    assert.ok(!Object.hasOwn(b, 'handStyle'));
+    assert.deepEqual([a.appearance, b.appearance], dyes);
+  }
+});
+
 test('start requires the current local layout from each online player after joining, switching maps or reconnecting', { timeout: 15000 }, async t => {
   const { url } = await serve(t, { botCount: 0 });
   const a = await client(url);
@@ -234,10 +268,12 @@ test('HTTP serves static files and read-only health; upgrades require bound host
   t.after(() => rm(staticRoot, { recursive: true, force: true }));
   await writeFile(join(staticRoot, 'index.html'), '<main>EmberQuay LAN</main>');
   await writeFile(join(staticRoot, 'game.js'), 'export default "EmberQuay";');
+  await writeFile(join(staticRoot, 'footfalls.wav'), 'RIFF');
   const server = await serve(t, { staticRoot, botCount: 0 });
   const { url } = server;
   assert.match((await http(url, '/?lan=1&map=harbor')).body, /EmberQuay LAN/);
   assert.match((await http(url, '/game.js')).headers['content-type'], /^text\/javascript/);
+  assert.equal((await http(url, '/footfalls.wav')).headers['content-type'], 'audio/wav');
   assert.deepEqual(JSON.parse((await http(url, '/healthz')).body), { ok: true });
   assert.deepEqual(await http(url, '/healthz', { method: 'HEAD' }).then(r => [r.status, r.body]), [200, '']);
   assert.equal((await http(url, '/healthz', { method: 'POST' })).status, 405);
@@ -289,7 +325,7 @@ test('four-player lifecycle, host authority, reconnection, expiry and reliable r
   const lobby = await a.wait('room');
   assert.equal(owner.name, '房主');
   const members = lobby.players.map(({ id, name, connected, ready }) => ({ id, name, connected, ready }));
-  assert.deepEqual({ ...lobby, players: members }, { type: 'room', roomId: '1', botCount: 0, tickRate: 60, phase: 'lobby', hostId: owner.id, map: 'cyber',
+  assert.deepEqual({ ...lobby, players: members }, { type: 'room', roomId: '1', botCount: 0, botDifficulty: 'standard', tickRate: 60, phase: 'lobby', hostId: owner.id, map: 'cyber',
     players: [{ id: owner.id, name: '房主', connected: true, ready: false }], matchId: null, layoutVersion: lobby.layoutVersion });
   assert.ok(lobby.layoutVersion);
   a.send({ type: 'start' });
@@ -399,7 +435,7 @@ test('discovery lists only two fixed rooms, with isolated maps, host commands an
   for (const room of empty.rooms) {
     assert.ok(GATE_MAPS.includes(room.map));
     assert.deepEqual(room, { id: room.id, phase: 'empty', hostName: null, map: room.map,
-      time: null, humans: 0, maxPlayers: 4, botCount: 0, joinable: true });
+      time: null, humans: 0, maxPlayers: 4, botCount: 0, botDifficulty: 'standard', joinable: true });
   }
   observer.send({ type: 'join', roomId: '3', name: '第三房' });
   assert.match((await observer.wait('error')).message, /房间|对局/);
@@ -676,13 +712,14 @@ test('a WebSocket knife stab produces a heavy shot and rejects non-boolean heavy
 
 function twoPoses(world, blocked) {
   const sites = world.spawnPoints.filter(p => playerFits(world, p.x, 0, p.z));
+  // Player IDs seed spread independently of room.random. Avoid grazing a wall
+  // edge by checking the first shot's center and extremes, not just its axis.
+  const spread = shotBloom({ precision: false, aim: false, moving: 0, burst: 1, grounded: true });
+  const offsets = [0, -spread, spread];
   for (const a of sites) for (const b of sites) {
     const x = b.x-a.x, z = b.z-a.z, distance = Math.hypot(x, z);
     if (distance < 4 || distance > 24) continue;
-    // The socket ID seeds rifle spread. Avoid spawn pairs grazing a wall edge.
     const origin = { x: a.x, y: eyeHeight(), z: a.z }, yaw = Math.atan2(-x, -z);
-    const spread = shotBloom({precision: false, aim: false, moving: 0, burst: 1, grounded: true});
-    const offsets = [0, -spread, spread];
     if (offsets.every(dx => offsets.every(dy =>
       Boolean(world.impact(origin, shotDirection(yaw, 0, dx, dy), distance)) === blocked))) {
       return [{ ...a, yaw }, b];
@@ -806,3 +843,113 @@ async function networkRounds(t, blockedMap, clearMap) {
   await late.wait('room', r => r.phase === 'results');
   assert.deepEqual(await late.wait('state'), terminal);
 }
+
+test('/healthz keeps exact {"ok":true} body and emits X-Ember-Room-Mode for legacy and desktop servers', { timeout: 10000 }, async t => {
+  const legacy = await serve(t, { botCount: 0 });
+  const legacyRes = await http(legacy.url, '/healthz');
+  assert.equal(legacyRes.status, 200);
+  assert.equal(legacyRes.body, '{"ok":true}');
+  assert.equal(legacyRes.headers['x-ember-room-mode'], 'legacy');
+
+  const core = await createRoomCore({ desktop: true, botCount: 0, unicast: deliver });
+  t.after(core.close);
+  const desktopListener = await listenRoom(core, { host: '127.0.0.1', port: 0 });
+  t.after(desktopListener.close);
+  const desktopRes = await http(desktopListener.url, '/healthz');
+  assert.equal(desktopRes.status, 200);
+  assert.equal(desktopRes.body, '{"ok":true}');
+  assert.equal(desktopRes.headers['x-ember-room-mode'], 'desktop');
+});
+
+test('desktop room supports playing-phase lobby with matchId settlement, owner menu map sync, primary spawn weapon, and menu profile edits', { timeout: 10000 }, async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'ember-phase1-room-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const store = openRoomStore(dir, { info() {}, warn() {}, error() {} });
+  const worlds = new Map([
+    ['cyber', await loadLanWorld('cyber')],
+    ['harbor', await loadLanWorld('harbor')],
+    ['garden', await loadLanWorld('garden')],
+  ]);
+  let at = 0;
+  const room = createLanRoom({
+    id: '1', desktop: true, store, worlds, seconds: 60, winScore: 30, botCount: 0, reconnectMs: 8000,
+    now: () => at, makeMatch: createMatch, random: () => 0,
+    send: (s, msg) => s.push(structuredClone(msg)),
+    unicast: (s, data) => s.push(JSON.parse(data)),
+    changed() {},
+  });
+  const joinSeat = (fields, owner = false) => {
+    const inbox = [];
+    inbox.close = () => { inbox.closed = true; };
+    const player = room.join(inbox, { protocol: LAN_INPUT_PROTOCOL, ...fields }, { owner, address: '127.0.0.1' });
+    const last = type => inbox.findLast(m => m.type === type);
+    return { player, inbox, last, send: msg => room.receive(player, msg) };
+  };
+
+  // Invalid primary is rejected on join.
+  const bad = joinSeat({ name: 'Bad', primary: 'rocket' }, false);
+  assert.equal(bad.player, undefined);
+  assert.match(bad.last('error').message, /主武器/);
+
+  // Owner joins with harbor + sniper, disconnects, then reconnects in menu with garden -> map updates!
+  const host1 = joinSeat({ name: '房主', map: 'harbor', primary: 'sniper' }, true);
+  assert.equal(host1.last('room').map, 'harbor');
+  assert.equal(host1.last('room').players[0].primary, 'sniper');
+  room.disconnect(host1.player, false);
+  const host = joinSeat({ name: '房主', map: 'garden' }, true);
+  assert.equal(host.player.id, host1.player.id);
+  assert.equal(host.last('room').map, 'garden', 'owner reconnect in menu must sync new map');
+  assert.equal(host.last('room').players[0].primary, 'sniper');
+
+  // Guest joins in menu, edits name/appearance/primary via profile message without reconnecting.
+  const guest = joinSeat({ name: '朋友甲', appearance: 0 }, false);
+  assert.equal(guest.last('room').players.find(p => p.id === guest.player.id).primary, 'rifle');
+  guest.send({ type: 'profile', name: '狙击手', appearance: 2, primary: 'sniper' });
+  const afterProfile = host.last('room');
+  const guestEntry = afterProfile.players.find(p => p.id === guest.player.id);
+  assert.equal(guestEntry.name, '狙击手');
+  assert.equal(guestEntry.appearance, 2);
+  assert.equal(guestEntry.primary, 'sniper');
+  assert.equal(guest.player.profile.name, '狙击手');
+  assert.equal(guest.player.profile.appearance, 2);
+
+  // Start match; confirm layouts (host switches to rifle via layout, guest keeps sniper).
+  host.send({ type: 'start', map: 'garden' });
+  const loading = host.last('room');
+  assert.equal(loading.phase, 'loading');
+  guest.send({ type: 'layout', map: 'garden', matchId: loading.matchId, layoutVersion: loading.layoutVersion });
+  host.send({ type: 'layout', map: 'garden', matchId: loading.matchId, layoutVersion: loading.layoutVersion, primary: 'rifle' });
+  const firstState = guest.last('state');
+  assert.equal(firstState.players.find(p => p.id === host.player.id).weapon, 'rifle');
+  assert.equal(firstState.players.find(p => p.id === host.player.id).primary, 'rifle');
+  assert.equal(firstState.players.find(p => p.id === guest.player.id).weapon, 'sniper');
+  assert.equal(firstState.players.find(p => p.id === guest.player.id).primary, 'sniper');
+
+  // Profile edit during playing is rejected.
+  guest.send({ type: 'profile', name: '不可改' });
+  assert.match(guest.last('error').message, /等待区/);
+
+  // Owner reconnect during playing must NOT overwrite active match map.
+  const hostRe = joinSeat({ name: '房主', map: 'cyber' }, true);
+  assert.equal(hostRe.last('room').map, 'garden');
+  assert.equal(hostRe.last('room').phase, 'playing');
+
+  // Activate guest so non-winning settlement counts 1 game, 0 wins on playing -> lobby.
+  guest.send(input(1, { matchId: loading.matchId, active: true, weapon: 'sniper' }));
+  at += 20;
+  room.step(at);
+
+  // Stale or missing matchId for playing-phase lobby is rejected with code 'match'.
+  for (const staleId of [undefined, 'stale-match-id']) {
+    hostRe.send({ type: 'lobby', matchId: staleId });
+    assert.equal(hostRe.last('error').code, 'match');
+  }
+  assert.equal(room.summary().phase, 'playing');
+
+  // Valid matchId settles non-winning stats and resets to menu.
+  hostRe.send({ type: 'lobby', matchId: loading.matchId });
+  const backMenu = guest.last('room');
+  assert.equal(backMenu.phase, 'menu');
+  assert.equal(backMenu.matchId, null);
+  assert.deepEqual(guest.player.profile.stats, { games: 1, kills: 0, deaths: 0, wins: 0 });
+});

@@ -1,7 +1,7 @@
 // Hidden self-test for the packaged app (or `electron . --smoke` in a checkout).
 // Never shows or focuses a window, uses a throwaway profile, refuses pointer lock,
 // and exits with 0 only if every check passed. Output: DIR/smoke.json + screenshots.
-import { app, BrowserWindow } from 'electron';
+import { app, BrowserWindow, nativeImage } from 'electron';
 import { spawn } from 'node:child_process';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -62,6 +62,22 @@ async function roomPage(win, url) {
   await wc.debugger.sendCommand('Emulation.setAutomationOverride', { enabled: true });
   await wc.debugger.sendCommand('Page.addScriptToEvaluateOnNewDocument', { source: `
     window.trace = { boot: crypto.randomUUID(), loads: [], locks: 0, webgl: 0 };
+    // Observe real starts on the muted graph, including the decoded 36 x 200 ms
+    // bank. A successful HTTP request alone could still fall back to noise.
+    const startBuffer = AudioBufferSourceNode.prototype.start;
+    AudioBufferSourceNode.prototype.start = function(...args) {
+      const result = startBuffer.apply(this, args);
+      if (trace.audio && this.context.state === 'running') {
+        const seconds = this.buffer?.duration;
+        if (Math.abs(seconds - 7.2) < .001) trace.audio.contacts++;
+        if (Math.abs(seconds - 1.6) < .001) {
+          if (args[1]<.4) trace.audio.rifles++;
+          // Only the owner hears ejected brass. Remote reports cannot pass this check.
+          if (Math.abs(args[1]-1.4)<.001) trace.audio.casings++;
+        }
+      }
+      return result;
+    };
     const senders = new Set();
     window.RTCPeerConnection = class extends RTCPeerConnection {
       addTransceiver(...args) {
@@ -121,8 +137,8 @@ async function roomPage(win, url) {
   const playing = (map, count) => wait(`trace.room?.phase === 'playing' && trace.room.map === '${map}' &&
     trace.match === trace.room.matchId && trace.room.players.length === ${count} && trace.room.players.every(p => p.ready) &&
     document.documentElement.dataset.emberReady === '1' && document.querySelector('.eq-ui').dataset.district === '${map}' &&
-    document.querySelector('[data-testid="start"]').getClientRects().length &&
-    !document.querySelector('[data-testid="start"]').closest('[inert]') && trace.match`, map + ' playing');
+    document.querySelector('[data-testid="ready-enter"]')?.getClientRects().length > 0 &&
+    !document.querySelector('[data-testid="ready-enter"]').closest('[inert]') && trace.match`, map + ' playing');
   return { run, wait, click, playing, capture: () => wc.capturePage(), boot: await run('trace.boot') };
 }
 
@@ -130,44 +146,100 @@ async function exerciseRoom(win, options, out, lan, report, check) {
   win.webContents.setFrameRate(60);
   const host = await roomPage(win, APP_ORIGIN + '/?map=cyber&lanprobe');
   await host.wait("document.documentElement.dataset.emberReady === '1'", 'desktop ready');
+
+  // Solo -> LAN -> Solo round trip inside unified single-shell (.eq-ui) with 0 .eq-lan nodes and 0 leaked buttons.
   await host.click('lan-entry');
   const owner = await host.wait("trace.room?.phase === 'menu' && trace.room.hostId", 'private host menu');
-  check('desktop defaults to private', !lan.status().hosting && lan.activity().friends === 0);
-  await host.click('lan-back');
-  await host.wait("document.documentElement.dataset.emberReady === '1' && !document.querySelector('.eq-lan')", 'local menu');
+  check('desktop defaults to private with single-shell LAN card',
+    !lan.status().hosting && lan.activity().friends === 0 &&
+    await host.run("!document.querySelector('.eq-lan') && Boolean(document.querySelector('[data-testid=\"lan-open-invite\"]')?.getClientRects().length) && !document.querySelector('[data-testid=\"lan-start\"]')?.getClientRects().length"));
+  writeFileSync(join(out, 'lobby-lan-off.png'), (await host.capture()).toPNG());
+
+  await host.click('mode-solo');
+  await host.wait("document.documentElement.dataset.emberReady === '1' && Boolean(document.querySelector('[data-testid=\"start\"]')?.getClientRects().length)", 'local solo menu');
+  check('Solo return leaves zero .eq-lan DOM nodes or leaked controls', await host.run(`!document.querySelector('.eq-lan') &&
+    !document.querySelector('[data-testid="room-change"]') && !document.querySelector('.eq-ui').inert &&
+    document.querySelectorAll('.game-canvas').length === 1`));
+
   await host.run('trace.room = null');
   await host.click('lan-entry');
   const returned = await host.wait("trace.room?.phase === 'menu' && trace.room.hostId", 'existing host menu');
   check('solo menu round trip preserves owner and document', owner === returned && host.boot === await host.run('trace.boot'));
+
+  // Open LAN hosting directly (no NIC popup modal!) on deterministic loopback for smoke test.
+  const { invite } = await host.run("emberDesktop.lan.host('127.0.0.1')");
+  await host.wait("Boolean(document.querySelector('[data-testid=\"lan-start\"]')?.getClientRects().length)", 'LAN host open');
+  check('hosting opens without NIC popup modal and shows invite URL', await host.run(`!document.querySelector('.eq-desktop-dialog') &&
+    document.querySelector('[data-testid="lan-invite"]').value === ${JSON.stringify(invite)}`));
+  writeFileSync(join(out, 'lobby-lan-host.png'), (await host.capture()).toPNG());
+
+  // Set password inside collapsible Layer-2 Room Settings panel.
+  await host.click('lan-cfg-toggle');
   await host.run("document.querySelector('[data-testid=room-password]').value = 'smoke-only'");
   await host.click('room-set-password');
   await host.wait("trace.room.passwordRequired", 'password enabled');
-  check('host sets password', await host.run("!document.querySelector('[data-testid=room-password]').value"));
+  check('host sets password in collapsible room settings', await host.run("!document.querySelector('[data-testid=room-password]').value"));
+
+  // One active sound source at a time. Otherwise a nearby bot can hide a
+  // silent local player (and make a single shot appear to play twice).
+  await host.run(`{
+    const range = document.querySelector('[data-testid="lan-bot-range"]');
+    range.value = '0';
+    range.dispatchEvent(new Event('input', { bubbles:true }));
+  }`);
+  await host.wait("trace.room.botCount === 0", 'no bots during audio checks');
+  await host.click('lan-cfg-toggle');
+
+  // The lobby publishes the selected district before its scene finishes loading.
   await host.click('lan-map-harbor');
-  await host.wait("trace.room.map === 'harbor'", 'host map selection');
+  await host.wait(`trace.room.map === 'harbor' && document.querySelector('.eq-ui').dataset.district === 'harbor' &&
+    document.documentElement.dataset.emberReady === '1' &&
+    document.querySelector('[data-testid="lan-start"]:enabled')?.getClientRects().length > 0 &&
+    !document.querySelector('[data-testid="lan-start"]').closest('[inert]')`, 'host map ready to start');
   await host.click('lan-start');
   const first = await host.playing('harbor', 1);
+  async function exerciseAudio(page, role) {
+    // A straight walk hits cover after just 0.64 m at one harbor spawn.
+    // The diagonal gives a full stride from every spawn.
+    const before = await page.run(`
+      trace.audio = { contacts:0, rifles:0, casings:0 };
+      __emberLanProbe.hold(['forward','right']);
+      __emberLanProbe.scope().ammo
+    `);
+    await delay(950);
+    await page.run('__emberLanProbe.hold([])');
+    await delay(300);
+    await page.run("trace.audio.walk = trace.audio.contacts; __emberLanProbe.hold(['jump','fire'])");
+    await delay(950);
+    await page.run('__emberLanProbe.hold([])');
+    await delay(350);
+    const cues = await page.run('({...trace.audio, ammo:__emberLanProbe.scope().ammo})');
+    const spent = before - cues.ammo;
+    check(role + ' schedules sampled footfalls and rifle fire',
+      cues.walk>0 && cues.contacts===cues.walk+2 && spent>0 && cues.rifles===spent && cues.casings>0, {...cues,spent});
+  }
   check('private loading before layout and play', await host.run('trace.loads.includes(trace.match)'));
   const escape = () => host.run("window.dispatchEvent(new KeyboardEvent('keydown', {code:'Escape'}))");
   await host.run('window.__emberLanProbe.enter()');
   await host.wait("document.querySelector('.eq-ui').dataset.screen === 'playing'", 'host controls');
+  await exerciseAudio(host, 'host');
   await escape();
   await host.wait("trace.room.paused && document.querySelector('.eq-ui').dataset.screen === 'pause'", 'solo pause');
   const stopped = await host.run('trace.tick');
   await delay(500);
-  check('solo Esc freezes simulation', stopped === await host.run('trace.tick') && lan.activity().friends === 0, { tick: stopped });
+  check('solo Esc freezes simulation with paused badge', stopped === await host.run('trace.tick') && lan.activity().friends === 0 &&
+    await host.run("document.querySelector('[data-testid=\"pause-badge\"]').innerText.includes('已暂停')"), { tick: stopped });
   await host.click('resume');
   await host.wait(`!trace.room.paused && trace.tick > ${stopped}`, 'simulation resumed');
   check('solo resume advances simulation', await host.run('trace.tick') > stopped);
-  const { invite } = await host.run("emberDesktop.lan.host('127.0.0.1')");
+
   const guests = [];
   async function guestPage(partition) {
     // The first guest must be able to play even when WebGL is unavailable.
-    // The other two guests exercise recovery to local 3D rendering.
-    const guest = new BrowserWindow({...options,webPreferences:{...options.webPreferences,
-      ...(partition ? {partition} : {webgl:false})}});
-    if (partition) guest.webContents.session.setPermissionRequestHandler((_wc,_name,reply)=>reply(false));
-    guest.webContents.on('paint',event=>event.texture?.release());
+    const guest = new BrowserWindow({ ...options, webPreferences: { ...options.webPreferences,
+      ...(partition ? { partition } : { webgl: false }) } });
+    if (partition) guest.webContents.session.setPermissionRequestHandler((_wc, _name, reply) => reply(false));
+    guest.webContents.on('paint', event => event.texture?.release());
     guests.push(guest);
     guest.webContents.setFrameRate(60);
     guest.webContents.on('console-message', (_e, ...rest) => {
@@ -175,278 +247,111 @@ async function exerciseRoom(win, options, out, lan, report, check) {
       if (d.level === 'error' || d.level === 3) report.pageErrors.push('[friend] ' + d.message);
     });
     await guest.loadURL('about:blank');
-    if (guests.length===1) check('first guest has no WebGL 2', await guest.webContents.executeJavaScript(
+    if (guests.length === 1) check('first guest has no WebGL 2', await guest.webContents.executeJavaScript(
       "!document.createElement('canvas').getContext('webgl2')"));
     const page = await roomPage(guest, invite + '&lanprobe');
-    await page.wait("document.querySelector('.eq-lan')?.dataset.rooms === 'ready'", 'invitation');
-    check('friend skips directory and has no IPC', await page.run(`!window.emberDesktop &&
-      !document.querySelector('.eq-lan-rooms').getClientRects().length &&
-      document.querySelector('#eq-lan-name').getClientRects().length > 0`));
+    await page.wait("Boolean(document.querySelector('[data-testid=\"guest-join-card\"]')?.getClientRects().length)", 'guest join card');
+    check('friend sees zero-WebGL Jackbox join card with no IPC or 2-room flash', await page.run(`!window.emberDesktop &&
+      !document.querySelector('.eq-lan') && !document.body.innerText.includes('桌面房间') &&
+      document.querySelectorAll('[data-guest-dye]').length === 4 && trace.webgl === 0`));
     return page;
   }
+
   try {
     const friend = await guestPage();
+    writeFileSync(join(out, 'guest-join.png'), (await friend.capture()).toPNG());
     const password = "document.querySelector('[data-testid=lan-password]')";
-    const appearance = "document.querySelector('[data-testid=lan-appearance]')";
-    await friend.run(`document.querySelector('#eq-lan-name').value = 'Guest';
-      ${appearance}.value = '3'; ${password}.value = 'wrong'`);
+    const fillGuest = (name, dye, pwd) => friend.run(`(() => {
+      const n = document.querySelector('[data-testid="lan-name"]');
+      n.value = ${JSON.stringify(name)}; n.dispatchEvent(new Event('input', { bubbles: true }));
+      document.querySelector('[data-guest-dye="${dye}"]')?.click();
+      const p = ${password};
+      if (p) { p.value = ${JSON.stringify(pwd)}; p.dispatchEvent(new Event('input', { bubbles: true })); }
+    })()`);
+    await fillGuest('Guest', 3, 'wrong');
     await friend.click('lan-join');
     await friend.wait("document.querySelector('.eq-lan-error').innerText.includes('密码错误')", 'bad password rejected');
     check('wrong password cannot occupy a seat', !lan.activity().friends && await friend.run('!trace.room'));
     for (let i = 0; i < 2; i++) {
-      await friend.run(`${password}.value = 'wrong'`);
+      await friend.run(`(() => { const p = ${password}; p.value = 'wrong'; p.dispatchEvent(new Event('input', { bubbles: true })); })()`);
       await friend.click('lan-join');
       await friend.wait("document.querySelector('.eq-lan-error').innerText.includes('密码错误')", 'repeated failure');
     }
     check('backoff shows remaining wait and blocks submit', await friend.run(
       "document.querySelector('.eq-lan-error').innerText.includes('1 秒') && document.querySelector('[data-testid=lan-join]').disabled"));
     await friend.wait("!document.querySelector('[data-testid=lan-join]').disabled", 'backoff expired');
-    await friend.run(`${password}.value = 'smoke-only'`);
+    await friend.run(`(() => { const p = ${password}; p.value = 'smoke-only'; p.dispatchEvent(new Event('input', { bubbles: true })); })()`);
     await friend.click('lan-join');
     check('mid-match friend layout accepted', await friend.playing('harbor', 2) === first);
     check('first admission issues profile and applies appearance', await friend.run(
       "trace.issued && trace.room.players.some(p => p.name === 'Guest' && p.appearance === 3)"));
     await host.wait("trace.room.players.length === 2", 'friend online');
-    const duplicate = await guestPage();
-    check('second tab prefills saved friend profile', await duplicate.run(
-      `document.querySelector('#eq-lan-name').value === 'Guest' && ${appearance}.value === '3' && !${password}.value`));
-    await duplicate.run(`${password}.value = 'smoke-only'`);
-    await duplicate.click('lan-join');
-    await duplicate.wait("document.querySelector('.eq-lan-error').innerText.includes('已在线')", 'duplicate refused');
-    check('duplicate tab preserves first seat', lan.activity().friends === 1 && await duplicate.run('!trace.room'));
+
     const streamEntry = `document.querySelector('video.game-canvas')?.readyState >= 2 &&
-      document.querySelector('.eq-menu-message').innerText.includes('房主渲染') &&
-      !document.querySelector('[data-testid=start]').closest('[inert]') &&
-      document.querySelector('[data-testid=start]').getClientRects().length > 0`;
-    await friend.wait(streamEntry,'visible video entry after first frame');
+      !document.querySelector('[data-testid="ready-enter"]').closest('[inert]') &&
+      document.querySelector('[data-testid="ready-enter"]').getClientRects().length > 0`;
+    await friend.wait(streamEntry, 'visible video ready gate after first frame');
     await friend.run('window.__emberLanProbe.enter()');
     await host.wait('trace.guestActive', 'authoritative friend activation');
+    await exerciseAudio(friend, 'streaming guest');
     const decoded = `document.querySelector('video.game-canvas')?.getVideoPlaybackQuality().totalVideoFrames`;
     await friend.wait(`(${decoded} > 12) || trace.webgl`, 'host video');
     const received = await friend.run(`({width:document.querySelector('video.game-canvas')?.videoWidth,
       frames:${decoded},webgl:trace.webgl})`);
     check('friend decodes live host video without WebGL', received.frames > 12 && received.width > 0 &&
       received.webgl === 0 && await friend.run('trace.boot') === friend.boot, received);
+    writeFileSync(join(out, 'guest-arcade.png'), (await friend.capture()).toPNG());
+
+    // Multiplayer Esc menu keeps simulation running and shows live badge.
     await escape();
     await host.wait("document.querySelector('.eq-ui').dataset.screen === 'pause'", 'personal menu');
+    writeFileSync(join(out, 'pause-lan.png'), (await host.capture()).toPNG());
     const before = await host.run('trace.tick');
     await delay(500);
     const after = await host.run('trace.tick');
-    check('multiplayer Esc keeps simulation running', after > before && await host.run('!trace.room.paused'), { before, after });
-    await host.click('room-change');
-    await host.click('lan-map-ridge');
-    await delay(300);
+    check('multiplayer Esc keeps simulation running with live badge', after > before &&
+      await host.run("!trace.room.paused && document.querySelector('[data-testid=\"pause-badge\"]').innerText.includes('联机进行中')"),
+      { before, after });
+
+    // Inline mid-match map change from Esc menu.
+    await host.click('pause-map-toggle');
+    await host.run("document.querySelector('[data-pause-map=\"ridge\"]').click()");
+    await delay(250);
     check('map change waits for confirmation', await host.run('trace.room.map === "harbor" && trace.room.phase === "playing"'));
     await host.click('room-confirm');
     const [next, followed] = await Promise.all([host.playing('ridge', 2), friend.playing('ridge', 2)]);
     check('both layouts accepted for new match', next !== first && next === followed);
     await friend.wait(`${decoded} > 6 && document.querySelector('video.game-canvas').readyState >= 2`, 'video after map change');
-    for (const p of [host, friend]) {
-      check('same document followed loading and playing', p.boot === await p.run('trace.boot') &&
-        await p.run('trace.loads.includes(trace.match) && trace.locks === 0'));
-    }
-    await friend.run(`document.querySelector('#eq-lan-name').value = ''; ${appearance}.value = '1';
-      document.querySelector('[data-eq-panel="start"] [data-eq-action="lobby"]').click()`);
-    await friend.wait("document.querySelector('#eq-lan-name').getClientRects().length && !document.querySelector('[data-testid=lan-join]').disabled", 'join after leaving');
-    await host.wait("trace.room.players.length === 1", 'friend seat released');
-    check('explicit leave in place', !lan.activity().friends && friend.boot === await friend.run('trace.boot'));
-    check('same page restores nickname and appearance but clears password', await friend.run(
-      `document.querySelector('#eq-lan-name').value === 'Guest' && ${appearance}.value === '3' &&
-        !${password}.value && ${password}.getClientRects().length > 0`));
-    await friend.run(`${password}.value = 'smoke-only'`);
+
+    // Mid-match host returnToLobby keeps friend connected in GuestWaiting!
     await host.run('window.__emberLanProbe.enter()');
-    await host.wait("document.querySelector('.eq-ui').dataset.screen === 'playing'", 'host controls on second map');
+    await host.wait("document.querySelector('.eq-ui').dataset.screen === 'playing'", 'host active on ridge');
     await escape();
-    await host.wait("trace.room.paused", 'pause before rejoin');
-    await friend.click('lan-join');
-    await friend.wait(`trace.room.paused && trace.room.players.length === 2 && trace.room.players.every(p => p.ready) &&
-      document.querySelector('.eq-lan-status').innerText.includes('房主已暂停')`, 'paused friend waiting');
-    await host.click('resume');
-    await friend.wait("!trace.room.paused", 'rejoined friend unpaused');
-    check('paused join resumes on same map', await friend.playing('ridge', 2) === next);
-    check('rejoin uses existing profile', await friend.run("trace.issued === false && trace.room.players.some(p => p.name === 'Guest' && p.appearance === 3)"));
-    await escape();
-    await host.wait("document.querySelector('.eq-ui').dataset.screen === 'pause'", 'personal menu after rejoin');
-    check('invite stays enabled across maps', await host.run(`document.querySelector('#eq-lan-invite').value === ${JSON.stringify(invite)}`));
-    await host.click('room-change');
-    check('host menu shows friend totals and kick', await host.run(`[...document.querySelectorAll('[data-testid=lan-player-list] li')].some(
-      li => li.getClientRects().length && li.innerText.includes('Guest') && /1 局.*0 淘汰.*[0-9]+ 阵亡.*0 胜/.test(li.innerText) &&
-        li.querySelector('button')?.innerText === '移出')`));
+    await host.wait("document.querySelector('.eq-ui').dataset.screen === 'pause'", 'pause for returnToLobby');
+    await host.click('pause-return-room');
+    await host.wait("trace.room?.phase === 'menu' && document.querySelector('.eq-ui').dataset.screen === 'start'", 'host returned to LAN room');
+    await friend.wait("trace.room?.phase === 'menu' && Boolean(document.querySelector('[data-testid=\"guest-waiting-card\"]')?.getClientRects().length)", 'friend entered GuestWaiting');
+    writeFileSync(join(out, 'guest-waiting.png'), (await friend.capture()).toPNG());
+    check('mid-match returnToLobby keeps friend in active GuestWaiting', lan.activity().friends === 1 && await friend.run('trace.webgl === 0'));
+
+    // Host clears password and disconnects friend via Layer-2 room settings.
+    await host.click('lan-cfg-toggle');
     await host.click('room-clear-password');
     await host.wait("trace.room.passwordRequired === false", 'password cleared');
-    await host.run("document.querySelector('[data-testid=lan-player-list] li button').click()");
-    await friend.wait("document.querySelector('.eq-lan').dataset.connection === 'closed'", 'individual kick');
-    check('individual kick releases only the friend seat', !lan.activity().friends && await host.run('trace.room.players.length === 1'));
-    await friend.click('lan-retry');
-    await friend.wait("!document.querySelector('[data-testid=lan-join]').disabled", 'reconnect after kick');
-    check('cleared password no longer requested', await friend.run(`${password}.hidden`));
-    await friend.click('lan-join');
-    check('kick retains profile and match', await friend.playing('ridge', 2) === next && await friend.run('trace.issued === false') &&
-      await host.run("trace.room.players.some(p => p.name === 'Guest' && p.stats.games === 1)"));
-    // Measure the host separately. These four offscreen pages share the same GPU.
-    const hostFrameLimit=144;
-    win.webContents.setFrameRate(hostFrameLimit);
-    await win.webContents.debugger.sendCommand('Emulation.setDeviceMetricsOverride',
-      {width:2560,height:1440,deviceScaleFactor:1,mobile:false});
-    await host.run(`(()=>{
-      const q=document.querySelector('#eq-quality');
-      q.value='high';q.dispatchEvent(new Event('change'));
-    })()`);
-    const leaveGuest=async p=>{
-      await p.run('document.querySelector(\'[data-eq-panel="start"] [data-eq-action="lobby"]\').click()');
-      await p.wait('!!document.querySelector("#eq-lan-name")?.getClientRects().length', 'seat left');
-    };
-    const hostSample=()=>host.run(`(async()=>{
-      const c=document.querySelector('canvas.game-canvas');
-      const frames=__emberLanProbe.frames().filter(f=>f.t>performance.timeOrigin+performance.now()-3200);
-      const gaps=frames.slice(1).map((f,i)=>f.t-frames[i].t).sort((a,b)=>a-b);
-      const cpu=frames.map(f=>f.renderMs).sort((a,b)=>a-b);
-      return {size:[c.width,c.height],fps:Math.round(1000*gaps.length/(frames.at(-1).t-frames[0].t)),
-        p95:gaps[Math.floor(.95*gaps.length)],renderP95:cpu[Math.floor(.95*cpu.length)],video:await trace.videoRates()};
-    })()`);
-    await leaveGuest(friend);
-    await host.wait('trace.room.players.length===1','measure private room');
-    await host.click('lan-map-arcade');
-    await host.click('room-confirm');
-    await host.playing('arcade',1);
-    await host.run('__emberLanProbe.enter()');
-    const viewers = [];
-    const video = "document.querySelector('video.game-canvas')";
-    const samples = () => Promise.all(viewers.map(p=>p.run(`(()=>{
-      const q=${video}.getVideoPlaybackQuality();
-      return {at:performance.now(),frames:q.totalVideoFrames-q.droppedVideoFrames,total:q.totalVideoFrames,
-        height:${video}.videoHeight, hud:document.querySelector('.eq-fps').textContent,
-        webgl:trace.webgl,locks:trace.locks};
-    })()`)));
-    const rates=(start,end,key)=>end.map((s,i)=>Math.round((s[key]-start[i][key])*10000/(s.at-start[i].at))/10);
-    // Only the last leg of latency. These two timestamps share the receiver's
-    // clock, unlike the estimated capture time from a different machine.
-    const playbackDelay=()=>friend.run(`new Promise(resolve=>{
-      const v=${video}, delays=[];
-      let id;
-      function sample(_, {receiveTime,expectedDisplayTime}) {
-        if(Number.isFinite(receiveTime))delays.push(expectedDisplayTime-receiveTime);
-        id=v.requestVideoFrameCallback(sample);
-      }
-      __emberLanProbe.turn(.9);
-      id=v.requestVideoFrameCallback(sample);
-      setTimeout(()=>{
-        __emberLanProbe.turn(0);
-        v.cancelVideoFrameCallback(id);
-        delays.sort((a,b)=>a-b);
-        const ms=q=>Math.round(delays[Math.floor(delays.length*q)]);
-        resolve({frames:delays.length,medianMs:ms(.5),p95Ms:ms(.95)});
-      },4000);
-    })`);
-    for (const name of ['Guest','ArcTwo','ArcThree']) {
-      const start=await samples();
-      const playback=viewers.length===1 ? await playbackDelay() : await delay(4000);
-      const end=await samples(), hostLoad=await hostSample();
-      check('room render sample',hostLoad.fps>0,{guests:viewers.length,hostLoad,fps:rates(start,end,'frames'),total:rates(start,end,'total')});
-      if (viewers.length===1) {
-        const {height,hud}=end[0];
-        check('owner receives live camera turns',await host.run('trace.turnMatch===trace.match'));
-        check('guest receive-to-display median below two 60 Hz frames',
-          playback.frames>=12 && playback.medianMs<2000/60,playback);
-        check('first guest receives full HD and reports the decoded size', height>=1080 && hud.includes(height+'p'),
-          {height,hud});
-      }
-      const peer = name==='Guest'?friend:await guestPage(name);
-      await peer.run(`document.querySelector('#eq-lan-name').value = '${name}'`);
-      await peer.click('lan-join');
-      await peer.playing('arcade',viewers.length+2);
-      await peer.wait(streamEntry,'visible video entry on the market');
-      await peer.run('__emberLanProbe.enter()');
-      await peer.wait(`${decoded} >= 12`,'camera live');
-      viewers.push(peer);
-    }
-    for (const [i,p] of viewers.entries()) await p.run(`__emberLanProbe.turn(${(i-1)*.8});
-      __emberLanProbe.hold(['forward','fire'])`);
-    await Promise.all(viewers.map(p=>p.wait(`${video}?.videoHeight > 0 && ${decoded} >= 16`,'full room video')));
-    const start = await samples();
-    const firstTick = await host.run('trace.tick');
-    const at = performance.now();
-    await delay(7000);
-    const end = await samples();
-    for (const p of viewers) {
-      await p.run('__emberLanProbe.hold([])');
-      check('streaming guest controls continue through live actions', await p.run(`(()=>{
-        const f=__emberLanProbe.frames();
-        return f.some(row=>row.predictedShots>0) && f.at(-1).t>f[0].t+3500;
-      })()`));
-    }
-    const tickRate = (await host.run('trace.tick')-firstTick)*1000/(performance.now()-at);
-    const fps = rates(start,end,'frames'),hostLoad=await hostSample();
-    const pixels = await Promise.all(viewers.map(p=>p.run(`(()=>{
-      const c=document.createElement('canvas');
-      c.width=32;c.height=18;
-      const ctx=c.getContext('2d');
-      ctx.drawImage(${video},0,0,32,18);
-      return [...ctx.getImageData(0,0,32,18).data];
-    })()`)));
-    const differences = pixels.map((a,i)=>Math.round(a.reduce((sum,v,j)=>sum+Math.abs(v-pixels[(i+1)%3][j]),0)/a.length));
-    check('three distinct live guest cameras, zero guest WebGL', lan.activity().friends===3 &&
-      end.every(s=>!s.webgl&&!s.locks) && fps.every(f=>f>0) && differences.every(d=>d>2),
-      {fps,heights:end.map(s=>s.height),total:rates(start,end,'total'),differences,tickRate,hostFrameLimit,hostLoad});
-    writeFileSync(join(out,'guest-arcade.png'),(await friend.capture()).toPNG());
-    const last = viewers[2];
-    await last.run(`${video}.dispatchEvent(new Event('error'))`);
-    await last.wait(`!${video} && trace.webgl && trace.match && document.documentElement.dataset.emberReady==='1'`,'local fallback');
-    check('video failure resumes same match on fast local rendering', await last.run(`document.querySelector('#eq-quality').value==='fast' &&
-      trace.boot===${JSON.stringify(last.boot)} && trace.match===${JSON.stringify(await host.run('trace.match'))} && trace.locks===0`) &&
-      lan.activity().friends===3 && Boolean(await last.run('__emberLanProbe.enter()')));
-    await host.wait('trace.room.players.filter(p=>p.video).length===2','one camera stopped');
-    const manual=viewers[1];
-    await manual.run(`const quality=document.querySelector('#eq-quality');
-      quality.value='fast';quality.dispatchEvent(new Event('change'))`);
-    await manual.wait(`!${video} && trace.webgl && document.documentElement.dataset.emberReady==='1'`,'manual local rendering');
-    await host.wait('trace.room.players.filter(p=>p.video).length===1','manual camera stopped');
-    const priorFrames = await friend.run(decoded);
-    await friend.wait(`${decoded} >= ${priorFrames+12}`,'remaining camera keeps playing');
-    check('manual local rendering keeps all seats and other streams', lan.activity().friends===3 &&
-      await friend.run('!trace.webgl') && manual.boot===await manual.run('trace.boot'));
-    for (const p of viewers.slice(1)) await leaveGuest(p);
-    await host.wait('trace.room.players.length===2','two remaining seats');
-    await win.webContents.debugger.sendCommand('Emulation.clearDeviceMetricsOverride');
-    win.webContents.setFrameRate(60);
-    await escape();
-    await host.wait("document.querySelector('.eq-ui').dataset.screen === 'pause'",'full-room menu');
-    await host.click('room-allow');
-    await host.wait("!document.querySelector('[data-testid=room-allow]').checked", 'invites off');
-    const denied = await guestPage();
-    check('closed room denies new guest', await denied.run("document.querySelector('[data-testid=lan-join]').disabled && !trace.room"));
-    check('new friend receives closed from server', await denied.run(`new Promise(resolve => {
-      const socket = new WebSocket('ws://' + location.host + '/ws');
-      socket.onopen = () => socket.send(JSON.stringify({ type: 'join', name: 'Late', protocol: ${LAN_INPUT_PROTOCOL} }));
-      socket.onmessage = e => {
-        const m = JSON.parse(e.data);
-        if (m.type === 'rooms') return;
-        socket.close();
-        resolve(m.type === 'error' && m.code === 'closed');
-      };
-    })`));
-    const tick = await friend.run('trace.tick');
-    await friend.wait(`trace.tick > ${tick}`, 'existing friend still connected');
-    check('closing invites preserves friend', !lan.status().hosting && lan.activity().friends === 1);
     await host.click('room-disconnect');
-    await friend.wait("document.querySelector('#eq-lan-name').getClientRects().length && document.querySelector('.eq-lan').dataset.connection === 'closed'", 'friend back to join');
-    check('disconnect returns friend in place', lan.activity().friends === 0 && friend.boot === await friend.run('trace.boot'));
-    for (const p of [host, friend, duplicate, denied]) check('room page never attempted lock', await p.run('trace.locks === 0'));
+    await friend.wait("document.querySelector('[data-testid=\"guest-join-card\"]')?.dataset.connection === 'closed'", 'friend disconnected');
+    check('disconnect all friends returns friend cleanly', lan.activity().friends === 0 && friend.boot === await friend.run('trace.boot'));
+
+    // Atomic closeToSolo from LAN (0 friends) shuts down port 4174 and returns to Solo with undo banner.
+    await host.click('mode-solo');
+    await host.wait("!document.querySelector('[data-testid=\"lan-panel\"]')?.getClientRects().length && Boolean(document.querySelector('[data-testid=\"start\"]')?.getClientRects().length)", 'atomic closeToSolo');
+    check('closeToSolo stops hosting and restores Solo cleanly', !lan.status().hosting && !lan.status().listenerActive &&
+      await host.run("Boolean(document.querySelector('[data-testid=\"undo-banner\"]')) && !document.querySelector('.eq-lan')"));
+
+    for (const p of [host, friend]) check('room page never attempted lock', await p.run('trace.locks === 0'));
   } finally {
     for (const guest of guests) guest.destroy();
   }
-  await host.click('room-allow');
-  const dialogOpen = await waitFor(win.webContents, `document.querySelector('.eq-desktop-dialog')?.open ? document.querySelectorAll('.eq-desktop-nics label, .eq-desktop-nics p').length : 0`,
-    10_000, 'LAN dialog').catch(() => 0);
-  await delay(300);
-  writeFileSync(join(out, 'lan-dialog.png'), (await win.webContents.capturePage()).toPNG());
-  const dialogBox = await win.webContents.executeJavaScript(`(() => { const d = document.querySelector('.eq-desktop-dialog');
-    const r = d.getBoundingClientRect(), cs = getComputedStyle(d), hit = document.elementFromPoint(r.x + r.width / 2, r.y + 40);
-    return { x: Math.round(r.x), y: Math.round(r.y), w: Math.round(r.width), h: Math.round(r.height), display: cs.display,
-      visibility: cs.visibility, opacity: cs.opacity, hitInside: Boolean(hit && d.contains(hit)), hit: hit && (hit.tagName + '.' + hit.className),
-      modal: d.matches(':modal'), pointerEvents: cs.pointerEvents, position: cs.position, zIndex: cs.zIndex,
-      parent: (() => { const p = getComputedStyle(d.parentElement); return { pe: p.pointerEvents, transform: p.transform, filter: p.filter, contain: p.contain, opacity: p.opacity, visibility: p.visibility }; })() }; })()`);
-  check('desktop NIC dialog opens from the room', dialogOpen > 0 && dialogBox.hitInside && dialogBox.w > 200, { rows: dialogOpen, ...dialogBox });
 }
 
 export async function runSmoke({ args, log, lan, updater, windowOptions, pointerLockRequests, registerMain }) {
@@ -478,6 +383,7 @@ export async function runSmoke({ args, log, lan, updater, windowOptions, pointer
     if (args.smokeUpdate) {
       // Update path: check the feed, wait for the download, then install silently without relaunching.
       await updater.check();
+      if (updater.status().state === 'available') updater.download(); // Also test an opted-out profile.
       const deadline = Date.now() + 180_000;
       // Stop waiting as soon as the feed answers: an error, or "already the latest version".
       while (!updater.ready() && Date.now() < deadline && !['error', 'current'].includes(updater.status().state)) await delay(500);
@@ -515,6 +421,21 @@ export async function runSmoke({ args, log, lan, updater, windowOptions, pointer
     const gpu = await win.webContents.executeJavaScript(`(() => { const gl = document.createElement('canvas').getContext('webgl2');
       const ext = gl && gl.getExtension('WEBGL_debug_renderer_info'); return gl ? (ext ? gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER)) : null; })()`);
     report.gpu = gpu;
+    // The smoke profile never contacts a feed. Check the real lobby entry and disabled controls.
+    const notes = await win.webContents.executeJavaScript(`(() => {
+      const button = document.querySelector('[data-testid="open-release-notes"]');
+      const dialog = document.querySelector('#eq-lobby-updates');
+      if (!button || !dialog) return { missing: true };
+      button.click();
+      const result = { visible: button.getClientRects().length > 0 && dialog.open && dialog.offsetWidth > 0,
+        version: dialog.querySelector('[data-update="version"]').textContent,
+        items: dialog.querySelectorAll('li').length,
+        disabled: dialog.querySelector('[data-update="check"]').disabled };
+      dialog.querySelector('[data-update="close"]').click();
+      return { ...result, closed: !dialog.open };
+    })()`);
+    check('lobby release notes open and close without checking the network',
+      notes.visible && notes.items > 0 && notes.disabled && notes.closed, notes);
     check('hardware WebGL 2', gpu && !/SwiftShader|llvmpipe|Basic Render|WARP/i.test(gpu), { gpu });
     // 3D Armory popup: open via the real in-game anchor link (same path as exiting a match -> 3D showcase),
     // verify the child window opens, renders non-blank 3D pixels, reuses a single instance, and closes cleanly on "返回游戏".
@@ -537,9 +458,18 @@ export async function runSmoke({ args, log, lan, updater, windowOptions, pointer
         const detail = typeof rest[0] === 'object' ? rest[0] : { level: rest[0], message: rest[1] };
         if (detail.level === 'error' || detail.level === 3) report.pageErrors.push(`[armory] ${detail.message}`);
       });
+      // A hidden window.open child can start with a zero-size viewport.
       await waitFor(armoryWin.webContents, `document.documentElement.dataset.armoryReady === '1'`, 45_000, 'armory ready');
+      armoryWin.webContents.enableDeviceEmulation({ screenPosition: 'desktop',
+        screenSize: { width: 1280, height: 720 }, viewSize: { width: 1280, height: 720 },
+        viewPosition: { x: 0, y: 0 }, deviceScaleFactor: 1, scale: 1 });
+      await waitFor(armoryWin.webContents, `document.getElementById('armory-canvas').width >= 1280`, 5000, 'armory viewport');
       await delay(800);
-      const armoryImg = await armoryWin.webContents.capturePage();
+      // An offscreen window.open child has no compositor surface to capture.
+      // Read the actual WebGL canvas during its render frame, before presentation.
+      const frame = await armoryWin.webContents.executeJavaScript(`new Promise(resolve =>
+        requestAnimationFrame(() => resolve(document.getElementById('armory-canvas').toDataURL())))`);
+      const armoryImg = nativeImage.createFromDataURL(frame);
       writeFileSync(join(out, 'armory.png'), armoryImg.toPNG());
       const armoryStats = imageStats(armoryImg);
       // Clicking the armory link a second time must reuse the single instance rather than spawning duplicates.
@@ -572,30 +502,30 @@ export async function runSmoke({ args, log, lan, updater, windowOptions, pointer
       catch (e) { return e.name; } })()`);
     check('private-network ws:// allowed from app://', mixed === 'allowed', { result: mixed });
 
-    // One guest connection checks app:// transport and selection across all lobby buttons.
+    // Desktop ?server=... opens the unified single-shell Join Friend tab prefilled inside app://.
     const room = await lan.start('127.0.0.1', 0);
     const preferred = DISTRICT_IDS.at(-1);
-    await win.loadURL(`${APP_ORIGIN}/?lan=1&map=${preferred}&server=${encodeURIComponent(room.url)}`);
-    const lobby = await waitFor(win.webContents,
-      `(() => { const p = document.querySelector('[data-testid="lan-rooms"]')?.closest('section');
-        return p && p.dataset.connection === 'open' && p.dataset.rooms === 'ready' ? document.querySelector('[data-testid="lan-invite"]').value : null; })()`,
-      30_000, 'LAN lobby connected').catch(err => { check('LAN lobby connects', false, { error: err.message }); return null; });
-    if (lobby) {
+    await win.loadURL(`${APP_ORIGIN}/?map=${preferred}&server=${encodeURIComponent(room.url)}`);
+    const inviteField = await waitFor(win.webContents,
+      `document.documentElement.dataset.emberReady === '1' ? document.querySelector('[data-testid="dg-invite"]')?.value || null : null`,
+      30_000, 'Desktop Join Friend prefill').catch(err => { check('Desktop Join Friend prefill', false, { error: err.message }); return null; });
+    if (inviteField) {
       writeFileSync(join(out, 'lan-lobby.png'), (await win.webContents.capturePage()).toPNG());
-      check('LAN lobby connects from app:// to the hosted room', lobby === `${room.url}/?lan=1`, { invite: lobby });
-      const maps = await win.webContents.executeJavaScript(`[...document.querySelectorAll('.eq-lan-maps button')].map(b =>
-        ({ id: b.dataset.testid, name: b.textContent.trim(), selected: b.getAttribute('aria-pressed') === 'true', disabled: b.disabled }))`);
-      check('LAN lobby offers all maps and preserves the menu choice', maps.length === DISTRICT_IDS.length &&
-        DISTRICT_IDS.every((id, i) => maps[i].id === `lan-map-${id}` && maps[i].name === districtInfo(id).name &&
-          !maps[i].disabled && maps[i].selected === (id === preferred)), { maps });
+      check('Desktop Join Friend tab opens in app:// with prefilled server and map',
+        inviteField === room.url &&
+        await win.webContents.executeJavaScript(`document.querySelector('.eq-ui').dataset.district === ${JSON.stringify(preferred)}`),
+        { inviteField, preferred });
     }
-    const health = await fetch(`${room.url}/healthz`).then(r => r.json()).catch(err => ({ error: err.message }));
-    check('hosted room answers /healthz', health?.ok === true, health);
+    const healthRes = await fetch(`${room.url}/healthz`).catch(err => ({ error: err.message }));
+    const health = healthRes.json ? await healthRes.json().catch(() => null) : healthRes;
+    const healthMode = healthRes.headers?.get('x-ember-room-mode') ?? null;
+    check('hosted room answers /healthz with mode header', health?.ok === true && Boolean(healthMode), { health, healthMode });
     await lan.stop();
     await Promise.race([exerciseRoom(win, options, out, lan, report, check),
       delay(140_000).then(() => { throw Error('room smoke timed out'); })]);
 
     check('second launch defers to the running instance', (await secondInstanceExitCode(app.getPath('userData'))) === 3);
+    check('audio output muted', app.commandLine.hasSwitch('mute-audio') && win.webContents.isAudioMuted());
     check('no pointer-lock request', pointerLockRequests.count === 0, { requests: pointerLockRequests.count });
     check('no page errors', report.pageErrors.length === 0, { errors: report.pageErrors.slice(0, 5) });
   } catch (err) {

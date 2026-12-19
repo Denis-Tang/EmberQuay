@@ -1,11 +1,24 @@
 import { QUALITY_IDS } from './render-budget.js';
+import { DEFAULT_BOT_COUNT, DEFAULT_BOT_DIFFICULTY, isBotCount, isBotDifficulty } from './bot-gunner.js';
+import { isEnglish } from './i18n.js';
 
 export const BINDING_LABELS = Object.freeze({
   forward: '向前', back: '向后', left: '向左', right: '向右',
   sprint: '疾跑', crouch: '蹲下', jump: '跳跃', reload: '换弹', scores: '查看战绩',
   rifle: '切换主武器', pistol: '切换副武器（手枪）', knife: '切换近战武器', lastWeapon: '切回上一件武器', backpack: '打开 / 关闭背包',
-  inspect: '检视 / 连续转刀',
+  inspect: '检视 / 收回',
 });
+
+export const BINDING_LABELS_EN = Object.freeze({
+  forward: 'Move Forward', back: 'Move Back', left: 'Move Left', right: 'Move Right',
+  sprint: 'Sprint', crouch: 'Crouch', jump: 'Jump', reload: 'Reload', scores: 'Scoreboard',
+  rifle: 'Primary Weapon', pistol: 'Sidearm (Pistol)', knife: 'Melee Weapon', lastWeapon: 'Last Weapon', backpack: 'Loadout / Armory',
+  inspect: 'Inspect / Holster',
+});
+
+export function bindingLabel(action, locale) {
+  return (isEnglish(locale) ? BINDING_LABELS_EN[action] : BINDING_LABELS[action]) ?? BINDING_LABELS[action] ?? action;
+}
 
 export const DEFAULT_BINDINGS = Object.freeze({
   forward: 'KeyW', back: 'KeyS', left: 'KeyA', right: 'KeyD',
@@ -32,15 +45,23 @@ const specialKeys = new Map(Object.entries({
   NumpadMultiply: '小键盘 ×', NumpadDivide: '小键盘 ÷', NumpadDecimal: '小键盘 .', NumpadEnter: '小键盘 Enter',
 }));
 
+const specialKeysEn = new Map(Object.entries({
+  ShiftLeft: 'Left Shift', ShiftRight: 'Right Shift', ControlLeft: 'Left Ctrl', ControlRight: 'Right Ctrl',
+  NumpadAdd: 'Num +', NumpadSubtract: 'Num −',
+  NumpadMultiply: 'Num ×', NumpadDivide: 'Num ÷', NumpadDecimal: 'Num .', NumpadEnter: 'Num Enter',
+}));
+
 export function isBindingCode(code, action) {
   return typeof code === 'string' && code !== 'Escape'
     && !(action === 'backpack' && (code === 'Digit1' || code === 'Digit2'))
     && (specialKeys.has(code) || /^(Key[A-Z]|Digit[0-9]|Numpad[0-9])$/.test(code));
 }
 
-export function keyLabel(code) {
+export function keyLabel(code, locale) {
+  const en = isEnglish(locale);
+  if (en && specialKeysEn.has(code)) return specialKeysEn.get(code);
   if (specialKeys.has(code)) return specialKeys.get(code);
-  if (/^Numpad[0-9]$/.test(code)) return `小键盘 ${code.slice(-1)}`;
+  if (/^Numpad[0-9]$/.test(code)) return en ? `Num ${code.slice(-1)}` : `小键盘 ${code.slice(-1)}`;
   return code?.replace(/^(Key|Digit)/, '') ?? '';
 }
 
@@ -86,8 +107,11 @@ export function loadSettings() {
     quality: QUALITY_IDS.includes(saved?.quality) ? saved.quality : 'auto',
     frameRate: ['full', 'half'].includes(saved?.frameRate) ? saved.frameRate : 'full',
     autoRezoom: saved?.autoRezoom !== false,
+    killFxQuality: ['full', 'clean', 'off'].includes(saved?.killFxQuality) ? saved.killFxQuality : 'full',
     volume: numberSetting(saved?.volume, 0.65, 0, 1),
     sensitivity: numberSetting(saved?.sensitivity, 1, 0.3, 2.5),
+    botCount: isBotCount(saved?.botCount) ? saved.botCount : DEFAULT_BOT_COUNT,
+    botDifficulty: isBotDifficulty(saved?.botDifficulty) ? saved.botDifficulty : DEFAULT_BOT_DIFFICULTY,
     bindings: new Set(Object.values(bindings)).size === Object.keys(bindings).length ? bindings : { ...DEFAULT_BINDINGS },
   };
 }

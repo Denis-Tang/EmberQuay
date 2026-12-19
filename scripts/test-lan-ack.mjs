@@ -90,6 +90,53 @@ test('authoritative snapshots replay exact 60 Hz movement across queued bursts a
   assert.equal(trace.at(-1).equipFor, 0);
 });
 
+test('sprint flick trims backward momentum identically in server and replay', () => {
+  const session = start();
+  const run = {forward: true, sprint: true};
+  const before = replay(session, repeat(30, run)).at(-1);
+  const flick = replay(session, [{...run, yaw: Math.PI}], frame(29, run))[0];
+  assert.ok(before.vz < -7, 'build sprint momentum');
+  assert.ok(flick.vz > 0, 'flick must immediately move forward in the new direction');
+  assert.ok(flick.z > before.z);
+});
+
+test('sprint flick guard preserves other movement and wraps the old yaw', () => {
+  const {world, player} = start();
+  const base = player();
+  function run(patch, intent, edges = 0) {
+    const p = {...base, ...unpackLanWeapons(base.arms, base.ack), grounded: true, sprint: true,
+      yaw: 0, vx: 1, vz: -7, ...patch};
+    const control = frame(0, {forward: true, sprint: true, yaw: Math.PI, ...intent});
+    const before = {...p};
+    stepMovement(world, p, SUBSTEP, control, edges);
+    return {p, before, control};
+  }
+  for (const [label, patch, intent, edges] of [
+    ['starting sprint', {sprint: false}, {}, 0],
+    ['walking', {}, {sprint: false}, 0],
+    ['strafe', {}, {right: true}, 0],
+    ['jump', {}, {}, 1],
+    ['airborne', {grounded: false, y: 2}, {}, 0],
+    ['slow turn', {yaw: Math.PI-.01}, {}, 0],
+    ['angle wrap', {yaw: Math.PI-.01}, {yaw: -Math.PI+.01}, 0],
+    ['normal acceleration suffices', {vz: -1}, {}, 0],
+  ]) {
+    const {p, before, control} = run(patch, intent, edges);
+    let ahead = Number(control.forward)-Number(control.back), across = Number(control.right)-Number(control.left);
+    const n = Math.hypot(ahead, across);
+    if (n > 1) { ahead /= n; across /= n; }
+    const speed = p.sprint ? 7.05 : 5.35;
+    const blend = 1-Math.exp(-(before.grounded ? 17 : 4.4)*SUBSTEP);
+    const s = Math.sin(control.yaw), c = Math.cos(control.yaw);
+    assert.ok(Math.abs(p.vx-(before.vx+((across*c-ahead*s)*speed-before.vx)*blend)) < 1e-9, label);
+    assert.ok(Math.abs(p.vz-(before.vz+((-across*s-ahead*c)*speed-before.vz)*blend)) < 1e-9, label);
+  }
+  const {p} = run({}, {});
+  const blend = 1-Math.exp(-17*SUBSTEP);
+  assert.ok(Math.abs(p.vx-1*(1-7/7.05)*(1-blend)) < 1e-9, 'sideways momentum is reduced proportionally');
+  assert.ok(Math.abs(p.vz-7.05*blend) < 1e-9, 'backward momentum is removed before acceleration');
+});
+
 test('two inputs arriving before a tick apply in order, with one ack per slice', () => {
   const {match, player, send} = start();
   send(0, {yaw: .2, forward: true});

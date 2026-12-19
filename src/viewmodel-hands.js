@@ -103,6 +103,21 @@ function evalPalmRingPoint(sec, a, mirror = 1) {
   return [sx * mirror, y, sz];
 }
 
+// loftRings winds start/end caps inward relative to +X->+Z rings; flip cap triangles so closed meshes face outward.
+function fixLoftCapWinding(geo, ringCount, segs) {
+  const idx = geo.getIndex();
+  const sideTris = (ringCount - 1) * segs * 2;
+  for (let t = sideTris; t < idx.count / 3; t++) {
+    const b = idx.getX(t * 3 + 1);
+    const c = idx.getX(t * 3 + 2);
+    idx.setX(t * 3 + 1, c);
+    idx.setX(t * 3 + 2, b);
+  }
+  idx.needsUpdate = true;
+  geo.computeVertexNormals();
+  return geo;
+}
+
 // High-detail sculpted anatomical palm (13 sections x 28 radial segments).
 function buildPalmGeometry(mirror = 1) {
   const segs = 28;
@@ -115,7 +130,7 @@ function buildPalmGeometry(mirror = 1) {
     if (mirror < 0) ring.reverse();
     return ring;
   });
-  return loftRings(rings, { capStart: true, capEnd: true });
+  return fixLoftCapWinding(loftRings(rings, { capStart: true, capEnd: true }), rings.length, segs);
 }
 
 // Stitch an outer surface grid, inner surface grid, and 4 perimeter rim walls into a closed BufferGeometry.
@@ -515,14 +530,61 @@ function buildThenarBlendGeometry(mirror = 1) {
   return loftRings(rings, { capStart: true, capEnd: true });
 }
 
-// Sculpted forearm sleeve extending from y=0 (elbow end) to y=1 (wrist end), scaled dynamically along Y.
-function buildForearmGeometry(style, mirror = 1) {
-  const segs = 28;
-  const rows = 26;
+// Lightweight zero-dependency indexed BufferGeometry merger for same-material static sub-parts.
+function mergeStaticGeos(geos) {
+  let totalVerts = 0;
+  let totalIndices = 0;
+  const prepared = geos.map((g) => {
+    const pos = g.getAttribute('position');
+    if (!g.getAttribute('normal')) g.computeVertexNormals();
+    const nrm = g.getAttribute('normal');
+    const uv = g.getAttribute('uv');
+    const idx = g.getIndex();
+    const vCount = pos.count;
+    const iCount = idx ? idx.count : vCount;
+    totalVerts += vCount;
+    totalIndices += iCount;
+    return { g, pos, nrm, uv, idx, vCount, iCount };
+  });
+
+  const positions = new Float32Array(totalVerts * 3);
+  const normals = new Float32Array(totalVerts * 3);
+  const uvs = new Float32Array(totalVerts * 2);
+  const indices = totalVerts > 65535 ? new Uint32Array(totalIndices) : new Uint16Array(totalIndices);
+
+  let vOffset = 0;
+  let iOffset = 0;
+  for (const item of prepared) {
+    positions.set(item.pos.array, vOffset * 3);
+    if (item.nrm) normals.set(item.nrm.array, vOffset * 3);
+    if (item.uv) uvs.set(item.uv.array, vOffset * 2);
+    if (item.idx) {
+      for (let i = 0; i < item.iCount; i++) indices[iOffset + i] = item.idx.getX(i) + vOffset;
+    } else {
+      for (let i = 0; i < item.iCount; i++) indices[iOffset + i] = i + vOffset;
+    }
+    vOffset += item.vCount;
+    iOffset += item.iCount;
+    item.g.dispose();
+  }
+
+  const merged = new THREE.BufferGeometry();
+  merged.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  merged.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
+  merged.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+  merged.setIndex(new THREE.BufferAttribute(indices, 1));
+  return merged;
+}
+
+// Sculpted watertight forearm sleeve extending from y=0 (elbow) to y=yEnd (inside the cuff), capped at both ends.
+function buildCappedForearmGeometry(style, mirror = 1, yEnd = 0.875) {
+  const segs = 18;
+  const rows = 11;
   const rings = [];
   for (let r = 0; r <= rows; r++) {
-    const t = r / rows;
-    const rx = THREE.MathUtils.lerp(0.062, 0.0335, Math.pow(t, 0.82)) * (1 + 0.085 * Math.sin(t * Math.PI));
+    const f = r / rows;
+    const t = f * yEnd;
+    const rx = THREE.MathUtils.lerp(0.062, 0.0358, Math.pow(t, 0.82)) * (1 + 0.082 * Math.sin(t * Math.PI));
     const rz = rx * 0.82;
     const ring = [];
     for (let i = 0; i < segs; i++) {
@@ -530,22 +592,25 @@ function buildForearmGeometry(style, mirror = 1) {
       const ca = Math.cos(a), sa = Math.sin(a);
       let fold = 0;
       if (style === 'tactical') {
-        const bunch = Math.exp(-Math.pow((t - 0.74) / 0.14, 2));
-        fold = (0.024 + 0.058 * bunch) * Math.sin(t * 30 + Math.cos(a * 2 + t * 5.2) * 1.5);
-        const seam = Math.exp(-Math.pow(a - Math.PI * 1.5, 2) / 0.06) * -0.022;
+        const bunch = Math.exp(-Math.pow((t - 0.72) / 0.14, 2));
+        fold = (0.022 + 0.052 * bunch) * Math.sin(t * 28 + Math.cos(a * 2 + t * 5.0) * 1.4);
+        const seam = Math.exp(-Math.pow(a - Math.PI * 1.5, 2) / 0.06) * -0.020;
         fold += seam;
       } else if (style === 'shadow') {
-        fold = 0.024 * Math.sin(t * 24 + a * 2) + 0.012 * Math.cos(t * 42 - a);
+        fold = 0.022 * Math.sin(t * 24 + a * 2) + 0.010 * Math.cos(t * 40 - a);
       } else {
-        fold = 0.012 * Math.cos(t * 16) + 0.008 * Math.cos(a * 4);
+        fold = 0.010 * Math.cos(t * 16) + 0.007 * Math.cos(a * 4);
       }
-      const x = ca * rx * (1 + fold) - mirror * 0.006 * Math.sin(t * Math.PI);
+      // Taper folds cleanly to zero at the distal cap so it seats flush inside the double-wall cuff.
+      const endSmooth = 1 - THREE.MathUtils.smoothstep(f, 0.82, 1.0);
+      fold *= endSmooth;
+      const x = ca * rx * (1 + fold) - mirror * 0.0055 * Math.sin(t * Math.PI) * endSmooth;
       const z = sa * rz * (1 + fold * 0.85);
       ring.push([x, t, z]);
     }
     rings.push(ring);
   }
-  return loftRings(rings, { capStart: true, capEnd: false });
+  return fixLoftCapWinding(loftRings(rings, { capStart: true, capEnd: true }), rings.length, segs);
 }
 
 // Sculpted ergonomic 4-dome dorsal knuckle guard conforming to the metacarpal arch.
@@ -614,28 +679,344 @@ function dorsalSurfacePos(uSigned, y, offset, mirror = 1) {
   return [base[0] + (nx / len) * offset, base[1], base[2] + (nz / len) * offset];
 }
 
-// Sculpted collar/strap ring around wrist or forearm.
-function buildSculptedWristStrap(rTop, rBot, height, flat = 0.82, ridge = 0.0012) {
-  const segs = 28;
-  const rows = [
-    [-0.50, 0.96],
-    [-0.38, 1.02],
-    [-0.18, 1.00],
-    [ 0.00, 1.00 + ridge / rTop],
-    [ 0.18, 1.00],
-    [ 0.38, 1.02],
-    [ 0.50, 0.96],
+// Watertight double-wall cuff/collar with rolled top & bottom bevel lips (zero open boundary edges).
+function buildThickCuff({
+  rTop,
+  rBot,
+  height,
+  flat = 0.82,
+  wall = 0.0042,
+  ridge = 0.0012,
+  segs = 18,
+  tuckInner = 0.0018,
+  stitchFreq = 0,
+}) {
+  const halfH = height * 0.5;
+  // 7-point closed profile loop: outer wall -> rolled top lip -> inner wall -> rolled bottom lip.
+  const profile = [
+    [-halfH,          0.15,  0.0],
+    [-halfH * 0.68,   1.00,  0.0],
+    [ 0.0,            1.00 + ridge / Math.max(0.01, wall), 0.0],
+    [ halfH * 0.68,   1.00,  0.0],
+    [ halfH,          0.32,  0.0],
+    [ halfH - 0.0016, -0.78, 1.0],
+    [-halfH + 0.0016, -0.78, 1.0],
   ];
-  const rings = rows.map(([f, sc]) => {
-    const r = THREE.MathUtils.lerp(rBot, rTop, f + 0.5) * sc;
-    const ring = [];
-    for (let i = 0; i < segs; i++) {
-      const a = (i / segs) * Math.PI * 2;
-      ring.push([Math.cos(a) * r, f * height, Math.sin(a) * r * flat]);
+
+  const pLen = profile.length;
+  const positions = [];
+  const uvs = [];
+  const indices = [];
+
+  for (let ip = 0; ip < pLen; ip++) {
+    const [py, wallFactor, isInner] = profile[ip];
+    const t = THREE.MathUtils.clamp((py + halfH) / Math.max(1e-5, height), 0, 1);
+    const baseR = THREE.MathUtils.lerp(rBot, rTop, t);
+    const rOff = isInner > 0.5
+      ? wallFactor * wall - tuckInner
+      : wallFactor * wall;
+    const r = Math.max(0.004, baseR + rOff);
+    for (let is = 0; is < segs; is++) {
+      const a = (is / segs) * Math.PI * 2;
+      const ca = Math.cos(a);
+      const sa = Math.sin(a);
+      const stitch = stitchFreq > 0 && isInner < 0.5 ? 1 + 0.009 * Math.cos(a * stitchFreq) : 1;
+      const sx = Math.sign(ca) * Math.pow(Math.abs(ca), 0.92) * r * stitch;
+      const sz = Math.sign(sa) * Math.pow(Math.abs(sa), 0.92) * r * flat * stitch;
+      positions.push(sx, py, sz);
+      uvs.push(is / segs, ip / pLen);
     }
-    return ring;
-  });
-  return loftRings(rings, { capStart: false, capEnd: false });
+  }
+
+  for (let ip = 0; ip < pLen; ip++) {
+    const nextIp = (ip + 1) % pLen;
+    const rowA = ip * segs;
+    const rowB = nextIp * segs;
+    for (let is = 0; is < segs; is++) {
+      const nextIs = (is + 1) % segs;
+      const a0 = rowA + is;
+      const a1 = rowA + nextIs;
+      const b0 = rowB + is;
+      const b1 = rowB + nextIs;
+      indices.push(a0, b0, a1, a1, b0, b1);
+    }
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  geo.setIndex(indices);
+  geo.computeVertexNormals();
+  return geo;
+}
+
+// Closed beveled curved armor shield/clasp seated flush into wrist hardware (zero open boundary edges).
+function buildCurvedScalePlate({
+  rX = 0.038,
+  rZ = 0.029,
+  rBotX = rX,
+  rBotZ = rZ,
+  height = 0.016,
+  halfArc = 1.25,
+  thick = 0.0038,
+  uSteps = 12,
+  vSteps = 4,
+}) {
+  const outer = [];
+  const inner = [];
+  for (let iv = 0; iv <= vSteps; iv++) {
+    const v = iv / vSteps;
+    const y = (v - 0.5) * height;
+    const curRX = THREE.MathUtils.lerp(rBotX, rX, v);
+    const curRZ = THREE.MathUtils.lerp(rBotZ, rZ, v);
+    const taper = 0.88 + 0.12 * Math.sin(v * Math.PI);
+    const rowOut = [];
+    const rowIn = [];
+    for (let iu = 0; iu <= uSteps; iu++) {
+      const u = iu / uSteps;
+      const ang = Math.PI * 0.5 + (u * 2 - 1) * halfArc * taper;
+      const ca = Math.cos(ang), sa = Math.sin(ang);
+      const edge = Math.min(u, 1 - u, v, 1 - v);
+      const bevel = THREE.MathUtils.smoothstep(edge, 0, 0.22);
+      const hOut = thick * (0.25 + 0.75 * bevel);
+      const yArch = Math.cos((u * 2 - 1) * Math.PI * 0.5) * height * 0.14;
+      rowOut.push([ca * (curRX + hOut), y + yArch, sa * (curRZ + hOut)]);
+      rowIn.push([ca * (curRX - 0.0024), y + yArch, sa * (curRZ - 0.0024)]);
+    }
+    outer.push(rowOut);
+    inner.push(rowIn);
+  }
+  return stitchShellGrid(outer, inner, uSteps, vSteps, true);
+}
+
+// Dynamic watertight Cubic-Bézier wrist bridge connecting inside the forearm cuff (u=0) smoothly into
+// the palm heel (u=1). Pre-allocates geometry buffers and deforms in-place with zero per-frame GC.
+function createDynamicWristBridge({
+  material,
+  mirror = 1,
+  rings = 12,
+  segs = 18,
+  surfaceMode = 'neoprene',
+  rArmX = 0.0368,
+  rArmZ = 0.0300,
+  rMidX = 0.0338,
+  rMidZ = 0.0235,
+  rPalmX = 0.0352,
+  rPalmZ = 0.0196,
+  armLen = 0.074,
+  palmLen = 0.022,
+}) {
+  const ringVertCount = rings * segs;
+  const startCapIdx = ringVertCount;
+  const endCapIdx = ringVertCount + 1;
+  const totalVerts = ringVertCount + 2;
+
+  const positions = new Float32Array(totalVerts * 3);
+  const uvs = new Float32Array(totalVerts * 2);
+  const indices = [];
+
+  for (let r = 0; r < rings; r++) {
+    const v = r / (rings - 1);
+    for (let s = 0; s < segs; s++) {
+      const idx = r * segs + s;
+      uvs[idx * 2] = s / segs;
+      uvs[idx * 2 + 1] = v;
+    }
+  }
+  uvs[startCapIdx * 2] = 0.5; uvs[startCapIdx * 2 + 1] = 0;
+  uvs[endCapIdx * 2] = 0.5; uvs[endCapIdx * 2 + 1] = 1;
+
+  for (let r = 0; r < rings - 1; r++) {
+    const rowA = r * segs;
+    const rowB = (r + 1) * segs;
+    for (let s = 0; s < segs; s++) {
+      const ns = (s + 1) % segs;
+      const a0 = rowA + s;
+      const a1 = rowA + ns;
+      const b0 = rowB + s;
+      const b1 = rowB + ns;
+      indices.push(a0, b0, a1, a1, b0, b1);
+    }
+  }
+  for (let s = 0; s < segs; s++) {
+    const ns = (s + 1) % segs;
+    indices.push(startCapIdx, s, ns);
+  }
+  const lastRow = (rings - 1) * segs;
+  for (let s = 0; s < segs; s++) {
+    const ns = (s + 1) % segs;
+    indices.push(endCapIdx, lastRow + ns, lastRow + s);
+  }
+
+  const geo = new THREE.BufferGeometry();
+  const posAttr = new THREE.BufferAttribute(positions, 3);
+  posAttr.setUsage(THREE.DynamicDrawUsage);
+  geo.setAttribute('position', posAttr);
+  geo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+  geo.setIndex(indices);
+
+  const mesh = new THREE.Mesh(geo, material);
+  mesh.name = 'WristBridge';
+  mesh.frustumCulled = false;
+
+  const b0 = new THREE.Vector3();
+  const b1 = new THREE.Vector3();
+  const b2 = new THREE.Vector3();
+  const b3 = new THREE.Vector3();
+  const center = new THREE.Vector3();
+  const tangent = new THREE.Vector3();
+  const dorsal = new THREE.Vector3();
+  const side = new THREE.Vector3();
+  const prevDorsal = new THREE.Vector3();
+  const armDorsal = new THREE.Vector3(0, 0, 1);
+  const rawDorsal = new THREE.Vector3();
+  const frameMat = new THREE.Matrix4();
+  const frameCenters = Array.from({ length: rings }, () => new THREE.Vector3());
+  const frameTangents = Array.from({ length: rings }, () => new THREE.Vector3());
+  const frameDorsals = Array.from({ length: rings }, () => new THREE.Vector3());
+  const frameSides = Array.from({ length: rings }, () => new THREE.Vector3());
+
+  function evalBezier(u, outPos, outTan) {
+    const omt = 1 - u;
+    const omt2 = omt * omt;
+    const u2 = u * u;
+    outPos
+      .copy(b0).multiplyScalar(omt2 * omt)
+      .addScaledVector(b1, 3 * omt2 * u)
+      .addScaledVector(b2, 3 * omt * u2)
+      .addScaledVector(b3, u2 * u);
+
+    outTan
+      .copy(b1).sub(b0).multiplyScalar(3 * omt2)
+      .addScaledVector(b2, 6 * omt * u).addScaledVector(b1, -6 * omt * u)
+      .addScaledVector(b3, 3 * u2).addScaledVector(b2, -3 * u2);
+    if (outTan.lengthSq() < 1e-10) outTan.set(0, 1, 0);
+    else outTan.normalize();
+  }
+
+  function update(handYLocal, handZLocal, width = 1, bendAngle = 0) {
+    const w = width || 1;
+    const la = armLen * w;
+    const lh = palmLen * w;
+    const bendBoost = 1 + Math.min(0.14, bendAngle * 0.10);
+
+    b0.set(0, -la, 0);
+    b1.set(0, -la * 0.22, 0);
+    b2.copy(handYLocal).multiplyScalar(lh * 0.16);
+    b3.copy(handYLocal).multiplyScalar(lh);
+
+    prevDorsal.copy(armDorsal);
+
+    for (let r = 0; r < rings; r++) {
+      const u = r / (rings - 1);
+      evalBezier(u, center, tangent);
+
+      const blend = u * u * (3 - 2 * u);
+      rawDorsal.copy(armDorsal).lerp(handZLocal, blend);
+      dorsal.copy(rawDorsal).addScaledVector(tangent, -rawDorsal.dot(tangent));
+      if (dorsal.lengthSq() < 1e-5) {
+        dorsal.copy(prevDorsal).addScaledVector(tangent, -prevDorsal.dot(tangent));
+        if (dorsal.lengthSq() < 1e-5) dorsal.set(0, 0, 1);
+      }
+      dorsal.normalize();
+      if (dorsal.dot(prevDorsal) < 0) dorsal.negate();
+      prevDorsal.copy(dorsal);
+
+      side.crossVectors(tangent, dorsal).normalize();
+      dorsal.crossVectors(side, tangent).normalize();
+
+      frameCenters[r].copy(center);
+      frameTangents[r].copy(tangent);
+      frameDorsals[r].copy(dorsal);
+      frameSides[r].copy(side);
+
+      const boostEnv = 1 - THREE.MathUtils.smoothstep(u, 0.48, 0.82);
+      const localBoost = 1 + (bendBoost - 1) * boostEnv;
+      let rx, rz;
+      if (u < 0.60) {
+        const k = u / 0.60;
+        const ke = k * k * (3 - 2 * k);
+        rx = THREE.MathUtils.lerp(rArmX, rMidX, ke) * w;
+        rz = THREE.MathUtils.lerp(rArmZ, rMidZ, ke) * w * localBoost;
+      } else {
+        const k = (u - 0.60) / 0.40;
+        const ke = k * k * (3 - 2 * k);
+        rx = THREE.MathUtils.lerp(rMidX, rPalmX, ke) * w;
+        rz = THREE.MathUtils.lerp(rMidZ, rPalmZ, ke) * w * localBoost;
+      }
+
+      const env = Math.sin(THREE.MathUtils.clamp((u - 0.08) / 0.72, 0, 1) * Math.PI);
+
+      for (let s = 0; s < segs; s++) {
+        const a = (s / segs) * Math.PI * 2;
+        const ca = Math.cos(a);
+        const sa = Math.sin(a);
+        const caCanon = ca * mirror;
+
+        const ex = Math.sign(ca) * Math.pow(Math.abs(ca), 0.88);
+        const ez = Math.sign(sa) * Math.pow(Math.abs(sa), 0.90);
+
+        let dr = 0;
+        let dzExtra = 0;
+
+        // Subtle anatomical ulnar styloid landmark on outer dorsal wrist (-X canonical).
+        if (caCanon < -0.35 && sa > 0.05) {
+          const wy = Math.exp(-Math.pow((u - 0.64) / 0.12, 2));
+          dr += 0.0020 * w * wy * Math.abs(caCanon) * sa;
+        }
+
+        // Subtle volar flexor tendon pair on underside of flexible neoprene wrist sleeve.
+        if (sa < -0.45 && surfaceMode === 'neoprene') {
+          const wy = Math.exp(-Math.pow((u - 0.56) / 0.22, 2));
+          const tend = Math.exp(-Math.pow((caCanon - 0.14) / 0.14, 2)) + 0.85 * Math.exp(-Math.pow((caCanon + 0.14) / 0.14, 2));
+          dzExtra -= 0.0008 * w * wy * tend * (-sa);
+        }
+
+        if (surfaceMode === 'bellows') {
+          // 6 crisp CNC metallic bellows corrugations finishing cleanly before PalmHeelCollar entry.
+          const bEnv = Math.sin(THREE.MathUtils.clamp((u - 0.14) / 0.62, 0, 1) * Math.PI);
+          const wave = Math.sin(u * Math.PI * 12);
+          dr += (0.0022 * wave + 0.0004 * Math.cos(a * 4)) * w * bEnv;
+        } else {
+          // Fine anatomical knit ribs + flexion creases.
+          const rib = Math.sin(u * Math.PI * 14) * 0.00075;
+          const dorsalCrease = sa > 0.2 ? Math.cos(u * Math.PI * 8) * 0.0005 : 0;
+          dr += (rib + dorsalCrease) * w * env;
+        }
+
+        const localX = ex * (rx + dr);
+        const localZ = ez * (rz + dr * 0.85) + dzExtra;
+
+        const vi = (r * segs + s) * 3;
+        positions[vi]     = center.x + side.x * localX + dorsal.x * localZ;
+        positions[vi + 1] = center.y + side.y * localX + dorsal.y * localZ;
+        positions[vi + 2] = center.z + side.z * localX + dorsal.z * localZ;
+      }
+    }
+
+    positions[startCapIdx * 3]     = b0.x;
+    positions[startCapIdx * 3 + 1] = b0.y;
+    positions[startCapIdx * 3 + 2] = b0.z;
+    positions[endCapIdx * 3]       = b3.x;
+    positions[endCapIdx * 3 + 1]   = b3.y;
+    positions[endCapIdx * 3 + 2]   = b3.z;
+
+    posAttr.needsUpdate = true;
+    geo.computeVertexNormals();
+  }
+
+  update(UP, new THREE.Vector3(0, 0, 1), 1, 0);
+
+  return {
+    mesh,
+    update,
+    sampleFrame(ringIdx, outPos, outQuat) {
+      const i = THREE.MathUtils.clamp(ringIdx, 0, rings - 1);
+      outPos.copy(frameCenters[i]);
+      frameMat.makeBasis(frameSides[i], frameTangents[i], frameDorsals[i]);
+      outQuat.setFromRotationMatrix(frameMat);
+    },
+  };
 }
 
 function makePalette(style, clock) {
@@ -643,6 +1024,7 @@ function makePalette(style, clock) {
     return {
       palm: studioFinish(0x1f2730, 0.68, 0.14, { surface: 3, strength: 0.18, bump: 0.32, reflection: 0.30, rimTint: 0x56ecff }),
       palmPad: studioFinish(0x171d25, 0.76, 0.08, { surface: 7, strength: 0.22, bump: 0.45, reflection: 0.22, rimTint: 0x56ecff }),
+      bellows: studioFinish(0x28323e, 0.36, 0.72, { surface: 1, strength: 0.22, bump: 0.34, reflection: 0.72, rimTint: 0x72f4ff }),
       back: studioFinish(0xdce5ee, 0.22, 0.14, { surface: 9, strength: 0.08, bump: 0.08, clearcoat: 0.88, clearcoatRoughness: 0.09, reflection: 0.68, rimTint: 0x62f2ff }),
       armor: studioFinish(0xedf4fa, 0.18, 0.18, { surface: 9, strength: 0.06, bump: 0.06, clearcoat: 0.94, clearcoatRoughness: 0.07, reflection: 0.76, rimTint: 0x72f6ff }),
       joint: studioFinish(0x43515f, 0.28, 0.82, { surface: 1, strength: 0.16, bump: 0.24, reflection: 0.82, rimTint: 0x8ef5ff }),
@@ -663,6 +1045,7 @@ function makePalette(style, clock) {
     return {
       palm: studioFinish(0x21252b, 0.72, 0.05, { surface: 0, strength: 0.22, bump: 0.42, reflection: 0.24, rimTint: 0xff5a6f }),
       palmPad: studioFinish(0x191d22, 0.80, 0.04, { surface: 7, strength: 0.24, bump: 0.50, reflection: 0.18, rimTint: 0xff5a6f }),
+      innerCore: studioFinish(0x1b1f26, 0.78, 0.06, { surface: 3, strength: 0.26, bump: 0.42, reflection: 0.18, rimTint: 0x70b8ff }),
       back: studioFinish(0x232830, 0.62, 0.08, { surface: 0, strength: 0.24, bump: 0.44, reflection: 0.30, rimTint: 0xff6b7a }),
       fabric: studioFinish(0x1d2128, 0.78, 0.04, { surface: 3, strength: 0.26, bump: 0.40, reflection: 0.18, rimTint: 0x80b8ff }),
       armor: studioFinish(0x242b35, 0.34, 0.24, { surface: 2, strength: 0.34, bump: 0.44, clearcoat: 0.48, clearcoatRoughness: 0.20, reflection: 0.52, rimTint: 0xff5e72 }),
@@ -679,17 +1062,19 @@ function makePalette(style, clock) {
       tape: studioFinish(0x2a2f36, 0.90, 0.0, { surface: 8, strength: 0.26, bump: 0.44, reflection: 0.10 }),
     };
   }
-  // 'tactical' (H1 - CS2 realistic spec-ops full-grain leather + olive ripstop + satin brushed titanium)
+  // 'tactical' (CS2 spec-ops full-grain leather + olive ripstop + satin brushed titanium + CQB neoprene wrist)
   return {
     palm: studioFinish(0x272c30, 0.70, 0.05, { surface: 0, strength: 0.24, bump: 0.44, reflection: 0.24 }),
     palmPad: studioFinish(0x1f2428, 0.80, 0.04, { surface: 7, strength: 0.24, bump: 0.50, reflection: 0.18 }),
+    neoprene: studioFinish(0x23282e, 0.74, 0.05, { surface: 7, strength: 0.26, bump: 0.46, reflection: 0.20 }),
     back: studioFinish(0x2c3236, 0.64, 0.06, { surface: 0, strength: 0.24, bump: 0.44, reflection: 0.28 }),
     fabric: studioFinish(0x465040, 0.82, 0.03, { surface: 3, strength: 0.28, bump: 0.42, reflection: 0.15 }),
     armor: studioFinish(0x8a97a2, 0.28, 0.80, { surface: 1, strength: 0.22, bump: 0.30, reflection: 0.82, rimTint: 0xb8e0ff }),
     joint: studioFinish(0x2c3339, 0.62, 0.16, { surface: 0, strength: 0.22, bump: 0.40, reflection: 0.30 }),
     trim: studioFinish(0x829099, 0.34, 0.78, { surface: 1, strength: 0.18, bump: 0.24, reflection: 0.74 }),
     sleeve: studioFinish(0x3c483f, 0.80, 0.03, { surface: 3, strength: 0.28, bump: 0.42, reflection: 0.15 }),
-    cuff: studioFinish(0x2a3135, 0.68, 0.10, { surface: 0, strength: 0.22, bump: 0.40, reflection: 0.26 }),
+    cuff: studioFinish(0x2e3731, 0.74, 0.06, { surface: 3, strength: 0.26, bump: 0.42, reflection: 0.18 }),
+    strap: studioFinish(0x252b2e, 0.66, 0.08, { surface: 0, strength: 0.24, bump: 0.44, reflection: 0.26 }),
     accentCore: glowCoreMaterial(clock, 0xfff0c8, 0xff9a38, 1.5, 1.35),
     accentAura: glowAuraMaterial(clock, 0xff9935, 0.28, 1.5),
     wristHolo: null,
@@ -1073,10 +1458,44 @@ export function createArticulatedHand({ side = 'right', style = 'shadow', clock 
     dorsalShell.add(lowerChevron);
   }
 
-  // Sculpted wrist guard collar on hand base.
-  const wristRing = new THREE.Mesh(buildSculptedWristStrap(0.036, 0.038, 0.024, 0.74, 0.0016), pal.cuff);
-  wristRing.position.set(0, -0.049, 0);
-  root.add(wristRing);
+  // Watertight double-wall palm-heel collar conforming tightly to PALM_SECTIONS[0..2].
+  const heelCollarMat = style === 'luminous' ? pal.cuff : (style === 'shadow' ? pal.cuff : pal.back);
+  const heelCollar = new THREE.Mesh(
+    buildThickCuff({
+      rTop: 0.0352,
+      rBot: 0.0316,
+      height: 0.019,
+      flat: 0.61,
+      wall: 0.0028,
+      ridge: 0.0011,
+      segs: 18,
+      tuckInner: 0.0046,
+      stitchFreq: style === 'tactical' ? 14 : 0,
+    }),
+    heelCollarMat,
+  );
+  heelCollar.name = 'PalmHeelCollar';
+  heelCollar.position.set(0.0012 * mirror, -0.0505, -0.0005);
+  root.add(heelCollar);
+
+  if (style === 'shadow') {
+    const heelTrim = new THREE.Mesh(
+      buildThickCuff({
+        rTop: 0.0364,
+        rBot: 0.0350,
+        height: 0.0056,
+        flat: 0.62,
+        wall: 0.0020,
+        ridge: 0.0008,
+        segs: 18,
+        tuckInner: 0.0040,
+      }),
+      pal.trim,
+    );
+    heelTrim.name = 'PalmHeelTrim';
+    heelTrim.position.set(0.0012 * mirror, -0.0420, -0.0005);
+    root.add(heelTrim);
+  }
 
   // Build 4 articulated fingers (Index, Middle, Ring, Pinky) with full joint capsules & curved guards.
   const digits = {};
@@ -1350,85 +1769,179 @@ export function createArticulatedHand({ side = 'right', style = 'shadow', clock 
   const thumbTip = marker(thumbIp, `${label}ThumbTip`, 0, distLen * 0.88, 0);
   const thumbContact = marker(thumbIp, `${label}ThumbContact`, 0, distLen * 0.58, -0.0082);
 
-  // Sculpted anatomical forearm sleeve (attached to sleeveParent so it connects wrist -> elbow cleanly).
+  // Sculpted watertight forearm sleeve + isotropic wrist assembly (tactical=T3, luminous=L1, shadow=S3).
   const sleeveGroup = new THREE.Group();
   sleeveGroup.name = `${label} sleeve`;
   if (sleeveParent) sleeveParent.add(sleeveGroup);
 
-  const armMesh = new THREE.Mesh(buildForearmGeometry(style, mirror), pal.sleeve);
-  sleeveGroup.add(armMesh);
-
+  const sleeveParts = [buildCappedForearmGeometry(style, mirror, 0.875)];
   if (extendForearm) {
-    const extGeo = new THREE.CylinderGeometry(0.053, 0.066, 0.72, 20, 1, false);
+    const extGeo = new THREE.CylinderGeometry(0.053, 0.066, 0.72, 14, 1, false);
     extGeo.scale(1.0, 1.0, 0.86);
     extGeo.translate(0, -0.34, 0);
-    const extMesh = new THREE.Mesh(extGeo, pal.sleeve);
-    extMesh.name = 'UpperForearmContinuation';
-    sleeveGroup.add(extMesh);
+    sleeveParts.push(extGeo);
   }
+  const armMesh = new THREE.Mesh(
+    sleeveParts.length > 1 ? mergeStaticGeos(sleeveParts) : sleeveParts[0],
+    pal.sleeve,
+  );
+  armMesh.name = `${label}ForearmSleeve`;
+  sleeveGroup.add(armMesh);
 
-  // Forearm cuff & style-specific hardware along local Y in [0..1] (y=1 is at the wrist!).
-  const cuffBase = new THREE.Mesh(buildSculptedWristStrap(0.0375, 0.0435, 0.145, 0.82, 0.0014), pal.cuff);
-  cuffBase.position.set(0, 0.90, 0);
-  sleeveGroup.add(cuffBase);
+  // Isotropic wrist assembly mounted at sleeve local (0, 1, 0) === exact wristPosInRig.
+  // Dynamically counter-scaled to (1/width, 1/len, 1/width) so wrist hardware sits in true 1:1 meters.
+  const wristAnchor = new THREE.Group();
+  wristAnchor.name = `${label}WristAssembly`;
+  wristAnchor.position.set(0, 1, 0);
+  sleeveGroup.add(wristAnchor);
+
+  const bridgeConfig = style === 'luminous'
+    ? { material: pal.bellows, surfaceMode: 'bellows', rMidX: 0.0312, rMidZ: 0.0202, armLen: 0.078 }
+    : style === 'shadow'
+      ? { material: pal.innerCore, surfaceMode: 'neoprene', rMidX: 0.0312, rMidZ: 0.0200, armLen: 0.074 }
+      : { material: pal.neoprene, surfaceMode: 'neoprene', rMidX: 0.0308, rMidZ: 0.0196, armLen: 0.074 };
+
+  const bridge = createDynamicWristBridge({
+    ...bridgeConfig,
+    mirror,
+    rings: 12,
+    segs: 18,
+    rArmX: 0.0368,
+    rArmZ: 0.0300,
+    rPalmX: 0.0318,
+    rPalmZ: 0.0184,
+    palmLen: 0.022,
+  });
+  wristAnchor.add(bridge.mesh);
+
+  // Uniformly width-scaled hardware sub-group (zero axial squash on rifle/sniper/knife sleeves).
+  const hwGroup = new THREE.Group();
+  hwGroup.name = `${label}CuffHardware`;
+  wristAnchor.add(hwGroup);
+
+  const dynamicTrackers = [];
 
   if (style === 'tactical') {
-    const strap = new THREE.Mesh(buildSculptedWristStrap(0.0402, 0.0412, 0.042, 0.84, 0.0018), pal.back);
-    strap.position.set(0, 0.948, 0);
-    sleeveGroup.add(strap);
+    // T3: Lightweight CQB — tapered low-profile double-wall cuff + merged crossed straps + CNC micro-clasp.
+    const lowCuff = new THREE.Mesh(
+      buildThickCuff({
+        rTop: 0.0376, rBot: 0.0432, height: 0.056, flat: 0.81,
+        wall: 0.0038, ridge: 0.0010, segs: 18, stitchFreq: 18,
+      }),
+      pal.cuff,
+    );
+    lowCuff.position.set(0, -0.062, 0);
+    hwGroup.add(lowCuff);
 
-    const buckleFrame = new THREE.Mesh(new THREE.TorusGeometry(0.014, 0.0026, 8, 18), pal.trim);
-    buckleFrame.scale.set(0.62, 1.18, 0.65);
-    buckleFrame.position.set(0.014 * mirror, 0.948, 0.0345);
-    sleeveGroup.add(buckleFrame);
+    const bandGeos = [-0.18, 0.18].map((tilt) => {
+      const g = buildThickCuff({
+        rTop: 0.0380, rBot: 0.0384, height: 0.011, flat: 0.81,
+        wall: 0.0028, ridge: 0.0008, segs: 16,
+      });
+      g.rotateZ(tilt * mirror);
+      g.translate(0, -0.038, 0);
+      return g;
+    });
+    hwGroup.add(new THREE.Mesh(mergeStaticGeos(bandGeos), pal.strap));
 
-    const pullTab = new THREE.Mesh(new THREE.CapsuleGeometry(0.0075, 0.016, 6, 10), pal.palmPad);
-    pullTab.scale.set(1.25, 1.0, 0.34);
-    pullTab.rotation.z = Math.PI * 0.5;
-    pullTab.position.set(-0.008 * mirror, 0.948, 0.0352);
-    sleeveGroup.add(pullTab);
-
-    if (side === 'left') {
-      addGlowTube(sleeveGroup, [0.004 * mirror, 0.944, 0.0385], [0.016 * mirror, 0.944, 0.0385], 0.0020, 0.0048, pal.accentCore, pal.accentAura);
-    }
+    const microClasp = new THREE.Mesh(
+      buildCurvedScalePlate({ rX: 0.0402, rZ: 0.0324, height: 0.0115, halfArc: 0.42, thick: 0.0034, uSteps: 8, vSteps: 3 }),
+      pal.trim,
+    );
+    microClasp.position.set(0, -0.039, 0);
+    hwGroup.add(microClasp);
   } else if (style === 'luminous') {
-    const armorShell = new THREE.Mesh(new THREE.CylinderGeometry(0.042, 0.055, 0.34, 24, 1, false, -0.88, 2.75), pal.armor);
-    armorShell.scale.z = 0.85;
-    armorShell.position.set(0, 0.72, 0.004);
-    sleeveGroup.add(armorShell);
+    // L1: Precision CNC metallic bellows + tapered ceramic exo-shell + double-wall cuff + chamfered titanium gimbal bearings.
+    const forearmShell = new THREE.Mesh(
+      buildCurvedScalePlate({
+        rX: 0.0425, rZ: 0.0355, rBotX: 0.0545, rBotZ: 0.0458,
+        height: 0.115, halfArc: 1.55, thick: 0.0046, uSteps: 10, vSteps: 4,
+      }),
+      pal.armor,
+    );
+    forearmShell.position.set(0, -0.108, 0);
+    hwGroup.add(forearmShell);
 
-    const cuffLock = new THREE.Mesh(buildSculptedWristStrap(0.041, 0.043, 0.048, 0.85, 0.0022), pal.trim);
-    cuffLock.position.set(0, 0.935, 0);
-    sleeveGroup.add(cuffLock);
+    const lockCuff = new THREE.Mesh(
+      buildThickCuff({
+        rTop: 0.0398, rBot: 0.0436, height: 0.034, flat: 0.83,
+        wall: 0.0044, ridge: 0.0018, segs: 18,
+      }),
+      pal.cuff,
+    );
+    lockCuff.position.set(0, -0.056, 0);
+    hwGroup.add(lockCuff);
 
-    addGlowTube(sleeveGroup, [0.012 * mirror, 0.54, 0.041], [0.006 * mirror, 0.97, 0.033], 0.0020, 0.0050, pal.accentCore, pal.accentAura);
-    addGlowTube(sleeveGroup, [-0.014 * mirror, 0.935, 0.036], [0.014 * mirror, 0.935, 0.036], 0.0014, 0.0036, pal.accentCore, pal.accentAura);
+    const trimCollar = new THREE.Mesh(
+      buildThickCuff({
+        rTop: 0.0402, rBot: 0.0414, height: 0.011, flat: 0.83,
+        wall: 0.0032, ridge: 0.0014, segs: 18,
+      }),
+      pal.trim,
+    );
+    trimCollar.position.set(0, -0.039, 0);
+    hwGroup.add(trimCollar);
+
+    const gimbalParts = [];
+    for (const s of [-1, 1]) {
+      const base = new THREE.CylinderGeometry(0.0072, 0.0078, 0.0056, 16);
+      base.rotateZ(-s * Math.PI * 0.5);
+      base.translate(s * 0.0324, 0, 0);
+      const cap = new THREE.CylinderGeometry(0.0048, 0.0070, 0.0022, 16);
+      cap.rotateZ(-s * Math.PI * 0.5);
+      cap.translate(s * 0.0358, 0, 0);
+      gimbalParts.push(base, cap);
+    }
+    const gimbalPair = new THREE.Mesh(mergeStaticGeos(gimbalParts), pal.trim);
+    gimbalPair.name = 'GimbalPivotPair';
+    wristAnchor.add(gimbalPair);
+    dynamicTrackers.push({ mesh: gimbalPair, ringIdx: 5 });
+
+    addGlowTube(hwGroup, [-0.013 * mirror, -0.039, 0.0362], [0.013 * mirror, -0.039, 0.0362], 0.0013, 0.0032, pal.accentCore, pal.accentAura, 6);
     if (side === 'left') {
-      const holoPlane = new THREE.Mesh(new THREE.PlaneGeometry(0.115, 0.072), pal.wristHolo);
-      holoPlane.position.set(-0.042, 0.89, 0.056);
-      holoPlane.rotation.set(-0.18, -0.62, -0.06);
+      const holoPlane = new THREE.Mesh(new THREE.PlaneGeometry(0.088, 0.046), pal.wristHolo);
+      holoPlane.position.set(-0.036, -0.055, 0.046);
+      holoPlane.rotation.set(-0.14, -0.58, -0.05);
       holoPlane.renderOrder = 5;
-      sleeveGroup.add(holoPlane);
+      hwGroup.add(holoPlane);
     }
   } else {
-    for (let i = 0; i < 3; i++) {
-      const band = new THREE.Mesh(new THREE.TorusGeometry(0.045 + i * 0.004, 0.0042, 8, 24), pal.cuff);
-      band.scale.set(1.02, 0.82, 1);
-      band.rotation.set(Math.PI / 2 + (i % 2 ? 0.34 : -0.34), 0, 0);
-      band.position.set(0, 0.64 + i * 0.11, 0);
-      sleeveGroup.add(band);
-    }
-    const guard = new THREE.Mesh(buildSculptedWristStrap(0.0395, 0.0425, 0.058, 0.84, 0.0020), pal.armor);
-    guard.position.set(0, 0.94, 0);
-    sleeveGroup.add(guard);
+    // S3: Stealth harness — double-wall dark sleeve cuff + merged crossed straps + flush brushed crimson-copper wrist shield.
+    const stealthCuff = new THREE.Mesh(
+      buildThickCuff({
+        rTop: 0.0402, rBot: 0.0454, height: 0.062, flat: 0.82,
+        wall: 0.0046, ridge: 0.0016, segs: 18,
+      }),
+      pal.cuff,
+    );
+    stealthCuff.position.set(0, -0.064, 0);
+    hwGroup.add(stealthCuff);
 
-    const trimClasp = new THREE.Mesh(new THREE.CapsuleGeometry(0.0055, 0.018, 6, 10), pal.trim);
-    trimClasp.scale.set(1.0, 1.0, 0.45);
-    trimClasp.rotation.z = Math.PI * 0.5;
-    trimClasp.position.set(0.012 * mirror, 0.944, 0.0345);
-    sleeveGroup.add(trimClasp);
+    const harnessGeos = [
+      [-0.078,  0.16, 0.0472, 0.0480],
+      [-0.050, -0.16, 0.0446, 0.0456],
+    ].map(([yOff, tilt, rTop, rBot]) => {
+      const g = buildThickCuff({
+        rTop, rBot, height: 0.011, flat: 0.83,
+        wall: 0.0028, ridge: 0.0010, segs: 16, tuckInner: 0.0038,
+      });
+      g.rotateZ(tilt * mirror);
+      g.translate(0, yOff, 0);
+      return g;
+    });
+    hwGroup.add(new THREE.Mesh(mergeStaticGeos(harnessGeos), pal.armor));
 
-    addGlowTube(sleeveGroup, [-0.010 * mirror, 0.935, 0.0355], [0.012 * mirror, 0.935, 0.0355], 0.0017, 0.0042, pal.accentCore, pal.accentAura);
+    const slashShield = new THREE.Mesh(
+      buildCurvedScalePlate({
+        rX: 0.0448, rZ: 0.0366, rBotX: 0.0476, rBotZ: 0.0390,
+        height: 0.032, halfArc: 0.72, thick: 0.0044, uSteps: 10, vSteps: 3,
+      }),
+      pal.trim,
+    );
+    slashShield.position.set(0, -0.062, 0);
+    hwGroup.add(slashShield);
+
+    addGlowTube(hwGroup, [-0.0085 * mirror, -0.058, 0.0414], [0.0085 * mirror, -0.058, 0.0414], 0.0011, 0.0022, pal.accentCore, pal.accentAura, 6);
   }
 
   function setPose(pose) {
@@ -1451,44 +1964,107 @@ export function createArticulatedHand({ side = 'right', style = 'shadow', clock 
 
   const axisVec = new THREE.Vector3();
   const elbowPos = new THREE.Vector3();
-  const wristWorld = new THREE.Vector3();
+  const handInRigMat = new THREE.Matrix4();
+  const rotMat = new THREE.Matrix4();
+  const scaleTmp = new THREE.Vector3();
+  const handYRig = new THREE.Vector3();
+  const handZRig = new THREE.Vector3();
+  const bendAxis = new THREE.Vector3();
+  const bendQuat = new THREE.Quaternion();
+  const invSleeveQuat = new THREE.Quaternion();
+  const handYLocal = new THREE.Vector3();
+  const handZLocal = new THREE.Vector3();
   const quatTmp = new THREE.Quaternion();
   const basisMat = new THREE.Matrix4();
   const sideAxis = new THREE.Vector3();
   const dorsalAxis = new THREE.Vector3();
+  const trackPos = new THREE.Vector3();
+  const trackQuat = new THREE.Quaternion();
   const forearmLength = 0.44;
+  // Physiological wrist-bend cap (52 deg) prevents extreme bullpup/reload wrist snaps while keeping wrist anchor exact.
+  const MAX_WRIST_BEND = THREE.MathUtils.degToRad(52);
+
+  function updateDynamicTrackers(width) {
+    const w = width || 1;
+    for (const item of dynamicTrackers) {
+      bridge.sampleFrame(item.ringIdx, trackPos, trackQuat);
+      item.mesh.position.copy(trackPos);
+      item.mesh.quaternion.copy(trackQuat);
+      item.mesh.scale.setScalar(w);
+    }
+  }
+  updateDynamicTrackers(1);
 
   function updateSleeve(wristPosInRig, shoulderHint, dorsalHint = null) {
+    const rigRoot = sleeveParent || sleeveGroup.parent;
+    root.updateMatrix();
+    handInRigMat.copy(root.matrix);
+    let parentNode = root.parent;
+    while (parentNode && parentNode !== rigRoot) {
+      parentNode.updateMatrix();
+      handInRigMat.premultiply(parentNode.matrix);
+      parentNode = parentNode.parent;
+    }
+    scaleTmp.setFromMatrixScale(handInRigMat);
+    const width = scaleTmp.x > 1e-4 ? scaleTmp.x : (root.parent?.scale.x ?? 1);
+    rotMat.extractRotation(handInRigMat);
+    handYRig.set(0, 1, 0).applyMatrix4(rotMat).normalize();
+    handZRig.set(0, 0, 1).applyMatrix4(rotMat).normalize();
+
     elbowPos.copy(shoulderHint).sub(wristPosInRig);
     const dist = elbowPos.length();
+    let len = forearmLength;
     if (dist > 0.001) {
-      const clampedLen = THREE.MathUtils.clamp(dist, forearmLength * 0.84, forearmLength * 1.12);
-      elbowPos.multiplyScalar(clampedLen / dist).add(wristPosInRig);
+      len = THREE.MathUtils.clamp(dist, forearmLength * 0.84, forearmLength * 1.12);
+      elbowPos.multiplyScalar(len / dist).add(wristPosInRig);
     } else {
       elbowPos.copy(shoulderHint);
     }
     axisVec.subVectors(wristPosInRig, elbowPos);
-    const len = Math.max(0.05, axisVec.length());
-    sleeveGroup.position.copy(elbowPos);
-    const width = root.parent?.scale.x ?? 1;
-    sleeveGroup.scale.set(width, len, width);
-    axisVec.normalize();
-    if (dorsalHint && dorsalHint.lengthSq() > 1e-6) {
-      dorsalAxis.copy(dorsalHint).addScaledVector(axisVec, -dorsalHint.dot(axisVec));
-      if (dorsalAxis.lengthSq() > 1e-6) {
-        dorsalAxis.normalize();
-        sideAxis.crossVectors(axisVec, dorsalAxis).normalize();
-        basisMat.makeBasis(sideAxis, axisVec, dorsalAxis);
-        sleeveGroup.quaternion.setFromRotationMatrix(basisMat);
-      } else {
-        quatTmp.setFromUnitVectors(UP, axisVec);
-        sleeveGroup.quaternion.copy(quatTmp);
+    len = Math.max(0.05, axisVec.length());
+    axisVec.divideScalar(len);
+
+    // Clamp excessive wrist bend around the fixed wristPosInRig so the sleeve-wrist anchor stays exact.
+    const dotYH = THREE.MathUtils.clamp(axisVec.dot(handYRig), -1, 1);
+    let bendAngle = Math.acos(dotYH);
+    if (bendAngle > MAX_WRIST_BEND) {
+      bendAxis.crossVectors(axisVec, handYRig);
+      if (bendAxis.lengthSq() > 1e-8) {
+        bendAxis.normalize();
+        bendQuat.setFromAxisAngle(bendAxis, bendAngle - MAX_WRIST_BEND);
+        axisVec.applyQuaternion(bendQuat).normalize();
+        elbowPos.copy(wristPosInRig).addScaledVector(axisVec, -len);
+        bendAngle = MAX_WRIST_BEND;
       }
+    }
+
+    sleeveGroup.position.copy(elbowPos);
+    sleeveGroup.scale.set(width, len, width);
+
+    const dHint = dorsalHint && dorsalHint.lengthSq() > 1e-6 ? dorsalHint : handZRig;
+    dorsalAxis.copy(dHint).addScaledVector(axisVec, -dHint.dot(axisVec));
+    if (dorsalAxis.lengthSq() < 1e-5) {
+      dorsalAxis.copy(handZRig).addScaledVector(axisVec, -handZRig.dot(axisVec));
+    }
+    if (dorsalAxis.lengthSq() > 1e-6) {
+      dorsalAxis.normalize();
+      sideAxis.crossVectors(axisVec, dorsalAxis).normalize();
+      basisMat.makeBasis(sideAxis, axisVec, dorsalAxis);
+      sleeveGroup.quaternion.setFromRotationMatrix(basisMat);
     } else {
       quatTmp.setFromUnitVectors(UP, axisVec);
       sleeveGroup.quaternion.copy(quatTmp);
     }
-    wristWorld.copy(wristPosInRig);
+
+    wristAnchor.scale.set(1 / width, 1 / len, 1 / width);
+    hwGroup.scale.setScalar(width);
+
+    invSleeveQuat.copy(sleeveGroup.quaternion).invert();
+    handYLocal.copy(handYRig).applyQuaternion(invSleeveQuat).normalize();
+    handZLocal.copy(handZRig).applyQuaternion(invSleeveQuat).normalize();
+
+    bridge.update(handYLocal, handZLocal, width, bendAngle);
+    updateDynamicTrackers(width);
   }
 
   setPose(side === 'right' ? HAND_POSES.knifeGrip : HAND_POSES.knifeLeftIdle);
@@ -1497,6 +2073,7 @@ export function createArticulatedHand({ side = 'right', style = 'shadow', clock 
     root,
     sleeve: sleeveGroup,
     wristMarker,
+    wristBridge: bridge.mesh,
     digits,
     thumb: { base: thumbBase, mcp: thumbMcp, ip: thumbIp, tip: thumbTip, contact: thumbContact },
     setPose,

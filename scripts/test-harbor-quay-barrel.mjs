@@ -70,11 +70,11 @@ test('ordinary ground jump onto barrel and stand stable', () => {
 
 // Approach the exposed side of each pair, clear of nearby houses and planters.
 for (const [id, cx, cz, yaw, approach] of [
-  ['vico-west', -13.97, 7.85, Math.PI/2, 'maxX'],
-  ['vico-south', -8.36, 11.34, Math.PI/2, 'maxX'],
-  ['emporio', 7.52, 20.8, Math.PI/2, 'minX'],
-  ['chapel-east', 22.43, -7.81, .15, 'minZ'],
-  ['west-quay', -23.15, 28.07, .09, 'minZ'],
+  ['vico-west', -11.8, 6.8, Math.PI/2, 'maxX'],
+  ['vico-south', -6.8, 9.4, Math.PI/2, 'maxX'],
+  ['emporio', 5.2, 18.2, Math.PI/2, 'minX'],
+  ['chapel-east', 20.6, -12.4, .15, 'minZ'],
+  ['west-quay', -17.6, 23.6, .09, 'minZ'],
 ]) {
   const barrels = wineBarrelLayout(cx, cz, yaw);
   assert.equal(barrels.length, 2, id);

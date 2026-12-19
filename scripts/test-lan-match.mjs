@@ -396,7 +396,8 @@ test('rifle cadence, death accounting, and automatic respawn are server owned', 
   const fired = events.filter(e => e.type === 'shot');
   assert.equal(fired.length, 5);
   assert.deepEqual(fired.map(e => e.hit), ['b', 'b', 'b', null, null]);
-  assert.deepEqual(events.filter(e => e.type === 'kill'), [{type: 'kill', killer: 'a', victim: 'b', head: false, weapon: 'rifle'}]);
+  assert.deepEqual(events.filter(e => e.type === 'kill'), [{type: 'kill', killer: 'a', victim: 'b', head: false, weapon: 'rifle',
+    style: 'tactical', victimDeaths: 1, pos: [0, 0, -8]}]);
   assert.deepEqual([member(match).ammo, member(match).kills, member(match, 'b').hp, member(match, 'b').deaths], [25, 1, 0, 1]);
   assert.equal(member(match, 'b').alive, false);
   const respawnFor = member(match, 'b').respawnFor;
@@ -428,17 +429,19 @@ test('pistol damage is authoritative and respawn restores ammo without replacing
 
     hold('a', pistol, 9);
     const pitch = head ? 0 : Math.atan2(1.3-eyeHeight(), 8);
-    send('a', {...pistol, pitch, fireTap: true, damage: 999});
+    send('a', {...pistol, pitch, fireTap: true, damage: 999, handStyle: 'shadow', weaponStyle: 'luminous'});
     match.step(dt);
     assert.deepEqual(shots(match).map(e => [e.weapon, e.hit, e.head]), [['pistol', 'b', head]]);
     assert.equal(member(match, 'b').hp, head ? 4 : 68);
+    assert.equal(member(match).handStyle, 'shadow');
     if (!head) continue;
 
     match.step(.18);
     send('a', {...pistol, pitch, fireTap: true});
     match.step(dt);
     assert.deepEqual(match.drainEvents().filter(e => e.type === 'kill'),
-      [{type: 'kill', killer: 'a', victim: 'b', head: true, weapon: 'pistol'}]);
+      [{type: 'kill', killer: 'a', victim: 'b', head: true, weapon: 'pistol',
+        style: 'luminous', victimDeaths: 1, pos: [0, 0, -8]}]);
     assert.equal(member(match, 'b').alive, false);
     send('b', {...pistol, fireTap: true}); // A tap while dead cannot survive into the new life.
     match.step(2.2);
@@ -537,8 +540,8 @@ test('knife attack has contact delay, limited range, occlusion and fixed damage 
   const {match: hMatch, hold: hHold, send: hSend, ready} = start(fixture([], nearSpawns));
   ready('a', 'b');
   hHold('a', {weapon: 'knife'}, 15);
-  hSend('a', {weapon: 'knife', heavy: true});
-  hSend('a', {weapon: 'knife', heavy: false});
+  hSend('a', {weapon: 'knife', heavy: true, weaponStyle: 'shadow'});
+  hSend('a', {weapon: 'knife', heavy: false, weaponStyle: 'unknown'});
   hMatch.step(dt);
   assert.deepEqual(shots(hMatch), []);
   hMatch.step(0.14);
@@ -548,7 +551,8 @@ test('knife attack has contact delay, limited range, occlusion and fixed damage 
   const [hSlash] = ev.filter(e => e.type === 'shot');
   const [hKill] = ev.filter(e => e.type === 'kill');
   assert.deepEqual([hSlash.weapon, hSlash.heavy, hSlash.hit], ['knife', true, 'b']);
-  assert.deepEqual(hKill, {type: 'kill', killer: 'a', victim: 'b', head: false, weapon: 'knife'});
+  assert.deepEqual(hKill, {type: 'kill', killer: 'a', victim: 'b', head: false, weapon: 'knife',
+    style: 'shadow', victimDeaths: 1, pos: [0, 0, -1.4]});
   assert.equal(member(hMatch, 'b').alive, false);
 });
 

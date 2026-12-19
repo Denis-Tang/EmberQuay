@@ -9,7 +9,7 @@ import { createViewmodel } from '../src/viewmodel.js';
 import { createPistolShowcase } from '../src/pistol-showcase.js';
 import { createKnifeViewmodel } from '../src/knife-viewmodel.js';
 import { DEFAULT_STYLES } from '../src/viewmodel-styles.js';
-import { createSceneWarmup, QUALITY_PRESETS } from '../src/render-budget.js';
+import { applyAnisotropy, createSceneWarmup, QUALITY_PRESETS } from '../src/render-budget.js';
 import { precompileScene, warmCombatRendering } from '../src/render-warmup.js';
 import { createBenchTrigger, startBenchMatch } from '../src/perf-probe.js';
 
@@ -58,12 +58,12 @@ function game(session) {
     menu, draws, root: { querySelector: () => menu }, ramp: null, stepped: false, lanSelf: null,
     performance: { now: () => 0 }, sun: { shadow: {} }, seq: 0, then: 0, lastDraw: 0,
     render: () => draws.push(context.mode), requestAnimationFrame: noop, measureFrames: false,
-    resetRound() { context.resets++; }, resets: 0, poseCamera: noop,
+    resetRound() { context.resets++; }, resets: 0, poseCamera: noop, syncHud: noop,
     document, window: { addEventListener(type, fn) { this[type] = fn; } }, renderer, session, ready: true, pending: null,
     lanProbe: null, inputsOff: noop, surface: renderer.domElement, stream: null, guestCameras: null,
-    ui: { styles, screen: noop, backpack: noop }, primary: 'rifle', audio: { unlock: noop },
+    ui: { styles, screen: noop, backpack: noop }, primary: 'rifle', audio: { unlock: noop, stopActions: noop, ui: noop },
     models, modelList, vm: models.rifle, sniperVM: models.sniper, knifeVM: models.knife,
-    config: QUALITY_PRESETS.fast, applyAnisotropy: noop, mode: 'start', scene: new Scene(),
+    config: QUALITY_PRESETS.fast, applyAnisotropy, maxAnisotropy: 16, mode: 'start', scene: new Scene(),
     camera: new PerspectiveCamera(), fx: { warmupMeshes: [] }, bots: { flashMeshes: [] },
     remote: session ? { flashMeshes: [] } : null, remotePool: null, createSceneWarmup, precompileScene, warmCombatRendering,
     enterPlay() { context.missingAtEntry = context.missing(); context.mode = 'playing'; },

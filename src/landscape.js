@@ -120,7 +120,7 @@ const seaFragment = /* glsl */ `
     vec3 R = reflect(-V, N);
     float reflectance = pow(1.0 - clamp(mix(dot(N, V), V.y, 0.46), 0.0, 1.0), 4.0);
 
-    float edge = length(max(max(vec2(-39.0, -36.0) - p, p - vec2(39.0, 35.0)), 0.0));
+    float edge = length(max(max(vec2(-29.2, -27.2) - p, p - vec2(31.4, 28.9)), 0.0));
     float bank = 1.0 - smoothstep(0.0, 14.0, max(0.0, edge + warp * 1.3));
     vec3 body = mix(deepWater, bankWater, bank * 0.72);
     body *= 0.99 + 0.033 * warp + 0.026 * crossWind + 0.045 * medium * sin(b - a * 0.35);
@@ -394,9 +394,9 @@ export function createLandscape(scene, { sunDirection } = {}) {
 
   // A submerged solid plinth closes tiny pavement seams without replacing the
   // town's finished opaque surface or adding playable collision outside it.
-  const underlay = new T.Mesh(new T.BoxGeometry(78, 1.57, 71), new T.MeshStandardMaterial({ color: 0x777266, roughness: 0.96 }));
+  const underlay = new T.Mesh(new T.BoxGeometry(60.2, 1.57, 55.6), new T.MeshStandardMaterial({ color: 0x777266, roughness: 0.96 }));
   underlay.name = 'Quay / stone foundation';
-  underlay.position.set(0, -0.895, -0.5);
+  underlay.position.set(1.0, -0.895, 0.8);
   recordMesh(art, underlay, 'foundation/quay-plinth', 'submerged-quay-foundation', 'quay-stone');
   scenery.add(underlay);
 

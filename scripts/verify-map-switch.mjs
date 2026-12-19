@@ -101,13 +101,13 @@ try {
     assert.equal(new URL(page.url()).searchParams.get('map'), map);
     const { name, radar } = districtInfo(map);
     assert.deepEqual(await page.evaluate(() => [
-      document.querySelector('.eq-brand strong').textContent,
+      document.querySelector('[data-eq="district-name"]').textContent,
       document.querySelector('.eq-radar-label span').textContent,
-      document.querySelector('.eq-lan-entry').getAttribute('href'),
+      Boolean(document.querySelector('[data-testid="web-lan-info"]')) && !document.querySelector('[data-testid="lan-entry"]')?.getAttribute('href'),
       window.__ember.snapshot().quality, document.querySelector('#eq-volume').value,
       document.querySelector('#eq-bind-key-forward').textContent,
       document.querySelector('[data-style-cat="hand"][aria-pressed="true"]').dataset.styleId,
-    ]), [name, radar, '/?lan=1&map=' + map, 'high', '0.37', 'T', 'tactical']);
+    ]), [name, radar, true, 'high', '0.37', 'T', 'tactical']);
     assert.equal(await page.evaluate(map => document.querySelector('.eq-ui').dataset.district === map &&
       document.querySelectorAll(`[data-map="${map}"][aria-pressed="true"]`).length === 2, map), true);
   }

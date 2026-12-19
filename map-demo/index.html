@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="theme-color" content="#0d1218">
+  <title>余烬港 · 地图漫游</title>
+  <meta name="description" content="对比余烬港改造前后的街景，或走进 3D 场景，自由探索各条路线。">
+  <link rel="icon" href="/icon.svg">
+  <link rel="stylesheet" href="./style.css">
+</head>
+<body>
+  <svg aria-hidden="true" class="icons" xmlns="http://www.w3.org/2000/svg">
+    <symbol id="i-view" viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="16" rx="3"/><circle cx="8" cy="9.5" r="1.6"/><path d="M3 18l5-5 3.5 3.5L17 10l5 6"/></symbol>
+    <symbol id="i-split" viewBox="0 0 24 24"><path d="M12 2v20M9 5H4Q2 5 2 7v10q0 2 2 2h5m6-14h5q2 0 2 2v10q0 2-2 2h-5M5 9v6m3-6v6"/></symbol>
+    <symbol id="i-cube" viewBox="0 0 24 24"><path d="M12 2 2.8 7v10L12 22l9.2-5V7L12 2Zm0 20V12L3 7m9 5 9-5"/></symbol>
+    <symbol id="i-grid" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></symbol>
+    <symbol id="i-next" viewBox="0 0 24 24"><path d="m9 5 7 7-7 7"/></symbol>
+    <symbol id="i-plan" viewBox="0 0 24 24"><path d="m3 5 6-2 6 2 6-2v16l-6 2-6-2-6 2ZM9 3v16m6-14v16"/></symbol>
+    <symbol id="i-full" viewBox="0 0 24 24"><path d="M3 9V3h6m6 0h6v6m0 6v6h-6m-6 0H3v-6"/></symbol>
+    <symbol id="i-fit" viewBox="0 0 24 24"><path d="M9 3v6H3m18 0h-6V3M3 15h6v6m6 0v-6h6"/></symbol>
+    <symbol id="i-help" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9.5"/><path d="M9 9a3 3 0 0 1 6 0c0 2-3 2.2-3 4.8M12 17h.01"/></symbol>
+    <symbol id="i-close" viewBox="0 0 24 24"><path d="m5 5 14 14m0-14L5 19"/></symbol>
+    <symbol id="i-target" viewBox="0 0 24 24"><circle cx="12" cy="12" r="7.7"/><circle cx="12" cy="12" r="2.4"/><path d="M12 1v4m0 14v4M1 12h4m14 0h4"/></symbol>
+    <symbol id="i-play" viewBox="0 0 24 24"><path d="m6.5 4 13 8-13 8V4Z" fill="currentColor"/></symbol>
+    <symbol id="i-pause" viewBox="0 0 24 24"><path d="M8 5v14m8-14v14" stroke-width="4"/></symbol>
+  </svg>
+  <main id="app" data-mode="view">
+    <header>
+      <div class="brand">
+        <svg class="mark" viewBox="0 0 44 44" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.8">
+          <path d="M3 32h38M7 38h30M11 32V18l11-8 11 8v14M22 10V1M16.5 5H28"/><path d="M18.8 32v-6a3.2 3.2 0 1 1 6.4 0v6" fill="currentColor"/>
+        </svg>
+        <div><b>余烬港</b><span>EMBER QUAY</span></div>
+        <span class="section">地图漫游</span>
+      </div>
+      <nav class="modes" aria-label="查看方式">
+        <button data-mode="view" aria-pressed="true"><svg><use href="#i-view"/></svg>街景</button>
+        <button data-mode="compare" aria-pressed="false"><svg><use href="#i-split"/></svg>前后对比</button>
+        <button data-mode="walk" aria-pressed="false"><svg><use href="#i-cube"/></svg>3D 漫游</button>
+      </nav>
+      <div class="utilities">
+        <button class="icon" id="help" title="查看操作说明" aria-label="查看操作说明"><svg><use href="#i-help"/></svg></button>
+        <button class="icon" id="full" title="全屏查看" aria-label="全屏查看"><svg><use href="#i-full"/></svg></button>
+      </div>
+    </header>
+    <section id="stage" aria-label="地图画面">
+      <div class="frames">
+        <img id="ambient" aria-hidden="true" alt="" draggable="false">
+        <img id="before" alt="" draggable="false">
+        <img id="after" alt="" draggable="false" fetchpriority="high">
+        <canvas id="world" aria-label="可拖动转向的 3D 地图"></canvas>
+      </div>
+      <div id="comparison">
+        <span class="tag old">改造前</span><span class="tag new">改造后</span>
+        <span class="tag" id="reference" hidden></span>
+        <div class="seam"><span><i></i><i></i><i></i></span></div>
+        <input type="range" id="split" min="0" max="100" value="50" aria-label="拖动分隔线比较改造前后">
+      </div>
+      <div id="walk-tools">
+        <div id="locator">
+          <button id="plan-toggle" aria-label="小地图" title="小地图 (M)" aria-expanded="false" aria-controls="plan">
+            <svg><use href="#i-plan"/></svg><span>小地图</span>
+          </button>
+          <div id="plan" role="group" aria-label="街景机位" hidden>
+            <div class="plan-chart">
+              <svg viewBox="0 0 100 100" aria-hidden="true">
+                <path class="base"/><path class="low"/><path class="wall"/>
+                <g class="needle">
+                  <path d="m0 0-8-15a17 17 0 0 1 16 0Z" fill="#ffb568" opacity=".36"/>
+                  <path d="M0-11 3.6-4 0-5.4-3.6-4Z" fill="#ffb568" stroke="#391e14" stroke-width=".6"/>
+                  <circle r="2.1" fill="#ffb568" stroke="#fff2e2" stroke-width=".8"/>
+                </g>
+              </svg>
+              <div class="places"></div>
+            </div>
+            <span class="caption"></span>
+          </div>
+        </div>
+        <div id="stick" aria-label="按住摇杆移动" role="group"><span></span></div>
+        <div class="walk-buttons">
+          <button id="duck" aria-pressed="false">蹲下</button>
+          <button id="jump">跳跃</button>
+          <button id="reset" title="回到机位" aria-label="回到机位"><svg><use href="#i-target"/></svg></button>
+        </div>
+        <div class="walk-hint" id="hint"></div>
+      </div>
+      <div class="bottom">
+        <div class="intro">
+          <div class="english" id="english"></div>
+          <h1 id="name"></h1>
+          <p id="note"></p>
+        </div>
+        <div class="shot-tools">
+          <button class="icon play" id="play" aria-label="连续播放所有地图" title="连续播放所有地图" aria-pressed="false"><svg><use href="#i-play"/></svg></button>
+          <div class="pager">
+            <button id="prev" title="上一个机位" aria-label="上一个机位"><svg><use href="#i-next"/></svg></button>
+            <button id="shots" aria-haspopup="dialog" aria-label="选择机位" title="选择机位">
+              <svg><use href="#i-grid"/></svg><span id="spot"></span><span id="counter"></span>
+            </button>
+            <button id="next" title="下一个机位" aria-label="下一个机位"><svg><use href="#i-next"/></svg></button>
+          </div>
+        </div>
+      </div>
+      <div class="busy" role="status" hidden><span class="spinner"></span><span id="progress"></span></div>
+      <div class="toast" role="status" hidden></div>
+      <div class="visually-hidden" id="announce" aria-live="polite"></div>
+    </section>
+    <nav class="maps" id="maps" aria-label="地图选择"></nav>
+  </main>
+  <dialog id="picker" aria-labelledby="pick-title">
+    <div class="dialog-head"><h2 id="pick-title">选择机位</h2><button class="icon close" aria-label="关闭"><svg><use href="#i-close"/></svg></button></div>
+    <div id="points"></div>
+  </dialog>
+  <dialog id="instructions" aria-labelledby="help-title">
+    <div class="dialog-head"><h2 id="help-title">查看方式</h2><button class="icon close" aria-label="关闭"><svg><use href="#i-close"/></svg></button></div>
+    <dl>
+      <dt>切换街景</dt><dd>点缩略图换地图，点机位名称查看全部机位。左右滑动或用左右键切换机位，上下键换图。点播放后，每个机位停留约五秒，轮流展示各张地图。</dd>
+      <dt>前后对比</dt><dd>拖动分隔线，左侧为原版，右侧为新版。按住空格可暂时查看完整原版。标有「参照」的机位展示保留原貌的街景。</dd>
+      <dt>3D 漫游</dt><dd>拖动画面转头，用 WASD 或摇杆移动，空格跳跃，按住 C 蹲下。按 M 查看小地图，点数字直达街景机位。按 R 复位，Esc 退出漫游。</dd>
+    </dl>
+    <p class="detail">街景来自游戏实拍。每组对照使用相同机位与画质。漫游从各机位下方的地面出发，沿用游戏的碰撞和光照，按设备调整画质，不含对局角色。</p>
+  </dialog>
+  <noscript>请启用 JavaScript 查看地图。</noscript>
+  <script type="module" src="./app.js"></script>
+</body>
+</html>

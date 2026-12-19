@@ -1,6 +1,5 @@
 import { Color, Group, MathUtils } from 'three';
-import { createBotModelKit } from './bot-model.js';
-import { advanceFootstep } from './footsteps.js';
+import { ARCHETYPE_IDS, archetypeForIndex, createBotModelKit } from './bot-model.js';
 
 const { damp, clamp } = MathUtils;
 const turn = (from, to) => Math.atan2(Math.sin(to-from),Math.cos(to-from));
@@ -8,12 +7,22 @@ const BOT_UNIFORMS = 6;
 const PISTOL_RECOVERY = .125;
 // Human uniforms use four fabric dyes; AI keeps the six original workwear cuts.
 const humanDyes = [0x3c8aa8, 0xad5349, 0x7b5bad, 0xc29b48].map(hex => new Color(hex));
+// Keep the old dye-dependent archetype first so legacy peers and an explicit
+// selection of that same archetype reuse the same rig.
+const humanArchetypes = humanDyes.map((_,i) => {
+  const fallback = archetypeForIndex(i);
+  return [fallback, ...ARCHETYPE_IDS.filter(id => id !== fallback)];
+});
 const luma = (r,g,b) => .2126*r+.7152*g+.0722*b;
-function uniform({kind,appearance}) {
-  const bot = kind === 'bot';
-  const count = bot ? BOT_UNIFORMS : humanDyes.length;
-  const index = Number.isInteger(appearance) && appearance >= 0 && appearance < count ? appearance : 0;
-  return bot ? index : BOT_UNIFORMS + index;
+const humanUniform = (dye,variant) => BOT_UNIFORMS + dye + variant * humanDyes.length;
+function appearanceIndex({kind,appearance}) {
+  if (!Number.isInteger(appearance) || appearance < 0) return 0;
+  if (kind === 'bot') return appearance % BOT_UNIFORMS;
+  return appearance < humanDyes.length ? appearance : 0;
+}
+function uniform(peer) {
+  const index = appearanceIndex(peer);
+  return peer.kind === 'bot' ? index : humanUniform(index, Math.max(0,humanArchetypes[index].indexOf(peer.handStyle)));
 }
 
 function dyeUniform(root,dye) {
@@ -31,17 +40,20 @@ function dyeUniform(root,dye) {
   });
 }
 
-export function createLanActors(scene, kit = createBotModelKit(), onStep) {
-  const byId = new Map(), models = new Map();
+export function createLanActors(scene, kit = createBotModelKit()) {
+  const byId = new Map(), models = new Map(), hiddenDeaths = new Map();
   const pool = new Group();
   pool.visible = false;
   pool.raycast = () => false; // Three's recursive raycaster ignores visibility.
   let actors = [];
 
   function createModel(style) {
-    const human = style >= BOT_UNIFORMS, index = human ? style - BOT_UNIFORMS : style;
-    const model = kit.create(index,{remote:true});
-    if (human) dyeUniform(model.root,humanDyes[index]);
+    if (style < BOT_UNIFORMS) return kit.create(style,{remote:true});
+    const human = style - BOT_UNIFORMS;
+    const dye = human % humanDyes.length;
+    const archetype = humanArchetypes[dye][Math.floor(human / humanDyes.length)];
+    const model = kit.create(dye,{remote:true,archetype});
+    dyeUniform(model.root,humanDyes[dye]);
     return model;
   }
 
@@ -55,22 +67,34 @@ export function createLanActors(scene, kit = createBotModelKit(), onStep) {
   // Desktop rooms warm before the first snapshot. Reuse parked rigs across maps.
   function detach() {
     for (const [id, actor] of byId) remove(id, actor);
+    hiddenDeaths.clear();
     actors = [];
     pool.removeFromParent();
     scene = null;
   }
   function prime(peers,self,world = scene) {
     scene = world;
-    function reserve(style) {
-      if (!models.get(style)?.length) park(style,createModel(style));
+    function reserve(style, needed = 1) {
+      let parked = models.get(style)?.length ?? 0;
+      let active = 0;
+      for (const a of byId.values()) if (a.style === style) active++;
+      while (parked + active < needed) {
+        park(style, createModel(style));
+        parked++;
+      }
     }
-    const freeSeats = new Set(humanDyes.map((_,i) => BOT_UNIFORMS + i));
+    const botCounts = Array(BOT_UNIFORMS).fill(0), dyeCounts = humanDyes.map(() => 0);
     for (const peer of peers) {
-      const style = uniform(peer);
-      freeSeats.delete(style);
-      if (peer.id !== self) reserve(style);
+      if (self != null && peer.id === self) continue;
+      const counts = peer.kind === 'bot' ? botCounts : dyeCounts;
+      counts[appearanceIndex(peer)]++;
     }
-    for (const style of freeSeats) reserve(style);
+    botCounts.forEach((needed,index) => reserve(index,needed));
+    // The lobby knows the dyes but may not have received any handStyle yet.
+    // Include every dye for late arrivals, which can share an occupied dye.
+    dyeCounts.forEach((count,dye) => humanArchetypes[dye].forEach((_,variant) => {
+      reserve(humanUniform(dye,variant),Math.max(1,count));
+    }));
     scene.add(pool);
     return pool;
   }
@@ -90,11 +114,18 @@ export function createLanActors(scene, kit = createBotModelKit(), onStep) {
   }
 
   function reset(a,peer) {
-    a.stepTravel = 0;
     Object.assign(a,{x:peer.x,y:peer.y,z:peer.z,yaw:peer.yaw,weapon:peer.weapon??'rifle',flash:0,slash:0,pistolKick:0,gait:0,fall:0,crouch:peer.crouch??0});
     a.model.root.scale.set(1,1,1);
     a.model.collapse(null,0);
     a.model.pose({weapon:a.weapon,crouch:a.crouch});
+  }
+
+  function hideCorpse(id,deaths) {
+    const a = byId.get(id);
+    if (!a || a.alive || a.deaths !== deaths) return false;
+    hiddenDeaths.set(id,deaths);
+    a.model.root.visible = false;
+    return true;
   }
 
   function update(peers,self,dt,shots=[]) {
@@ -105,6 +136,7 @@ export function createLanActors(scene, kit = createBotModelKit(), onStep) {
       visible.set(p.id,uniform(p));
     }
     for (const [id,a] of byId) if (visible.get(id)!==a.style) remove(id,a);
+    for (const id of hiddenDeaths.keys()) if (!visible.has(id)) hiddenDeaths.delete(id);
     for (const p of peers) {
       const style = visible.get(p.id);
       if (style === undefined) continue;
@@ -113,11 +145,6 @@ export function createLanActors(scene, kit = createBotModelKit(), onStep) {
       if (movedLife || Math.hypot(p.x-a.x,p.y-a.y,p.z-a.z)>3) reset(a,p);
       const {x,y,z} = p;
       const distance = Math.hypot(x-a.x,z-a.z);
-      if (onStep) {
-        const step = advanceFootstep(a.stepTravel, distance, dt, p);
-        a.stepTravel = step.travel;
-        if (step.speed) onStep(p, step.speed);
-      }
       const targetGait = p.grounded && p.alive ? clamp(distance/Math.max(dt*5.35,1e-6),0,1) : 0;
       a.x=x;a.y=y;a.z=z;a.yaw+=turn(a.yaw,p.yaw)*(1-Math.exp(-dt*22));
       a.hp=p.hp;a.alive=p.alive;a.deaths=p.deaths;
@@ -135,11 +162,12 @@ export function createLanActors(scene, kit = createBotModelKit(), onStep) {
       a.model.root.position.set(x,y,z);
       a.model.root.rotation.y=a.yaw+Math.PI;
       a.model.root.scale.set(1,1,1);
-      a.model.root.visible=p.alive || a.fall<.85;
+      a.model.root.visible=p.alive || (a.fall<.85 && hiddenDeaths.get(p.id)!==p.deaths);
       if (!p.alive) {
         a.fall+=dt;
-        a.model.collapse(null,MathUtils.smoothstep(a.fall,0,.42)*1.36);
+        if (a.model.root.visible) a.model.collapse(null,MathUtils.smoothstep(a.fall,0,.42)*1.36);
       } else {
+        hiddenDeaths.delete(p.id);
         a.model.pose({ gait:a.gait,stride:a.stride,aim:p.aim?1:0,pitch:p.pitch,crouch:a.crouch,flashTime:a.flash,idle:a.clock,
           weapon,recoil:(a.pistolKick/PISTOL_RECOVERY)**2,slash:a.slash>0?Math.sin(a.slash/.19*Math.PI):0,motion:true,dt });
       }
@@ -148,7 +176,7 @@ export function createLanActors(scene, kit = createBotModelKit(), onStep) {
     actors=next;
   }
 
-  return { prime, detach, update, flashMeshes:kit.flashMeshes, get actors(){return actors;}, muzzle(id,out){
+  return { prime, detach, update, hideCorpse, flashMeshes:kit.flashMeshes, get actors(){return actors;}, muzzle(id,out){
     const actor=byId.get(id);
     if(actor?.alive && actor.weapon!=='knife' && actor.model.root.visible) return actor.model.visualMuzzle.getWorldPosition(out);
   } };

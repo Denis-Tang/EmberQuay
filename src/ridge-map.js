@@ -3,21 +3,24 @@ import {worldKit,collisionWorld,random} from './world-kit.js';
 import {frontage} from './facades.js';
 import {signPainter} from './cyber-props.js';
 import {artCatalogFor} from './art-catalog.js';
+import {wallArt} from './wall-art.js';
+import {coverAtlas} from './cover-art.js';
+import {equipment} from './ridge-equipment.js';
 
 const PI=Math.PI, tau=2*PI, half=PI/2;
 const ice=0xd9e5ed, steel=0x455567, shadow=0x293947, orange=0xe36526, ember=0xad3b18, slate=0x63798a;
-const bounds={minX:-29,maxX:29,minZ:-26,maxZ:26};
-export const defaultSpawn={x:-1.6,z:22.2,yaw:-.08};
+const bounds={minX:-26,maxX:26,minZ:-24,maxZ:24};
+export const defaultSpawn={x:1.6,z:20.6,yaw:0};
 export const shots={
-  vista:{x:-2.6,z:22.4,y:2.2,yaw:-.12,pitch:.19,fov:65},
-  facade:{x:-5.7,z:16.1,y:1.7,yaw:.67,pitch:.17},
-  lane:{x:-22.4,z:15.7,y:1.61,yaw:-.14,pitch:.09},
-  quay:{x:12.4,z:17.8,y:2.35,yaw:.56,pitch:.16},
+  vista:{x:2.8,z:19.6,y:2.2,yaw:.12,pitch:.16,fov:65},
+  facade:{x:2.6,z:12.2,y:1.85,yaw:.72,pitch:.15},
+  lane:{x:-23.6,z:9.0,y:1.62,yaw:-.04,pitch:.06},
+  quay:{x:19.4,z:16.0,y:2.25,yaw:.25,pitch:.10},
 };
 
 function solid(k,x,z,w,d,top,color,bottom=0,mat='metal'){
   k.box(x,(top+bottom)/2,z,w,top-bottom,d,color,mat);
-  k.block(x-w/2,x+w/2,z-d/2,z+d/2,top,bottom);
+  k.block(x-w/2,x+w/2,z-d/2,z+d/2,top,bottom,mat);
 }
 
 // Folded rock spurs, lee-side gullies and broken snow lines. One draw for all
@@ -33,11 +36,11 @@ function peaks(world){
     pigment.multiplyScalar(.29+.84*lit);
     for(const v of [a,b,c]){
       const haze=.36*(1-T.MathUtils.smoothstep(v.y,1,26));
-      const c= pigment.clone().lerp(new T.Color(0xb4d0e5),haze);
+      const c=pigment.clone().lerp(new T.Color(0xb4d0e5),haze);
       p.push(v.x,v.y,v.z);colors.push(c.r,c.g,c.b);
     }
   }
-  for(const [radius,height,count] of [[62,13,215],[98,34,367],[148,60,431]]){
+  for(const [radius,height,count] of [[58,13,215],[94,34,367],[144,60,431]]){
     const spurs=[];
     for(let i=0;i<count;i++){
       const a=i*tau/count;
@@ -68,23 +71,23 @@ function peaks(world){
 
 function campus(k){
   const r=random(7352);
-  k.box(0,-.37,0,72,.74,66,0xc6d5e1,'pave');
-  for(const [x,z,angle,length] of [[0,-26.2,0,58.8],[0,26.2,PI,58.8],[-29.2,0,half,52],[29.2,0,-half,52]]){
+  k.box(0,-.37,0,66,.74,62,0xc6d5e1,'pave');
+  for(const [x,z,angle,length,colLen] of [[0,-24.25,0,52.5,52.5],[0,24.25,PI,52.5,52.5],[-26.25,0,half,48.0,48.5],[26.25,0,-half,48.0,48.5]]){
     const f=frontage(k,x,z,angle);
-    f.box(0,.50,0,length,1,.4,slate,'metal');
-    f.box(0,1.06,0,length,.12,.46,ice,'pave');
-    f.box(0,.71,.207,length,.113,.029,orange,'metal');
+    f.box(0,.50,0,length,1,.5,slate,'metal');
+    f.box(0,1.06,0,length,.12,.52,ice,'pave');
+    f.box(0,.71,.256,length,.113,.022,orange,'metal');
     const lateral=!!x;
-    k.block(x-(lateral?.2:length/2),x+(lateral?.2:length/2),z-(lateral?length/2:.2),z+(lateral?length/2:.2),1.12);
+    k.block(x-(lateral?.25:colLen/2),x+(lateral?.25:colLen/2),z-(lateral?colLen/2:.25),z+(lateral?colLen/2:.25),1.12);
     for(let u=-length/2+.42;u<length/2;u+=3.6){
-      f.box(u,.57,0,.26,1.14,.5,steel,'metal');
-      f.box(u,1.16,0,.3,.08,.53,ice,'pave');
+      f.box(u,.565,0,.26,1.13,.56,steel,'metal');
+      f.box(u,1.16,0,.32,.08,.60,ice,'pave');
       const h=1.2+2.3*r();
-      f.ball(u,h*.2,-2,2.8,h,2,slate,'stone',0);
-      f.ball(u,h*.53,-2.2,2.79,h*.77,2.03,ice,'pave',0);
+      f.ball(u,h*.2,-2.2,2.8,h,2,slate,'stone',0);
+      f.ball(u,h*.53,-2.4,2.79,h*.77,2.03,ice,'pave',0);
     }
-    for(let j=0;j<34;j++){
-      const u=(r()-.5)*(length+6),v=-4-r()*11,h=2+r()**2*9;
+    for(let j=0;j<28;j++){
+      const u=(r()-.5)*(length+6),v=-4.2-r()*10.5,h=2+r()**2*8.5;
       f.cyl(u,h*.3,v,.07,.15,h*.72,0x44392f,'wood',6);
       for(let i=0;i<4;i++){
         const width=h*(.205-i*.03),y=h*(.36+i*.17);
@@ -93,27 +96,25 @@ function campus(k){
       }
     }
   }
-  // The service road crosses the south apron and bends into the vehicle bay.
-  for(const [x,z,yaw,length] of [[-.8,16,0,19],[5,2,0,18],[-21,1,0,43],[14,-18,half,25]]){
+  // Service road lanes & snowcat tread marks across the tightened courtyard.
+  // Separate N-S and E-W strips cleanly so lanes never intersect coplanarly or sit within 2mm of snow.
+  for(const [x,z,yaw,length,lift] of [[1.4,13.5,0,11.6,0],[-.4,-11.2,0,11,0],[-18.8,0,0,38.8,0],[19.0,0,0,38.8,0],[0,21.0,half,44,.008],[0,-21.2,half,44,.008]]){
     const f=frontage(k,x,z,yaw);
-    f.box(0,.0001,0,3.3,.001,length,0xbccbd8,'pave');
+    f.box(0,.004+lift,0,3.2,.008,length,0xbccbd8,'pave');
     for(const side of [-1,1]){
-      f.box(side*.96,.002,0,.39,.006,length,0xadbfcf,'pave');
-      for(let s=-length/2+.19;s<length/2;s+=.39)
-        f.box(side*.96,.007,s,.31,.006,.112,0x98acbe,'pave');
-      for(let s=-length/2+.56;s<length/2;s+=2.55)
-        f.box(side*2.28,.004,s,.097,.009,1.13,0xbc722c,'metal');
+      f.box(side*.92,.011+lift,0,.36,.006,length,0xadbfcf,'pave');
+      for(let s=-length/2+.56;s<length/2;s+=2.6){
+        const wx=f.px(side*2.05,s), wz=f.pz(side*2.05,s);
+        if(Math.abs(wx+1.0)<1.7&&Math.abs(wz-7.6)<1.15)continue;
+        f.box(side*2.05,.012+lift,s,.09,.008,1.05,0xbc722c,'metal');
+      }
     }
   }
-  // Broken safety arc around the rotating instrument and a painted apron
-  // marker. No additional geometry is included in the movement layout.
-  for(let i=0;i<56;i++){
-    const a=tau*i/56;
+  // Broken safety arc around the rotating instrument at z=-1.
+  for(let i=0;i<48;i++){
+    const a=tau*i/48;
     if(Math.abs(Math.sin(a))<.38)continue;
-    k.box(6.29*Math.sin(a),.012,-2+6.29*Math.cos(a),.51,.006,.115,0xc76723,'metal',a);
-  }
-  for(const z of [10.96,11.57])for(const s of [-1,1]){
-    k.box(-.8+s*.325,.012,z,.77,.008,.164,0xc87325,'metal',-s*.51);
+    k.box(5.85*Math.sin(a),.012,-1+5.85*Math.cos(a),.48,.006,.11,0xc76723,'metal',a);
   }
 }
 
@@ -143,138 +144,152 @@ function weatherMast(k,x,z,h){
 }
 
 function westLink(k,signs){
-  solid(k,-13,-1.75,3.1,9.5,5.38,orange,3.47);
-  k.box(-13,5.48,-1.75,3.5,.22,9.55,ice,'pave');
+  k.box(-12.0,4.425,-.6,3.0,1.85,11.54,orange,'metal');
+  k.block(-13.5,-10.5,-6.4,5.2,5.35,3.5);
+  k.box(-12.0,5.46,-.6,3.3,.22,11.50,ice,'pave');
   for(const s of [-1,1]){
-    const f=frontage(k,-13,-1.75,s*half);
-    f.box(0,4.49,1.56,9.5,1.41,.086,shadow,'metal');
-    f.box(0,3.53,1.59,9.5,.28,.21,steel,'metal');
-    for(let i=0;i<8;i++){
-      const u=(i-3.5)*1.18;
-      f.box(u,4.47,1.61,1.09,1.22,.038,0x5f879b,'glass');
-      f.rod(u-.52,3.82,1.68,u+.52,5.13,1.68,.07,steel);
-      f.box(u-.57,4.49,1.68,.077,1.86,.143,steel,'metal');
+    const f=frontage(k,-12.0,-.6,s*half);
+    f.box(0,4.46,1.51,11.50,1.38,.08,shadow,'metal');
+    f.box(0,3.55,1.54,11.50,.26,.18,steel,'metal');
+    for(let i=0;i<9;i++){
+      const u=(i-4)*1.24;
+      f.box(u,4.45,1.56,1.14,1.20,.038,0x5f879b,'glass');
+      f.rod(u-.54,3.82,1.62,u+.54,5.10,1.62,.065,steel);
+      f.box(u-.60,4.46,1.62,.074,1.82,.12,steel,'metal');
     }
-    f.box(0,4.44,1.77,3.71,1.22,.14,steel,'metal');
-    signs.put(f,0,4.44,1.85,3.53,1.09,'WEST LINK','HABITAT  /  THERMAL','#f8dca3',{arrow:s>0?'right':'left'});
-    f.rod(-4.73,3.58,1.62,4.73,3.58,1.62,.124,steel);
-    for(let i=-4;i<=4;i+=2)f.box(i,3.61,1.63,.12,.32,.31,orange,'metal');
+    f.box(0,4.42,1.69,3.71,1.22,.12,steel,'metal');
+    signs.put(f,0,4.42,1.76,3.53,1.09,'WEST LINK','HABITAT  /  THERMAL','#f8dca3',{arrow:s>0?'right':'left'});
+    f.rod(-5.74,3.60,1.56,5.74,3.60,1.56,.11,steel);
+    for(let i=-5;i<=5;i+=2.5)f.box(i,3.62,1.57,.12,.30,.28,orange,'metal');
   }
 }
 
 function cabin(k,signs,x,z,w,d,h,color,title,code){
   solid(k,x,z,w,d,h,color);
-  k.box(x,.45,z,w+.12,.9,d+.12,steel,'metal');
-  k.box(x,h-.07,z,w+.37,.24,d+.37,shadow,'metal');
-  k.box(x,h+.12,z,w+.41,.17,d+.41,ice,'pave');
+  k.box(x,.45,z,w+.09,.9,d+.09,steel,'metal');
+  k.box(x,h-.07,z,w+.28,.24,d+.28,shadow,'metal');
+  k.box(x,h+.12,z,w+.32,.17,d+.32,ice,'pave');
+  // Four corner structural columns placed once (below the roofline fascia) so corners never double-draw or Z-fight with the roof.
+  for(const sx of [-1,1])for(const sz of [-1,1]){
+    k.box(x+sx*(w/2-.04),(h-.18)/2,z+sz*(d/2-.04),.24,h-.18,.24,steel,'metal');
+  }
   for(const yaw of [0,PI,half,-half]){
     const f=frontage(k,x,z,yaw),side=Math.abs(yaw)===half;
     const width=side?d:w,v=(side?w:d)/2;
-    for(let i=-width/2+.1;i<width/2;i+=.63)
-      f.box(i,h*.49,v,.037,h-.45,.067,color===orange?ember:slate,'metal');
-    for(const s of [-1,1])f.box(s*(width/2-.14),h/2,v,.26,h,.21,steel,'metal');
-    const y=h-1.38;
-    f.box(0,y,v+.035,width-.46,1.38,.16,shadow,'metal');
-    const n=Math.floor(width/1.47),gap=(width-.8)/n;
+    for(let i=-width/2+.36;i<width/2-.32;i+=.68){
+      const y0=side?(Math.abs(i)<1.38?2.26:.92):(Math.abs(i+width*.23)<1.12?2.70:.92);
+      const y1=h-.20;
+      if(y1>y0+.05)f.box(i,(y0+y1)*.5,v+.012,.036,y1-y0,.04,color===orange?ember:slate,'metal');
+    }
+    const y=h-1.36;
+    f.box(0,y,v+.025,width-.46,1.34,.12,shadow,'metal');
+    const n=Math.floor(width/1.5),gap=(width-.8)/n;
     for(let i=0;i<n;i++){
       const u=(i-(n-1)/2)*gap;
-      f.box(u,y,v+.119,gap-.11,1.09,.048,(i+code)%5===1?0xffbc73:0x41607a,(i+code)%5===1?'emissive':'glass');
-      f.box(u,y+.27,v+.151,gap-.1,.049,.032,steel,'metal');
+      f.box(u,y,v+.09,gap-.11,1.06,.04,(i+code)%5===1?0xffbc73:0x41607a,(i+code)%5===1?'emissive':'glass');
+      f.box(u,y+.26,v+.115,gap-.1,.045,.028,steel,'metal');
     }
-    f.box(0,y-.69,v+.13,width-.35,.088,.25,ice,'pave');
-    // Snow cornices collect on the galvanized drip edge. Keep clear of doors.
+    f.box(0,y-.67,v+.10,width-.35,.08,.18,ice,'pave');
     const r=random(code*87+Math.floor(yaw*713));
-    for(let u=-width/2+.4;u<width/2;u+=.71+r()*.62){
-      if(!side&&Math.abs(u+width*.24)<1.53)continue;
-      f.ball(u,-.076,v,.55+r()*.54,.19+r()*.25,.26+r()*.29,ice,'pave',1);
-    }
-    for(let i=0;i<11;i++){
-      const u=(r()-.5)*(width-.37),len=.085+.38*r()**2;
-      f.cyl(u,h+.022-len/2,v+.172,.046,0,len,0xc3ddeb,'pave',5);
+    for(let i=0;i<9;i++){
+      const u=(r()-.5)*(width-.37),len=.08+.32*r()**2;
+      f.cyl(u,h+.022-len/2,v+.13,.042,0,len,0xc3ddeb,'pave',5);
     }
     for(const s of [-1,1]){
-      const u=s*(width/2-.18);
-      f.box(u,1.38,v+.094,.117,1.97,.064,orange,'metal');
-      for(let j=0;j<4;j++)f.box(u,.71+j*.31,v+.131,.118,.135,.026,ice,'metal');
+      const u=s*(width/2-.08);
+      f.box(u,1.38,v+.095,.11,1.92,.03,orange,'metal');
+      for(let j=0;j<4;j++)f.box(u,.71+j*.31,v+.116,.11,.13,.016,ice,'metal');
     }
     if(!side){
-      const u=-width*.24;
-      f.box(u,1.29,v+.06,2.28,2.58,.15,steel,'metal');
-      f.box(u,1.23,v+.16,1.95,2.38,.08,shadow,'metal');
-      f.box(u,1.19,v+.207,.06,2.38,.03,slate,'metal');
-      for(const s of [-1,1])f.box(u+s*.5,1.59,v+.209,.69,.48,.05,0x7c9cb1,'glass');
-      f.box(u,2.65,v+.21,2.57,.14,.49,ice,'pave');
-      signs.put(f,width*.21,1.84,v+.073,width*.39,1.03,title,'FROST PEAK   /   0'+code,'#f6c985',{panel:'#233342'});
+      const u=-width*.23;
+      f.box(u,1.29,v+.055,2.16,2.56,.10,steel,'metal');
+      f.box(u,1.23,v+.115,1.86,2.36,.06,shadow,'metal');
+      f.box(u,1.19,v+.150,.055,2.36,.025,slate,'metal');
+      for(const s of [-1,1])f.box(u+s*.48,1.59,v+.153,.66,.46,.04,0x7c9cb1,'glass');
+      f.box(u,2.63,v+.155,2.40,.13,.32,ice,'pave');
+      signs.put(f,width*.21,1.84,v+.055,width*.39,1.03,title,'FROST PEAK   /   0'+code,'#f6c985',{panel:'#233342'});
     }else{
-      f.box(0,1.66,v+.06,2.92,1.19,.17,steel,'metal');
-      for(let i=0;i<7;i++)f.tilt(0,1.14+i*.17,v+.19,2.72,.077,.158,slate,'metal',.31);
-      for(const s of [-1,1])f.rod(s*1.58,.17,v+.14,s*1.58,h-2.14,v+.14,.081,steel);
-      for(const y of [.65,1.93])for(const s of [-1,1])f.box(s*1.58,y,v+.12,.233,.121,.261,orange,'metal');
+      f.box(0,1.66,v+.04,2.68,1.16,.12,steel,'metal');
+      for(let i=0;i<6;i++)f.tilt(0,1.18+i*.17,v+.12,2.50,.07,.12,slate,'metal',.31);
+      for(const s of [-1,1])f.rod(s*1.46,.17,v+.09,s*1.46,h-2.14,v+.09,.07,steel);
     }
   }
   for(const sx of [-1,1]){
     const cx=x+sx*w*.26;
-    k.box(cx,h+.54,z,1.79,.78,1.23,slate,'metal');
-    k.box(cx,h+.96,z,1.87,.11,1.35,ice,'pave');
-    for(let j=-3;j<=3;j++)k.box(cx+j*.2,h+.55,z+.62,.072,.49,.04,shadow,'metal');
+    k.box(cx,h+.54,z,1.65,.78,1.15,slate,'metal');
+    k.box(cx,h+.96,z,1.73,.11,1.25,ice,'pave');
+    for(let j=-3;j<=3;j++)k.box(cx+j*.2,h+.55,z+.58,.068,.48,.04,shadow,'metal');
   }
-  // Rooftop monitoring equipment is staggered between buildings.
-  const pole=x+w*.35,bay=z+d*.31;
-  k.cyl(pole,h+.34,bay,.19,.33,.61,steel,'metal',8);
-  k.cyl(pole,h+1.76,bay,.035,.082,3.02,steel,'metal',8);
-  k.cyl(pole,h+3.23,bay,.075,.067,.22,orange,'metal',8);
+  const pole=x+w*.34,bay=z+d*.30;
+  k.cyl(pole,h+.40,bay,.18,.31,.48,steel,'metal',8);
+  k.cyl(pole,h+1.76,bay,.035,.08,3.0,steel,'metal',8);
+  k.cyl(pole,h+3.23,bay,.072,.065,.22,orange,'metal',8);
   if(code%2===0){
     for(let i=0;i<4;i++){
-      const a=i*half+.41,dx=pole+.59*Math.sin(a),dz=bay+.59*Math.cos(a);
-      k.rod(pole,h+2.93,bay,dx,h+2.93,dz,.031,steel);
-      k.sphere(dx,h+2.93,dz,.154,.133,.143,i%2?shadow:orange,'metal',1);
+      const a=i*half+.41,dx=pole+.58*Math.sin(a),dz=bay+.58*Math.cos(a);
+      k.rod(pole,h+2.93,bay,dx,h+2.93,dz,.03,steel);
+      k.sphere(dx,h+2.93,dz,.15,.13,.14,i%2?shadow:orange,'metal',1);
     }
   }else{
-    for(let i=0;i<4;i++)k.box(pole,h+2.62-i*.26,bay,1.05+.21*i,.049,.09,steel,'metal');
+    for(let i=0;i<4;i++)k.box(pole,h+2.62-i*.26,bay,1.02+.20*i,.048,.085,steel,'metal');
   }
 }
 
 function telescope(k,signs){
-  const z=-2;
+  const z=-1.0;
   for(const s of [-1,1]){
-    solid(k,s*2.76,z,1.57,4.66,3.95,steel);
-    k.box(s*2.76,2.79,z,1.66,.51,4.74,orange,'metal');
-    k.box(s*2.76,.22,z,1.64,.44,4.75,slate,'metal');
+    solid(k,s*2.8,z,1.8,4.8,3.90,0x90a9bb);
+    k.box(s*2.8,2.79,z,1.85,.50,4.85,orange,'metal');
+    k.box(s*2.8,.22,z,1.84,.44,4.84,slate,'metal');
     for(const side of [-1,1]){
-      const f=frontage(k,s*2.76,z,side>0?0:PI);
-      f.box(0,1.42,2.348,1.17,1.64,.079,shadow,'metal');
-      for(let j=0;j<8;j++)f.box(0,.81+j*.174,2.41,1.023,.083,.069,slate,'metal');
-      for(let j=-2;j<=2;j++)f.tilt(.26*j,2.78,2.38,.083,.401,.027,shadow,'metal',0,-.47);
+      const f=frontage(k,s*2.8,z,side>0?0:PI);
+      f.box(0,1.42,2.42,1.26,1.64,.06,shadow,'metal');
+      for(let j=0;j<8;j++)f.box(0,.81+j*.174,2.46,1.10,.08,.05,slate,'metal');
+      for(let j=-2;j<=2;j++)f.tilt(.28*j,2.78,2.45,.08,.39,.025,shadow,'metal',0,-.47);
     }
   }
-  solid(k,0,z,7.25,4.85,5,slate,3.9);
-  signs.put(frontage(k,0,z),0,4.46,2.44,5.6,.85,'FROST PEAK','ARRAY  01     /     4 716 M','#ffb760');
+  solid(k,0,z,7.4,4.8,5.0,slate,3.9);
+  signs.put(frontage(k,0,z),0,4.46,2.42,5.6,.85,'FROST PEAK','ARRAY  01     /     4 716 M','#ffb760');
   k.cyl(0,5.39,z,1.71,2.48,.84,orange,'metal',24);
   k.cyl(0,6.43,z,1.2,1.5,1.48,steel,'metal',24);
-  // Parabolic collector, local normal (0, .6, .8). The radial panels and
-  // supporting lattice share the exact same rim coordinates.
+  // Parabolic collector, local normal (0, .6, .8).
   const at=(a,r,t=0)=>[Math.cos(a)*r,9.47+.8*Math.sin(a)*r+.6*(r*r*.089+t),z-.6*Math.sin(a)*r+.8*(r*r*.089+t)];
   const tip=at(0,0,4.72);
+  // Uniform center hub disc (r=0..0.84) avoids 32-way pie-seam aliasing at the dish apex;
+  // segmented alternating panels begin cleanly at r=0.84.
+  const hubP=[],hubPb=[],hubI=[];
   for(let i=0;i<32;i++){
-    const a=i*tau/32,b=(i+1)*tau/32,p=[],index=[];
-    for(let j=0;j<=7;j++){
+    const a=i*tau/32,b=(i+1)*tau/32,v=3*i;
+    hubP.push(...at(a,0),...at(a,.84),...at(b,.84));
+    hubPb.push(...at(a,0,-.03),...at(a,.84,-.03),...at(b,.84,-.03));
+    hubI.push(v,v+1,v+2);
+  }
+  const hubG=new T.BufferGeometry();
+  hubG.setAttribute('position',new T.Float32BufferAttribute(hubP,3));hubG.setIndex(hubI);hubG.computeVertexNormals();
+  k.mesh(hubG,0,0,0,1,1,1,0,0,0,0xc1d1de,'metal');hubG.dispose();
+  const hubBack=new T.BufferGeometry();
+  hubBack.setAttribute('position',new T.Float32BufferAttribute(hubPb,3));hubBack.setIndex(hubI.slice().reverse());hubBack.computeVertexNormals();
+  k.mesh(hubBack,0,0,0,1,1,1,0,0,0,slate,'metal');hubBack.dispose();
+  for(let i=0;i<32;i++){
+    const a=i*tau/32,b=(i+1)*tau/32,p=[],pb=[],index=[];
+    for(let j=1;j<=7;j++){
       const r=j*.84;
       p.push(...at(a,r),...at(b,r));
-      const v=2*j;
-      if(j){index.push(v-2,v,v+1);if(j>1)index.push(v-2,v+1,v-1);}
+      pb.push(...at(a,r,-.03),...at(b,r,-.03));
+      const v=2*(j-1);
+      if(j>1)index.push(v-2,v,v+1,v-2,v+1,v-1);
     }
     const g=new T.BufferGeometry();
     g.setAttribute('position',new T.Float32BufferAttribute(p,3));g.setIndex(index);g.computeVertexNormals();
-    k.mesh(g,0,0,0,1,1,1,0,0,0,i%4===0?0xc1d1de:ice,'metal');
-    const back=g.clone();back.setIndex(index.reverse());back.computeVertexNormals();
-    k.mesh(back,0,0,0,1,1,1,0,0,0,slate,'metal');
+    k.mesh(g,0,0,0,1,1,1,0,0,0,i%4===0?0xc1d1de:ice,'metal');g.dispose();
+    const back=new T.BufferGeometry();
+    back.setAttribute('position',new T.Float32BufferAttribute(pb,3));back.setIndex(index.slice().reverse());back.computeVertexNormals();
+    k.mesh(back,0,0,0,1,1,1,0,0,0,slate,'metal');back.dispose();
     k.rod(...at(a,5.88),...at(b,5.88),.105,orange,'metal',8);
     for(const radius of [2.52,4.2,5.04])
       k.rod(...at(a,radius,.006),...at(b,radius,.006),.025,slate,'metal',5);
     if(i%2===0){
-      for(let j=0;j<7;j++)k.rod(...at(a,j*.84,-.05),...at(a,(j+1)*.84,-.05),.083,steel);
-      // A straight chord from the pedestal to the upper rim would intersect
-      // the concave face. Anchor each brace to a recessed collar instead.
+      for(let j=0;j<7;j++)k.rod(...at(a,j*.84,-.13),...at(a,(j+1)*.84,-.13),.083,steel);
       const collar=at(a,2.1,-1.72);
       k.rod(0,6.9,z,...collar,.092,steel);
       k.rod(...collar,...at(a,4.2,-.13),.092,steel);
@@ -285,45 +300,123 @@ function telescope(k,signs){
   k.rod(0,6.89,z,...at(0,0,-.075),.87,slate,'metal',16);
 }
 
-const spawns=[defaultSpawn,[-24,22,-.57],[22,23,.44],[24,5,1.47],[-24,1,-1.4],
-  [-25,-22,-2.46],[23,-23,2.59],[1,-22,PI],[-7,-9,-1.96],[7,7,.53],[-6,15,-.25],
-  [8,-13,2.35],[12,18,.33],[-15,-21,-2.84],[-22,-11,-1.92],[25,-12,1.65]]
-  .map(p=>Array.isArray(p)?{x:p[0],z:p[1],yaw:p[2]}:p);
+// Dual-approach elevated arctic snowcat loading deck (0 -> 0.74 -> 1.48).
+function loadingDeck(k,x,z,topW,topD,stepW,stepD,label,signs){
+  solid(k,x,z,topW,topD,1.48,0x8cabb9);
+  k.box(x,1.45,z,topW-.12,.08,topD-.12,0x8ca3b3,'metal');
+  k.box(x,1.38,z,topW+.05,.12,topD+.05,orange,'metal');
+  for(const s of [-1,1]){
+    const sz=z+s*(topD/2+stepD/2);
+    solid(k,x,sz,stepW,stepD,.74,slate);
+    k.box(x,.71,sz,stepW+.04,.08,stepD+.04,ice,'pave');
+    k.box(x,.59,sz+s*(stepD/2-.01),stepW-.1,.12,.06,orange,'metal');
+    const riser=frontage(k,x,sz+s*stepD/2,s>0?0:PI);
+    for(const t of [-1,1])riser.tilt(t*.16,.31,.008,.38,.065,.016,ice,'metal',0,-t*.49);
+  }
+  const f=frontage(k,x,z,x<0?half:-half);
+  signs.put(f,0,.80,topW/2+.03,2.2,.56,label,'LOADING DECK  ·  1.48 M','#f8dca3',{panel:'#233342'});
+}
+
+function supplies(k,x,z,w,d,h){
+  const low=h<1;
+  solid(k,x,z,w,d,h,low?0xff9d49:0x81a9b9);
+  // Snow cap sits cleanly proud of the container roof (+2cm) so roof & cap never Z-fight.
+  k.box(x,h-.02,z,w+.03,.08,d+.03,ice,'pave');
+  // Bright straps over the dark rim terminate under the snow cap.
+  for(const s of [-1,1]){
+    k.box(x+s*w*.36,(h-.05)*.5,z,.14,h-.05,d+.074,low?ice:orange,'metal');
+    for(const side of [0,half]){
+      const f=frontage(k,x,z,side+(s>0?0:PI)),width=side?d:w,v=(side?w:d)/2;
+      // Mitered perimeter rim bars (Z-side spans corners, X-side tucks inside) eliminate corner overlap.
+      const barW=side?d-.03:w+.044;
+      for(const y of [.09,h-.14])f.box(0,y,v,barW,.09,.044,shadow,'metal');
+      const ribH=Math.max(.12,h-.334), ribY=.142+ribH*.5;
+      for(const t of [-1,1])f.box(t*width*.23,ribY,v+.004,.075,ribH,.026,steel,'metal');
+      f.box(0,ribY,v+.004,.52,.16,.026,shadow,'metal');
+      f.box(0,ribY+.026,v+.019,.37,.055,.018,ice,'metal');
+    }
+  }
+}
+
+const spawns=[
+  defaultSpawn,
+  {x:-1.0,z:-21.6,yaw:-half},
+  {x:-14.8,z:21.4,yaw:half},
+  {x:17.6,z:20.6,yaw:half},
+  {x:-23.4,z:20.8,yaw:0},
+  {x:23.4,z:20.8,yaw:0},
+  {x:-23.6,z:6.4,yaw:PI},
+  {x:-23.6,z:-1.4,yaw:0},
+  {x:-23.6,z:-17.6,yaw:-half},
+  {x:-15.4,z:-21.4,yaw:half},
+  {x:5.2,z:-21.4,yaw:half},
+  {x:15.8,z:-21.4,yaw:-half},
+  {x:23.4,z:-20.6,yaw:PI},
+  {x:23.6,z:-6.2,yaw:0},
+  {x:23.6,z:4.8,yaw:PI},
+  {x:-5.4,z:21.0,yaw:-half},
+];
 
 export function createMap(scene,options={}){
   const k=worldKit(scene,options),signs=options.batchGeometry===false?{put(){}}:signPainter(k.world,k.paintTexture);
   k.world.name='Frost Peak / listening station';
   k.withArt('snowfield',()=>campus(k));
   for(const row of [
-    [-13,8,9,10,5.7,orange,'HABITAT',2],[-14,-10,8,7,7.4,slate,'THERMAL',3],
-    [14,-6,9,11,6.3,orange,'TELEMETRY',4],[19,13,6,8,5.3,slate,'RELAY',5],
-    [4,-18,8,5,5.5,slate,'BATTERY',6],
+    [-11.8,9.2,7.6,8.0,5.6,orange,'HABITAT',2],
+    [-12.2,-9.8,7.2,6.8,7.0,slate,'THERMAL',3],
+    [11.6,-8.8,7.8,8.4,6.2,orange,'TELEMETRY',4],
+    [12.8,10.2,6.4,7.6,5.3,slate,'RELAY',5],
+    [-1.0,-17.2,7.4,4.2,5.4,slate,'BATTERY',6],
   ])k.withArt(row[6],()=>cabin(k,signs,...row));
   k.withArt('collector',()=>telescope(k,signs));
   k.withArt('west-link',()=>westLink(k,signs));
-  k.withArt('wind-stations',()=>{
-    weatherMast(k,-23,-29,14);
-    weatherMast(k,25,-30,17);
-    weatherMast(k,6,29,16);
+  k.withArt('loading-decks',()=>{
+    loadingDeck(k,-19.2,-.4,3.6,4.6,3.0,1.8,'DECK 01',signs);
+    loadingDeck(k,19.4,1.6,3.6,4.6,3.0,1.8,'DECK 02',signs);
   });
-  for(const [x,z,w,d,h] of [[-6,6,3,2,1.39],[5,13,2,3.5,1.16],[11,8,3,2,.77],[25,-4,3,4,2.9],
-    [-24,8,3,5,2.61],[-21,-17,4,2,1.4],[-5,-17,3,2,1.11],[15,-18,6,3,2.76],[1,-10,2,2,.79],[-7,21,4,2.1,1.26]]){
-    k.withArt('supplies',()=>{
-      solid(k,x,z,w,d,h,slate);
-      k.box(x,h-.04,z,w+.035,.11,d+.035,ice,'pave');
-      for(const s of [-1,1]){
-        k.box(x+s*w*.38,h*.5,z,.15,h,d+.08,orange,'metal');
-        for(const side of [0,half]){
-          const f=frontage(k,x,z,side+(s>0?0:PI)),width=side?d:w,v=(side?w:d)/2;
-          for(const y of [.098,h-.15])f.box(0,y,v,width,.097,.065,steel,'metal');
-          for(let j=0;j<5;j++)f.box((j-2)*width*.136,h*.47,v,.081,h-.322,.055,steel,'metal');
-        }
-      }
+  k.withArt('wind-stations',()=>{
+    weatherMast(k,-21,-28,14);
+    weatherMast(k,23,-29,17);
+    weatherMast(k,6,28,16);
+  });
+  const atlas=options.batchGeometry===false?null:coverAtlas(k,'Frost Peak / field instruments');
+  for(const [i,unit] of [
+    [-3.8,13.8,4.4,2.2,2.65,'receiver'],[4.8,-11.4,4.2,2.2,2.55,'sampler','aurora'],
+    [-6.2,4.2,2.2,4.0,2.55,'receiver'],[6.4,3.4,2.2,4.0,2.55,'thermal'],
+    [-9.0,20.6,2.2,4.2,2.60,'thermal'],[8.2,20.6,2.2,4.2,2.60,'stores','SOUTH'],
+    [-9.6,-20.6,2.2,4.2,2.60,'stores','NORTH'],[9.4,-20.6,2.2,4.2,2.60,'thermal','twin'],
+    [-22.2,11.6,4.2,2.2,2.60,'sampler'],[-22.2,-12.0,4.2,2.2,2.60,'thermal'],
+    [22.2,-11.6,4.2,2.2,2.60,'stores','EAST'],[22.2,12.2,4.2,2.2,2.60,'sampler','shelf'],
+  ].entries())k.withArt('station/'+unit[5]+'-'+i,()=>equipment(k,atlas,unit));
+  k.withArt('supplies',()=>{
+    for(const [x,z,w,d,h] of [
+      [-5.2,-6.2,2.4,2.6,1.24],[5.2,-5.6,2.6,2.0,.78],
+      [-1.0,7.6,2.8,1.8,.78],[12.4,-1.8,2.6,1.8,1.24],
+      [-19.2,16.8,3.2,1.8,1.24],[19.2,-16.8,3.2,1.8,1.24],
+    ])supplies(k,x,z,w,d,h);
+  });
+  const extras=options.batchGeometry===false?[]:[k.withArt('snow-ridges',()=>peaks(k.world)),signs.flush(),atlas.flush()];
+  if(options.batchGeometry!==false){
+    const wa=wallArt(k,'Frost Peak');
+    const panel=(url,x,y,z,yaw,w,h)=>{
+      const f=frontage(k,x,z,yaw);
+      f.box(0,y,0,w+.08,h+.08,.026,shadow,'metal');
+      wa.poster(url,f.px(0,.021),y,f.pz(0,.021),yaw,w,h,{roughness:.68,metalness:.14});
+    };
+    k.withArt('station-graphics',()=>{
+      // One alpine expedition poster at the habitat.
+      panel('/art/ridge/poster-observatory.jpg',-7.92,1.98,11.6,half,1.44,1.92);
+      // One weather station on the south approach, one wolf at the west link.
+      panel('/art/ridge/sign-weather.jpg',-3.8,1.38,14.91,0,2.66,1.50);
+      panel('/art/ridge/sign-weather.jpg',-3.8,1.38,12.69,PI,2.66,1.50);
+      for(const s of [-1,1])wa.decal('/art/ridge/graffiti-wolf.png',-6.2+s*1.105,1.32,4.2,s*half,1.94,2.00,{opacity:.96,roughness:.88});
     });
+    extras.push(wa.flush());
   }
-  const extras=options.batchGeometry===false?[]:[k.withArt('snow-ridges',()=>peaks(k.world)),signs.flush()];
   const stat=k.flush();
-  for(const s of extras){stat.batches+=s.batches;stat.triangles+=s.triangles;}
+  const readyList=[];
+  for(const s of extras){stat.batches+=s.batches;stat.triangles+=s.triangles;if(s.ready)readyList.push(s.ready);}
+  const ready=readyList.length?Promise.all(readyList):undefined;
   const collision=collisionWorld(k.blocks,bounds);
-  return {bounds,blocks:k.blocks,stat,spawnPoints:spawns.filter(p=>!collision.blocked(p.x,p.z,.45)),...collision};
+  return {bounds,blocks:k.blocks,groundSurface:'snow',stat,ready,spawnPoints:spawns.filter(p=>!collision.blocked(p.x,p.z,.45)),...collision};
 }

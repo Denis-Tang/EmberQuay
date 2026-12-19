@@ -1,5 +1,6 @@
-import { districtInfo, DISTRICT_IDS } from './districts.js';
+import { localizedDistrict, DISTRICT_IDS } from './districts.js';
 import { hostControls } from './desktop-bridge.js';
+import { displayActorName, onLocaleChange, t, translateServerMessage } from './i18n.js';
 
 // Reuse the lobby's nickname form, roster, scores and map buttons. The panel stays
 // mounted across matches, including while the player is controlling the game.
@@ -17,9 +18,6 @@ export function createRoomMenu(panel, session, { owner, onSolo, send }) {
   find('[for="eq-lan-invite"]').hidden = find('#eq-lan-invite-help').hidden = true;
   test('rooms').hidden = true;
   find('.eq-lan-kicker').textContent = 'EMBER QUAY / LAN';
-  find('#eq-lan-title').textContent = '桌面房间';
-  find('form p').textContent = '昵称最长 24 个字符。加入后会自动跟随房主换图。';
-  test('join').textContent = '加入房间';
   test('resume').hidden = true;
   const confirm = document.createElement('button');
   confirm.className = 'eq-lan-start';
@@ -30,10 +28,19 @@ export function createRoomMenu(panel, session, { owner, onSolo, send }) {
   change.type = 'button';
   change.className = 'eq-quiet';
   change.dataset.testid = 'room-change';
-  change.textContent = '换图（结束本局）';
   change.onclick = () => { changing = true; selected = null; draw(); };
 
+  function syncStaticLabels() {
+    find('#eq-lan-title').textContent = t('legacy.desktopTitle');
+    find('form p').textContent = t('legacy.desktopFormHint');
+    test('join').textContent = t('legacy.joinTitle');
+    change.textContent = t('legacy.rmChangeMap');
+  }
+  syncStaticLabels();
+
   function draw() {
+    if (!status) return;
+    syncStaticLabels();
     const { room, view } = session;
     const { problem, connection, joining, summary, wait, warning } = status;
     const screen = view?.screen;
@@ -58,35 +65,37 @@ export function createRoomMenu(panel, session, { owner, onSolo, send }) {
     }
     if (access) {
       const controls = access.controls;
-      controls.querySelector('[data-testid=room-set-password]').textContent = room?.passwordRequired ? '修改密码' : '设置密码';
+      controls.querySelector('[data-testid=room-set-password]').textContent = room?.passwordRequired ? t('desktop.updatePwd') : t('desktop.setPwd');
       controls.querySelector('[data-testid=room-clear-password]').hidden = !room?.passwordRequired;
-      controls.querySelector('.eq-room-notice').textContent = warning || (showGame && problem) || '';
+      controls.querySelector('.eq-room-notice').textContent = translateServerMessage(warning || (showGame && problem) || '');
     }
     const results = screen === 'results';
     const picking = owner && (screen === 'menu' || results || changing);
     const open = connection === 'open';
     let message;
-    if (connection === 'closed') message = '已断开连接。';
-    else if (!open || joining || (owner && !room)) message = '正在连接桌面房间…';
-    else if (!room && !summary?.joinable) message = summary?.accepting ? '房间已满。' : '房主已关闭新加入。';
-    else if (!room) message = summary.passwordRequired ? '请填写昵称和房间密码。' : '填写昵称并选择外观。';
-    else if (changing) message = '选择新地图并确认，所有玩家将一起结束本局。';
-    else if (screen === 'menu') message = '选好地图即可开始，也可以先邀请朋友。';
-    else if (screen === 'waiting') message = '等待房主开始对局。';
-    else if (results) message = owner ? '本局结束。可再来一局或选择新图。' : '本局结束，等待房主开始下一局。';
-    else if (screen === 'paused') message = '房主已暂停';
-    else message = '加载地图并预热画面中…';
-    test('status').textContent = room ? districtInfo(room.map).name + ' · ' + message : message;
+    if (connection === 'closed') message = t('legacy.rmClosed');
+    else if (!open || joining || (owner && !room)) message = t('legacy.rmConnecting');
+    else if (!room && !summary?.joinable) message = summary?.accepting ? t('legacy.rmFull') : t('legacy.rmClosedJoin');
+    else if (!room) message = summary.passwordRequired ? t('legacy.rmFillPwd') : t('legacy.rmFillProfile');
+    else if (changing) message = t('legacy.rmChanging');
+    else if (screen === 'menu') message = t('legacy.rmMenu');
+    else if (screen === 'waiting') message = t('legacy.rmWaiting');
+    else if (results) message = owner ? t('legacy.rmResultsHost') : t('legacy.rmResultsGuest');
+    else if (screen === 'paused') message = t('dg.hostPaused');
+    else message = t('legacy.rmLoading');
+    test('status').textContent = room ? localizedDistrict(room.map).name + ' · ' + message : message;
     const error = find('.eq-lan-error');
-    error.textContent = wait ? problem + ' 请等待 ' + wait + ' 秒后重试。' : failure || problem;
+    const locProblem = translateServerMessage(problem);
+    const locFailure = translateServerMessage(failure);
+    error.textContent = wait ? t('guest.rateLimit', { problem: locProblem, sec: wait }) : locFailure || locProblem;
     error.hidden = !error.textContent;
     test('retry').hidden = connection !== 'closed';
     form.hidden = Boolean(owner || room);
     test('name').disabled = Boolean(joining);
     test('join').disabled = Boolean(!open || joining || wait || !summary?.joinable);
     find('.eq-lan-membership').hidden = Boolean(owner || !room);
-    find('.eq-lan-joined').textContent = room?.players.find(p => p.id === session.id)?.name ?? '';
-    card.querySelector('h2').textContent = owner ? '邀请朋友' : room ? '已加入' : '加入房间';
+    find('.eq-lan-joined').textContent = displayActorName(room?.players.find(p => p.id === session.id)?.name ?? '');
+    card.querySelector('h2').textContent = owner ? t('legacy.inviteTitle') : room ? t('legacy.joinedTitle') : t('legacy.joinTitle');
     members.hidden = !room;
     maps.hidden = maps.previousElementSibling.hidden = !picking;
     for (const [id, button] of buttons) {
@@ -95,13 +104,14 @@ export function createRoomMenu(panel, session, { owner, onSolo, send }) {
     }
     confirm.hidden = !changing;
     confirm.disabled = !selected || selected === room?.map;
-    confirm.textContent = confirm.disabled ? '请选择新地图' : '确认结束本局，前往' + districtInfo(selected).name;
+    confirm.textContent = confirm.disabled ? t('legacy.rmPickNewMap') : t('pause.confirmMap', { map: localizedDistrict(selected).name });
     start.hidden = !resume && (!picking || changing);
     start.disabled = !open;
-    start.textContent = resume ? '继续对局' : results ? (selected === room.map ? '再来一局' : '开始下一局') : '开始对局';
+    start.textContent = resume ? t('pause.resume') : results ? (selected === room.map ? t('results.replay') : t('legacy.rmStartNext')) : t('solo.start');
     back.hidden = !owner || Boolean(room && !changing && !results && screen !== 'menu' && !failure);
-    back.textContent = changing ? '取消换图' : results ? '返回主菜单' : '返回单机';
+    back.textContent = changing ? t('legacy.rmCancelMap') : results ? t('pause.backMenu') : t('legacy.backSolo');
   }
+  const offLocale = onLocaleChange(draw);
   confirm.onclick = () => {
     if (changing && session.room.phase === 'playing') session.command('changeMap', selected);
   };
@@ -127,6 +137,6 @@ export function createRoomMenu(panel, session, { owner, onSolo, send }) {
       else if (session.room?.phase === 'results') session.requestLobby();
       else { session.leave(); onSolo(); }
     },
-    dispose() { change.remove(); access?.dispose(); },
+    dispose() { offLocale?.(); change.remove(); access?.dispose(); },
   };
 }

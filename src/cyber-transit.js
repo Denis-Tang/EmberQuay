@@ -1,10 +1,57 @@
 import * as T from 'three';
 import {mergeGeometries} from 'three/addons/utils/BufferGeometryUtils.js';
 import {artCatalogFor} from './art-catalog.js';
+import {random} from './world-kit.js';
+
+// A few banks of rain catch the light in the open gaps between roofs. Fold
+// each streak to a point outside the colour pass, like the neon tubes.
+function shower(root){
+  const positions=[],corners=[],indices=[],r=random(6365);
+  for(const [x,z,w,d] of [[0,13.6,9.4,8],[0,-15.6,10,6],[-22,1,6,34],[22,1,6,34]]){
+    for(let j=0;j<380;j++){
+      const u=x+(r()-.5)*w,v=z+(r()-.5)*d-root.position.z,y=r()*14;
+      const i=positions.length/3;
+      for(const [side,tip] of [[-1,0],[1,0],[1,1],[-1,1]]){
+        positions.push(u,y,v);corners.push(side,tip);
+      }
+      indices.push(i,i+1,i+2,i,i+2,i+3);
+    }
+  }
+  const geometry=new T.BufferGeometry();
+  geometry.setAttribute('position',new T.Float32BufferAttribute(positions,3));
+  geometry.setAttribute('uv',new T.Float32BufferAttribute(corners,2));
+  geometry.setIndex(indices);
+  const time={value:0};
+  const material=new T.ShaderMaterial({
+    uniforms:{time},transparent:true,depthWrite:false,side:T.DoubleSide,blending:T.AdditiveBlending,
+    vertexShader:`uniform float time; varying vec3 light;
+      void main(){
+        vec3 p=position;
+        p.y=mod(position.y-time*(6.7+.07*position.x),14.);
+        float fade=smoothstep(2.45,4.8,p.y)*(1.-smoothstep(8.,13.,p.y));
+        p.x+=.079*(p.y-7.);
+        p+=vec3(.014,.198,.012)*uv.y;
+        vec4 eye=modelViewMatrix*vec4(p,1.);
+        eye.x+=uv.x*.006;
+        light=mix(vec3(.81,.13,.26),vec3(.08,.64,.94),smoothstep(-3.,3.,position.x))
+          *fade*smoothstep(1.4,4.,-eye.z)*(.01+.073*uv.y);
+        gl_Position=projectionMatrix*eye;
+      }`,
+    fragmentShader:`varying vec3 light;
+      void main(){gl_FragColor=vec4(light,1.);}`,
+  });
+  const drops=new T.Mesh(geometry,material),art=artCatalogFor(root);
+  drops.name='Arc Undercity / backlit rain';
+  if(art)art.withArt('rain',()=>{drops.userData.artAuditRanges=[art.record('geometry',{
+    first:0,count:indices.length,firstVertex:0,vertexCount:positions.length/3,material:drops.name,materialSlot:0,
+  })];});
+  root.add(drops);
+  return time;
+}
 
 // City scale and movement behind the playable district, above the cross-street sightlines.
 export function createTransit(scene){
-  const track=new T.Group(),train=new T.Group();track.name='Night Tide / outer loop viaduct';train.name='Night Tide / last commuter service';
+  const track=new T.Group(),train=new T.Group();track.name='Arc Undercity / outer loop viaduct';train.name='Arc Undercity / last commuter service';
   scene.add(track,train);track.position.z=train.position.z=-34.6;train.position.y=10.3;
   const metal=new T.MeshStandardMaterial({vertexColors:true,roughness:.6,metalness:.32});
   const glow=new T.MeshBasicMaterial({vertexColors:true});
@@ -31,7 +78,7 @@ export function createTransit(scene){
   }
   const rail=batch(track);
   rail.withArt('outer-loop-viaduct-deck',()=>{
-    rail.beam(0,9.71,0,126,.83,2.33,0x596774);rail.beam(0,10.14,0,126,.18,2.58,0x9aabb3);
+    rail.beam(0,9.71,0,126,.83,2.33,0x596774);rail.beam(0,10.14,0,126.06,.18,2.58,0x9aabb3);
   });
   for(let x=-60;x<=60;x+=12)rail.withArt(`outer-loop-viaduct-bay-${x}`,()=>{
     rail.beam(x,4.6,0,1.05,9.2,1.51,0x566472);rail.beam(x,8.7,0,2.1,1.2,1.8,0x687a87);
@@ -57,6 +104,7 @@ export function createTransit(scene){
   for(const [id,x] of [['west',-3.88],['east',3.88]])car.withArt(`last-commuter-coupler-${id}`,()=>car.beam(x,1.15,0,.32,1.75,1.51,0x27313d));
   car.withArt('last-commuter-headlamp',()=>car.beam(11.54,.81,0,.10,.17,1.5,0xffe2b0,true));
   car.finish();hull.dispose();box.dispose();
-  function update(t){train.position.x=((t*4.2+78)%164)-82;}
+  const rain=shower(track);
+  function update(t){train.position.x=((t*4.2+78)%164)-82;rain.value=t;}
   update(0);return {update};
 }

@@ -7,8 +7,15 @@ import { createMatch } from '../server/match.mjs';
 import { BUTTONS, LAN_INPUT_PROTOCOL } from '../src/lan-movement.js';
 import { collisionWorld } from '../src/world-kit.js';
 import { createSnapshotBuffer, lanInterpolationOptions } from '../src/lan-interp.js';
-import { DISTRICT_IDS, districtInfo, isDistrict } from '../src/districts.js';
+import { DISTRICT_IDS, districtInfo, isDistrict, localizedDistrict } from '../src/districts.js';
 import { desktopServer } from '../src/lan-endpoint.js';
+import {
+  BOT_COUNT_MAX, BOT_COUNT_MIN, BOT_DIFFICULTY_IDS, BOT_DIFFICULTY_META,
+  DEFAULT_BOT_COUNT, DEFAULT_BOT_DIFFICULTY, botDifficultyLabel, isBotCount, isBotDifficulty,
+} from '../src/bot-gunner.js';
+import {
+  displayActorName, displayRole, getLocale, isEnglish, onLocaleChange, setLocale, t, translateServerMessage,
+} from '../src/i18n.js';
 
 const bounds = { minX: -20, maxX: 20, minZ: -20, maxZ: 20 };
 const world = { bounds, blocks: [], layoutVersion: 'v', spawnPoints: [{ x: 0, z: 0, yaw: 0 }], ...collisionWorld([], bounds) };
@@ -41,7 +48,10 @@ function lobby() {
   const open = runInNewContext(source.slice(source.indexOf('const SESSION_KEY')).replace('export function', 'function')
     + '\nopenLanLobby', {
     document: { createElement: element }, window: new EventTarget(), WebSocket: Socket, URL, performance,
-    location: { href: 'http://localhost/?lan=1' }, desktopServer, DISTRICT_IDS, districtInfo, isDistrict,
+    location: { href: 'http://localhost/?lan=1' }, desktopServer, DISTRICT_IDS, districtInfo, isDistrict, localizedDistrict,
+    BOT_COUNT_MAX, BOT_COUNT_MIN, BOT_DIFFICULTY_IDS, BOT_DIFFICULTY_META,
+    DEFAULT_BOT_COUNT, DEFAULT_BOT_DIFFICULTY, botDifficultyLabel, isBotCount, isBotDifficulty,
+    displayActorName, displayRole, getLocale, isEnglish, onLocaleChange, setLocale, t, translateServerMessage,
     LAN_INPUT_PROTOCOL, createSnapshotBuffer, lanInterpolationOptions, loadLanLayout: async () => ({ layoutVersion: 'v' }),
   });
   const ready = open(element());
@@ -54,7 +64,7 @@ function lobby() {
 }
 
 for (const protocol of [undefined, 2, 3, LAN_INPUT_PROTOCOL + 1]) {
-  test(`reject ${protocol === undefined ? 'v1.2.1' : 'mismatched'} host before layout confirmation`, async () => {
+  test(`reject ${protocol === undefined ? 'v1.2.1' : `protocol v${protocol}`} host before layout confirmation`, async () => {
     const { socket, sent, error } = lobby();
     // git show v1.2.1:server/lan-room.mjs — join() sends joined, then roomChanged() broadcasts room.
     const joined = { type: 'joined', id: 'guest', token: 'fixture', name: 'Guest', roomId: '1' };
@@ -105,9 +115,9 @@ test('matching server and client join and carry one pistol tap through the wire'
   assert.equal(self().ack, 1);
   assert.equal(self().ammo, 12);
 
-  const tap = sendInput({ fireTap: true }); // Mouse released before the next input sample.
+  const tap = sendInput({ fireTap: true, handStyle: 'shadow' }); // Mouse released before the next input sample.
   tick();
-  assert.deepEqual([self().ack, self().ammo, ...self().arms.mags[3]], [tap, 11, 11, 48, .18]);
+  assert.deepEqual([self().ack, self().handStyle, self().ammo, ...self().arms.mags[3]], [tap, 'shadow', 11, 11, 48, .18]);
   room.receive(player, sent.at(-1)); // A duplicate seq cannot replay the tap.
   for (let i = 0; i < 15; i++) tick();
   assert.deepEqual([...session.takeEvents()].filter(e => e.type === 'shot').map(e => [e.weapon, e.seq]), [['pistol', tap]]);

@@ -1,9 +1,16 @@
 // Pure-logic check of the browser frame-hitch gates (bench:gpu entry, verify:lan-smooth first shot).
 // Run: node --test scripts/test-frame-hitch.mjs
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import test from 'node:test';
-import { createBenchTrigger, createProgramCounter, startBenchMatch } from '../src/perf-probe.js';
+import { Script } from 'node:vm';
+import { MathUtils } from 'three';
+import { createBenchTrigger, createBenchTurn, createProgramCounter, startBenchMatch } from '../src/perf-probe.js';
 import { entryFrameTiming, frameHitchLimitMs, openingFrameTiming } from './lan-timing-metrics.mjs';
+import { turnMetrics } from './turn-metrics.mjs';
+import { loadLanLayout } from '../src/lan-layout.js';
+import { JUMP_SPEED, stepPlayer } from '../src/player-collision.js';
+import { DISTRICT_IDS, loadDistrict } from '../src/districts.js';
 
 const hz144 = 1000 / 144;
 // `stalls` maps a frame index to the number of refreshes that frame misses.
@@ -110,4 +117,152 @@ test('program identity catches replacement, ignores releases and includes work b
   assert.equal(count(programs), 1, 'async compile between frames');
   programs.push(a);
   assert.equal(count(programs), 0, 'already seen');
+});
+
+function turnRun(period, duration = 120, delay = () => 0) {
+  const sequence = createBenchTurn(duration);
+  const frames = [], samples = [];
+  let yaw = 5.9;
+  for (let t = 0; t < 30000;) {
+    const turn = sequence(t), gpuFrame = frames.length + 42;
+    yaw = (yaw + turn.delta) % (2 * Math.PI);
+    frames.push({ phase: 'turn', t, gpuFrame, turn, yaw, playing: true, x: 0, z: 1, vx: 0, vz: 0, sprint: false, newPrograms: 0 });
+    for (const [name, ms] of [['world', 3], ['ao', 2], ['viewmodel', 1]]) {
+      samples.push({ phase: 'turn', frame: gpuFrame, name, ms });
+    }
+    if (turn.done) break;
+    t += period + delay(t);
+  }
+  return { frames, gpu: { samples } };
+}
+
+test('stationary turn uses elapsed time across refresh rates and lands exactly on both sides', () => {
+  for (const period of [1000 / 60, hz144, 1000 / 240, 10]) {
+    const run = turnRun(period);
+    const metrics = turnMetrics(run, 'still');
+    assert.equal(metrics.motionOk, true);
+    assert.equal(turnMetrics(run, 'sprint').motionOk, false);
+    assert.deepEqual(metrics.perTurn.map(t => Math.round(t.degrees)), [180, 180, -180, -180, 180, 180, -180, -180]);
+    assert.ok(Math.abs(metrics.limitMs - 2.5 * period) < 1e-6);
+    assert.equal(metrics.turn.hitches, 0);
+    assert.equal(metrics.turn.gpuMs.p95, 6);
+    const first = run.frames.find(f => f.turn.index === 1 && f.turn.segment === 'turn');
+    const progress = (1 - Math.cos(Math.PI * (first.t - 1800) / 120)) / 2;
+    assert.ok(Math.abs(first.turn.delta - Math.PI * progress) < 1e-8);
+  }
+});
+
+// Exercise solo movement and collisions without DOM input or a renderer.
+const main = readFileSync(new URL('../src/main.js', import.meta.url), 'utf8');
+const solo = new Script(`"use strict"; (${main.match(/^  function move\([^]*?^  }/m)[0]})`);
+function soloMotion(map, spawn, held) {
+  const state = {
+    player: { ...spawn, y: 0, crouch: 0 }, map, held, JUMP_SPEED, stepPlayer, damp: MathUtils.damp, clamp: MathUtils.clamp, localStep() {},
+    grounded: true, sprint: false, aim: false, reloadFor: 0, trigger: false, jumpTap: false, parity: false,
+    moveX: 0, moveZ: 0, dy: 0, stepDist: 0, weapon: 'rifle',
+  };
+  return { state, player: state.player, move: solo.runInNewContext(state) };
+}
+
+test('solo 180° drill reaches every turn at speed and distinguishes steering from frame stalls', async () => {
+  for (const id of DISTRICT_IDS) {
+    const world = await loadLanLayout(id);
+    const { defaultSpawn } = await loadDistrict(id);
+    for (const motion of ['walk', 'sprint']) {
+      const run = turnRun(hz144, 80);
+      let forward;
+      const { state, player, move } = soloMotion(world, defaultSpawn,
+        key => key === 'forward' ? forward : key === 'sprint' && motion === 'sprint');
+      for (const f of run.frames) {
+        forward = f.turn.forward;
+        player.yaw = (player.yaw + f.turn.delta) % (2 * Math.PI);
+        move(1 / 144, f.turn.delta);
+        Object.assign(f, { x: player.x, z: player.z, vx: state.moveX, vz: state.moveZ, yaw: player.yaw, sprint: state.sprint });
+      }
+      const result = turnMetrics(run, motion);
+      assert.ok(result.motionOk, id + ' ' + motion);
+      assert.equal(result.turn.hitches, 0);
+      assert.ok(result.turn.minSpeed < result.hold.minSpeed);
+      assert.ok(result.turn.minForward < result.turn.minSpeed);
+      if (motion === 'sprint') {
+        assert.ok(result.turn.minForward > 0, `${id}: sprint reversed or stalled during a flick`);
+        assert.ok(result.perTurn.every(t => t.backwardCm < 1e-6 && t.afterBackwardCm < 1e-6));
+      }
+      const blocked = run.frames.find(f => f.turn.segment === 'hold');
+      blocked.vx = blocked.vz = 0;
+      assert.equal(turnMetrics(run, motion).motionOk, false);
+    }
+  }
+});
+
+test('solo flick correction only affects sustained straight ground sprints that would step backwards', () => {
+  const map = { blocks: [], bounds: { minX: -10, maxX: 10, minZ: -10, maxZ: 10 } };
+  const dt = 1 / 144;
+  function step(delta, overrides = {}, keys = ['forward', 'sprint']) {
+    const { state, player, move } = soloMotion(map, { x: 0, z: 0, yaw: Math.PI }, k => keys.includes(k));
+    Object.assign(state, { sprint: true, moveZ: -7.05 }, overrides);
+    if (!state.grounded) player.y = 1;
+    move(dt, delta);
+    return [player.x, player.z, state.moveX, state.moveZ];
+  }
+  for (const delta of [Math.PI, -Math.PI]) {
+    const [, distance, , speed] = step(delta);
+    assert.ok(distance > 0 && Math.abs(speed - MathUtils.damp(0, 7.05, 17, dt)) < 1e-9);
+    // Give both runs the same final yaw and velocity, varying only the mouse delta.
+    for (const [state, keys] of [
+      [{ sprint: false }], [{ grounded: false }], [{ jumpTap: true }],
+      [{}, ['forward']], [{}, ['forward', 'sprint', 'right']],
+      [{ moveX: 3, moveZ: -.2 }], // Normal acceleration already suffices.
+    ]) assert.deepEqual(step(delta, state, keys), step(0, state, keys));
+  }
+});
+
+test('turn distances use actual positions and split the endpoint from subsequent slide', () => {
+  const run = turnRun(10);
+  const end = run.frames.find(f => f.t === 1920);
+  const s = Math.sin(end.yaw), c = Math.cos(end.yaw);
+  for (const f of run.frames) {
+    // Place the camera 2 cm back at the endpoint. On the next frame it
+    // slides another 1 cm back and 3 cm left with zero reported velocity.
+    const back = f.t < end.t ? 0 : f.t === end.t ? .02 : .03;
+    const side = f.t > end.t ? -.03 : 0;
+    f.x += s * back + c * side;
+    f.z += c * back - s * side;
+  }
+  const m = turnMetrics(run, 'walk');
+  assert.equal(m.motionOk, false);
+  const [first, second] = m.perTurn;
+  assert.ok(Math.abs(first.backwardCm - 2) < 1e-8);
+  assert.ok(Math.abs(first.afterBackwardCm - 1) < 1e-8);
+  assert.ok(Math.abs(first.afterSideCm + 3) < 1e-8);
+  assert.equal(second.backwardCm, 0);
+  assert.throws(() => turnMetrics(run, 'still'), /camera/);
+});
+
+test('the last turn frame owns its stall, and missing GPU passes are not counted as zero', () => {
+  const run = turnRun(10, 120, t => t === 1920 ? 110 : 0);
+  const end = run.frames.find(f => f.t === 1920);
+  end.newPrograms = 2;
+  run.gpu.samples = run.gpu.samples.filter(s => s.frame !== end.gpuFrame || s.name !== 'viewmodel');
+  const m = turnMetrics(run, 'still');
+  assert.equal(m.turn.intervalMs.max, 120);
+  assert.equal(m.turn.hitches, 1);
+  assert.equal(m.turn.overMs[100], 1);
+  assert.equal(m.after.hitches, 0);
+  assert.equal(m.hold.hitches, 0);
+  assert.equal(m.turn.slowest.gpuMs, null);
+  assert.equal(m.turn.gpuMs.samples, m.turn.intervalMs.samples - 1);
+  assert.equal(m.newPrograms, 2);
+  assert.equal(m.perTurn[0].intervalMs.max, 120);
+  assert.equal(m.perTurn[1].intervalMs.max, 10);
+});
+
+test('a slow frame cannot skip an endpoint or validate a frozen camera', () => {
+  const run = turnRun(10, 120, t => t === 1810 ? 1500 : 0);
+  const m = turnMetrics(run, 'still');
+  assert.equal(m.perTurn[0].intervalMs.samples, 2);
+  assert.equal(m.perTurn[0].intervalMs.max, 1510);
+  run.frames.find(f => f.t === 1810).yaw = run.frames[0].yaw;
+  assert.throws(() => turnMetrics(run, 'still'), /camera/);
+  assert.throws(() => turnMetrics({ ...run, frames: run.frames.slice(0, -1) }, 'still'), /incomplete/);
 });

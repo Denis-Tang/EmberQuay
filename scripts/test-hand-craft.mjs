@@ -138,3 +138,69 @@ test('hand craft gate: zero raw BoxGeometry primitives, outward-facing fingernai
     }
   }
 });
+
+function countOpenBoundaryEdges(mesh) {
+  const geo = mesh.geometry;
+  const pos = geo.getAttribute('position');
+  const idx = geo.getIndex();
+  const count = idx ? idx.count : pos.count;
+  const edges = new Map();
+  const keyOf = (vi) => `${Math.round(pos.getX(vi) * 1e5)},${Math.round(pos.getY(vi) * 1e5)},${Math.round(pos.getZ(vi) * 1e5)}`;
+  for (let i = 0; i < count; i += 3) {
+    const tri = [idx ? idx.getX(i) : i, idx ? idx.getX(i + 1) : i + 1, idx ? idx.getX(i + 2) : i + 2];
+    for (let e = 0; e < 3; e++) {
+      const ka = keyOf(tri[e]);
+      const kb = keyOf(tri[(e + 1) % 3]);
+      if (ka === kb) continue;
+      const k = ka < kb ? `${ka}|${kb}` : `${kb}|${ka}`;
+      edges.set(k, (edges.get(k) || 0) + 1);
+    }
+  }
+  let open = 0;
+  for (const c of edges.values()) {
+    if (c === 1) open += 1;
+  }
+  return open;
+}
+
+test('wrist watertightness gate: palm-heel collar, wrist bridge, and opaque sleeve meshes have zero open boundary edges', () => {
+  for (const style of STYLE_IDS) {
+    for (const side of SIDES) {
+      for (const extendForearm of [false, true]) {
+        const label = side === 'right' ? 'Right' : 'Left';
+        const rig = new THREE.Group();
+        const hand = createArticulatedHand({ side, style, sleeveParent: rig, extendForearm });
+        rig.add(hand.root);
+        rig.updateMatrixWorld(true);
+
+        const heelCollar = hand.root.getObjectByName('PalmHeelCollar');
+        assert.ok(heelCollar, `${style}/${side}: missing PalmHeelCollar`);
+        assert.equal(countOpenBoundaryEdges(heelCollar), 0, `${style}/${side}: PalmHeelCollar has open boundary edges`);
+
+        const heelTrim = hand.root.getObjectByName('PalmHeelTrim');
+        if (heelTrim) {
+          assert.equal(countOpenBoundaryEdges(heelTrim), 0, `${style}/${side}: PalmHeelTrim has open boundary edges`);
+        }
+
+        const bridge = hand.sleeve.getObjectByName('WristBridge');
+        assert.ok(bridge, `${style}/${side}: missing WristBridge`);
+        assert.equal(countOpenBoundaryEdges(bridge), 0, `${style}/${side}: WristBridge has open boundary edges`);
+
+        const forearm = hand.sleeve.getObjectByName(`${label}ForearmSleeve`);
+        assert.ok(forearm, `${style}/${side}: missing ${label}ForearmSleeve`);
+        assert.equal(countOpenBoundaryEdges(forearm), 0, `${style}/${side}: ${label}ForearmSleeve has open boundary edges`);
+
+        hand.sleeve.traverse((obj) => {
+          if (!obj.isMesh || obj.material?.transparent) return;
+          if (obj.geometry.type === 'PlaneGeometry') return;
+          const open = countOpenBoundaryEdges(obj);
+          assert.equal(
+            open,
+            0,
+            `${style}/${side} (extend=${extendForearm}): opaque sleeve mesh "${obj.name || obj.geometry.type}" has ${open} open edges`,
+          );
+        });
+      }
+    }
+  }
+});

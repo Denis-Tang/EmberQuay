@@ -9,7 +9,7 @@ const contentTypes = new Map(Object.entries({
   '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg',
   '.jpeg': 'image/jpeg', '.webp': 'image/webp', '.ico': 'image/x-icon',
   '.woff2': 'font/woff2', '.wasm': 'application/wasm', '.ogg': 'audio/ogg',
-  '.mp3': 'audio/mpeg', '.glb': 'model/gltf-binary',
+  '.mp3': 'audio/mpeg', '.wav': 'audio/wav', '.glb': 'model/gltf-binary',
 }));
 
 function reply(req, res, status, body, type = 'text/plain; charset=utf-8') {
@@ -17,7 +17,7 @@ function reply(req, res, status, body, type = 'text/plain; charset=utf-8') {
   res.end(req.method === 'HEAD' ? undefined : body);
 }
 
-export function serveLanHttp(staticRoot, allowedHost) {
+export function serveLanHttp(staticRoot, allowedHost, { roomMode = 'legacy' } = {}) {
   return async (req, res) => {
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Cache-Control', 'no-store');
@@ -37,7 +37,10 @@ export function serveLanHttp(staticRoot, allowedHost) {
         (pathname !== '/' && segments.some(segment => !segment || segment.startsWith('.') || /[. ]$/.test(segment)))) {
       return reply(req, res, 400, '无效的文件路径。');
     }
-    if (pathname === '/healthz') return reply(req, res, 200, '{"ok":true}', 'application/json; charset=utf-8');
+    if (pathname === '/healthz') {
+      res.setHeader('X-Ember-Room-Mode', roomMode);
+      return reply(req, res, 200, '{"ok":true}', 'application/json; charset=utf-8');
+    }
     try {
       const root = await realpath(staticRoot);
       const file = await realpath(join(root, ...(pathname === '/' ? ['index.html'] : segments)));

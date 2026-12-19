@@ -12,7 +12,7 @@ async function buildLayout(id) {
   const bounds = Object.freeze({ ...map.bounds });
   const blocks = Object.freeze(map.blocks.map(Object.freeze));
   const spawnPoints = Object.freeze(map.spawnPoints.map(spawn => Object.freeze({ ...spawn })));
-  const world = { bounds, blocks, spawnPoints, ...collisionWorld(blocks, bounds) };
+  const world = { bounds, blocks, spawnPoints, groundSurface: map.groundSurface, ...collisionWorld(blocks, bounds) };
   return Object.freeze({ ...world, layoutVersion: layoutVersion(world) });
 }
 

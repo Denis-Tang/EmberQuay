@@ -66,7 +66,9 @@ export function createEquipMotion(models, initial, drawTime) {
           stow = mix(fromStow, 0, ease);
         }
       }
-      view().update(slice, { ...state, equip: progress, stow, reload: kind === target ? state.reload : 0 });
+      // Each rig receives only its share of the frame when a swap spans two rigs.
+      const lookDt = dt > 0 && state.lookDt !== undefined ? state.lookDt * slice / dt : undefined;
+      view().update(slice, { ...state, lookDt, equip: progress, stow, reload: kind === target ? state.reload : 0 });
       if (finished) {
         if (phase === 'holster') reveal();
         else phase = 'ready';
@@ -80,6 +82,8 @@ export function createEquipMotion(models, initial, drawTime) {
 export function createViewmodel(kind = 'rifle', {
   handStyle = DEFAULT_STYLES.hand,
   weaponStyle = kind === 'sniper' ? DEFAULT_STYLES.sniper : DEFAULT_STYLES.rifle,
+  weaponBuilder = buildWeaponModel,
+  handBuilder = createArticulatedHand,
 } = {}) {
   const sniper = kind === 'sniper';
   const clock = { value: 0 };
@@ -105,6 +109,8 @@ export function createViewmodel(kind = 'rifle', {
 
   let currentHandStyle = handStyle;
   let currentWeaponStyle = weaponStyle;
+  let currentWeaponBuilder = weaponBuilder;
+  let currentHandBuilder = handBuilder;
   let weaponBuild = null;
   let rightHand = null;
   let leftHand = null;
@@ -271,7 +277,7 @@ export function createViewmodel(kind = 'rifle', {
       weaponBuild.dispose?.();
     }
     currentWeaponStyle = style;
-    weaponBuild = buildWeaponModel(kind, style, clock);
+    weaponBuild = currentWeaponBuilder(kind, style, clock);
     rig.add(weaponBuild.body);
     cell = weaponBuild.cell;
     bindHandShading(cell.children[0], () => leftHand);
@@ -303,8 +309,8 @@ export function createViewmodel(kind = 'rifle', {
       }
     }
     currentHandStyle = style;
-    rightHand = createArticulatedHand({ side: 'right', style, clock, sleeveParent: rig, extendForearm: true });
-    leftHand = createArticulatedHand({ side: 'left', style, clock, sleeveParent: rig, extendForearm: true });
+    rightHand = currentHandBuilder({ side: 'right', style, clock, sleeveParent: rig, extendForearm: true });
+    leftHand = currentHandBuilder({ side: 'left', style, clock, sleeveParent: rig, extendForearm: true });
     leftPalmContact = new THREE.Object3D();
     leftPalmContact.name = 'LeftPalmContact';
     // Volar vertex on the mid-palm ring of the articulated left hand.
@@ -363,17 +369,18 @@ export function createViewmodel(kind = 'rifle', {
     if (!rig.visible) {
       flare.visible = false;
       muzzleLight.intensity = 0;
-      return;
+      return false;
     }
     const age = Math.min(1, flashAge / flashLife);
     const energy = age < 1 ? Math.pow(1 - age, falloff) : 0;
     flashTime.value = age;
     flashEnergy.value = energy;
-    coneFlash.updateVisual(age, energy, dt, {
+    const { flameAlive } = coneFlash.updateVisual(age, energy, dt, {
       baseLength: sniper ? 1.30 : 1.14,
       baseRadius: sniper ? 1.04 : 0.94,
     });
     muzzleLight.intensity = age < 1 ? Math.pow(1 - age, 2.2) * (sniper ? 3.8 : 3.2 + sprayHeat * 0.5) : 0;
+    return flameAlive;
   }
 
   function flash() {
@@ -433,11 +440,15 @@ export function createViewmodel(kind = 'rifle', {
     update(0);
   }
 
-  function setStyles({ hand, weapon } = {}) {
-    const changeWeapon = weapon && weapon !== currentWeaponStyle;
-    const changeHand = hand && hand !== currentHandStyle;
-    if (changeWeapon) rebuildWeapon(weapon);
-    if (changeHand) rebuildHands(hand);
+  function setStyles({ hand, weapon, weaponBuilder: nextBuilder, handBuilder: nextHandBuilder } = {}) {
+    const changeBuilder = typeof nextBuilder === 'function' && nextBuilder !== currentWeaponBuilder;
+    if (changeBuilder) currentWeaponBuilder = nextBuilder;
+    const changeHandBuilder = typeof nextHandBuilder === 'function' && nextHandBuilder !== currentHandBuilder;
+    if (changeHandBuilder) currentHandBuilder = nextHandBuilder;
+    const changeWeapon = (weapon && weapon !== currentWeaponStyle) || changeBuilder;
+    const changeHand = (hand && hand !== currentHandStyle) || changeHandBuilder;
+    if (changeWeapon) rebuildWeapon(weapon || currentWeaponStyle);
+    if (changeHand) rebuildHands(hand || currentHandStyle);
     if (changeWeapon || changeHand) poseHands();
   }
 
@@ -463,6 +474,7 @@ export function createViewmodel(kind = 'rifle', {
     aim = false,
     lookX = 0,
     lookY = 0,
+    lookDt,
     raise = 1,
     reload = 0,
     equip = 1,
@@ -488,8 +500,8 @@ export function createViewmodel(kind = 'rifle', {
     sightBlend = dampVal(sightBlend, aim && !sprinting && !reload ? 1 : 0, 13);
     raised = dampVal(raised, clamp(raise, 0, 1), 11);
     lower = dampVal(lower, grounded ? 0 : 1, 8);
-    swayX = dampVal(swayX, clamp(lookX * 0.0014, -0.060, 0.060), 16);
-    swayY = dampVal(swayY, clamp(lookY * 0.0012, -0.046, 0.046), 16);
+    swayX = THREE.MathUtils.damp(swayX, clamp(lookX * 0.0014, -0.060, 0.060), 16, lookDt ?? dt);
+    swayY = THREE.MathUtils.damp(swayY, clamp(lookY * 0.0012, -0.046, 0.046), 16, lookDt ?? dt);
     phase += dt * (1.6 + stride * (3.45 + run * 1.35));
     sprayHeat *= Math.exp(-3.4 * dt);
 
@@ -577,16 +589,17 @@ export function createViewmodel(kind = 'rifle', {
     // A reload or weapon change swings the gun far within the flame's life (the rifle reload
     // needs ~0.54 rad to stay on centre): end the main flame there; sparks carry on.
     if (reload > 0 || stow > 0 || equip < 0.98) flashAge = Math.max(flashAge, flashLife);
-    // Those, inspection, sprinting and death move the rig away from the firing pose:
-    // keep the lock while the main flame burns, then release.
     if (reload > 0 || inspectTimer > 0 || stow > 0 || equip < 0.98 || raise < 0.5 || sprinting) {
       boreLock = Math.min(boreLock, BORE_RELEASE + Math.max(0, flashLife - flashAge));
     }
     boreLock = Math.max(0, boreLock - dt);
-    aimBore(boreLock >= BORE_RELEASE ? 1 : smoothstep01(boreLock / BORE_RELEASE));
 
     rig.visible = raised > 0.035 && equip > 0 && stow < 1;
-    drawFlash(sparkDt);
+    const flameAlive = drawFlash(sparkDt);
+    // The release clock can cross its threshold during the last visible frame.
+    // Hold the firing bore for that frame without shifting the subsequent easing.
+    const hold = boreLock >= BORE_RELEASE || (boreLock > 0 && flameAlive);
+    aimBore(hold ? 1 : smoothstep01(boreLock / BORE_RELEASE));
     drawSmoke(dt, stow >= 1, 1 - ramp(0.05, 0.88, stow));
   }
 

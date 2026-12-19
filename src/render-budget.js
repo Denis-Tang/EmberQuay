@@ -8,16 +8,39 @@
  * `ao.scale` is relative to the drawing buffer; `reflection` sizes the wet-street mirror.
  */
 export const QUALITY_PRESETS = Object.freeze({
-  ultra: { label: '极清 2K 超采样', pixelLimit: 2560 * 1440, minDpr: 1.5, maxDpr: 2, shadow: 4096, tick: 3, anisotropy: 16,
+  ultra: { label: '极清 2K 超采样', enLabel: 'Ultra 2K Supersampled', pixelLimit: 2560 * 1440, minDpr: 1.5, maxDpr: 2, shadow: 4096, tick: 3, anisotropy: 16,
     composite: true, ao: { scale: .78 }, reflection: { scale: .75, cap: 1920, samples: 2 } },
-  high: { label: '极清（原生分辨率）', pixelLimit: 2560 * 1440, minDpr: 1, maxDpr: 2, shadow: 4096, tick: 3, anisotropy: 16,
+  high: { label: '极清（原生分辨率）', enLabel: 'High (Native)', pixelLimit: 2560 * 1440, minDpr: 1, maxDpr: 2, shadow: 4096, tick: 3, anisotropy: 16,
     composite: true, ao: { scale: .6 }, reflection: { scale: .5, cap: 1920, samples: 2 } },
-  balanced: { label: '均衡', pixelLimit: 1708 * 960, minDpr: 1, maxDpr: 1.25, shadow: 2048, tick: 5, anisotropy: 8,
+  balanced: { label: '均衡', enLabel: 'Balanced', pixelLimit: 1708 * 960, minDpr: 1, maxDpr: 1.25, shadow: 2048, tick: 5, anisotropy: 8,
     composite: false, ao: null, reflection: { scale: .45, cap: 480, samples: 0 } },
-  fast: { label: '流畅', pixelLimit: 1280 * 720, minDpr: 1, maxDpr: 1, shadow: 1024, tick: 8, anisotropy: 4,
+  fast: { label: '流畅', enLabel: 'Fast', pixelLimit: 1280 * 720, minDpr: 1, maxDpr: 1, shadow: 1024, tick: 8, anisotropy: 4,
     composite: false, ao: null, reflection: null },
 });
 export const QUALITY_IDS = Object.freeze(['auto', ...Object.keys(QUALITY_PRESETS)]);
+
+// Custom world shaders keep their extra samplers outside the standard material slots.
+const textureSlots = ['map', 'normalMap', 'roughnessMap', 'metalnessMap', 'bumpMap', 'emissiveMap', 'aoMap'];
+export function applyAnisotropy(root, limit, hardwareLimit) {
+  if (!root || !hardwareLimit) return;
+  const target = Math.min(hardwareLimit, limit);
+  const seen = new Set();
+  function update(texture) {
+    if (!texture?.isTexture || texture.anisotropy === target) return;
+    texture.anisotropy = target;
+    texture.needsUpdate = true;
+  }
+  root.traverse(object => {
+    if (!object.material) return;
+    for (const material of Array.isArray(object.material) ? object.material : [object.material]) {
+      if (!material || seen.has(material)) continue;
+      seen.add(material);
+      for (const slot of textureSlots) update(material[slot]);
+      const extra = material.userData?.anisoTextures;
+      if (Array.isArray(extra)) extra.forEach(update);
+    }
+  });
+}
 
 // Drain changes in one chain so boot waits for the latest preset. Recheck after each
 // asynchronous batch: entering play defers unfinished work until the next pause/results.

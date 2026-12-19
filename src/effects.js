@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { SKIN_LUMINOUS_PALETTES } from './weapon-fx.js';
+import { createKillFinisherSystem } from './kill-fx.js';
 
 const HIT_MIST_LIFE = 0.28;
 const SNIPER_TRAIL_POOL_SIZE = 6;
@@ -82,9 +83,10 @@ function hitMistTexture() {
 }
 
 // Fixed-size pools keep firing and impacts allocation-light even under load.
-export function createEffects(scene, { reference = false } = {}) {
+export function createEffects(scene, { reference = false, killFxQuality = 'full' } = {}) {
   const group = new THREE.Group();
   scene.add(group);
+  const killFinishers = createKillFinisherSystem(group, { quality: killFxQuality });
   const dummy = new THREE.Object3D();
   const up = new THREE.Vector3(0, 1, 0);
   const forward = new THREE.Vector3(0, 0, 1);
@@ -464,8 +466,9 @@ export function createEffects(scene, { reference = false } = {}) {
     draw(casings, item, size, size, size);
   }
 
-  function update(dt) {
+  function update(dt, cameraPosition) {
     if (!(dt > 0)) return;
+    killFinishers.update(dt, cameraPosition);
     for (const mist of hitMist) {
       if (!mist.cloud.visible) continue;
       mist.age += dt;
@@ -537,6 +540,7 @@ export function createEffects(scene, { reference = false } = {}) {
   }
 
   function reset() {
+    killFinishers.clear();
     for (const mist of hitMist) mist.cloud.visible = false;
     nextMist = 0;
     for (const slot of sniperTrails) {
@@ -562,6 +566,7 @@ export function createEffects(scene, { reference = false } = {}) {
 
   function dispose() {
     reset();
+    killFinishers.dispose();
     vaporGeo.dispose();
     coreGeo.dispose();
     shockRingGeo.dispose();
@@ -582,6 +587,8 @@ export function createEffects(scene, { reference = false } = {}) {
 
   const trail = sniperTrails[0];
   const warmupMeshes = [tracers.mesh, dust.mesh, chips.mesh, casings.mesh, decals.mesh, hitMist[0].cloud,
-    ...trail.beamGroup.children, ...trail.shockRings.map(ring => ring.mesh)];
-  return { tracer, impact, casing, spawnSniperTrail, update, reset, dispose, warmupMeshes };
+    ...trail.beamGroup.children, ...trail.shockRings.map(ring => ring.mesh), ...killFinishers.warmupMeshes];
+  return { tracer, impact, casing, spawnSniperTrail, update, reset, dispose, warmupMeshes,
+    spawnKillFinisher: killFinishers.trigger, setKillFxQuality: killFinishers.setQuality,
+    clearKillFinishers: killFinishers.clear };
 }

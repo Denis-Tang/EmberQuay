@@ -1,4 +1,5 @@
 import { DISTRICT_IDS } from '../src/districts.js';
+import { DEFAULT_BOT_COUNT, DEFAULT_BOT_DIFFICULTY, isBotCount, isBotDifficulty } from '../src/bot-gunner.js';
 import { createLanRoom } from './lan-room.mjs';
 
 // Wake early on Windows, where even a short timeout can take a 15.6 ms timer quantum.
@@ -30,9 +31,9 @@ export function createLanPump(rooms, now = () => performance.now()) {
 export async function createRoomCore({
   desktop = true, store, unicast = (socket, data) => socket.send(data),
   seconds = 300, winScore = 30, random = Math.random, loadWorld, makeMatch, matchOptions,
-  botCount = 6, reconnectMs = RECONNECT_MS,
+  botCount = DEFAULT_BOT_COUNT, botDifficulty = DEFAULT_BOT_DIFFICULTY, reconnectMs = RECONNECT_MS,
 } = {}) {
-  if (!Number.isInteger(botCount) || botCount < 0 || botCount > 6 || !Number.isFinite(reconnectMs) || reconnectMs < 0) {
+  if (!isBotCount(botCount) || !isBotDifficulty(botDifficulty) || !Number.isFinite(reconnectMs) || reconnectMs < 0) {
     throw new RangeError('Invalid room options');
   }
   loadWorld ??= (await import('./lan-world.mjs')).loadLanWorld;
@@ -47,7 +48,7 @@ export async function createRoomCore({
   const send = (socket, message) => unicast(socket, JSON.stringify(message));
   const ids = desktop ? ['1'] : ['1', '2'];
   const rooms = new Map(ids.map(id => [id, createLanRoom({ id, worlds, seconds, winScore, random,
-    makeMatch, matchOptions, botCount, reconnectMs, unicast, send, changed, desktop, store })]));
+    makeMatch, matchOptions, botCount, botDifficulty, reconnectMs, unicast, send, changed, desktop, store })]));
   const pumpRooms = createLanPump(rooms);
   let closed, timer, timerWakeAt;
   function pump() {

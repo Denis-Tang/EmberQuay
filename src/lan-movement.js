@@ -1,10 +1,10 @@
 // Movement rules shared by the LAN server (server/match.mjs) and client-side prediction.
 // Both sides must run exactly this code with the same SUBSTEP so a replay of the same
 // inputs from the same authoritative state lands on the same position.
-import {stepPlayer} from './player-collision.js';
+import {stepPlayer, JUMP_SPEED} from './player-collision.js';
 import {scopeLocked, sniperEdges, stepSniperScope} from './sniper-scope.js';
 
-// Version 4 adds pistol fire taps and a fourth magazine in match snapshots.
+// Version 4 keeps v3 substep shot timing and adds pistol taps and a fourth snapshot magazine.
 export const LAN_INPUT_PROTOCOL = 4;
 export const BUTTONS = ['forward', 'back', 'left', 'right', 'jump', 'crouch', 'sprint', 'fire', 'aim', 'reload'];
 const optionalButtons = ['heavy', 'active', 'aimTap', 'fireTap', 'autoRezoom'];
@@ -56,7 +56,7 @@ export function beginReload(p) {
 }
 
 /** Horizontal steering, aim/sprint flags, jump impulse and the collision step. */
-export function moveActor(world, p, dt, c, edges) {
+export function moveActor(world, p, dt, c, edges, yawDelta = 0) {
   let ahead = Number(c?.forward ?? false) - Number(c?.back ?? false);
   let across = Number(c?.right ?? false) - Number(c?.left ?? false);
   const n = Math.hypot(ahead, across);
@@ -65,14 +65,22 @@ export function moveActor(world, p, dt, c, edges) {
   if (p.weapon !== 'sniper') {
     p.aim = Boolean(c?.aim && (p.weapon === 'rifle' || p.weapon === 'pistol') && !p.equipFor && !p.reloadFor);
   }
+  const wasSprinting = p.sprint;
   p.sprint = Boolean(c?.sprint && ahead > 0 && !low && !p.aim && !p.reloadFor && !c.fire && !c.heavy && !(edges & (FIRE | HEAVY)));
   const speed = (low ? (p.aim ? 1.76 : 2.32) : p.sprint ? 7.05 : p.aim ? 3.0 : 5.35) * (p.weapon === 'knife' ? 1.12 : 1);
   const s = Math.sin(p.yaw), cos = Math.cos(p.yaw);
   const response = n ? (p.grounded ? (crouch ? 22 : 17) : 4.4) : 22;
   const blend = 1 - Math.exp(-response*dt);
+  if (wasSprinting && p.sprint && p.grounded && !(edges & JUMP) && !across && Math.abs(yawDelta) > Math.PI*dt) {
+    const back = p.vx*s + p.vz*cos;
+    if (back > 0 && back + (-speed-back)*blend > 0) {
+      const side = (p.vx*cos - p.vz*s)*Math.max(0, 1-back/speed);
+      p.vx = side*cos; p.vz = -side*s;
+    }
+  }
   p.vx += ((across*cos - ahead*s)*speed - p.vx)*blend;
   p.vz += ((-across*s - ahead*cos)*speed - p.vz)*blend;
-  if ((edges & JUMP) && p.grounded) { p.vy = 5.51; p.grounded = false; }
+  if ((edges & JUMP) && p.grounded) { p.vy = JUMP_SPEED; p.grounded = false; }
   stepPlayer(world, p, dt, crouch);
 }
 
@@ -82,6 +90,7 @@ export function moveActor(world, p, dt, c, edges) {
  * {ammo, reserve}; a missing entry simply cannot reload.
  */
 export function stepMovement(world, p, dt, c, edges) {
+  const oldYaw = p.yaw;
   const aimTap = Boolean(edges & SCOPE);
   const lockedAtPress = aimTap && scopeLocked(p.equipFor, p.reloadFor, p.loadout.sniper?.cooldown);
   p.equipFor = p.equipFor > dt+EPS ? p.equipFor-dt : 0;
@@ -116,6 +125,6 @@ export function stepMovement(world, p, dt, c, edges) {
     p.aim = scope.aiming;
     p.rezoom = scope.rezoom;
   }
-  moveActor(world, p, dt, c, edges);
+  moveActor(world, p, dt, c, edges, yawAngle(p.yaw-oldYaw));
   return scope;
 }

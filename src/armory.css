@@ -375,6 +375,7 @@ body[data-lighting="harbor"] .armory-seg-btn.is-active {
   letter-spacing: 0.05em;
   color: var(--arm-ink);
   order: -1;
+  white-space: nowrap;
 }
 
 .armory-section-head h2 small {
@@ -388,6 +389,7 @@ body[data-lighting="harbor"] .armory-seg-btn.is-active {
   letter-spacing: 0.14em;
   color: var(--arm-muted);
   opacity: 0.78;
+  white-space: nowrap;
 }
 
 /* Category 2x2 Grid */
@@ -442,6 +444,47 @@ body[data-lighting="harbor"] .armory-cat-btn.is-active {
 
 .armory-cat-btn.is-active .cat-code {
   color: var(--arm-accent);
+}
+
+.armory-cat-btn.armory-cat-featured {
+  grid-column: 1 / -1;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 9px 11px;
+  border-color: rgba(132, 214, 242, 0.20);
+  background: linear-gradient(135deg, rgba(66, 232, 255, 0.07), rgba(255, 255, 255, 0.03));
+}
+
+body[data-lighting="harbor"] .armory-cat-btn.armory-cat-featured {
+  border-color: rgba(244, 196, 146, 0.24);
+  background: linear-gradient(135deg, rgba(244, 173, 104, 0.08), rgba(255, 255, 255, 0.03));
+}
+
+.armory-cat-btn.armory-cat-featured .cat-main {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+}
+
+.armory-cat-btn.armory-cat-featured .cat-badge {
+  padding: 3px 7px;
+  border-radius: 5px;
+  border: 1px solid rgba(132, 214, 242, 0.24);
+  background: rgba(6, 12, 20, 0.52);
+  font: 650 10px/1 var(--arm-font-mono), var(--arm-font-body);
+  letter-spacing: 0.06em;
+  color: var(--arm-muted);
+  white-space: nowrap;
+  transition: color 0.16s ease, border-color 0.16s ease, background 0.16s ease;
+}
+
+.armory-cat-btn.armory-cat-featured.is-active .cat-badge {
+  color: var(--arm-accent);
+  border-color: var(--arm-stroke-strong);
+  background: var(--arm-accent-soft);
 }
 
 /* Preset Row */

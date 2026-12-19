@@ -1,0 +1,110 @@
+{
+  "1.4.1": {
+    "zh": {
+      "title": "画面更稳，什么时候更新由你选",
+      "items": ["跑动时镜头晃得更少，转身看路更轻松。", "游戏和桌面菜单都能切换中文和英文。", "大厅能看版本说明、手动检查更新，也能关掉自动下载和退出时安装。"],
+      "thanks": "谢谢你告诉我们哪里玩着不舒服，祝你和朋友玩得尽兴！"
+    },
+    "en": {
+      "title": "A steadier view and updates on your terms",
+      "items": ["The camera moves less as you run, making it easier to look around.", "Switch between English and Chinese in the game and desktop menus.", "Read the lobby notes, check for updates or turn off automatic downloads and installs on exit."],
+      "thanks": "Thanks for telling us what felt uncomfortable. Have fun with your friends!"
+    }
+  },
+  "1.4.0": {
+    "zh": {
+      "title": "今天想怎么打，由你来选",
+      "items": ["电脑对手有三档难度，调到零人就能和朋友单挑。", "六张地图都有了新地标，和朋友约个碰头的地方更容易了。", "在大厅换好喜欢的造型，再和朋友一起出发。"],
+      "thanks": "谢谢你来余烬港，祝你和朋友玩得开心！"
+    },
+    "en": {
+      "title": "Play your way",
+      "items": ["Pick one of three bot difficulties or turn bots off for a duel with a friend.", "New landmarks on all six maps make it easier to call out locations.", "Choose your look in the lobby before you head out."],
+      "thanks": "Thanks for joining us at Ember Quay. Have fun out there!"
+    }
+  },
+  "1.4.1-preview.9": {
+    "zh": {
+      "title": "蝴蝶刀挥起来更有劲了",
+      "items": ["轻击先斜劈，再从右往左大幅横扫。停一下再出刀，就从斜劈开始。", "重击会先反握再向下刺，收刀时刀柄不再甩出去。", "这次只调整动作，攻速和伤害不变。"],
+      "thanks": "谢谢你陪我们一刀一刀地调手感，快去试试新连招吧！"
+    },
+    "en": {
+      "title": "Give the butterfly knife a swing",
+      "items": ["Light attacks cut diagonally, then sweep right to left. Pause to restart the combo.", "Heavy attacks use a reverse grip to strike down. Both handles stay together as you recover.", "Attack speed and damage are unchanged."],
+      "thanks": "Thanks for helping us tune each swing. Give the new combo a try!"
+    }
+  },
+  "1.4.1-preview.8": {
+    "zh": {
+      "title": "抬头看风扇，画面更稳了",
+      "items": ["修复了在夜汐机厅转动视角时，北侧大风扇叶片后方的闪烁。"],
+      "thanks": "谢谢你把闪烁的位置拍给我们，祝你玩得开心！"
+    },
+    "en": {
+      "title": "A steadier view of the turbine",
+      "items": ["Fixed flickering behind the north turbine blades in Tideworks when you turn the camera."],
+      "thanks": "Thanks for showing us where the flicker was. Enjoy the next round!"
+    }
+  },
+  "1.4.1-preview.7": {
+    "zh": {
+      "title": "弧光下城试点，箱顶多一条路",
+      "items": ["围墙灯光柔和地向下铺开，远处贴墙的对手更容易看清。", "西北角从矮箱起跳后下蹲，就能跳上高箱。西南配电台上的设备能挡人和子弹。", "修复了贴着挑檐起跳时穿进建筑的问题。高处偶尔能看到蒸汽和电弧。", "联机前请和朋友更新到同一体验版。"],
+      "thanks": "欢迎告诉我们，哪里看不清，哪一步跳起来不顺手。"
+    },
+    "en": {
+      "title": "Arc Undercity playtest brings a new crate jump",
+      "items": ["Soft perimeter lights help you spot distant opponents along the walls.", "Crouch-jump between the northwest crates. Use the southwest power equipment for cover.", "Fixed clipping under ledges. Look up for occasional wisps of steam and small sparks.", "Update to the same preview as your friends before playing together."],
+      "thanks": "Thanks for letting us know where visibility or jumps still feel off."
+    }
+  },
+  "1.4.1-preview.6": {
+    "zh": {
+      "title": "转身时，刀柄上的亮点少闪了",
+      "items": ["转动视角或检视蝴蝶刀时，刀柄上的细小亮点不再那么晃眼。", "步枪和狙击枪的握把、弹匣，还有手套护腕上的反光也更稳了。"],
+      "thanks": "谢谢你帮我们找到这些小闪点，祝你玩得尽兴！"
+    },
+    "en": {
+      "title": "Less sparkle on your butterfly knife",
+      "items": ["Tiny highlights on the handle flicker less when you turn or inspect your butterfly knife.", "Reflections on rifle and sniper grips, magazines and glove cuffs are steadier too."],
+      "thanks": "Thanks for spotting those little flashes. Enjoy your next match!"
+    }
+  },
+  "1.4.1-preview.5": {
+    "zh": {
+      "title": "转身时，墙面纹理更稳了",
+      "items": ["修复了弧光下城和夜汐机厅转动视角时，墙面水渍、颗粒和接缝跳动的问题。"],
+      "thanks": "谢谢你们拍下问题画面，帮我们找到了原因！"
+    },
+    "en": {
+      "title": "Steadier walls as you turn",
+      "items": ["Fixed stains, grain and seams shifting on walls as you turn in Arc Undercity and Tideworks."],
+      "thanks": "Thanks for sharing footage that helped us track this down!"
+    }
+  },
+  "1.4.1-preview.4": {
+    "zh": {
+      "title": "雨夜下城见，还是机厅桥上见？",
+      "items": ["弧光夜市变成了弧光下城。穿过变电站绕后，或连跳两级抢下检修台。", "夜汐枢纽变成了夜汐机厅。涡轮下方有两条路，跳上步桥或从桥底突袭。", "撤掉了柱子上的广告，把亮灯移到高处，让对手的轮廓更清楚。", "和朋友联机前，记得一起更新到这一版。"],
+      "thanks": "谢谢你来试新地图，祝你在下个转角抢到先手！"
+    },
+    "en": {
+      "title": "Meet in the rain or on the turbine bridge?",
+      "items": ["Arc Market is now Arc Undercity. Flank through a substation or jump twice to take the service deck.", "Night Tide is now Tideworks. Climb the bridge beneath the turbine or ambush rivals from below.", "We removed the pillar ads and raised the bright lights to help opponents stand out.", "Update together before joining a LAN match with friends."],
+      "thanks": "Thanks for trying the new maps. Enjoy the hunt around the next corner!"
+    }
+  },
+  "1.4.1-preview.3": {
+    "zh": {
+      "title": "什么时候更新，你说了算",
+      "items": ["大厅里能看这次改了什么，也能随时检查更新。", "想留在当前版本？关掉自动更新，就不会自动下载或在退出时安装。", "改主意了？手动下载一次就好，不用重新打开自动更新。"],
+      "thanks": "谢谢你来试玩，先和朋友尽兴玩完这一局吧！"
+    },
+    "en": {
+      "title": "Update on your own time",
+      "items": ["See what’s new and check for updates right in the lobby.", "Turn off automatic updates to stop background downloads and installs on exit.", "Changed your mind? Download once without turning automatic updates back on."],
+      "thanks": "Thanks for trying the preview. Enjoy your match with friends!"
+    }
+  }
+}

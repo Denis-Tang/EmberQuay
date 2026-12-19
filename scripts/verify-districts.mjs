@@ -56,7 +56,8 @@ try {
     assert.deepEqual(errors, []);
     assert.ok(await page.evaluate(()=>window.__ember?.snapshot().ready), id+' failed to finish loading');
     await checkPicker('start', id);
-    assert.equal(await page.getByTestId('lan-entry').getAttribute('href'), '/?lan=1&map=' + id);
+    assert.ok(await page.getByTestId('web-lan-info').isVisible());
+    assert.equal(await page.locator('a[href*="/?lan=1"]').count(), 0);
     const world = await loadLanWorld(id);
     const live = await page.evaluate(async () => {
       const {layoutVersion} = await import('/src/lan-world.js');

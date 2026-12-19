@@ -29,7 +29,7 @@ export function inView(p,q,wide=false) {
   const depth=ahead*Math.cos(p.pitch)+y*Math.sin(p.pitch);
   if (depth<=0) return false;
   const up=y*Math.cos(p.pitch)-ahead*Math.sin(p.pitch);
-  const half=depth*Math.tan(gameplayFov(p.weapon,ads,p.sprint)*Math.PI/360);
+  const half=depth*Math.tan(gameplayFov(p.weapon,ads)*Math.PI/360);
   if (p.weapon==='sniper' && p.aim && ads>SCOPE_VISIBLE_AT) return Math.hypot(side,up)<=scopeFraction*half;
   return Math.abs(up)<=half && Math.abs(side)<=half*16/9;
 }

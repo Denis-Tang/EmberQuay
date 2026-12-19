@@ -1,4 +1,7 @@
 import * as THREE from 'three';
+import { createAudio } from './audio.js';
+import { bindMenuAudio } from './action-audio.js';
+import { loadSettings } from './controls.js';
 import { createKnifeViewmodel } from './knife-viewmodel.js';
 import { createPistolShowcase } from './pistol-showcase.js';
 import { LAN_WEAPONS } from './lan-movement.js';
@@ -7,60 +10,67 @@ import { createArticulatedHand, HAND_POSES, lerpHandPose } from './viewmodel-han
 import {
   STYLE_CATALOG,
   STYLE_PRESETS,
-  getStyleMeta,
   loadStyles,
+  localizedStyleMeta,
+  localizedStylePresetName,
   normalizeStyles,
   saveStyles,
 } from './viewmodel-styles.js';
-import { SCOPE_META, createScopeOverlay } from './scope-designs.js';
+import { SCOPE_META, createScopeOverlay, localizedScopeName } from './scope-designs.js';
+import { disposeObject3D } from './weapon-fx.js';
+import { createBotModelKit } from './bot-model.js';
+import { getLocale, onLocaleChange, setLocale, syncDesktopLocale, t } from './i18n.js';
 
 const { clamp, damp } = THREE.MathUtils;
 
-const CATEGORY_LABELS = {
-  knife: '蝴蝶刀',
-  pistol: '副武器 · 手枪',
-  rifle: '未来步枪',
-  sniper: '未来狙击枪',
-  hands: '双手特写',
-};
+const CATEGORY_IDS = ['knife', 'rifle', 'sniper', 'pistol', 'hands', 'character'];
+const categoryLabel = (cat) => t(`armory.cat.${cat}`);
 
 const ORBIT_PRESETS = {
-  knife:  { yaw: -0.46, pitch: 0.22, dist: 0.64, minDist: 0.28, maxDist: 1.40, pedestalY: -0.34 },
-  pistol: { yaw: -1.27, pitch: 0.16, dist: 0.40, minDist: 0.16, maxDist: 1.10, pedestalY: -0.19 },
-  rifle:  { yaw: -0.96, pitch: 0.16, dist: 1.48, minDist: 0.58, maxDist: 2.90, pedestalY: -0.44 },
-  sniper: { yaw: -1.04, pitch: 0.14, dist: 2.08, minDist: 0.78, maxDist: 3.60, pedestalY: -0.50 },
-  hands:  { yaw:  0.00, pitch: 0.24, dist: 0.62, minDist: 0.30, maxDist: 1.35, pedestalY: -0.32 },
+  knife:     { yaw: -0.46, pitch: 0.22, dist: 0.64, minDist: 0.28, maxDist: 1.40, pedestalY: -0.34 },
+  rifle:     { yaw: -0.96, pitch: 0.16, dist: 1.48, minDist: 0.58, maxDist: 2.90, pedestalY: -0.44 },
+  sniper:    { yaw: -1.04, pitch: 0.14, dist: 2.08, minDist: 0.78, maxDist: 3.60, pedestalY: -0.50 },
+  pistol:    { yaw: -1.27, pitch: 0.16, dist: 0.40, minDist: 0.16, maxDist: 1.10, pedestalY: -0.19 },
+  hands:     { yaw:  0.00, pitch: 0.24, dist: 0.62, minDist: 0.30, maxDist: 1.35, pedestalY: -0.32 },
+  character: { yaw:  0.42, pitch: 0.12, dist: 3.25, minDist: 1.15, maxDist: 4.80, pedestalY: -0.92 },
 };
 
 const gunActions = [
-  { id: 'fire', label: '开火光效', key: '左键/Space' },
-  { id: 'aim', label: '瞄准姿态', key: '右键/V', toggle: true },
-  { id: 'reload', label: '换弹动画', key: 'R' },
-  { id: 'inspect', label: '检视武器', key: 'F', toggle: true },
+  { id: 'fire', labelKey: 'armory.act.fire', keyKey: 'armory.key.lmbSpace' },
+  { id: 'aim', labelKey: 'armory.act.aim', keyKey: 'armory.key.rmbV', toggle: true },
+  { id: 'reload', labelKey: 'armory.act.reload', key: 'R' },
+  { id: 'inspect', labelKey: 'armory.act.inspectWeapon', key: 'F', toggle: true },
 ];
 
 const ACTION_CONFIG = {
   knife: [
-    { id: 'draw', label: '切刀甩出', key: '3' },
-    { id: 'inspect', label: '检视连续转刀', key: 'F', toggle: true },
-    { id: 'slash', label: '轻挥连击', key: '左键/J' },
-    { id: 'heavy', label: '爆发重刺', key: '右键/K' },
+    { id: 'draw', labelKey: 'armory.act.draw', key: '3' },
+    { id: 'inspect', labelKey: 'armory.act.inspectKnife', key: 'F', toggle: true },
+    { id: 'slash', labelKey: 'armory.act.slash', keyKey: 'armory.key.lmbJ' },
+    { id: 'heavy', labelKey: 'armory.act.heavy', keyKey: 'armory.key.rmbK' },
   ],
   rifle: gunActions,
   pistol: gunActions,
   sniper: [
-    { id: 'scope', label: '开镜效果预览', key: '右键/Z', toggle: true, featured: true },
-    { id: 'fire', label: '开火光效', key: '左键/Space' },
-    { id: 'aim', label: '举枪姿态', key: 'V', toggle: true },
-    { id: 'reload', label: '换弹动画', key: 'R' },
-    { id: 'inspect', label: '检视武器', key: 'F', toggle: true },
+    { id: 'scope', labelKey: 'armory.act.scope', keyKey: 'armory.key.rmbZ', toggle: true, featured: true },
+    { id: 'fire', labelKey: 'armory.act.fire', keyKey: 'armory.key.lmbSpace' },
+    { id: 'aim', labelKey: 'armory.act.aimSniper', key: 'V', toggle: true },
+    { id: 'reload', labelKey: 'armory.act.reload', key: 'R' },
+    { id: 'inspect', labelKey: 'armory.act.inspectWeapon', key: 'F', toggle: true },
   ],
   hands: [
-    { id: 'pose:relaxed', label: '自然备战', key: '1', pose: 'relaxed' },
-    { id: 'pose:knifeGrip', label: '握刀手势', key: '2', pose: 'knifeGrip' },
-    { id: 'pose:knifePinch', label: '甩刀张指', key: '3', pose: 'knifePinch' },
-    { id: 'pose:knifeSplay', label: '转刀舒展', key: '4', pose: 'knifeSplay' },
-    { id: 'pose:gunRight', label: '持枪握姿', key: '5', pose: 'gunRight' },
+    { id: 'pose:relaxed', labelKey: 'armory.act.poseRelaxed', key: '1', pose: 'relaxed' },
+    { id: 'pose:knifeGrip', labelKey: 'armory.act.poseKnifeGrip', key: '2', pose: 'knifeGrip' },
+    { id: 'pose:knifePinch', labelKey: 'armory.act.poseKnifePinch', key: '3', pose: 'knifePinch' },
+    { id: 'pose:knifeSplay', labelKey: 'armory.act.poseKnifeSplay', key: '4', pose: 'knifeSplay' },
+    { id: 'pose:gunRight', labelKey: 'armory.act.poseGunRight', key: '5', pose: 'gunRight' },
+  ],
+  character: [
+    { id: 'pose:ready', labelKey: 'armory.act.charReady', key: '1', pose: 'ready' },
+    { id: 'pose:aim', labelKey: 'armory.act.charAim', key: '2', pose: 'aim' },
+    { id: 'pose:run', labelKey: 'armory.act.charRun', key: '3', pose: 'run' },
+    { id: 'pose:crouch', labelKey: 'armory.act.charCrouch', key: '4', pose: 'crouch' },
+    { id: 'pose:knife', labelKey: 'armory.act.charKnife', key: '5', pose: 'knife' },
   ],
 };
 
@@ -399,13 +409,12 @@ function createHandsShowcase(initialStyle) {
   }
 
   function rebuild(style) {
-    if (leftHand) {
-      rig.remove(leftHand.root);
-      rig.remove(leftHand.sleeve);
-    }
-    if (rightHand) {
-      rig.remove(rightHand.root);
-      rig.remove(rightHand.sleeve);
+    for (const old of [leftHand, rightHand]) {
+      if (!old) continue;
+      rig.remove(old.root);
+      rig.remove(old.sleeve);
+      disposeObject3D(old.root);
+      disposeObject3D(old.sleeve);
     }
     currentStyle = style;
     leftHand = createArticulatedHand({ side: 'left', style, clock, sleeveParent: rig });
@@ -504,11 +513,220 @@ function createHandsShowcase(initialStyle) {
 }
 
 // ---------------------------------------------------------------------------
+// Dedicated Full-Body Character Showcase Rig (tactical / luminous / shadow)
+// ---------------------------------------------------------------------------
+function createCharacterShowcase(initialStyle) {
+  const scene = new THREE.Scene();
+  const camera = new THREE.PerspectiveCamera(40, 16 / 9, 0.04, 40);
+  camera.position.set(1.05, 0.24, 2.52);
+  camera.lookAt(0, -0.02, 0);
+
+  const characterGroup = new THREE.Group();
+  characterGroup.name = 'CharacterShowcaseRig';
+  characterGroup.position.set(0, ORBIT_PRESETS.character.pedestalY, 0);
+  scene.add(characterGroup);
+
+  // Soft studio contact shadow right beneath boots on the turntable pedestal.
+  const shadowGeo = new THREE.PlaneGeometry(1.18, 1.18);
+  const shadowMat = new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    uniforms: { uOpacity: { value: 0.46 } },
+    vertexShader: `
+      varying vec2 vUv;
+      void main() {
+        vUv = uv * 2.0 - 1.0;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: `
+      varying vec2 vUv;
+      uniform float uOpacity;
+      void main() {
+        float r2 = dot(vUv, vUv);
+        float a = exp(-r2 * 4.4) * smoothstep(1.0, 0.28, sqrt(r2)) * uOpacity;
+        gl_FragColor = vec4(0.015, 0.022, 0.036, a);
+      }
+    `,
+  });
+  const contactShadow = new THREE.Mesh(shadowGeo, shadowMat);
+  contactShadow.rotation.x = -Math.PI / 2;
+  contactShadow.position.y = 0.002;
+  characterGroup.add(contactShadow);
+
+  // Studio 5-light setup synchronized with Night Tide / Ember Quay lighting.
+  const hemi = new THREE.HemisphereLight(0xd4ebff, 0x3a4558, 1.38);
+  const keyLight = new THREE.DirectionalLight(0xfff0dc, 2.25);
+  keyLight.position.set(-2.4, 4.2, 3.2);
+  const rimCool = new THREE.DirectionalLight(0x52dcff, 1.55);
+  rimCool.position.set(2.8, 2.2, -2.4);
+  const rimWarm = new THREE.DirectionalLight(0xff729a, 0.92);
+  rimWarm.position.set(-2.6, 1.4, -2.2);
+  const frontFill = new THREE.DirectionalLight(0xc2dcff, 0.56);
+  frontFill.position.set(1.2, 1.6, 3.1);
+  scene.add(hemi, keyLight, rimCool, rimWarm, frontFill);
+
+  const kit = createBotModelKit();
+  const ARCHETYPE_SLOTS = [
+    { id: 'tactical', index: 0 },
+    { id: 'luminous', index: 1 },
+    { id: 'shadow', index: 2 },
+  ];
+  const rigs = new Map();
+  let currentStyle = ARCHETYPE_SLOTS.some((s) => s.id === initialStyle) ? initialStyle : 'tactical';
+
+  for (const slot of ARCHETYPE_SLOTS) {
+    const model = kit.create(slot.index, { remote: true, archetype: slot.id });
+    model.root.visible = slot.id === currentStyle;
+    characterGroup.add(model.root);
+    rigs.set(slot.id, model);
+  }
+
+  const POSE_TARGETS = {
+    ready:  { gait: 0.0,  aim: 0.0,  crouch: 0.0, pitch: 0.02, weapon: 'rifle' },
+    aim:    { gait: 0.0,  aim: 1.0,  crouch: 0.0, pitch: 0.04, weapon: 'rifle' },
+    run:    { gait: 1.0,  aim: 0.0,  crouch: 0.0, pitch: 0.00, weapon: 'rifle' },
+    crouch: { gait: 0.0,  aim: 0.35, crouch: 1.0, pitch: 0.02, weapon: 'rifle' },
+    knife:  { gait: 0.08, aim: 0.0,  crouch: 0.0, pitch: 0.02, weapon: 'knife' },
+  };
+
+  let activePoseKey = 'ready';
+  let clock = 0;
+  let stride = 0;
+  let curGait = 0;
+  let curAim = 0;
+  let curCrouch = 0;
+  let curPitch = 0.02;
+  let curSlash = 0;
+
+  function applyPoseTo(model) {
+    if (!model) return;
+    const target = POSE_TARGETS[activePoseKey] ?? POSE_TARGETS.ready;
+    model.pose({
+      stride,
+      gait: curGait,
+      aim: curAim,
+      pitch: curPitch,
+      crouch: curCrouch,
+      idle: clock * 1.45,
+      weapon: target.weapon,
+      slash: curSlash,
+      motion: false,
+    });
+  }
+
+  function setStyle(style) {
+    const next = rigs.has(style) ? style : 'tactical';
+    currentStyle = next;
+    for (const [id, model] of rigs) {
+      model.root.visible = id === next;
+    }
+    applyPoseTo(rigs.get(next));
+  }
+
+  function setPose(poseKey, { snap = false } = {}) {
+    if (!POSE_TARGETS[poseKey]) return;
+    activePoseKey = poseKey;
+    if (snap) {
+      const target = POSE_TARGETS[poseKey];
+      curGait = target.gait;
+      curAim = target.aim;
+      curCrouch = target.crouch;
+      curPitch = target.pitch;
+      curSlash = poseKey === 'knife' ? 0.55 : 0;
+      if (poseKey === 'run') stride = 0.85;
+      applyPoseTo(rigs.get(currentStyle));
+    }
+  }
+
+  function setLighting(mode) {
+    const cyber = mode !== 'harbor';
+    hemi.color.setHex(cyber ? 0xd4ebff : 0xf6f0e6);
+    hemi.groundColor.setHex(cyber ? 0x3a4558 : 0x8c7b68);
+    hemi.intensity = cyber ? 1.38 : 1.66;
+    keyLight.color.setHex(cyber ? 0xfff0dc : 0xffe8c6);
+    keyLight.intensity = cyber ? 2.25 : 2.65;
+    rimCool.color.setHex(cyber ? 0x52dcff : 0xb8d8f4);
+    rimCool.intensity = cyber ? 1.55 : 1.15;
+    rimWarm.color.setHex(cyber ? 0xff729a : 0xffcf96);
+    rimWarm.intensity = cyber ? 0.92 : 0.72;
+    frontFill.color.setHex(cyber ? 0xc2dcff : 0xfff4e6);
+    frontFill.intensity = cyber ? 0.56 : 0.62;
+    shadowMat.uniforms.uOpacity.value = cyber ? 0.48 : 0.36;
+  }
+
+  function resize(aspect) {
+    if (!Number.isFinite(aspect) || aspect <= 0) return;
+    camera.aspect = aspect;
+    camera.updateProjectionMatrix();
+  }
+
+  function update(dt, { parallaxX = 0, parallaxY = 0, isOrbit = true } = {}) {
+    clock = (clock + dt) % 120;
+    const target = POSE_TARGETS[activePoseKey] ?? POSE_TARGETS.ready;
+    curGait = damp(curGait, target.gait, 8.5, dt);
+    curAim = damp(curAim, target.aim, 9.0, dt);
+    curCrouch = damp(curCrouch, target.crouch, 9.0, dt);
+    curPitch = damp(curPitch, target.pitch, 9.0, dt);
+
+    const targetSlash = activePoseKey === 'knife'
+      ? 0.28 + 0.62 * Math.pow(0.5 + 0.5 * Math.sin(clock * 2.65 - 0.45), 1.55)
+      : 0;
+    curSlash = damp(curSlash, targetSlash, 10.0, dt);
+
+    if (activePoseKey === 'run') {
+      stride = (stride + dt * 7.8) % (Math.PI * 2);
+    } else if (curGait < 0.01) {
+      stride = 0;
+    }
+
+    applyPoseTo(rigs.get(currentStyle));
+
+    if (!isOrbit) {
+      const targetX = 1.05 + parallaxX * 0.22;
+      const targetY = 0.24 - parallaxY * 0.14 - curCrouch * 0.18;
+      camera.position.x = damp(camera.position.x, targetX, 6.5, dt);
+      camera.position.y = damp(camera.position.y, targetY, 6.5, dt);
+      camera.position.z = damp(camera.position.z, 2.52, 6.5, dt);
+      camera.lookAt(0, -0.02 - curCrouch * 0.22, 0);
+    }
+  }
+
+  function dispose() {
+    kit.dispose();
+    shadowGeo.dispose();
+    shadowMat.dispose();
+  }
+
+  for (const model of rigs.values()) {
+    applyPoseTo(model);
+  }
+
+  return {
+    scene,
+    camera,
+    rig: characterGroup,
+    setStyle,
+    setPose,
+    getPose: () => activePoseKey,
+    getCrouch: () => curCrouch,
+    setLighting,
+    resize,
+    update,
+    dispose,
+  };
+}
+
+// ---------------------------------------------------------------------------
 // Main Armory Application Controller
 // ---------------------------------------------------------------------------
 function initArmory() {
   const canvas = document.getElementById('armory-canvas');
   if (!canvas) return;
+  const audio = createAudio();
+  audio.setVolume(loadSettings().volume);
+  audio.prepare();
+  bindMenuAudio(document, audio);
 
   const renderer = new THREE.WebGLRenderer({
     canvas,
@@ -532,9 +750,10 @@ function initArmory() {
   const pistol = params.get('pistol');
   if (paramCat === 'pistol' && STYLE_CATALOG.pistol.some(item => item.id === pistol)) styles.pistol = pistol;
 
+  const initialCategory = CATEGORY_IDS.includes(paramCat) ? paramCat : 'knife';
   const state = {
-    category: Object.hasOwn(CATEGORY_LABELS, paramCat) ? paramCat : 'knife',
-    viewMode: paramView === 'orbit' ? 'orbit' : 'fps',
+    category: initialCategory,
+    viewMode: paramView === 'orbit' || initialCategory === 'character' ? 'orbit' : 'fps',
     lighting: paramLight === 'harbor' ? 'harbor' : 'cyber',
     styles,
     aiming: false,
@@ -550,11 +769,12 @@ function initArmory() {
     gunInspectRemaining: 0,
     autoSpin: false,
     handPose: 'relaxed',
+    characterPose: 'ready',
     firingHeld: false,
     fireCooldown: 0,
   };
 
-  // Instantiate all showcase rigs using exact main-game viewmodel factories.
+  // Instantiate all showcase rigs using exact main-game viewmodel & character factories.
   const studio = createStudioBackdrop();
   const knifeVM = createKnifeViewmodel({ handStyle: state.styles.hand, knifeStyle: state.styles.knife });
   const rifleVM = createViewmodel('rifle', { handStyle: state.styles.hand, weaponStyle: state.styles.rifle });
@@ -568,7 +788,7 @@ function initArmory() {
   function syncFlow() {
     pistolVM.setFlowSpeed(flowPaused ? 0 : flowSpeed.valueAsNumber);
     flowRate.value = `${flowSpeed.value}×`;
-    flowToggle.textContent = flowPaused ? '继续流光' : '暂停流光';
+    flowToggle.textContent = t(flowPaused ? 'armory.pistol.flowResume' : 'armory.pistol.flowPause');
     flowToggle.setAttribute('aria-pressed', String(flowPaused));
   }
   flowToggle.addEventListener('click', () => { flowPaused = !flowPaused; syncFlow(); });
@@ -592,8 +812,12 @@ function initArmory() {
       else setShotSpeed(speed);
     });
   }
-  document.getElementById('pistol-fire').addEventListener('click', () => triggerAction('fire'));
+  document.getElementById('pistol-fire').addEventListener('click', event => {
+    if (event.isTrusted) audio.unlock();
+    triggerAction('fire');
+  });
   const handsShow = createHandsShowcase(state.styles.hand);
+  const characterShow = createCharacterShowcase(state.styles.hand);
 
   const orbitCamera = new THREE.PerspectiveCamera(40, 16 / 9, 0.02, 40);
   const orbit = {
@@ -603,6 +827,7 @@ function initArmory() {
     targetYaw: ORBIT_PRESETS[state.category].yaw,
     targetPitch: ORBIT_PRESETS[state.category].pitch,
     targetDist: ORBIT_PRESETS[state.category].dist,
+    overrideTargetY: null,
     dragging: false,
     lastX: 0,
     lastY: 0,
@@ -623,6 +848,8 @@ function initArmory() {
   const viewButtons = [...document.querySelectorAll('[data-view-mode]')];
   const lightingButtons = [...document.querySelectorAll('[data-lighting-mode]')];
   const presetContainer = document.getElementById('preset-buttons');
+  const handStyleKicker = document.getElementById('hand-style-kicker');
+  const handStyleHeading = document.getElementById('hand-style-heading');
   const handStyleList = document.getElementById('hand-style-list');
   const weaponStyleSection = document.getElementById('weapon-style-section');
   const weaponStyleHeading = document.getElementById('weapon-style-heading');
@@ -638,10 +865,13 @@ function initArmory() {
   const autoSpinBtn = document.getElementById('orbit-autospin-btn');
   const gripBtn = document.getElementById('orbit-grip-btn');
   let showGrip = params.get('grip') === '1';
+  function paintGrip() {
+    gripBtn.setAttribute('aria-pressed', String(showGrip));
+    gripBtn.textContent = t(showGrip ? 'armory.pistol.gripOff' : 'armory.pistol.gripOn');
+  }
   function setGrip(on) {
-    showGrip = on;
-    gripBtn.setAttribute('aria-pressed', String(on));
-    gripBtn.textContent = on ? '仅看枪身' : '查看握姿';
+    showGrip = Boolean(on);
+    paintGrip();
     if (state.category === 'pistol' && state.viewMode === 'orbit') resetOrbitToCategory(true);
   }
   gripBtn.addEventListener('click', () => setGrip(!showGrip));
@@ -674,6 +904,7 @@ function initArmory() {
     rifleVM.setLighting(state.lighting);
     sniperVM.setLighting(state.lighting);
     handsShow.setLighting(state.lighting);
+    characterShow.setLighting(state.lighting);
     for (const btn of lightingButtons) {
       btn.classList.toggle('is-active', btn.dataset.lightingMode === state.lighting);
     }
@@ -685,11 +916,13 @@ function initArmory() {
     sniperVM.setStyles({ hand: state.styles.hand, weapon: state.styles.sniper });
     pistolVM.setStyles(state.styles);
     handsShow.setStyle(state.styles.hand);
+    characterShow.setStyle(state.styles.hand);
     scopeOverlay?.setStyle(state.styles.sniper);
   }
 
   function setScopePreview(enabled, { silent = false } = {}) {
     const next = Boolean(enabled && state.category === 'sniper');
+    if (next !== state.scopePreview && !silent) audio.scope(next, true);
     if (next && state.viewMode === 'orbit') {
       setViewMode('fps');
     }
@@ -697,16 +930,14 @@ function initArmory() {
     document.body.dataset.scopePreview = String(next);
     if (next) {
       state.aiming = true;
-      state.reloading = false;
-      state.reloadElapsed = 0;
+      stopReload();
       state.gunInspectRemaining = 0;
       if (studio.fpsCamera.fov < 60 && state.scopeZoom < 0.05) {
         studio.fpsCamera.fov = 65;
         studio.fpsCamera.updateProjectionMatrix();
       }
       if (!silent) {
-        const meta = SCOPE_META[state.styles.sniper] ?? SCOPE_META.luminous;
-        showToast(`开镜预览：${meta.name} · 按 1/2/3 切换款式，左键试射`);
+        showToast(t('armory.scopePreviewToast', { name: localizedScopeName(state.styles.sniper) }));
       }
     } else {
       state.aiming = false;
@@ -721,6 +952,7 @@ function initArmory() {
     orbit.targetYaw = preset.yaw;
     orbit.targetPitch = preset.pitch;
     orbit.targetDist = preset.dist;
+    orbit.overrideTargetY = null;
     if (snap) {
       orbit.yaw = preset.yaw;
       orbit.pitch = preset.pitch;
@@ -747,22 +979,11 @@ function initArmory() {
       btn.classList.toggle('is-active', btn.dataset.viewMode === next);
     }
     handleResize();
-
-  // In popup windows opened from the game, "返回游戏" closes this showcase window and focuses the game
-  // instead of spawning a nested second copy of index.html inside the armory window.
-  const backLinkEl = document.querySelector('.armory-back-link');
-  backLinkEl?.addEventListener('click', (e) => {
-    if (window.opener && !window.opener.closed) {
-      e.preventDefault();
-      try { window.opener.focus?.(); } catch { /* ignore */ }
-      window.close();
-    }
-  });
     syncActionButtonStates();
   }
 
   function setCategory(cat) {
-    if (!CATEGORY_LABELS[cat]) return;
+    if (!CATEGORY_IDS.includes(cat)) return;
     state.category = cat;
     state.aiming = false;
     state.scopePreview = false;
@@ -773,8 +994,7 @@ function initArmory() {
       scopeOverlayEl.classList.remove('is-open');
     }
     scopeOverlay?.setVisible(false);
-    state.reloading = false;
-    state.reloadElapsed = 0;
+    stopReload();
     state.gunInspectRemaining = 0;
     state.firingHeld = false;
     document.body.dataset.category = cat;
@@ -794,9 +1014,17 @@ function initArmory() {
       guns[cat].reset();
     }
 
-    if (cat === 'pistol') setGrip(showGrip);
-    else if (state.viewMode === 'orbit') resetOrbitToCategory(true);
+    if (cat === 'character' && state.viewMode !== 'orbit') {
+      setViewMode('orbit');
+    } else if (state.viewMode === 'orbit') {
+      applyOrbitViewOffset(orbitCamera);
+      applyOrbitViewOffset(studio.orbitCamera);
+      orbitCamera.updateProjectionMatrix();
+      studio.orbitCamera.updateProjectionMatrix();
+      resetOrbitToCategory(true);
+    }
 
+    renderHandStylePicker();
     renderWeaponStylePicker();
     renderInfoCard();
     renderActionBar();
@@ -810,7 +1038,7 @@ function initArmory() {
       btn.type = 'button';
       btn.className = 'armory-preset-btn';
       btn.dataset.preset = preset.id;
-      btn.textContent = preset.name;
+      btn.textContent = localizedStylePresetName(preset);
       btn.addEventListener('click', () => {
         state.styles = normalizeStyles(preset.styles);
         applyStylesToModels();
@@ -841,7 +1069,8 @@ function initArmory() {
   function buildStyleList(container, categoryKey, selectedId, onSelect) {
     container.innerHTML = '';
     const items = STYLE_CATALOG[categoryKey] ?? [];
-    for (const item of items) {
+    for (const rawItem of items) {
+      const item = localizedStyleMeta(categoryKey, rawItem.id);
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = 'armory-style-btn';
@@ -861,7 +1090,12 @@ function initArmory() {
   }
 
   function renderHandStylePicker() {
-    buildStyleList(handStyleList, 'hand', state.styles.hand, (id) => {
+    const isChar = state.category === 'character';
+    if (handStyleKicker) handStyleKicker.textContent = isChar ? '03 // AGENT' : '03 // HANDS';
+    if (handStyleHeading) {
+      handStyleHeading.innerHTML = t(isChar ? 'armory.agentHeading' : 'armory.handsHeading');
+    }
+    buildStyleList(handStyleList, isChar ? 'character' : 'hand', state.styles.hand, (id) => {
       state.styles.hand = id;
       applyStylesToModels();
       renderHandStylePicker();
@@ -871,12 +1105,12 @@ function initArmory() {
   }
 
   function renderWeaponStylePicker() {
-    if (state.category === 'hands') {
+    if (state.category === 'hands' || state.category === 'character') {
       weaponStyleSection.hidden = true;
       return;
     }
     weaponStyleSection.hidden = false;
-    weaponStyleHeading.innerHTML = `${CATEGORY_LABELS[state.category]}外观 <small>(1/2/3)</small>`;
+    weaponStyleHeading.innerHTML = t('armory.weaponFinishHeading', { category: categoryLabel(state.category) });
     buildStyleList(weaponStyleList, state.category, state.styles[state.category], (id) => {
       state.styles[state.category] = id;
       applyStylesToModels();
@@ -887,23 +1121,33 @@ function initArmory() {
   }
 
   function renderInfoCard() {
-    const handMeta = getStyleMeta('hand', state.styles.hand);
-    if (state.category === 'hands') {
-      infoPrimaryTag.textContent = handMeta.tag;
-      infoHandTag.textContent = `方案 #${handMeta.index}`;
-      infoTitle.textContent = handMeta.name;
-      infoDesc.textContent = handMeta.desc;
-      infoHandNote.textContent = '当前处于双手特写模式：支持 5 种独立手势平滑过渡与 360° 审视。';
+    const handMeta = localizedStyleMeta('hand', state.styles.hand);
+    if (state.category === 'character') {
+      const charMeta = localizedStyleMeta('character', state.styles.hand);
+      infoPrimaryTag.textContent = charMeta.tag;
+      infoHandTag.textContent = t('armory.syncHandTag', { index: charMeta.index });
+      infoTitle.textContent = charMeta.name;
+      infoDesc.textContent = charMeta.desc;
+      infoHandNote.textContent = t('armory.agentNote', { hand: handMeta.name });
       return;
     }
-    const weaponMeta = getStyleMeta(state.category, state.styles[state.category]);
+    if (state.category === 'hands') {
+      const charMeta = localizedStyleMeta('character', state.styles.hand);
+      infoPrimaryTag.textContent = handMeta.tag;
+      infoHandTag.textContent = t('armory.handSlotTag', { index: handMeta.index });
+      infoTitle.textContent = handMeta.name;
+      infoDesc.textContent = handMeta.desc;
+      infoHandNote.textContent = t('armory.handsNote', { agent: charMeta.name });
+      return;
+    }
+    const weaponMeta = localizedStyleMeta(state.category, state.styles[state.category]);
     infoPrimaryTag.textContent = weaponMeta.tag;
-    infoHandTag.textContent = `搭配：${handMeta.name}`;
+    infoHandTag.textContent = t('armory.pairedWith', { hand: handMeta.name });
     infoTitle.textContent = weaponMeta.name;
     infoDesc.textContent = weaponMeta.desc;
     infoHandNote.textContent = state.category === 'pistol'
-      ? `半自动 · ${LAN_WEAPONS.pistol.capacity} 发弹匣 / ${LAN_WEAPONS.pistol.spare} 发备弹 · 按住右键瞄准。三款外观共用实战属性。`
-      : `手部护臂 · ${handMeta.desc}`;
+      ? t('armory.pistol.info', { stats: t('bp.sidearmStats', LAN_WEAPONS.pistol) })
+      : t('armory.handSleeveNote', { desc: handMeta.desc });
   }
 
   function pulseActionButton(actionId) {
@@ -913,10 +1157,32 @@ function initArmory() {
     window.setTimeout(() => btn.classList.remove('is-pulse'), 180);
   }
 
-  function fireArmorySniper() {
+  function stopReload() {
+    audio.stopReload();
+    state.reloading = false;
+    state.reloadElapsed = 0;
+  }
+
+  const reloadDuration = () => state.category === 'pistol' ? LAN_WEAPONS.pistol.reload : state.reloadDuration;
+
+  function reload() {
+    audio.reload(reloadDuration());
+    state.reloading = true;
+    state.reloadElapsed = 0;
+  }
+
+  function fireArmoryGun() {
+    const sniper = state.category === 'sniper';
+    const pistol = state.category === 'pistol';
+    if (pistol && state.reloading) return;
+    if (state.reloading) stopReload();
     state.gunInspectRemaining = 0;
-    sniperVM.fire();
-    if (state.scopePreview) {
+    state.fireCooldown = sniper ? 0.94 : 0.115;
+    guns[state.category].fire();
+    if (pistol && shotSpeed === 0) pistolVM.stepShot();
+    audio.shot(pistol ? 'pistol' : sniper);
+    audio.casing('stone', 1.6, sniper);
+    if (sniper && state.scopePreview) {
       if (state.scopeAmmo <= 0) {
         state.scopeAmmo = 5;
         state.scopeReserve = 20;
@@ -925,20 +1191,17 @@ function initArmory() {
       state.scopeCharge = 0;
       state.scopeRecoilPitch = 0.052;
       scopeOverlay?.triggerFire();
-      if (state.scopeAmmo === 0) {
-        state.reloading = true;
-        state.reloadElapsed = 0;
-      }
+      if (state.scopeAmmo === 0) reload();
     }
   }
 
   function triggerAction(actionId) {
     pulseActionButton(actionId);
     if (state.category === 'knife') {
-      if (actionId === 'draw') knifeVM.draw();
-      else if (actionId === 'inspect') knifeVM.inspect();
-      else if (actionId === 'slash') knifeVM.slash();
-      else if (actionId === 'heavy') knifeVM.heavySlash();
+      if (actionId === 'draw') { knifeVM.draw(); audio.equip('knife'); }
+      else if (actionId === 'inspect') { if (knifeVM.inspect()) audio.inspectKnife(); }
+      else if (actionId === 'slash') { knifeVM.slash(); audio.slash(); }
+      else if (actionId === 'heavy') { knifeVM.heavySlash(); audio.slash(true); }
     } else if (guns[state.category]) {
       const vm = guns[state.category];
       if (actionId === 'step' && vm === pistolVM) {
@@ -949,42 +1212,37 @@ function initArmory() {
       } else if (actionId === 'scope' && state.category === 'sniper') {
         setScopePreview(!state.scopePreview);
       } else if (actionId === 'fire') {
-        if (state.category === 'sniper') {
-          fireArmorySniper();
-        } else {
-          if (state.category === 'pistol' && state.reloading) return;
-          state.gunInspectRemaining = 0;
-          vm.fire();
-          if (vm === pistolVM && shotSpeed === 0) pistolVM.stepShot();
-        }
+        fireArmoryGun();
       } else if (actionId === 'aim') {
         if (state.scopePreview) setScopePreview(false, { silent: true });
-        state.reloading = false;
-        state.reloadElapsed = 0;
+        stopReload();
         state.gunInspectRemaining = 0;
         state.aiming = !state.aiming;
+        audio.scope(state.aiming, state.category === 'sniper');
       } else if (actionId === 'reload') {
-        if (state.scopePreview) {
-          state.reloading = true;
-          state.reloadElapsed = 0;
-        } else {
+        if (!state.scopePreview) {
           state.aiming = false;
           state.gunInspectRemaining = 0;
-          state.reloading = true;
-          state.reloadElapsed = 0;
         }
+        reload();
       } else if (actionId === 'inspect') {
         if (state.scopePreview) setScopePreview(false, { silent: true });
         state.aiming = false;
-        state.reloading = false;
-        state.reloadElapsed = 0;
+        stopReload();
         const active = vm.inspect();
+        if (active) audio.inspectGun(state.category);
         state.gunInspectRemaining = active ? 2.6 : 0;
       }
     } else if (state.category === 'hands' && actionId.startsWith('pose:')) {
+      audio.ui();
       const poseKey = actionId.slice(5);
       state.handPose = poseKey;
       handsShow.setPose(poseKey);
+    } else if (state.category === 'character' && actionId.startsWith('pose:')) {
+      audio.ui();
+      const poseKey = actionId.slice(5);
+      state.characterPose = poseKey;
+      characterShow.setPose(poseKey);
     }
     syncActionButtonStates();
   }
@@ -1000,8 +1258,12 @@ function initArmory() {
       const icon = act.id === 'scope'
         ? `<svg class="action-scope-icon" viewBox="0 0 20 20" fill="none" aria-hidden="true"><circle cx="10" cy="10" r="6.5" stroke="currentColor" stroke-width="1.5"/><path d="M10 1.5v4m0 9v4M1.5 10h4m9 0h4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/><circle cx="10" cy="10" r="1.4" fill="currentColor"/></svg>`
         : '';
-      btn.innerHTML = `${icon}<span>${act.label}</span><kbd>${act.key}</kbd>`;
-      btn.addEventListener('click', () => triggerAction(act.id));
+      const keyText = act.keyKey ? t(act.keyKey) : act.key;
+      btn.innerHTML = `${icon}<span>${t(act.labelKey)}</span><kbd>${keyText}</kbd>`;
+      btn.addEventListener('click', event => {
+        if (event.isTrusted) audio.unlock();
+        triggerAction(act.id);
+      });
       actionBar.appendChild(btn);
     }
     syncActionButtonStates();
@@ -1019,6 +1281,7 @@ function initArmory() {
       else if (guns[state.category] && id === 'reload') active = state.reloading;
       else if (guns[state.category] && id === 'inspect') active = state.gunInspectRemaining > 0;
       else if (state.category === 'hands' && id === `pose:${state.handPose}`) active = true;
+      else if (state.category === 'character' && id === `pose:${state.characterPose}`) active = true;
       btn.classList.toggle('is-active', active);
     }
     autoSpinBtn.classList.toggle('is-active', state.autoSpin);
@@ -1051,11 +1314,11 @@ function initArmory() {
     saveStyles(state.styles);
     applyBtn.classList.add('is-saved');
     const labelEl = applyBtn.querySelector('.apply-label');
-    if (labelEl) labelEl.textContent = '已应用到主游戏';
-    showToast('已保存当前武器与手部搭配 · 返回游戏即可生效');
+    if (labelEl) labelEl.textContent = t('armory.appliedBtn');
+    showToast(t('armory.appliedToast'));
     window.setTimeout(() => {
       applyBtn.classList.remove('is-saved');
-      if (labelEl) labelEl.textContent = '应用当前搭配到主游戏';
+      if (labelEl) labelEl.textContent = t('armory.applyBtn');
     }, 1500);
   });
 
@@ -1076,16 +1339,20 @@ function initArmory() {
     }
 
     // First-Person Interactive Triggers
+    if (e.isTrusted && (e.button === 0 || e.button === 2)) audio.unlock();
     if (e.button === 0) {
       if (state.category === 'knife') {
         triggerAction('slash');
       } else if (guns[state.category]) {
         triggerAction('fire');
         state.firingHeld = state.category !== 'pistol';
-        state.fireCooldown = state.category === 'sniper' ? 0.94 : 0.115;
       } else if (state.category === 'hands') {
         const poses = ACTION_CONFIG.hands.map((a) => a.pose);
         const nextPose = poses[(poses.indexOf(state.handPose) + 1) % poses.length];
+        triggerAction(`pose:${nextPose}`);
+      } else if (state.category === 'character') {
+        const poses = ACTION_CONFIG.character.map((a) => a.pose);
+        const nextPose = poses[(poses.indexOf(state.characterPose) + 1) % poses.length];
         triggerAction(`pose:${nextPose}`);
       }
     } else if (e.button === 2) {
@@ -1150,6 +1417,7 @@ function initArmory() {
       const preset = ORBIT_PRESETS[state.category];
       const factor = Math.exp(e.deltaY * 0.0011);
       orbit.targetDist = clamp(orbit.targetDist * factor, preset.minDist, preset.maxDist);
+      orbit.overrideTargetY = null;
     },
     { passive: false },
   );
@@ -1163,10 +1431,11 @@ function initArmory() {
     if (e.metaKey || e.ctrlKey || e.altKey) return;
     if (e.target && ['INPUT', 'TEXTAREA', 'SELECT'].includes(e.target.tagName)) return;
 
+    if (e.isTrusted && !e.repeat) audio.unlock();
     const key = e.key.toLowerCase();
     if (state.category === 'knife') {
       if (key === '3') triggerAction('draw');
-      else if (key === 'f') triggerAction('inspect');
+      else if (key === 'f' && !e.repeat) triggerAction('inspect');
       else if (key === 'j') triggerAction('slash');
       else if (key === 'k') triggerAction('heavy');
     } else if (guns[state.category]) {
@@ -1177,6 +1446,7 @@ function initArmory() {
       } else if (key === 'z' && state.category === 'sniper') {
         triggerAction('scope');
       } else if (key === 'escape' && state.scopePreview) {
+        audio.scope(false, true);
         setScopePreview(false, { silent: true });
       } else if (['1', '2', '3'].includes(key)) {
         const items = STYLE_CATALOG[state.category] ?? [];
@@ -1189,7 +1459,7 @@ function initArmory() {
           syncPresetHighlight();
           if (state.scopePreview && state.category === 'sniper') {
             const meta = SCOPE_META[chosen.id];
-            if (meta) showToast(`已切换 ${meta.index} 号瞄准镜：${meta.name}`);
+            if (meta) showToast(t('armory.scopeSwitchToast', { index: meta.index, name: localizedScopeName(chosen.id) }));
           }
         }
       } else if (key === 'v') {
@@ -1205,12 +1475,19 @@ function initArmory() {
       if (idx >= 0 && idx < poses.length) {
         triggerAction(poses[idx].id);
       }
+    } else if (state.category === 'character') {
+      const idx = Number(key) - 1;
+      const poses = ACTION_CONFIG.character;
+      if (idx >= 0 && idx < poses.length) {
+        triggerAction(poses[idx].id);
+      }
     }
   });
 
   window.addEventListener('keyup', (e) => {
     if (e.code === 'Space') state.firingHeld = false;
   });
+  window.addEventListener('blur', () => { state.firingHeld = false; });
 
   // Responsive Resize + Asymmetric Orbit Center Offset (keeps 3D weapon clear of left dock!)
   let viewportW = window.innerWidth;
@@ -1219,7 +1496,8 @@ function initArmory() {
   function applyOrbitViewOffset(cam) {
     if (state.viewMode === 'orbit' && viewportW > 900) {
       const dockWidth = clamp(viewportW * 0.21, 276, 316) + 16;
-      cam.setViewOffset(viewportW, viewportH, -dockWidth * 0.44, 0, viewportW, viewportH);
+      const yOffset = state.category === 'character' ? 18 : 0;
+      cam.setViewOffset(viewportW, viewportH, -dockWidth * 0.44, yOffset, viewportW, viewportH);
     } else {
       cam.clearViewOffset();
     }
@@ -1236,6 +1514,7 @@ function initArmory() {
     rifleVM.resize(aspect);
     sniperVM.resize(aspect);
     handsShow.resize(aspect);
+    characterShow.resize(aspect);
     orbitCamera.aspect = aspect;
     applyOrbitViewOffset(orbitCamera);
     applyOrbitViewOffset(studio.orbitCamera);
@@ -1244,6 +1523,7 @@ function initArmory() {
   }
 
   window.addEventListener('resize', handleResize);
+  window.addEventListener('pagehide', () => characterShow.dispose());
 
   // Compute rock-solid world orbit target for each category so 360° orbit centers cleanly.
   const orbitTarget = new THREE.Vector3();
@@ -1273,15 +1553,54 @@ function initArmory() {
       const baseY = state.aiming ? -0.18 : -0.34;
       return out.set(baseX, baseY, -1.24);
     }
+    if (state.category === 'character') {
+      if (orbit.overrideTargetY !== null) {
+        return out.set(0, orbit.overrideTargetY, 0);
+      }
+      const zoomT = clamp((2.25 - orbit.dist) / (2.25 - 1.25), 0, 1);
+      const crouchOffset = characterShow.getCrouch() * 0.24;
+      const targetY = THREE.MathUtils.lerp(-0.02, 0.44, zoomT) - crouchOffset;
+      return out.set(0, targetY, 0);
+    }
     return out.set(0, 0.015, -0.01);
   }
   const desiredOrbitTarget = new THREE.Vector3();
 
+  const langButtons = [...document.querySelectorAll('[data-armory-lang]')];
+  function applyLocale() {
+    const lang = getLocale();
+    document.title = t('armory.title');
+    for (const el of document.querySelectorAll('[data-arm-i18n]')) {
+      el.textContent = t(el.dataset.armI18n);
+    }
+    for (const el of document.querySelectorAll('[data-arm-aria]')) {
+      el.setAttribute('aria-label', t(el.dataset.armAria));
+    }
+    for (const btn of langButtons) {
+      const active = btn.dataset.armoryLang === lang;
+      btn.classList.toggle('is-active', active);
+      btn.setAttribute('aria-pressed', String(active));
+    }
+    const labelEl = applyBtn.querySelector('.apply-label');
+    if (labelEl) labelEl.textContent = t(applyBtn.classList.contains('is-saved') ? 'armory.appliedBtn' : 'armory.applyBtn');
+    syncFlow();
+    paintGrip();
+    renderPresetButtons();
+    renderHandStylePicker();
+    renderWeaponStylePicker();
+    renderInfoCard();
+    renderActionBar();
+  }
+  for (const btn of langButtons) {
+    btn.addEventListener('click', () => setLocale(btn.dataset.armoryLang));
+  }
+  onLocaleChange(applyLocale);
+  syncDesktopLocale();
+
   // Initial UI & Scene Sync
-  renderPresetButtons();
-  renderHandStylePicker();
   applyLightingAll();
   setCategory(state.category);
+  applyLocale();
   setViewMode(state.viewMode);
   if (paramScope && state.category === 'sniper') {
     setScopePreview(true, { silent: true });
@@ -1300,7 +1619,7 @@ function initArmory() {
   });
 
   // Expose non-invasive control surface for programmatic inspection & verification.
-  window.__ARMORY__ = {
+  const armoryApi = {
     setCategory,
     setViewMode,
     setGrip,
@@ -1310,12 +1629,27 @@ function initArmory() {
       applyLightingAll();
     },
     setStyles: (next) => {
-      state.styles = normalizeStyles({ ...state.styles, ...next });
+      const merged = { ...state.styles, ...next };
+      if (next && !next.hand && next.character) merged.hand = next.character;
+      state.styles = normalizeStyles(merged);
       applyStylesToModels();
       renderHandStylePicker();
       renderWeaponStylePicker();
       renderInfoCard();
       syncPresetHighlight();
+    },
+    setOrbit: ({ yaw, pitch, dist, targetY, snap = true } = {}) => {
+      const preset = ORBIT_PRESETS[state.category];
+      if (Number.isFinite(yaw)) orbit.targetYaw = yaw;
+      if (Number.isFinite(pitch)) orbit.targetPitch = clamp(pitch, -1.02, 1.16);
+      if (Number.isFinite(dist)) orbit.targetDist = clamp(dist, preset.minDist, preset.maxDist);
+      orbit.overrideTargetY = Number.isFinite(targetY) ? targetY : null;
+      if (snap) {
+        orbit.yaw = orbit.targetYaw;
+        orbit.pitch = orbit.targetPitch;
+        orbit.dist = orbit.targetDist;
+        computeOrbitTarget(orbitTarget);
+      }
     },
     triggerAction,
     getState: () => ({
@@ -1328,8 +1662,16 @@ function initArmory() {
       reloading: state.reloading,
       autoSpin: state.autoSpin,
       handPose: state.handPose,
+      characterPose: state.characterPose,
+      orbit: {
+        yaw: orbit.yaw,
+        pitch: orbit.pitch,
+        dist: orbit.dist,
+      },
     }),
   };
+  window.__ARMORY__ = armoryApi;
+  window.__emberArmory = armoryApi;
 
   // Main Animation Loop
   let lastTime = performance.now();
@@ -1345,21 +1687,13 @@ function initArmory() {
     // Rapid fire cadence while holding left mouse button or Space on guns.
     if (state.firingHeld && (state.category === 'rifle' || state.category === 'sniper')) {
       state.fireCooldown -= dt;
-      if (state.fireCooldown <= 0) {
-        if (state.category === 'sniper') {
-          fireArmorySniper();
-          state.fireCooldown = 0.94;
-        } else {
-          rifleVM.fire();
-          state.fireCooldown = 0.115;
-        }
-      }
+      if (state.fireCooldown <= 0) fireArmoryGun();
     }
 
     // Gun reload timer progression (0 -> 1 -> 0).
     let reloadProgress = 0;
     if (state.reloading) {
-      const duration = state.category === 'pistol' ? LAN_WEAPONS.pistol.reload : state.reloadDuration;
+      const duration = reloadDuration();
       state.reloadElapsed += dt;
       if (state.reloadElapsed >= duration) {
         state.reloading = false;
@@ -1435,13 +1769,17 @@ function initArmory() {
       });
       activeScene = vm.scene;
       activeFpsCam = vm.camera;
+    } else if (state.category === 'character') {
+      characterShow.update(dt, { parallaxX: cursor.normX, parallaxY: cursor.normY, isOrbit });
+      activeScene = characterShow.scene;
+      activeFpsCam = characterShow.camera;
     } else {
       handsShow.update(dt, { parallaxX: cursor.normX, parallaxY: cursor.normY, isOrbit });
       activeScene = handsShow.scene;
       activeFpsCam = handsShow.camera;
     }
 
-    // Update Orbit Cameras (synchronized between studio backdrop and active weapon rig!).
+    // Update Orbit Cameras (synchronized between studio backdrop and active showcase rig!).
     if (isOrbit) {
       if (state.autoSpin && !orbit.dragging) {
         orbit.targetYaw += dt * 0.48;
@@ -1464,8 +1802,13 @@ function initArmory() {
       orbitCamera.position.copy(orbitTarget).add(orbitOffset);
       orbitCamera.lookAt(orbitTarget);
 
-      studio.orbitCamera.position.copy(orbitOffset);
-      studio.orbitCamera.lookAt(0, 0, 0);
+      if (state.category === 'character') {
+        studio.orbitCamera.position.set(orbitOffset.x, orbitTarget.y + orbitOffset.y, orbitOffset.z);
+        studio.orbitCamera.lookAt(0, orbitTarget.y, 0);
+      } else {
+        studio.orbitCamera.position.copy(orbitOffset);
+        studio.orbitCamera.lookAt(0, 0, 0);
+      }
     }
 
     const baseFov = state.category === 'sniper' ? 65 : state.category === 'knife' ? (knifeVM.camera?.fov ?? 64) : 52;
@@ -1480,7 +1823,7 @@ function initArmory() {
       recoilPitch: state.scopeRecoilPitch,
     });
 
-    // Two-pass studio render: backdrop first, clear depth, then crisp 3D weapon / hands rig.
+    // Two-pass studio render: backdrop first, clear depth, then crisp 3D weapon / hands / character rig.
     // Hide the hip-fire sniper rig when zoomed into full optical scope preview!
     renderer.clear();
     renderer.render(studio.scene, isOrbit ? studio.orbitCamera : studio.fpsCamera);

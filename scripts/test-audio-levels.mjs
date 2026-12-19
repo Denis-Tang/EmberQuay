@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { checkAudioLevels } from './audio-levels.mjs';
+import { checkAudioLevels, checkCombatMix } from './audio-levels.mjs';
 
 function fixture() {
   const row = (rmsDbfs, bandDbfs, rightMinusLeftDb = 0) =>
@@ -82,4 +82,32 @@ test('missing distances or references cannot silently skip comparisons', () => {
   const result = checkAudioLevels(levels);
   assert.equal(result.pass, false);
   assert.equal(result.failures.length, 2);
+});
+
+test('the combat gate checks both cold and warm guns, material variants, masking and silence', () => {
+  const row = (rmsDbfs, rightMinusLeftDb = 0) =>
+    ({rmsDbfs, bandDbfs:rmsDbfs-4, rightMinusLeftDb, peakDbfs:rmsDbfs+12});
+  const levels = {
+    walk:row(-42), crouch:row(-49), sprint:row(-40), land:row(-38),
+    step5:row(-44), wall5:row(-48), rear5:row(-46), hurtLeft:row(-32,-5), hurtRight:row(-32,5),
+    rifle:row(-31), sniper:row(-24),
+    left8:row(-36,-11), right8:row(-36,11), right40:row(-46,10),
+    sniper8:row(-34,10), sniper40:row(-43,11),
+    liveWalk:row(-36), liveNear:row(-30), liveRifle:row(-27), liveSniper:row(-20), liveStep5:row(-38),
+    liveStep18:row(-54), liveAim:row(-45),
+  };
+  const mix = {entryGunOverWalk:6, gunOverWalk44100:6.3, gunOverWalk96000:6.2,
+    onShot:-15, betweenShots:-11, crossfire:-18, airPeak:-60, reloadPeak:-39, takes:36, maxSimilarity:.84,
+    quietest:-42, spread:1, attack:1, tail:-75, stepDecay:10, heelOverScuff:18, peak:-1, muted:-120};
+  assert.deepEqual(checkCombatMix(levels,mix),[]);
+  for (const [name,value] of Object.entries({
+    liveNear:row(-30.01), liveStep5:undefined, rifle:{...levels.rifle,peakDbfs:0},
+    sniper8:row(-34,-10), right40:row(-41), wall5:row(-44), rear5:row(-52), walk:row(NaN), hurtLeft:row(-32,2),
+  })) assert.ok(checkCombatMix({...levels,[name]:value},mix).length, name);
+  for (const [name,value] of Object.entries({
+    entryGunOverWalk:5.9, gunOverWalk96000:5.84, onShot:-15.1, betweenShots:undefined, takes:35, maxSimilarity:1,
+    stepDecay:9.99, heelOverScuff:17.99,
+    crossfire:-18.1, airPeak:-59.9, reloadPeak:-36, quietest:-150, spread:5, attack:-10, tail:-60, peak:-.6, muted:-119,
+  })) assert.ok(checkCombatMix(levels,{...mix,[name]:value}).length, name);
+  assert.ok(checkCombatMix(levels).length);
 });

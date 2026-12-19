@@ -9,6 +9,7 @@ const listen = (channel, callback) => {
 
 const bridge = {
   info: () => ipcRenderer.invoke('app:info'),
+  setLocale: locale => ipcRenderer.invoke('app:set-locale', locale),
   lan: {
     interfaces: () => ipcRenderer.invoke('lan:interfaces'),
     status: () => ipcRenderer.invoke('lan:status'),
@@ -16,12 +17,15 @@ const bridge = {
     disconnectFriends: () => ipcRenderer.invoke('lan:disconnect-friends'),
     host: address => ipcRenderer.invoke('lan:host', address),
     stop: () => ipcRenderer.invoke('lan:stop'),
+    closeToSolo: () => ipcRenderer.invoke('lan:close-to-solo'),
     parseInvite: text => ipcRenderer.invoke('lan:parse-invite', text),
     onChange: callback => listen('lan:changed', callback),
   },
   update: {
     status: () => ipcRenderer.invoke('update:status'),
     check: () => ipcRenderer.invoke('update:check'),
+    setAutomatic: value => ipcRenderer.invoke('update:set-automatic', value),
+    download: () => ipcRenderer.invoke('update:download'),
     install: () => ipcRenderer.invoke('update:install'),
     onChange: callback => listen('update:changed', callback),
   },

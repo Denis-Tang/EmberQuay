@@ -230,11 +230,19 @@ function makeMaterials(ao,runoff) {
         varying vec3 qP; varying vec3 qN; uniform sampler2D quayGrain; uniform sampler2D quayAO;`)
         .replace('#include <color_fragment>',`#include <color_fragment>
         vec3 nq = abs(normalize(qN));
-        vec2 q = nq.y > .66 ? qP.xz : (nq.x > nq.z ? qP.zy : qP.xy);
-        vec4 gq = texture2D(quayGrain, q * ${scale.toFixed(3)} + vec2(qP.y*.019, qP.x*.037));
-        vec4 gqFine = texture2D(quayGrain, q * ${(scale*2.31).toFixed(3)} + vec2(.417,.283));
-        float sq = texture2D(quayGrain, q * .241 + vec2(.381,.171)).b;
-        float mq = texture2D(quayGrain, q * .674 + vec2(.113,.691)).b;
+        vec3 qPdx = dFdx(qP), qPdy = dFdy(qP);
+        bool qTop = nq.y > .66;
+        bool qSideX = !qTop && (nq.x > nq.z + 1e-4);
+        vec2 q = qTop ? qP.xz : (qSideX ? qP.zy : qP.xy);
+        vec2 qDx = qTop ? qPdx.xz : (qSideX ? qPdx.zy : qPdx.xy);
+        vec2 qDy = qTop ? qPdy.xz : (qSideX ? qPdy.zy : qPdy.xy);
+        vec4 gq = textureGrad(quayGrain, q * ${scale.toFixed(3)} + vec2(qP.y*.019, qP.x*.037),
+          qDx * ${scale.toFixed(3)} + vec2(qPdx.y*.019, qPdx.x*.037),
+          qDy * ${scale.toFixed(3)} + vec2(qPdy.y*.019, qPdy.x*.037));
+        vec4 gqFine = textureGrad(quayGrain, q * ${(scale*2.31).toFixed(3)} + vec2(.417,.283),
+          qDx * ${(scale*2.31).toFixed(3)}, qDy * ${(scale*2.31).toFixed(3)});
+        float sq = textureGrad(quayGrain, q * .241 + vec2(.381,.171), qDx * .241, qDy * .241).b;
+        float mq = textureGrad(quayGrain, q * .674 + vec2(.113,.691), qDx * .674, qDy * .674).b;
         float ageField = sq*.52 + mq*.27 + gq.b*.21;
         float microGrain = (gqFine.r - .5) * .42 + (gqFine.a - .72) * .18;
         float wear = (gq.r - .5) * ${fine.toFixed(3)} + microGrain * ${(fine*.55).toFixed(3)} + (gq.g - .5) * ${fibre.toFixed(3)} +
@@ -246,23 +254,36 @@ function makeMaterials(ao,runoff) {
         diffuseColor.rgb *= (1. + wear) * (1. - contact * .43);
         diffuseColor.rgb *= mix(vec3(.83,.87,.87), vec3(1.10,1.05,.96), ageField);
         ${name==='plaster' ? `
-        float streak = texture2D(quayGrain, vec2(q.x * .81, q.y * .095) + vec2(.661,.091)).b;
-        float flakes = texture2D(quayGrain, q * 2.58 + vec2(.714,.127)).b;
+        float streak = textureGrad(quayGrain, vec2(q.x * .81, q.y * .095) + vec2(.661,.091),
+          vec2(qDx.x * .81, qDx.y * .095), vec2(qDy.x * .81, qDy.y * .095)).b;
+        float flakes = textureGrad(quayGrain, q * 2.58 + vec2(.714,.127), qDx * 2.58, qDy * 2.58).b;
         float splash = (1. - smoothstep(.14,2.18,qP.y)) * (1.-smoothstep(.43,.60,ageField));
-        float lift = smoothstep(.543,.625,ageField*.84 + flakes*.16 + splash*.077 + (gq.r-.5)*.063);
-        float fallen = smoothstep(.581,.654,ageField*.75 + flakes*.25 + (gq.a-.68)*.14) * (1.-smoothstep(1.35,5.90,qP.y));
+        float liftSrc = ageField*.84 + flakes*.16 + splash*.077 + (gq.r-.5)*.063;
+        float liftW = max(.041, fwidth(liftSrc) * .75);
+        float lift = smoothstep(.584 - liftW, .584 + liftW, liftSrc);
+        float fallSrc = ageField*.75 + flakes*.25 + (gq.a-.68)*.14;
+        float fallW = max(.0365, fwidth(fallSrc) * .75);
+        float fallen = smoothstep(.6175 - fallW, .6175 + fallW, fallSrc) * (1.-smoothstep(1.35,5.90,qP.y));
         float rain = smoothstep(.53,.77,streak*.77+mq*.23)*(1.-smoothstep(.22,.86,flakes));
         float plasterGrey = dot(diffuseColor.rgb,vec3(.24,.61,.15));
         diffuseColor.rgb = mix(diffuseColor.rgb, mix(diffuseColor.rgb,vec3(plasterGrey)*vec3(1.17,1.11,1.05),.63)*1.31, lift*.82);
         diffuseColor.rgb *= (1.-splash*.33) * (1.-fallen*.30) * (1.-rain*.21);
-        vec2 tile=vec2(mod(rainUV.z,rainGrid.x),floor(rainUV.z/rainGrid.x));
-        float gutter=texture2D(rainMap,(tile+clamp(rainUV.xy,.006,.994))/rainGrid).r;
-        float wash=gutter*(.72+.58*streak+.38*(gq.r-.5));
+        float tileIdx = floor(rainUV.z + .5);
+        vec2 tile = vec2(mod(tileIdx, rainGrid.x), floor(tileIdx / rainGrid.x));
+        vec2 rClamped = clamp(rainUV.xy, vec2(.021, .042), vec2(.979, .958));
+        vec2 rMaxG = vec2(2.0 / 192.0, 2.0 / 96.0) / rainGrid;
+        vec2 rDx = clamp(dFdx(rainUV.xy) / rainGrid, -rMaxG, rMaxG);
+        vec2 rDy = clamp(dFdy(rainUV.xy) / rainGrid, -rMaxG, rMaxG);
+        float gutter = step(.5, tileIdx) * textureGrad(rainMap, (tile + rClamped) / rainGrid, rDx, rDy).r;
+        float wash = gutter * (.72+.58*streak+.38*(gq.r-.5));
         diffuseColor.rgb *= vec3(1.) - wash*vec3(.33,.35,.38);
         qHeight += lift*.158 - fallen*.233 + (flakes-.5)*.18;` : ''}
         ${name==='pave'||name==='stone' ? `
-        float salt = smoothstep(.514,.653,ageField + (gq.a - .73)*.141);
-        float etched = smoothstep(.435,.74,gq.a);
+        float saltSrc = ageField + (gq.a - .73)*.141;
+        float saltW = max(.0695, fwidth(saltSrc) * .75);
+        float salt = smoothstep(.5835 - saltW, .5835 + saltW, saltSrc);
+        float etchW = max(.1525, fwidth(gq.a) * .75);
+        float etched = smoothstep(.5875 - etchW, .5875 + etchW, gq.a);
         diffuseColor.rgb *= (1.+salt*.19)*(.79+etched*.19);
         // Shallow mineral veins run through the porous limestone. The pale
         // lip and darker recess also affect the surface under grazing light.
@@ -271,7 +292,9 @@ function makeMaterials(ao,runoff) {
         qHeight += etched*.165 - vein*.05;
         qRoughMod -= .09*salt*etched;` : ''}
         ${name==='wood' ? `
-        float scuff = smoothstep(.545,.654,mq*.59+gq.b*.29+gq.g*.12);
+        float scuffSrc = mq*.59+gq.b*.29+gq.g*.12;
+        float scuffW = max(.0545, fwidth(scuffSrc) * .75);
+        float scuff = smoothstep(.5995 - scuffW, .5995 + scuffW, scuffSrc);
         diffuseColor.rgb += vec3(.064,.048,.032)*scuff;
         qHeight += (gq.g-.5)*.18;` : ''}`)
         .replace('#include <roughnessmap_fragment>',`#include <roughnessmap_fragment>
@@ -280,9 +303,21 @@ function makeMaterials(ao,runoff) {
         ${bump>0 ? `vec3 qdx = dFdx(-vViewPosition), qdy = dFdy(-vViewPosition);
         vec3 qR1 = cross(qdy,normal), qR2 = cross(normal,qdx);
         float qDet = dot(qdx,qR1);
-        vec2 qD = vec2(dFdx(qHeight),dFdy(qHeight)) * ${(bump*.024).toFixed(5)};
+        float qFoot = max(length(qdx), length(qdy));
+        float qSeamOk = step(length(fwidth(q)), length(abs(qDx) + abs(qDy)) * 2.0 + 1e-4);
+        float qGrazing = smoothstep(.06, .32, abs(dot(normal, normalize(vViewPosition))));
+        float qBumpFade = (1. - smoothstep(.006, .032, qFoot)) * qSeamOk * qGrazing;
+        vec2 qD = vec2(dFdx(qHeight),dFdy(qHeight)) * ${(bump*.024).toFixed(5)} * qBumpFade;
         vec3 qGrad = sign(qDet) * (qD.x*qR1 + qD.y*qR2);
-        if(abs(qDet)>1e-9) normal = normalize(abs(qDet)*normal-qGrad);` : ''}`);
+        if(abs(qDet)>1e-9 && qBumpFade>1e-4){
+          vec3 qSurf = qGrad / abs(qDet);
+          float qLen = length(qSurf);
+          if(qLen>.45) qSurf *= (.45 / qLen);
+          normal = normalize(normal - qSurf);
+        }` : ''}
+        vec3 qNdx = dFdx(normal), qNdy = dFdy(normal);
+        float qSpecAA = clamp(.25 * (dot(qNdx, qNdx) + dot(qNdy, qNdy)), .0, .18);
+        roughnessFactor = sqrt(clamp(roughnessFactor * roughnessFactor + qSpecAA, .0256, .9801));`);
       if(name==='glass')shader.fragmentShader=shader.fragmentShader.replace('#include <opaque_fragment>',`
         vec3 facing=normalize(qN), toEye=normalize(cameraPosition-qP);
         vec3 turn=reflect(-toEye,facing);
@@ -426,7 +461,11 @@ export function worldKit(scene,{paintTexture=paintMapTexture,batchGeometry=true}
       face([lo[i],lo[j],hi[j],hi[i]],true);
     }
   }
-  function block(minX,maxX,minZ,maxZ,top,bottom=0) {blocks.push({minX,maxX,minZ,maxZ,top,bottom});}
+  function block(minX,maxX,minZ,maxZ,top,bottom=0,surface) {
+    const box={minX,maxX,minZ,maxZ,top,bottom};
+    if(surface)box.surface=surface;
+    blocks.push(box);
+  }
   function flush() {
     if(!batchGeometry)return {batches:0,triangles:0};
     const ao=groundContact(blocks);

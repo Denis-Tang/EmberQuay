@@ -2341,7 +2341,7 @@ async function boot({
     probe?.begin('reflection');
     match.streetMirror?.update(renderer,camera,config.reflection,elapsed,mirrorEnabled,renderReference);
     probe?.end();
-    if(config.composite)match.highComposite.render(renderer,probe);
+    if(config.composite)match.highComposite.render(renderer,probe,fx.killFinisherGroup);
     else{probe?.begin('world');renderer.render(scene,camera);probe?.end();}
     if(((mode==='playing'||ramp)&&!lanSelf?.staged&&!inspection&&!scoped())||inspection?.weapon){
       probe?.begin('viewmodel');

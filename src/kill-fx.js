@@ -2586,6 +2586,7 @@ export function createKillFinisherSystem(root, { maxConcurrent = 6, quality = 'f
   }
 
   return {
+    group: systemGroup,
     trigger,
     update,
     setQuality,

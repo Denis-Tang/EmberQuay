@@ -23,6 +23,18 @@
       "thanks": "Thanks for joining us at Ember Quay. Have fun out there!"
     }
   },
+  "1.4.1-preview.13": {
+    "zh": {
+      "title": "握得自然，细节也经得起看",
+      "items": ["端起步枪或狙击枪时，左手拇指和手掌衔接更自然。狙击枪换弹后，手指也能顺着护木托回去。", "军械库里切到旋转视角，点「左手握姿特写」，就能转着看喜欢的枪和手套。"],
+      "thanks": "谢谢你发现这个小细节，让我们把握枪的动作做得更像真的！"
+    },
+    "en": {
+      "title": "A more natural grip",
+      "items": ["Your left thumb moves with your palm, and your fingers slip back under the sniper rifle after a reload.", "In the Armory, switch to orbit view and pick Support Hand to see your gloves and rifle up close."],
+      "thanks": "Thanks for spotting the little details that make each grip feel real!"
+    }
+  },
   "1.4.1-preview.12": {
     "zh": {
       "title": "听脚步，猜猜对手还有多远",

@@ -4,6 +4,7 @@
 //   node scripts/capture-quality-shots.mjs --out DIR [--quality high] [--size 1920x1080] [--maps all] [--cover]
 //   npm run shots -- --pistols --out DIR --size 1280x720  (armory, no map comparison)
 //   npm run shots -- --sidearms --maps cyber --out DIR --size 1280x720  (solo, fixed 120 Hz)
+//   npm run shots -- --lab --maps ruins --out DIR  (--mesa keeps the legacy filenames)
 // Then: python scripts/compare-shots.py BASE_DIR CANDIDATE_DIR
 import { existsSync } from 'node:fs';
 import { mkdir, writeFile } from 'node:fs/promises';
@@ -13,13 +14,15 @@ import { createServer } from 'vite';
 import { gateMaps } from './gate-maps.mjs';
 import { planShards, renderer, revision, sizes } from './gate-shards.mjs';
 import { coverViews } from './cover-views.mjs';
-import { surfaceFailures, surfaceRuns } from './sample-surface.mjs';
+import { materialPacks, surfaceFailures, surfaceRuns } from './sample-surface.mjs';
+import { checkMaterialCapture } from './material-packs.mjs';
+import { captureMaterialLab } from './capture-material-lab.mjs';
 import { reportFailures } from './comfort-report.mjs';
 import { cyberStages, checkCyberArt } from './cyber-art.mjs';
 
 
 const { values: opt } = parseArgs({ options: {
-  pistols: {type:'boolean'}, sidearms: {type:'boolean'},
+  pistols: {type:'boolean'}, sidearms: {type:'boolean'}, lab: {type:'boolean'}, mesa: {type:'boolean'},
   out: { type: 'string' }, quality: { type: 'string' },
   size: { type: 'string' }, maps: { type: 'string' },
   shard: { type: 'string' }, evidence: { type: 'string' },
@@ -36,6 +39,13 @@ opt.quality ??= 'high';
 opt.size ??= '1920x1080';
 const gate = ['viewmodel','surface','cyber-art','comfort'].find(key => opt[key]);
 const fixedRenderer = Boolean(gate || shard);
+if (opt.mesa) {
+  if (opt.lab || opt.maps !== undefined) throw Error('Use --mesa as a standalone alias for --lab --maps ruins');
+  opt.lab = true;
+  opt.maps = 'ruins';
+}
+if (opt.lab && (fixedRenderer || opt.cover || opt.pistols || opt.sidearms || opt.quality !== 'high'))
+  throw Error('Use --lab --out DIR [--maps MAPS] [--size WxH] with the high preset');
 if (opt.viewmodel) {
   if (process.argv.length !== 3) throw Error('viewmodel requires fixed settings');
 } else if (opt.surface) {
@@ -84,12 +94,20 @@ try {
     }, [quality, renderer.seed]);
     await context.route('**/*', r => new URL(r.request().url()).origin === url ? r.continue() : r.abort());
     const page = await context.newPage();
-    const errors = [];
+    const pack = materialPacks.get(map);
+    const errors = [], scans = new Set();
+    const checkScans = pack && !opt.lab && (!mode || mode === 'surface');
+    if (checkScans) page.on('request', request => {
+      const path = new URL(request.url()).pathname;
+      if (path.startsWith(`/art/${map}/pbr/`)) scans.add(path);
+    });
     page.on('pageerror', e => errors.push(e.message));
-    if (fixedRenderer || opt.pistols || opt.sidearms) page.on('console', message => {
+    if (fixedRenderer || opt.pistols || opt.sidearms || opt.lab || pack) page.on('console', message => {
       if (message.type() === 'error' && /WebGL|THREE\.WebGLProgram/i.test(message.text())) errors.push(message.text());
     });
-    if (opt.pistols) {
+    if (opt.lab) {
+      await captureMaterialLab(page, {url, map, prefix:opt.mesa ? 'mesa' : map, packed:!!pack, out:opt.out, shots});
+    } else if (opt.pistols) {
       await page.goto(`${url}/armory.html?category=pistol&view=orbit`);
       await page.waitForFunction(() => window.__ARMORY__?.getState().category === 'pistol');
       await page.addStyleTag({ content: '.armory-ui { display: none !important }' });
@@ -125,6 +143,11 @@ try {
     } else {
       await page.goto(`${url}/?map=${map}&verify&stepped${mode === 'cyber-art' ? '&art' : ''}`, { waitUntil: 'domcontentloaded' });
       await page.waitForFunction(() => window.__ember?.snapshot().ready, undefined, { timeout: fixedRenderer ? 300000 : 120000 });
+      if (checkScans) {
+        const active = await page.evaluate(() => __ember.snapshot().scannedMaterials);
+        checkMaterialCapture(map, quality, pack, active, scans);
+        console.log(`${map} ${quality}: scanned=${active}, textures=${scans.size}`);
+      }
       await page.addStyleTag({ content: '#app > :not(canvas){visibility:hidden!important}' });
     }
     if (opt.sidearms) {
@@ -152,10 +175,10 @@ try {
           }
         }
     } else if (mode === 'surface') {
-      const rows = await page.evaluate(async ([id, preset]) => {
+      const rows = await page.evaluate(async ([id, preset, probes]) => {
         const { sampleSurface } = await import('/scripts/sample-surface.mjs');
-        return sampleSurface(id, preset);
-      }, [map, quality]);
+        return sampleSurface(id, preset, probes);
+      }, [map, quality, quality === 'ultra' ? pack?.probes : null]);
       shots.push(...rows);
       console.table(rows.map(row => Object.fromEntries(Object.entries(row).map(([k,v]) =>
         [k, typeof v === 'number' ? +v.toFixed(4) : v]))));
@@ -176,7 +199,7 @@ try {
       }, map);
       shots.push(...rows);
       for (const row of rows) console.log(`${map}/${row.view}/${row.motion}`, JSON.stringify(row.metrics));
-    } else if (!opt.pistols && mode !== 'viewmodel') for (const [name, weapon, camera] of opt.cover ? coverViews(map) : views) {
+    } else if (!opt.lab && !opt.pistols && mode !== 'viewmodel') for (const [name, weapon, camera] of opt.cover ? coverViews(map) : views) {
       const snap = await page.evaluate(([n, w, cam]) => {
         if (cam) __ember.lookAt(cam);
         else __ember.inspect(n, w);
@@ -190,6 +213,18 @@ try {
       await page.locator('canvas.game-canvas').screenshot({ path: `${opt.out}/${file}`, animations: 'disabled', timeout: 180000 });
       index.shots.push({ map, name, camera, file, quality: snap.quality, viewport: snap.viewport, stats: snap.stats });
       console.log(`${file} ${snap.quality} ${snap.viewport.join('x')} calls ${snap.stats.calls} tris ${snap.stats.triangles}`);
+    }
+    if (checkScans && !mode && quality === 'ultra') {
+      const restored = await page.evaluate(() => {
+        const selector = document.querySelector('#eq-quality');
+        selector.value = 'high';
+        selector.dispatchEvent(new Event('change'));
+        __ember.step(1);
+        const snap = __ember.snapshot();
+        return snap.quality === 'high' && snap.scannedMaterials === false;
+      });
+      if (!restored) throw Error(`${map}: expected original surfaces after switching from Ultra to high`);
+      console.log(`${map} ultra → high: original surfaces restored`);
     }
     if (await page.evaluate(() => window.__pointerLockAttempts)) throw new Error('pointer lock requested');
     if (errors.length) throw new Error(errors.join(' | '));

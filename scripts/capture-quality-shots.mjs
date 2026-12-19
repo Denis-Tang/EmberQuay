@@ -19,7 +19,7 @@ import { cyberStages, checkCyberArt } from './cyber-art.mjs';
 
 
 const { values: opt } = parseArgs({ options: {
-  pistols: {type:'boolean'}, sidearms: {type:'boolean'},
+  pistols: {type:'boolean'}, sidearms: {type:'boolean'}, rifles: {type:'boolean'},
   out: { type: 'string' }, quality: { type: 'string' },
   size: { type: 'string' }, maps: { type: 'string' },
   shard: { type: 'string' }, evidence: { type: 'string' },
@@ -35,7 +35,8 @@ if (opt.shard !== undefined || opt.evidence !== undefined) {
 opt.quality ??= 'high';
 opt.size ??= '1920x1080';
 const gate = ['viewmodel','surface','cyber-art','comfort'].find(key => opt[key]);
-const fixedRenderer = Boolean(gate || shard);
+if (opt.rifles && (gate || shard || opt.maps || opt.cover || !opt.out)) throw Error('Use --rifles --out DIR');
+const fixedRenderer = Boolean(gate || shard || opt.rifles);
 if (opt.viewmodel) {
   if (process.argv.length !== 3) throw Error('viewmodel requires fixed settings');
 } else if (opt.surface) {
@@ -68,7 +69,7 @@ try {
     ...(fixedRenderer && { args: renderer.args }) });
   if (opt.comfort) console.log(`Visual comfort: Chromium ${browser.version()}, SwiftShader, ${width}x${height}, ${opt.quality}`);
   if (opt.out) await mkdir(opt.out, { recursive: true });
-  const runs = shard?.runs ?? (opt.viewmodel ? [{quality:opt.quality}] : opt.surface ? surfaceRuns(selectedMaps) : selectedMaps.map(map => ({map, quality:opt.quality})));
+  const runs = shard?.runs ?? (opt.viewmodel || opt.rifles ? [{quality:opt.quality}] : opt.surface ? surfaceRuns(selectedMaps) : selectedMaps.map(map => ({map, quality:opt.quality})));
   const evidence = shard && {id:shard.id, ...revision(), chromium:browser.version(), renderer, runs:[]};
   for (const run of runs) {
     const {map, quality, gate:mode = gate, size = opt.size} = run;
@@ -117,11 +118,17 @@ try {
           }
         }
       }
-    } else if (mode === 'viewmodel') {
+    } else if (mode === 'viewmodel' || opt.rifles) {
       await page.route(url + '/', route => route.fulfill({contentType:'text/html', body:'<!doctype html>'}));
       await page.goto(url);
-      const rows = await page.evaluate(async () => (await import('/scripts/sample-viewmodels.mjs')).sampleViewmodels());
-      shots.push(...rows);
+      if (opt.rifles) {
+        const image = await page.evaluate(async () => (await import('/scripts/rifle-sheet.mjs')).rifleSheet());
+        await writeFile(`${opt.out}/rifles.png`, Buffer.from(image.split(',')[1], 'base64'));
+        shots.push({file:'rifles.png'});
+      } else {
+        const rows = await page.evaluate(async () => (await import('/scripts/sample-viewmodels.mjs')).sampleViewmodels());
+        shots.push(...rows);
+      }
     } else {
       await page.goto(`${url}/?map=${map}&verify&stepped${mode === 'cyber-art' ? '&art' : ''}`, { waitUntil: 'domcontentloaded' });
       await page.waitForFunction(() => window.__ember?.snapshot().ready, undefined, { timeout: fixedRenderer ? 300000 : 120000 });
@@ -176,7 +183,7 @@ try {
       }, map);
       shots.push(...rows);
       for (const row of rows) console.log(`${map}/${row.view}/${row.motion}`, JSON.stringify(row.metrics));
-    } else if (!opt.pistols && mode !== 'viewmodel') for (const [name, weapon, camera] of opt.cover ? coverViews(map) : views) {
+    } else if (!opt.pistols && !opt.rifles && mode !== 'viewmodel') for (const [name, weapon, camera] of opt.cover ? coverViews(map) : views) {
       const snap = await page.evaluate(([n, w, cam]) => {
         if (cam) __ember.lookAt(cam);
         else __ember.inspect(n, w);

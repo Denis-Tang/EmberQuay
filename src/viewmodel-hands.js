@@ -1157,7 +1157,7 @@ export const HAND_POSES = Object.freeze({
     Pinky:  { mcp: 1.05, pip: .65, dip: .55, splay: .01 },
     Thumb:  { cmcX: .91, cmcY: -.24, cmcZ: -.008, mcp: .19, mcpOpp: -3.32, ip: 1.18 },
   },
-  // Two support silhouettes. The thumb stays on the outside plane of the glove.
+  // Support silhouettes for props without the fitted EQ-17 grip poses.
   gunLeftForegrip: {
     Index:  { mcp: .69, pip: 1.30, dip: .72, splay: .04 },
     Middle: { mcp: .78, pip: 1.30, dip: .78, splay: .01 },
@@ -1191,6 +1191,33 @@ export const HAND_POSES = Object.freeze({
     Thumb:  { cmcX: 0.46, cmcY: 0.24, cmcZ: -0.34, mcpOpp: 0.00, mcp: 0.22, ip: 0.16, mcpRoll: 0.00 },
   },
 });
+
+// These neutral holds were fitted with each EQ-17 socket against the solid art.
+// On the vertical grips the thumb passes behind the grip; the fingers curl around its front.
+// The wider luminous shroud is held from below, thumb and fingertips on opposite flanks.
+export const RIFLE_SUPPORT_POSES = {
+  tactical: {
+    Index:  { mcp: .8361, pip: 1.1970, dip: .496, splay: .0746 },
+    Middle: { mcp: 1.1198, pip: 1.2090, dip: .429, splay: .0190 },
+    Ring:   { mcp: 1.1449, pip: 1.091, dip: .388, splay: .0816 },
+    Pinky:  { mcp: 1.1315, pip: 1.0528, dip: .5409, splay: -.2399 },
+    Thumb:  { cmcX: .2183, cmcY: 1.0991, cmcZ: -.4642, mcp: -.1799, mcpOpp: 1.4091, mcpRoll: -.5249, ip: 1.022 },
+  },
+  luminous: {
+    Index:  { mcp: .2794, pip: .3864, dip: .2596, splay: .0835 },
+    Middle: { mcp: .4285, pip: .7708, dip: .4925, splay: .1125 },
+    Ring:   { mcp: .6784, pip: .6960, dip: .4397, splay: .0671 },
+    Pinky:  { mcp: .7795, pip: .5874, dip: .3635, splay: .0319 },
+    Thumb:  { cmcX: .1685, cmcY: .2358, cmcZ: -.4218, mcp: -.1790, mcpOpp: .9287, mcpRoll: -.5995, ip: .0035 },
+  },
+  shadow: {
+    Index:  { mcp: .8817, pip: 1.1550, dip: .448, splay: .0652 },
+    Middle: { mcp: 1.1391, pip: 1.1860, dip: .384, splay: .1126 },
+    Ring:   { mcp: 1.2048, pip: 1.097, dip: .322, splay: .0865 },
+    Pinky:  { mcp: 1.1864, pip: .9825, dip: .4119, splay: -.0406 },
+    Thumb:  { cmcX: -.0520, cmcY: 1.1374, cmcZ: -.6678, mcp: -.1800, mcpOpp: 1.4495, mcpRoll: -.3874, ip: 1.0052 },
+  },
+};
 
 export function lerpHandPose(a, b, t, out = {}) {
   const k = THREE.MathUtils.clamp(t, 0, 1);

@@ -1,4 +1,5 @@
 import * as T from 'three';
+import { checkRifleFlashes } from './muzzle-projection.mjs';
 import { createViewmodel } from '../src/viewmodel.js';
 import { createKnifeViewmodel } from '../src/knife-viewmodel.js';
 import { createPistolShowcase } from '../src/pistol-showcase.js';
@@ -223,6 +224,7 @@ export function sampleViewmodels() {
     scene.traverse(o => o.geometry?.dispose());
     for (const m of materials.keys()) m.dispose();
   }
+  checkRifleFlashes(renderer);
   renderer.dispose();
   return rows;
 }

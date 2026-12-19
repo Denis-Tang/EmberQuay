@@ -23,6 +23,18 @@
       "thanks": "Thanks for joining us at Ember Quay. Have fun out there!"
     }
   },
+  "1.4.1-preview.11": {
+    "zh": {
+      "title": "三把步枪换新装，来挑你的心头好！",
+      "items": ["战术款多了暖色灯带，等离子款亮起冰蓝双线，暗影款的枪身更厚实了。", "开火时，火焰贴着枪口向前喷，亮芯和外焰更好分辨。", "左手握得更自然了。去军械库转一圈，看看握把和换弹动作吧！"],
+      "thanks": "谢谢你陪我们一把把打磨！这次你最喜欢哪一把？"
+    },
+    "en": {
+      "title": "Three new rifle looks. Pick your favorite!",
+      "items": ["Tactical gets warm accents, Plasma has twin blue strips, and Shadow has a bolder shape.", "Muzzle flashes now follow the barrel, with a bright core and a colored edge.", "Your support hand wraps the grip more naturally. Take a closer look in the Armory!"],
+      "thanks": "Thanks for helping us polish each rifle! Which one feels right for you?"
+    }
+  },
   "1.4.1-preview.10": {
     "zh": {
       "title": "主枪打空了？拔出手枪再战！",

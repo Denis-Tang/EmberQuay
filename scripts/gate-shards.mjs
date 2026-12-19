@@ -16,23 +16,23 @@ export function revision() {
   return {sha, tree, run:GITHUB_RUN_ID ? GITHUB_RUN_ID + '-' + GITHUB_RUN_ATTEMPT : 'local'};
 }
 
-// Minutes on windows-latest, run 50340188672. Weights affect scheduling only.
-// Keep each map/preset intact so the camera order and simulation ticks stay unchanged.
-const surface = {arcade:7.5, cyber:7.7, harbor:2.3, ridge:.8, ruins:1.2, garden:1.1};
-const comfort = {arcade:3, cyber:2.1, harbor:3.4, ridge:1, ruins:1.3, garden:1.3};
+// Minutes per run on windows-latest, measured in sharded run 50440123908 (first
+// item of a shard includes about a minute of browser and shader warm-up).
+// Weights affect scheduling only. Keep each map/preset intact so the camera
+// order and simulation ticks stay unchanged. Unknown maps get a cautious guess.
+const surface = {arcade:{high:5.3, balanced:2.4, fast:2}, cyber:{high:4, balanced:2.1, fast:1.8},
+  harbor:{high:3}, ridge:{high:1}, ruins:{high:1.4}, garden:{high:1.4}};
+const comfort = {arcade:4.3, cyber:4.9, harbor:4.8, ridge:1.6, ruins:2.2, garden:1.7};
 export function planShards(maps = GATE_MAPS) {
   const runs = surfaceRuns(maps);
   const tasks = [];
   function add(minutes, gate, entries) {
     tasks.push({minutes, runs:entries.map(entry => ({gate, size:sizes[gate], quality:'high', ...entry}))});
   }
-  for (const run of runs) {
-    const views = runs.filter(r => r.map === run.map).reduce((n,r) => n + r.views.length, 0);
-    add((surface[run.map] ?? 1) * run.views.length / views, 'surface', [run]);
-  }
-  for (const map of maps) add(comfort[map] ?? 1, 'comfort', [{map}]);
-  add(2, 'viewmodel', [{}]);
-  add(1.5, 'cyber-art', Object.keys(cyberStages).map(map => ({map})));
+  for (const run of runs) add(surface[run.map]?.[run.quality] ?? 3, 'surface', [run]);
+  for (const map of maps) add(comfort[map] ?? 3, 'comfort', [{map}]);
+  add(2.2, 'viewmodel', [{}]);
+  add(2.8, 'cyber-art', Object.keys(cyberStages).map(map => ({map})));
 
   // Longest processing time first. Reserve three jobs for plan, logic and aggregation.
   const shards = Array.from({length:Math.min(11, tasks.length)}, (_, i) => ({id:'s'+(i+1), minutes:0, runs:[]}));

@@ -15,7 +15,9 @@ test('balanced plan covers each full run once, including a new district', () => 
     assert.ok(plan.length + 3 <= 14);
     assert.equal(new Set(plan.map(s => s.id)).size, plan.length);
     assert.ok(plan.every(s => s.minutes > 0 && s.runs.length));
-    if (maps === GATE_MAPS) assert.ok(plan.every(s => s.minutes <= 4));
+    // Budget per shard, warm-up included. The largest single run (arcade high
+    // surface, about 5.3 minutes) cannot be split without changing its sequence.
+    if (maps === GATE_MAPS) assert.ok(plan.every(s => s.minutes <= 6));
     const runs = plan.flatMap(s => s.runs);
     const byGate = gate => runs.filter(r => r.gate === gate);
     assert.deepEqual(byGate('comfort').map(r => r.map).sort(), [...maps].sort());

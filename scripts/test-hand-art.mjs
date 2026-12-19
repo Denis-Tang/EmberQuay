@@ -139,7 +139,8 @@ test('walking reload clears the center between handoff marks, including the seat
 test('idle, aim, inspection and fire match af0110e, firing differing only by a turn about the muzzle', async t => {
   // Compare the two viewmodel modules in memory with identical dependencies.
   const base = new URL('../src/viewmodel.js', import.meta.url);
-  const source = execFileSync('git', ['show', 'af0110e:src/viewmodel.js'], { encoding: 'utf8' })
+  // Same viewmodel blob as af0110e, reachable from main in a fresh CI checkout.
+  const source = execFileSync('git', ['show', '00280e9:src/viewmodel.js'], { encoding: 'utf8' })
     .replace(/from '([^']+)'/g, (_, id) =>
       `from '${id.startsWith('.') ? new URL(id, base).href : import.meta.resolve(id)}'`);
   const baseline = await import('data:text/javascript;base64,' + Buffer.from(source).toString('base64'));

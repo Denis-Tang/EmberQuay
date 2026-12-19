@@ -2,7 +2,8 @@ import { BINDING_LABELS, DEFAULT_BINDINGS, isBindingCode, keyLabel, loadSettings
 import { createScopeOverlay } from './scope-designs.js';
 import { shouldTriggerScopeFire } from './sniper-scope.js';
 import { DISTRICT_IDS, districtInfo } from './districts.js';
-import { STYLE_CATALOG, STYLE_PRESETS, loadStyles, saveStyles } from './viewmodel-styles.js';
+import { LAN_WEAPONS } from './lan-movement.js';
+import { STYLE_CATALOG, STYLE_PRESETS, getStyleMeta, loadStyles, saveStyles } from './viewmodel-styles.js';
 
 const marker = `<svg viewBox="0 0 40 40" fill="none" aria-hidden="true">
   <path d="M20 2.5 37.5 20 20 37.5 2.5 20 20 2.5Z" stroke="currentColor"/>
@@ -11,6 +12,8 @@ const marker = `<svg viewBox="0 0 40 40" fill="none" aria-hidden="true">
 </svg>`;
 const arrow = `<svg viewBox="0 0 20 20" fill="none" aria-hidden="true"><path d="M3 10h13m-5-5 5 5-5 5" stroke="currentColor" stroke-width="1.5"/></svg>`;
 const reticle = `<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 2v5m0 10v5M2 12h5m10 0h5" stroke="currentColor" stroke-width="1.4"/><circle cx="12" cy="12" r="6.5" stroke="currentColor"/></svg>`;
+const sidearmPath = 'm3 6 17-1 1 2v4h-6l-2 4H9l-2 5H3l3-10H3Zm8 5-1 2h2l1-2';
+const sidearmGlyph = `<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="${sidearmPath}" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></svg>`;
 // Small skyline prints keep all choices visible without loading extra scenes or textures.
 const districtPrints = {
   arcade: `<path fill="#333058" d="M0 0h120v50H0z"/><circle cx="60" cy="21" r="17" fill="#ff6979"/>
@@ -62,7 +65,8 @@ function districtOption(id) {
 const controlItems = [
   [['forward', 'left', 'back', 'right'], '移动'], ['鼠标', '视角'], ['左键', '攻击'],
   [['reload'], '换弹'], [['sprint'], '疾跑'], [['crouch'], '蹲下'], [['jump'], '跳跃'], [['scores'], '战绩'],
-  [['rifle', 'knife'], '切换武器'], [['lastWeapon'], '上一件武器'], [['inspect'], '检视 / 转刀'], [['backpack'], '背包'], ['滚轮', '切换武器'],
+  [['rifle'], '主武器'], [['pistol'], '手枪'], [['knife'], '刀'], [['lastWeapon'], '上一件武器'],
+  [['inspect'], '检视 / 转刀'], [['backpack'], '背包'], ['滚轮', '循环武器'],
 ];
 const styleCategories = [
   { key: 'hand', label: '手部' },
@@ -70,6 +74,9 @@ const styleCategories = [
   { key: 'rifle', label: '步枪' },
   { key: 'sniper', label: '狙击枪' },
 ];
+const styleOptions = (key, label) => `<div class="eq-style-options" role="group" aria-label="${label}外观">
+  ${STYLE_CATALOG[key].map((item) => `<button class="eq-style-option" type="button" data-style-cat="${key}" data-style-id="${item.id}" title="${item.name} · ${item.desc}" aria-pressed="false"><span class="eq-style-index">${item.index}</span><span class="eq-style-name">${item.name}</span></button>`).join('')}
+</div>`;
 const primaryOptions = [
   { kind: 'rifle', key: 1, name: 'EQ-17 步枪', role: '突击 / ASSAULT', description: '适合街巷交火与持续压制。', shape: 'M14 39h48l9-9h48l5-7h31l4 7h14l5 7h31v7h-32l-5 7h-37l2 22h-15l-10-22h-10l-7 18H84l3-18H60L24 62H14Z', detail: 'M24 50h34l13-11h37m19 1h34m-38 6h33m-39 12 6 9m61-26h21' },
   { kind: 'sniper', key: 2, name: 'NT-90 狙击枪', role: '精确 / PRECISION', description: '点击右键开镜，射击后自动关镜。', shape: 'M10 45h48l12-7h55l9 5h76v-3h15v11h-94l-9 7h-16l-2 15H91l-5-15H73l-6 13H56l5-13H49L19 70h-9Zm64-23h8l7 4h20l6-6h17v14h-17l-7-4H89l-7 5h-8Z', detail: 'M19 59l29-9h36m3-4h34m-7 7h10l7-5h72m-105 16v5' },
@@ -111,6 +118,7 @@ const KB_TYPES = {
   normal: { pill: '', hot: null, hotGold: null, pillBg: '#ffffff14', pillBorder: '#ffffff33', pillInk: '#eefcff' },
   headshot: { pill: '爆头', hot: '#ff3b4f', hotGold: '#ffd559', pillBg: '#ff3b4f33', pillBorder: '#ff8a5c99', pillInk: '#ffe9b8' },
   knife: { pill: '刀杀', hot: '#b97aff', hotGold: '#e8f7ff', pillBg: '#b97aff30', pillBorder: '#d7b5ff99', pillInk: '#f4e8ff' },
+  pistol: { pill: '手枪击杀', hot: '#f1b675', hotGold: '#fff3d9', pillBg: '#f1b67530', pillBorder: '#f4ca9b99', pillInk: '#fff1dd' },
   sniper: { pill: '狙杀', hot: '#5af4ff', hotGold: '#ffffff', pillBg: '#5af4ff2b', pillBorder: '#9cfaff99', pillInk: '#e3feff' },
 };
 
@@ -254,6 +262,12 @@ function buildKillBadgeCore(type, cfg) {
       <circle cx="130" cy="58" r="3.4" fill="#ff4d6a" stroke="#ffffff" stroke-width="1.2"/>
     </g>`;
   }
+  if (type === 'pistol') {
+    return `<g class="eq-kb-core" data-part="core-pistol">
+      <circle cx="130" cy="58" r="22" fill="${cfg.backing}" stroke="${KB_TYPES.pistol.hot}" stroke-width="1.6"/>
+      <path d="${sidearmPath}" transform="translate(109.6 37.6) scale(1.7)" fill="none" stroke="${KB_TYPES.pistol.hotGold}" stroke-width="1.4" stroke-linejoin="round"/>
+    </g>`;
+  }
   return `<g class="eq-kb-core" data-part="core-normal">
     <polygon points="130,38 148,50 144,69 130,78 116,69 112,50" fill="${cfg.primary}" fill-opacity="0.22" stroke="${cfg.edge}" stroke-width="1.9"/>
     <polygon points="120,54 128,58 121,61" fill="${cfg.edge}"/>
@@ -326,7 +340,7 @@ const clock = (seconds = 0) => {
 export function createUI(root, { district = 'cyber', lan = false, onLobby, onDistrict, onMenu, onStart, onResume, onRestart, onQuality, onVolume, onSensitivity, onPrimary, onCloseBackpack, onStyles, onScopeFire } = {}) {
   let currentDistrict;
   const menuKeyLabel = lan ? '对局菜单' : '暂停';
-  const rightClickLabel = '步枪按住瞄准／狙击点击开镜（射击后自动关镜）／持刀重刺';
+  const rightClickLabel = '步枪与手枪按住瞄准／狙击点击开镜（射击后自动关镜）／持刀重刺';
   const districtPicker = lan ? '' : `<div class="eq-district" data-eq="district" role="group" aria-label="选择地图">
     <strong>选择地图</strong>
     <div class="eq-district-options">
@@ -463,7 +477,7 @@ export function createUI(root, { district = 'cyber', lan = false, onLobby, onDis
         <button class="eq-config-button eq-backpack-close" type="button" data-testid="backpack-close" aria-label="关闭背包"><span>关闭</span><kbd>Esc</kbd></button>
       </header>
       <div class="eq-backpack-body">
-        <p id="eq-backpack-description">选择本局主武器。外观仅本机显示。${lan ? '联机对局仍在进行。' : ''}</p>
+        <p id="eq-backpack-description">选择本局主武器。手枪始终在副武器槽，不受主武器选择影响。外观仅本机显示。${lan ? '联机对局仍在进行。' : ''}</p>
         <div class="eq-primary-grid">
           ${primaryOptions.map((option) => `<button class="eq-primary-card" type="button" data-testid="backpack-${option.kind}" aria-pressed="false">
             <span class="eq-primary-index"><kbd>${option.key}</kbd><span>${option.role}</span></span>
@@ -473,6 +487,18 @@ export function createUI(root, { district = 'cyber', lan = false, onLobby, onDis
             <span class="eq-primary-status" aria-hidden="true"><span>选用</span>${arrow}</span>
           </button>`).join('')}
         </div>
+        <section class="eq-sidearm" data-testid="backpack-pistol" aria-labelledby="eq-sidearm-title">
+          <div class="eq-sidearm-head">
+            <div>
+              <span class="eq-eyebrow">副武器 · 已装配</span>
+              <h3 id="eq-sidearm-title">${sidearmGlyph}<span data-eq="sidearm-name">手枪</span></h3>
+            </div>
+            <span class="eq-sidearm-shortcut">对局中 <kbd data-bindings="pistol"></kbd> 切换</span>
+          </div>
+          <p>${LAN_WEAPONS.pistol.capacity} 发弹匣 / ${LAN_WEAPONS.pistol.spare} 发备弹 · 半自动 · 右键按住瞄准</p>
+          ${styleOptions('pistol', '手枪')}
+          <a class="eq-backpack-link" data-testid="pistol-armory-link" href="./armory.html?category=pistol&amp;view=orbit" target="_blank" rel="noopener">在 3D 展示台查看这款手枪 →</a>
+        </section>
         <section class="eq-style-picker" aria-label="外观方案自选">
           <div class="eq-style-head">
             <div><span class="eq-eyebrow">ARMORY / STYLE</span><h3>外观方案自选</h3></div>
@@ -483,14 +509,12 @@ export function createUI(root, { district = 'cyber', lan = false, onLobby, onDis
           <div class="eq-style-rows">
             ${styleCategories.map(({ key, label }) => `<div class="eq-style-row" data-style-category="${key}">
               <span class="eq-style-label">${label}</span>
-              <div class="eq-style-options" role="group" aria-label="${label}外观">
-                ${STYLE_CATALOG[key].map((item) => `<button class="eq-style-option" type="button" data-style-cat="${key}" data-style-id="${item.id}" title="${item.name} · ${item.desc}" aria-pressed="false"><span class="eq-style-index">${item.index}</span><span class="eq-style-name">${item.name}</span></button>`).join('')}
-              </div>
+              ${styleOptions(key, label)}
             </div>`).join('')}
           </div>
         </section>
       </div>
-      <footer><span><kbd>1</kbd> <kbd>2</kbd> 选择</span><a class="eq-backpack-link" href="./armory.html" target="_blank" rel="noopener">打开 3D 展示台 →</a><span><kbd data-bindings="backpack"></kbd> / <kbd>Esc</kbd> 关闭背包</span></footer>
+      <footer><span>背包内 <kbd>1</kbd> <kbd>2</kbd> 选主武器</span><a class="eq-backpack-link" href="./armory.html" target="_blank" rel="noopener">打开 3D 展示台 →</a><span><kbd data-bindings="backpack"></kbd> / <kbd>Esc</kbd> 关闭背包</span></footer>
     </dialog>
 
     <dialog class="eq-binding-dialog eq-glass" id="eq-bindings" aria-labelledby="eq-binding-title">
@@ -532,6 +556,8 @@ export function createUI(root, { district = 'cyber', lan = false, onLobby, onDis
   const instructions = find('.eq-instructions');
   const bindingDialog = find('.eq-binding-dialog');
   const backpackDialog = test('backpack');
+  const sidearmName = named('sidearm-name');
+  const pistolArmoryLink = test('pistol-armory-link');
   const primaryCards = primaryOptions.map(({ kind, key }) => ({ kind, code: `Digit${key}`, button: test(`backpack-${kind}`) }));
   const bindingStatus = named('binding-status');
   const bindingButtons = [...bindingDialog.querySelectorAll('[data-bind-action]')];
@@ -852,6 +878,8 @@ export function createUI(root, { district = 'cyber', lan = false, onLobby, onDis
   test('backpack-close').addEventListener('click', requestCloseBackpack);
   for (const { kind, button } of primaryCards) button.addEventListener('click', () => onPrimary?.(kind));
   function paintStyles() {
+    setText(sidearmName, getStyleMeta('pistol', styles.pistol).name);
+    pistolArmoryLink.setAttribute('href', `./armory.html?category=pistol&view=orbit&pistol=${styles.pistol}`);
     for (const button of styleButtons) {
       button.setAttribute('aria-pressed', String(styles[button.dataset.styleCat] === button.dataset.styleId));
     }
@@ -1167,20 +1195,21 @@ export function createUI(root, { district = 'cyber', lan = false, onLobby, onDis
     healthBar.style.setProperty('--eq-health', `${clamp(life, 0, 100)}%`);
     setText(named('posture'), state.crouched ? '姿势 / 蹲下' : '姿势 / 站立');
     const knife = state.weapon === 'knife';
-    setText(weaponSlot, knife ? '近战武器' : primaryOptions[sniper ? 1 : 0].name);
-    setText(weaponSlotEn, knife ? '03 / MELEE' : sniper ? 'PRIMARY / SR' : 'PRIMARY / AR');
+    const pistol = state.weapon === 'pistol';
+    setText(weaponSlot, knife ? '近战武器' : pistol ? getStyleMeta('pistol', styles.pistol).name : primaryOptions[sniper ? 1 : 0].name);
+    setText(weaponSlotEn, knife ? '03 / MELEE' : pistol ? '02 / SIDEARM' : sniper ? 'PRIMARY / SR' : 'PRIMARY / AR');
     weaponAmmo.hidden = knife;
     knifeName.hidden = !knife;
     if (!knife) {
       setText(ammo, state.ammo ?? 0);
       setText(reserve, state.reserve ?? 0);
     }
-    loadout.classList.toggle('is-low', !knife && (state.ammo ?? 0) <= (sniper ? 1 : 5));
+    loadout.classList.toggle('is-low', !knife && (state.ammo ?? 0) <= (sniper ? 1 : pistol ? 3 : 5));
     const knifeHint = `左键轻挥 · 右键重刺 · ${keyLabel(settings.bindings.inspect)} 转刀`;
     setText(weaponState, state.dead ? '等待重生' : state.equipping ? '切换中…' : knife ? knifeHint : state.reloading ? '换弹中…'
       : state.ammo === 0 && state.reserve === 0 ? '弹药耗尽' : state.ammo === 0 ? `按 ${keyLabel(settings.bindings.reload)} 换弹`
         : sniper && sniperCharge < 1 ? (state.rezoom ? '拉栓中 · 右键取消回镜' : '拉栓中…')
-          : sniper ? (scoped ? '右键关镜' : '右键开镜') : '弹匣 / 备弹');
+          : sniper ? (scoped ? '右键关镜' : '右键开镜') : pistol ? '半自动 · 按住右键瞄准' : '弹匣 / 备弹');
     setText(timer, clock(state.time));
     matchClock.classList.toggle('is-ending', (state.time ?? 0) <= 20);
     setText(kills, state.kills ?? 0);
@@ -1250,7 +1279,8 @@ export function createUI(root, { district = 'cyber', lan = false, onLobby, onDis
     flash(damage);
   }
 
-  function killfeed({ killer, victim, head = false, local = false }) {
+  function killfeed({ killer, victim, head = false, local = false, weapon }) {
+    const pistol = weapon === 'pistol';
     const row = document.createElement('div');
     row.className = 'eq-feed-row';
     row.classList.toggle('is-local', local);
@@ -1259,9 +1289,16 @@ export function createUI(root, { district = 'cyber', lan = false, onLobby, onDis
     const glyph = document.createElement('span');
     setText(source, killer);
     setText(target, victim);
-    glyph.className = head ? 'eq-feed-icon is-head' : 'eq-feed-icon';
-    glyph.innerHTML = head ? reticle : arrow;
-    if (head) glyph.setAttribute('aria-label', '爆头');
+    glyph.className = 'eq-feed-icon';
+    glyph.classList.toggle('is-head', head);
+    glyph.classList.toggle('is-pistol', pistol);
+    glyph.innerHTML = pistol ? sidearmGlyph + (head ? reticle : '') : head ? reticle : arrow;
+    if (pistol || head) {
+      const label = pistol ? (head ? '手枪爆头' : '手枪击杀') : '爆头';
+      glyph.setAttribute('role', 'img');
+      glyph.setAttribute('aria-label', label);
+      glyph.title = label;
+    }
     row.append(source, glyph, target);
     feed.prepend(row);
     while (feed.children.length > 5) feed.lastElementChild.remove();
@@ -1303,12 +1340,12 @@ export function createUI(root, { district = 'cyber', lan = false, onLobby, onDis
   function showKillBadge({ headshot = false, head, weapon = 'rifle', streak, victim = '' } = {}) {
     clearKillBadgeMotion();
     const isHead = Boolean(headshot || head);
-    const normWeapon = weapon === 'knife' || weapon === 'sniper' ? weapon : 'rifle';
+    const normWeapon = ['knife', 'sniper', 'pistol'].includes(weapon) ? weapon : 'rifle';
     const nextStreak = Number.isFinite(streak) && streak > 0 ? Math.floor(streak) : killStreak + 1;
     killStreak = nextStreak;
 
     const tier = Math.min(5, Math.max(1, nextStreak));
-    const killType = isHead ? 'headshot' : (normWeapon === 'knife' ? 'knife' : normWeapon === 'sniper' ? 'sniper' : 'normal');
+    const killType = isHead ? 'headshot' : normWeapon === 'rifle' ? 'normal' : normWeapon;
     const cfg = KB_TIERS[tier];
     const typeMeta = KB_TYPES[killType];
 
@@ -1338,7 +1375,7 @@ export function createUI(root, { district = 'cyber', lan = false, onLobby, onDis
     const titleText = nextStreak > 5 ? `${nextStreak}连杀 · 超神` : cfg.cn;
     const subText = nextStreak > 5 ? `UNSTOPPABLE · ×${nextStreak}` : `${cfg.en} · ×${nextStreak}`;
     const pillText = isHead
-      ? (normWeapon === 'sniper' ? '爆头 · 狙杀' : normWeapon === 'knife' ? '爆头 · 刀杀' : '爆头')
+      ? (normWeapon === 'rifle' ? '爆头' : `爆头 · ${KB_TYPES[normWeapon].pill}`)
       : typeMeta.pill;
     setText(killBadgeTitle, titleText);
     setText(killBadgeSub, subText);

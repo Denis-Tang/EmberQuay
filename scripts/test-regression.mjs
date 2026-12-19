@@ -18,7 +18,7 @@ const tests = [
   'scripts/test-lan-weapon.mjs', 'scripts/test-lan-backpressure.mjs', 'scripts/test-frame-hitch.mjs', 'scripts/test-world-batches.mjs',
   // art
   'scripts/test-art-catalog.mjs', 'scripts/test-art-space.mjs', 'scripts/test-ffa.mjs', 'scripts/test-art-character.mjs',
-  'scripts/test-equip-motion.mjs', 'scripts/test-art-score.mjs', 'scripts/test-character-detail.mjs',
+  'scripts/test-controls.mjs', 'scripts/test-solo-sidearm.mjs', 'scripts/test-equip-motion.mjs', 'scripts/test-art-score.mjs', 'scripts/test-character-detail.mjs',
   'scripts/test-map-surfaces.mjs', 'scripts/test-hand-art.mjs', 'scripts/test-hand-motion.mjs', 'scripts/test-districts.mjs', 'scripts/test-gate-maps.mjs', 'scripts/test-host-gates.mjs', 'scripts/test-visual-staging.mjs', 'scripts/test-isolated-gates.mjs', 'scripts/test-style-rewarm.mjs', 'scripts/test-lan-protocol.mjs',
   // gameplay and rendering budgets
   'scripts/test-audio-levels.mjs',

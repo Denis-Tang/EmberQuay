@@ -6,6 +6,7 @@ import { ACESFilmicToneMapping, PerspectiveCamera, Scene, SRGBColorSpace } from 
 import { WebGLLights } from 'three/src/renderers/webgl/WebGLLights.js';
 import { WebGLPrograms } from 'three/src/renderers/webgl/WebGLPrograms.js';
 import { createViewmodel } from '../src/viewmodel.js';
+import { createPistolShowcase } from '../src/pistol-showcase.js';
 import { createKnifeViewmodel } from '../src/knife-viewmodel.js';
 import { DEFAULT_STYLES } from '../src/viewmodel-styles.js';
 import { createSceneWarmup, QUALITY_PRESETS } from '../src/render-budget.js';
@@ -24,6 +25,7 @@ function game(session) {
   const noop = () => {}, document = { addEventListener(name, fn) { this[name] = fn; } };
   const styles = { ...DEFAULT_STYLES };
   const models = {
+    pistol: createPistolShowcase(styles),
     rifle: createViewmodel('rifle', { handStyle: styles.hand, weaponStyle: styles.rifle }),
     sniper: createViewmodel('sniper', { handStyle: styles.hand, weaponStyle: styles.sniper }),
     knife: createKnifeViewmodel({ handStyle: styles.hand, knifeStyle: styles.knife }),
@@ -160,7 +162,7 @@ for (const lan of [false, true]) {
       { duringCompile: 'pause', after: 'playing', missing: 0 });
 
     g.mode = 'backpack';
-    for (const key of ['rifle', 'sniper', 'knife']) {
+    for (const key of ['rifle', 'sniper', 'knife', 'pistol']) {
       const before = compiles;
       next[key] = 'shadow';
       g.applyStyles({ ...next });

@@ -80,10 +80,9 @@ export function createLanPredictor(world) {
         !state.loadout.rifle.ammo || state.weapon !== 'rifle') return;
     const due = hold.at + (state.rifleRound-hold.round)*LAN_WEAPONS.rifle.cadence;
     if (now+EPS < due || state.rifleRound <= hold.round || state.loadout.rifle.cooldown <= 0 || pendingHeld()) return;
-    const {rifle, sniper, knife} = state.loadout;
     const copy = {...state, yaw: look.yaw, pitch: look.pitch,
-      loadout: {rifle: {...rifle}, sniper: {...sniper}, knife: {...knife}}};
-    const shot = stepLanWeapon(copy, rifle.cooldown, {fire: true}, 0, state.shotSeq)?.fired;
+      loadout: Object.fromEntries(Object.entries(state.loadout).map(([weapon, mag]) => [weapon, {...mag}]))};
+    const shot = stepLanWeapon(copy, copy.loadout.rifle.cooldown, {fire: true}, 0, state.shotSeq)?.fired;
     if (shot) {
       hold.pending = shot.pressShot;
       hold.sample = {fire: true, yaw: look.yaw, pitch: look.pitch};

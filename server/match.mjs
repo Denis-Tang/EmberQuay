@@ -4,7 +4,7 @@ import {BOT_SPAWN_SHIELD, SHOT_RANGE, botDamage} from '../src/bot-gunner.js';
 import {traceLanHitboxes} from '../src/lan-hitboxes.js';
 import {BUTTONS, EPS, FIRE, HEAVY, JUMP, LAN_WEAPONS as WEAPONS, PITCH_LIMIT, SUBSTEP as MAX_STEP,
   inputEdges, stepMovement, validInputButtons, yawAngle} from '../src/lan-movement.js';
-import {newLanLoadout, packLanWeapons, shotDirection, stepLanWeapon} from '../src/lan-weapon.js';
+import {gunDamage, newLanLoadout, packLanWeapons, shotDirection, stepLanWeapon} from '../src/lan-weapon.js';
 
 const INPUT_TIMEOUT = .3, MAX_INPUTS = 6, RESPAWN_SECONDS = 2.18; // Timeout is measured in simulation seconds.
 const FIRST_SPAWN_SHIELD = 1.25, RESPAWN_SHIELD = 1.55;
@@ -26,8 +26,8 @@ function mergeOldestInput(inputs) {
   if (skipped.edges & FIRE) {
     const {yaw, pitch, fireEdge} = skipped.control;
     next.control.fireEdge = fireEdge ?? {seq: skipped.seq, yaw, pitch};
-    // A second press during cooldown owns the subsequent held rounds.
-    if (next.edges & FIRE) next.control.fireEdge.repress = next.seq;
+    // A second rifle press during cooldown owns the subsequent held rounds.
+    if (next.control.weapon === 'rifle' && (next.edges & FIRE)) next.control.fireEdge.repress = next.seq;
   }
   if (skipped.edges & HEAVY) next.control.heavySeq = skipped.control.heavySeq ?? skipped.seq;
   next.edges |= skipped.edges;
@@ -181,7 +181,7 @@ export function createMatch(world, {players = [], botCount = 0, seconds = 300, w
     return true;
   }
 
-  // Capture edges once on receipt. A reused held frame must never repeat a sniper tap.
+  // Capture edges once on receipt. A reused held frame must never repeat a tap.
   function input(id, msg) {
     const p = roster.get(id);
     if (p?.kind !== 'human' || !p.connected || over || !msg || typeof msg !== 'object' || !Number.isSafeInteger(msg.seq) || msg.seq <= p.lastSeq ||
@@ -192,9 +192,9 @@ export function createMatch(world, {players = [], botCount = 0, seconds = 300, w
     if (p.staged && (msg.active !== true || !activate(p))) return true;
     const prev = p.inputs.at(-1)?.control ?? p.control;
     const control = {weapon: msg.weapon, yaw: yawAngle(msg.yaw), pitch: clamp(msg.pitch, -PITCH_LIMIT, PITCH_LIMIT), heavy: Boolean(msg.heavy)};
+    if (msg.weapon === 'sniper' || msg.weapon === 'pistol') control.fireTap = msg.fireTap;
     if (msg.weapon === 'sniper') {
       control.aimTap = msg.aimTap;
-      control.fireTap = msg.fireTap;
       control.autoRezoom = msg.autoRezoom;
     }
     if (Number.isFinite(msg.view)) control.view = msg.view;
@@ -291,8 +291,7 @@ export function createMatch(world, {players = [], botCount = 0, seconds = 300, w
       wall: wall ? [wall.normal.x, wall.normal.y, wall.normal.z] : null, ...(protectedHit ? {protected: true} : {}),
       ...(rolledDamage === undefined ? {} : {damage: rolledDamage})});
     if (!victim || protectedHit) return;
-    const damage = rolledDamage ?? (knife ? (heavy ? 100 : 55) : weapon === 'sniper' ? (head ? 180 : 105) :
-      (head ? 112 : 37) * Math.max(.76, 1-Math.max(0, distance-26)*.0063));
+    const damage = rolledDamage ?? (knife ? (heavy ? 100 : 55) : gunDamage(weapon, head, distance));
     victim.hp = Math.max(0, victim.hp-damage);
     if (victim.hp > 0) return;
     Object.assign(victim, {alive: false, respawnFor: RESPAWN_SECONDS, aim: false, rezoom: false, sprint: false,

@@ -4,8 +4,8 @@
 import {stepPlayer} from './player-collision.js';
 import {scopeLocked, sniperEdges, stepSniperScope} from './sniper-scope.js';
 
-// Version 3 timestamps held rounds relative to the end of their simulation step.
-export const LAN_INPUT_PROTOCOL = 3;
+// Version 4 adds pistol fire taps and a fourth magazine in match snapshots.
+export const LAN_INPUT_PROTOCOL = 4;
 export const BUTTONS = ['forward', 'back', 'left', 'right', 'jump', 'crouch', 'sprint', 'fire', 'aim', 'reload'];
 const optionalButtons = ['heavy', 'active', 'aimTap', 'fireTap', 'autoRezoom'];
 export function validInputButtons(input) {
@@ -21,6 +21,7 @@ export const LAN_WEAPONS = {
   rifle: {capacity: 30, spare: 120, reload: 1.2, draw: .34, cadence: 60/680},
   sniper: {capacity: 5, spare: 20, reload: 2, draw: .56, cadence: .94},
   knife: {capacity: 0, spare: 0, reload: 0, draw: .42, cadence: .42, heavyCadence: .72},
+  pistol: {capacity: 12, spare: 48, reload: 1.1, draw: .26, cadence: .18, damage: 32, headDamage: 96},
 };
 const clamp = (x, lo, hi) => Math.max(lo, Math.min(hi, x));
 
@@ -37,6 +38,9 @@ export function inputEdges(prev, next) {
     const {aimTap, fireTap} = sniperEdges(prev, next);
     if (aimTap) edges |= SCOPE;
     if (fireTap) edges |= FIRE;
+  } else if (next.weapon === 'pistol') {
+    // Only an explicit click fires; held state can outlive an input timeout or respawn.
+    if (next.fireTap === true) edges |= FIRE;
   } else if (next.fire && !prev?.fire) edges |= FIRE;
   if (next.heavy && !prev?.heavy) edges |= HEAVY;
   if (next.reload && !prev?.reload) edges |= RELOAD;
@@ -58,7 +62,9 @@ export function moveActor(world, p, dt, c, edges) {
   const n = Math.hypot(ahead, across);
   if (n > 1) { ahead /= n; across /= n; }
   const crouch = c?.crouch ?? false, low = crouch || p.crouch > 0;
-  if (p.weapon !== 'sniper') p.aim = Boolean(c?.aim && p.weapon === 'rifle' && !p.equipFor && !p.reloadFor);
+  if (p.weapon !== 'sniper') {
+    p.aim = Boolean(c?.aim && (p.weapon === 'rifle' || p.weapon === 'pistol') && !p.equipFor && !p.reloadFor);
+  }
   p.sprint = Boolean(c?.sprint && ahead > 0 && !low && !p.aim && !p.reloadFor && !c.fire && !c.heavy && !(edges & (FIRE | HEAVY)));
   const speed = (low ? (p.aim ? 1.76 : 2.32) : p.sprint ? 7.05 : p.aim ? 3.0 : 5.35) * (p.weapon === 'knife' ? 1.12 : 1);
   const s = Math.sin(p.yaw), cos = Math.cos(p.yaw);
@@ -84,7 +90,7 @@ export function stepMovement(world, p, dt, c, edges) {
     p.pitch = clamp(c.pitch, -PITCH_LIMIT, PITCH_LIMIT);
     if (p.weapon !== c.weapon) {
       p.weapon = c.weapon;
-      if (p.weapon !== 'knife') p.primary = p.weapon;
+      if (p.weapon === 'rifle' || p.weapon === 'sniper') p.primary = p.weapon;
       p.equipFor = LAN_WEAPONS[p.weapon].draw;
       p.reloadFor = p.slashFor = 0;
       p.slash = null;

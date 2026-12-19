@@ -3,6 +3,7 @@
 //
 //   node scripts/capture-quality-shots.mjs --out DIR [--quality high] [--size 1920x1080] [--maps all]
 //   npm run shots -- --pistols --out DIR --size 1280x720  (armory, no map comparison)
+//   npm run shots -- --sidearms --maps cyber --out DIR --size 1280x720  (solo, fixed 120 Hz)
 // Then: python scripts/compare-shots.py BASE_DIR CANDIDATE_DIR
 import { existsSync } from 'node:fs';
 import { mkdir, writeFile } from 'node:fs/promises';
@@ -13,11 +14,12 @@ import { gateMaps } from './gate-maps.mjs';
 
 const { chromium } = createRequire(import.meta.url)('playwright-core');
 const { values: opt } = parseArgs({ options: {
-  pistols: { type: 'boolean' }, out: { type: 'string' }, quality: { type: 'string', default: 'high' },
+  pistols: { type: 'boolean' }, sidearms: { type: 'boolean' }, out: { type: 'string' }, quality: { type: 'string', default: 'high' },
   size: { type: 'string', default: '1920x1080' }, maps: { type: 'string' },
 } });
 if (!opt.out) throw new Error('--out is required');
-const selectedMaps = opt.pistols ? ['armory'] : gateMaps(opt.maps);
+if (opt.pistols && opt.sidearms) throw new Error('Choose --pistols (armory) or --sidearms (combat)');
+const selectedMaps = opt.pistols ? ['armory'] : gateMaps(opt.maps ?? (opt.sidearms ? 'cyber' : undefined));
 if (existsSync(opt.out)) throw new Error(`refusing to overwrite existing evidence: ${opt.out}`);
 const [width, height] = opt.size.split('x').map(Number);
 const executablePath = [process.env.BROWSER_PATH, 'C:/Program Files/Google/Chrome/Application/chrome.exe',
@@ -46,10 +48,10 @@ try {
     const page = await context.newPage();
     const errors = [];
     page.on('pageerror', e => errors.push(e.message));
+    page.on('console', msg => {
+      if (msg.type() === 'error' && /WebGL|Shader Error/i.test(msg.text())) errors.push(msg.text());
+    });
     if (opt.pistols) {
-      page.on('console', msg => {
-        if (msg.type() === 'error' && /WebGL|Shader Error/i.test(msg.text())) errors.push(msg.text());
-      });
       await page.goto(`${url}/armory.html?category=pistol&view=orbit`);
       await page.waitForFunction(() => window.__ARMORY__?.getState().category === 'pistol');
       await page.addStyleTag({ content: '.armory-ui { display: none !important }' });
@@ -81,7 +83,31 @@ try {
       await page.goto(`${url}/?map=${map}&verify&stepped`, { waitUntil: 'domcontentloaded' });
       await page.waitForFunction(() => window.__ember?.snapshot().ready, undefined, { timeout: 60000 });
       await page.addStyleTag({ content: '#app > :not(canvas){visibility:hidden!important}' });
-      for (const [name, weapon] of views) {
+      if (opt.sidearms) {
+        for (const style of ['tactical', 'luminous', 'shadow']) {
+          const sequence = {
+            hip: { style, frames: 90 }, shot: { fire: true, frames: 4 },
+            ads: { aimed: true, frames: 70 }, aimedShot: { aimed: true, fire: true, frames: 4 },
+            reload: { reload: true, frames: 66 }, run: { run: true, frames: 110 },
+          };
+          for (const [name, options] of Object.entries(sequence)) {
+            const file = `${map}-${style}-${name}.png`;
+            const {pose, png} = await page.evaluate(options => {
+              const pose = __ember.sidearmFrame(options);
+              return {pose, png: document.querySelector('canvas.game-canvas').toDataURL().split(',')[1]};
+            }, options);
+            const ammo = {hip:12, shot:11, ads:11, aimedShot:10, reload:10, run:12}[name];
+            if (pose.phase !== 'ready' || pose.weapon !== 'pistol' || pose.weaponStyle !== style || pose.handStyle !== style || !pose.raised ||
+                pose.ammo !== ammo || pose.aim !== !!options.aimed || pose.sprint !== !!options.run ||
+                (name === 'reload' && pose.cellExtension < .1) || (name === 'run' && pose.reserve !== 46)) {
+              throw new Error(`${file}: ${JSON.stringify(pose)}`);
+            }
+            await writeFile(`${opt.out}/${file}`, Buffer.from(png, 'base64'));
+            index.shots.push({map, style, name, file, pose});
+            console.log(file);
+          }
+        }
+      } else for (const [name, weapon] of views) {
         const snap = await page.evaluate(([n, w]) => { __ember.inspect(n, w); __ember.step(24); return __ember.snapshot(); }, [name, weapon]);
         if (snap.district !== map) throw new Error(`Expected ${map}, loaded ${snap.district}`);
         const file = `${map}-${name}.png`;

@@ -1551,6 +1551,28 @@ async function boot({district=defaultDistrict,session=null}={}) {
         map:map.stat, stats, renderReference, spawnCount:map.spawnPoints.length,actors:bots.actors.map(({x,z,hp,alive,kills,deaths})=>({x,z,hp,alive,kills,deaths}))}),
       inspect:(name,weapon=false)=>{inspection=name?{...match.shots[name],weapon}:null;if(inspection&&weapon)view().update(.05,{raise:1});},
       lookAt:(cam,weapon=false)=>{inspection=cam?{x:cam.x,y:cam.y??1.52,z:cam.z,yaw:cam.yaw??0,pitch:cam.pitch??0,fov:cam.fov??65,weapon}:null;},
+      // Fixed-step combat evidence uses the real solo loop, never startInput or DOM events.
+      sidearmFrame:({style,frames,aimed=false,fire=false,reload=false,run=false})=>{
+        if(!stepped||mode!=='start'||!Number.isInteger(frames)||frames<1||frames>240)throw new Error('需要固定步进展示模式');
+        if(style){
+          resetRound();freezeBots=true;
+          const lane=match.shots.lane;
+          placePlayer(lane.x,lane.z,lane.yaw,lane.pitch);
+          models.pistol.setStyles({pistol:style,hand:style});
+          equip('pistol');
+        }
+        aimMouse=aimed;fireTap=trigger=fire;
+        if(reload&&!beginReload())throw new Error('换弹未开始');
+        if(run){keys.add(ui.settings.bindings.forward);keys.add(ui.settings.bindings.sprint);}
+        for(let i=0;i<frames;i++){
+          elapsed+=1/120;simulation(1/120,1/120);
+        }
+        keys.clear();trigger=false;
+        inspection={x:camera.position.x,y:camera.position.y,z:camera.position.z,yaw:camera.rotation.y,
+          pitch:camera.rotation.x,fov:camera.fov,weapon:true,hold:true};
+        render();
+        return {weapon,ammo,reserve,aim,sprint,reloadFor,phase:equipment.snapshot().phase,...view().artPose()};
+      },
       demoSniperTrail:(style='luminous')=>{
         const fwd=new T.Vector3(0,0,-1).applyQuaternion(camera.quaternion);
         const right=new T.Vector3(1,0,0).applyQuaternion(camera.quaternion);

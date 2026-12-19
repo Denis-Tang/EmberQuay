@@ -1,0 +1,6 @@
+[
+  ["stone", "marble_01", 1, 1.75],
+  ["pave", "terrazzo_tiles", 2, 1.24],
+  ["wood", "fine_grained_wood", 1, 1.05],
+  ["metal", "green_metal_rust", 1, 0.62]
+]

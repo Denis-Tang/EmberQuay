@@ -23,10 +23,21 @@ function checkViewmodels(rows) {
   if (missing.size) throw Error('Missing viewmodel sample ' + missing.values().next().value);
 }
 
-export function verifyShards(files, current) {
+// Partial mode is for local development only. It judges the requested shards
+// with the same rules, but never stands in for the full matrix that PR checks require.
+export function verifyShards(files, current, {partial} = {}) {
   const pending = new Map(planShards().map(s => [s.id, s.runs]));
   const chromium = files[0]?.chromium;
   const samples = {surface:[], comfort:[], viewmodel:[], 'cyber-art':[]};
+  const covered = [];
+  // partial lists the exact shard ids that were requested; every one must be present.
+  if (partial !== undefined) {
+    if (!Array.isArray(partial) || !partial.length || partial.some(id => !pending.has(id)) || new Set(partial).size !== partial.length)
+      throw Error('Partial check needs planned shard ids without repeats');
+    const ids = files.map(f => f.id).sort();
+    if (JSON.stringify(ids) !== JSON.stringify([...partial].sort()))
+      throw Error(`Partial evidence ${ids.join(', ') || '(none)'} does not match requested ${partial.join(', ')}`);
+  }
   for (const file of files) {
     const {id, runs, sha, tree, run} = file;
     const expected = pending.get(id);
@@ -41,24 +52,38 @@ export function verifyShards(files, current) {
           (gate === 'surface' && r.quality !== quality)))
         throw Error(id + ': empty or misplaced samples for ' + gate);
       samples[gate].push(...rows);
+      covered.push({gate, map, quality});
     }
   }
-  if (pending.size) throw Error('Missing shards: ' + [...pending.keys()].join(', '));
+  if (partial === undefined && pending.size) throw Error('Missing shards: ' + [...pending.keys()].join(', '));
 
-  const failures = [...reportFailures(samples.comfort), ...checkCyberArt(samples['cyber-art'])];
+  // Full mode judges every map. Partial mode keeps each present map's complete
+  // rules (missing, repeated and over-limit samples still fail) and only drops
+  // the maps that were not collected.
+  const has = (gate, map) => partial === undefined || covered.some(c => c.gate === gate && c.map === map);
+  const onMap = gate => failure => has(gate, failure.split('/')[0]);
+  const failures = [
+    ...(partial !== undefined && !samples.comfort.length ? [] : reportFailures(samples.comfort).filter(onMap('comfort'))),
+    ...(partial !== undefined && !samples['cyber-art'].length ? [] : checkCyberArt(samples['cyber-art']).filter(onMap('cyber-art'))),
+  ];
   for (const run of surfaceRuns(GATE_MAPS)) {
+    if (partial !== undefined && !covered.some(c => c.gate === 'surface' && c.map === run.map && c.quality === run.quality)) continue;
     const rows = samples.surface.filter(r => r.map === run.map && r.quality === run.quality);
     failures.push(...surfaceFailures(rows, run));
   }
-  checkViewmodels(samples.viewmodel);
+  if (partial === undefined || covered.some(c => c.gate === 'viewmodel')) checkViewmodels(samples.viewmodel);
   if (failures.length) throw Error(failures.join('\n'));
   return Object.fromEntries(Object.entries(samples).map(([gate, rows]) => [gate, rows.length]));
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  const flag = process.argv.find(arg => arg.startsWith('--partial='));
+  const partial = flag?.slice('--partial='.length).split(',');
+  const dir = process.argv.slice(2).find(arg => !arg.startsWith('--'));
   // Preserve per-artifact directories so duplicate files cannot overwrite one another.
-  const dir = process.argv[2];
   const files = readdirSync(dir, {recursive:true, withFileTypes:true}).filter(f => f.isFile())
     .map(f => JSON.parse(readFileSync(join(f.parentPath, f.name), 'utf8')));
-  console.log('Full render matrix PASS', verifyShards(files, revision()));
+  const result = verifyShards(files, revision(), {partial});
+  if (partial) console.log(`Partial render check PASS (${files.map(f => f.id).join(', ')}) — local only, not a full matrix pass`, result);
+  else console.log('Full render matrix PASS', result);
 }

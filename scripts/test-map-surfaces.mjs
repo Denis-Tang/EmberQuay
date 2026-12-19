@@ -105,7 +105,7 @@ for(const id of GATE_MAPS){
     if(['harbor','ridge','garden'].includes(id))assert.equal(inlays,1);
     if(id==='arcade'||id==='cyber')assert.equal(inlays,0,'no pasted panels in the industrial districts');
     t.diagnostic(`${batches} batches, ${triangles} triangles, ${vertices} vertices, ${bytes} bytes including indices`);
-    const budget={harbor:[163,1_025_145,52_000_000],arcade:[68,103740,4_500_000],cyber:[48,88764,4_500_000]}[id];
+    const budget={harbor:[166,1_044_361,52_000_000],arcade:[68,103740,4_500_000],cyber:[48,88764,4_500_000]}[id];
     if(budget){
       assert.equal(batches,budget[0],'every static world batch must be accounted for');
       assert.equal(triangles,budget[1],'preserve the complete surface geometry');

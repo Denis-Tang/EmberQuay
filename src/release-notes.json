@@ -1,4 +1,26 @@
 {
+  "1.4.2": {
+    "zh": {
+      "title": "主枪打空了？拔出手枪反击！",
+      "items": [
+        "每局都带一把手枪。默认按 2 拔枪，按 Q 切回上一件武器。",
+        "六张地图换了新地标。在余烬港找鲸门，在赤岩遗迹找石王。",
+        "脚步远近更好分辨了。墙越厚，脚步和枪声就越闷。",
+        "步枪连发更有力，狙击枪的回声散去后，还能听见清脆的拉栓声。"
+      ],
+      "thanks": "谢谢你陪我们打磨每一枪，祝你下次换枪反击成功！"
+    },
+    "en": {
+      "title": "Out of ammo? Draw your pistol!",
+      "items": [
+        "Start every match with a pistol. Press 2 to draw it and Q to switch back by default.",
+        "Find new landmarks across all six arenas, from the whale gate to the stone king.",
+        "Footsteps are easier to judge by ear. Thicker walls muffle footsteps and gunfire more.",
+        "Rifle bursts hit harder in your headphones. Listen for the bolt as the sniper shot fades."
+      ],
+      "thanks": "Thanks for helping us tune each shot. Good luck on your next quick draw!"
+    }
+  },
   "1.4.1": {
     "zh": {
       "title": "画面更稳，什么时候更新由你选",

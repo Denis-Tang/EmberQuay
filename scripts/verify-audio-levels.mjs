@@ -173,12 +173,31 @@ async function render({ rate, windowMs, renderMs, seeds, distances, cadence, lan
   for (const [weapon,delay,length] of [['rifle',.04,.04],['sniper',.26,.14]]) {
     let head=0, body=0, side=0, mid=0;
     for (let i=0;i<seeds;i++) {
-      const pcm=await synth((a,at)=>{ at(.2); a.shot(weapon); },48+i,.7,.65);
+      const pcm=await synth((a,at)=>{ at(.2); a.shot(weapon); },48+i,1,.65);
       const l=pcm.getChannelData(0), r=pcm.getChannelData(1);
       const first=l.findIndex(x=>Math.abs(x)>.0001);
       if (first<0) throw Error(`Missing ${weapon} report`);
       head+=10**(energy(pcm,first/rate,.04)/10);
       body+=10**(energy(pcm,first/rate+delay,length)/10);
+      if (weapon==='rifle') {
+        // Don't mistake a clipped-off report for a crisp one. Measure the
+        // actual energy decay, then check for flutter in the sustained treble.
+        const start=first/rate;
+        const target=.9*2*.75*rate*10**(energy(pcm,start,.75)/10);
+        let sum=0, j=first;
+        while (j<pcm.length && sum<target) { sum+=l[j]**2+r[j]**2; j++; }
+        const t90=(j-first)*1000/rate;
+        mix.rifleMinT90Ms=Math.min(mix.rifleMinT90Ms??Infinity,t90);
+        mix.rifleMaxT90Ms=Math.max(mix.rifleMaxT90Ms??0,t90);
+        const high=await bandpass(pcm,2700,10500);
+        let previous=energy(high,start+.055,.005), changes=0;
+        for (let ms=60;ms<260;ms+=5) {
+          const db=energy(high,start+ms/1000,.005);
+          changes+=(db-previous)**2;
+          previous=db;
+        }
+        mix.rifleRippleDb=Math.max(mix.rifleRippleDb??0,Math.sqrt(changes/40));
+      }
       for (let j=first+.015*rate;j<first+.08*rate;j++) {
         side+=(l[j]-r[j])**2;
         mid+=(l[j]+r[j])**2;
@@ -213,6 +232,15 @@ async function render({ rate, windowMs, renderMs, seeds, distances, cadence, lan
   // A/B with identical shots. The residual includes any compressor interaction.
   for (let i=0; i<seeds; i++) {
     const gun = await bandpass(await synth(burst,48+i,1,.65));
+    // Check every follow-up attack in the 1–5 kHz band. Use the first onset
+    // plus the real cadence, not a best-case peak found separately per shot.
+    const first = gun.getChannelData(0).findIndex(x => Math.abs(x) > .0001);
+    if (first < 0) throw Error('Missing rifle burst');
+    for (let j=1; j<7; j++) {
+      const at = first/rate+j*cadence;
+      const rise = energy(gun,at,.018)-energy(gun,at-.018,.018);
+      mix.rifleAttackDb = Math.min(mix.rifleAttackDb ?? Infinity, rise);
+    }
     for (const [name,phase] of [['onShot',0],['betweenShots',.5]]) {
       const t = (2+phase)*cadence;
       const withStep = await bandpass(await synth((a,at) => {

@@ -71,7 +71,7 @@ async function roomPage(win, url) {
         const seconds = this.buffer?.duration;
         if (Math.abs(seconds - 7.2) < .001) trace.audio.contacts++;
         // Only the owner plays the stereo report (first four slots) and ejects brass.
-        if (this.buffer?.numberOfChannels === 2 && Math.abs(seconds - 2.8) < .001 && args[1]<1) trace.audio.rifles++;
+        if (this.buffer?.numberOfChannels === 2 && Math.abs(seconds - 4.8) < .001 && args[1]<3) trace.audio.rifles++;
         if (Math.abs(seconds - 1.6) < .001 && Math.abs(args[1]-1.4)<.001) trace.audio.casings++;
       }
       return result;

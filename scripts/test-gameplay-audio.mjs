@@ -586,7 +586,7 @@ test('late or invalid bank uses synthesis, then the decoded bank replaces it wit
   await withAudio(async ({audio,context,at}) => {
     const bank = {numberOfChannels:1, duration:7.2};
     const weapons = {numberOfChannels:1,duration:1.6};
-    const reports = {numberOfChannels:2,duration:2.8};
+    const reports = {numberOfChannels:2,duration:4.8};
     fetch.mock.mockImplementation(async url=>({ok:true,arrayBuffer:async()=>url}));
     context.decodeAudioData = async url => url.includes('reports')?reports:url.includes('weapons')?weapons:bank;
     assert.ok(await audio.unlock());
@@ -597,18 +597,32 @@ test('late or invalid bank uses synthesis, then the decoded bank replaces it wit
     assert.deepEqual(takes.sort((a,b)=>a-b),[12,13,14,15,16,17]);
     // Exactly one stereo source per local shot, no repeated adjacent takes.
     for (let i=0; i<6; i++) {
-      const [voice,...extra] = at(7+i*.1,a=>a.shot());
+      const [voice,...extra] = at(7+i*LAN_WEAPONS.rifle.cadence,a=>a.shot());
       assert.ok(voice.busThreshold===-20 && !extra.length);
+      assert.ok(Math.abs(voice.endAt-voice.onset-.758)<1e-6);
     }
     for (let i=0; i<2; i++) {
       const [voice,...extra] = at(8+i,a=>a.shot('sniper'));
       assert.ok(voice.busThreshold>-5 && !extra.length);
+      assert.ok(Math.abs(voice.endAt-voice.onset-.908)<1e-6);
     }
     at(10,a=>a.enemyShot(5,.7)); at(11,a=>a.enemyShot(5,.7,'sniper')); at(12,a=>a.reload());
-    const close=context.started.filter(s=>s.node.buffer===reports).map(s=>s.offset);
+    const shots=context.started.filter(s=>s.node.buffer===reports);
+    const close=shots.map(s=>s.offset);
     assert.equal(close.length,8);
-    assert.ok(close.slice(0,6).every((t,i)=>[0,.25,.5,.75].includes(t) && t!==close[i-1]));
-    assert.deepEqual(close.slice(6).sort(),[1,1.9]);
+    // Only overlapping rifle tails are shortened. Cancellation must not
+    // leave a nonzero gain when the buffer reaches the next take.
+    shots.forEach(({node,t},i)=>{
+      const events=node.next.events.gain;
+      const fade=events.at(-1);
+      assert.equal(fade.method,'linearRampToValueAtTime');
+      assert.equal(fade.args[0],0);
+      assert.equal(events.some(e=>e.method==='cancelScheduledValues'),i<5);
+      if (i<5) assert.ok(fade.args[1]>shots[i+1].t && fade.args[1]<t+.75);
+      else assert.ok(Math.abs(fade.args[1]-t-(i===5?.75:.9))<1e-6);
+    });
+    assert.ok(close.slice(0,6).every((t,i)=>[0,.75,1.5,2.25].includes(t) && t!==close[i-1]));
+    assert.deepEqual(close.slice(6).sort(),[3,3.9]);
     const contacts=context.started.filter(s=>s.node.buffer===weapons).map(s=>s.offset);
     assert.ok(contacts[0]<.4 && contacts[1]>=.4 && contacts[1]<.8);
     assert.ok(contacts.slice(2).length===5&&contacts.slice(2).every(v=>v>=.8&&v<=1.5));
@@ -619,7 +633,7 @@ test('decoded distance colour reaches the boot band without turning far steps in
   context.sampleRate = 48000;
   t.mock.method(globalThis, 'fetch', async url => ({ok:true, arrayBuffer:async()=>url}));
   const bank = {numberOfChannels:1, duration:7.2};
-  context.decodeAudioData = async url => url.includes('reports') ? {numberOfChannels:2,duration:2.8}
+  context.decodeAudioData = async url => url.includes('reports') ? {numberOfChannels:2,duration:4.8}
     : url.includes('weapons') ? {numberOfChannels:1,duration:1.6} : bank;
   assert.ok(await audio.unlock());
   assert.ok(await audio.samplesReady());

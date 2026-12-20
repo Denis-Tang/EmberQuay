@@ -10,6 +10,8 @@ const synthesisRate = 48000;
 // Six L/R alternates per surface, 200 ms per slot (scripts/bake-footsteps.py).
 const surfaces = ['stone', 'metal', 'wood', 'snow', 'grit', 'wet'];
 const slot = .2, takes = 6;
+// reports.wav: four rifle takes followed by two sniper takes (seconds).
+const rifleSlot = .75, sniperSlot = .9, sniperStart = 4*rifleSlot;
 // Continuous dB slopes through 0, 2, 5, 9 and 18 m. Keep the edge audible
 // while reserving enough level change for a slow approach at close range.
 function stepLossDb(m) {
@@ -48,7 +50,7 @@ export function createAudio(seed = 0x454d4252) {
   const emitters = new Map();
   let lastHurt = -Infinity, lastFeedback = -Infinity;
   let localTake = (seed%3)*2, remoteTake = (seed+1)%takes;
-  let rifleTake = seed & 3, sniperTake = seed & 1;
+  let rifleTake = seed & 3, sniperTake = seed & 1, rifleTail;
   let reloadSounds = [], reloadEnd = 0;
   const detailVoices = new Set();
   let parked = null, unlocked = false, resuming = false;
@@ -143,13 +145,14 @@ export function createAudio(seed = 0x454d4252) {
       if (!ctx || ctx.state === 'closed') {
         ctx = new AudioContext();
         lastStep = lastShot = lastHurt = lastFeedback = lastEmpty = -Infinity;
+        rifleTail = undefined;
         emitters.clear();
         if (ctx.decodeAudioData) {
           // A slow or damaged gun bank must never delay or disable a step.
           loading = Promise.all([
             loadBank(ctx,'footfalls',surfaces.length*takes*slot).then(bank => footfalls=bank),
             loadBank(ctx,'weapons',1.6).then(bank => weapons=bank),
-            loadBank(ctx,'reports',2.8,2).then(bank => reports=bank),
+            loadBank(ctx,'reports',sniperStart+2*sniperSlot,2).then(bank => reports=bank),
           ]).then(banks => banks.every(Boolean));
         }
         // unlock() awaits this, so a click that lands before the suspension settles still ends running.
@@ -319,6 +322,18 @@ export function createAudio(seed = 0x454d4252) {
     envelope.gain.linearRampToValueAtTime(amp, t + attack);
     if (source.buffer && source.buffer !== noiseBuffer) {
       // The sampled contacts and muzzle impulses carry their own envelope.
+      if (source.buffer === reports && noiseOffset < sniperStart) {
+        // Let shots overlap at the muzzle, then make space for footfalls by
+        // easing down only the preceding rifle tail. A single tap rings out.
+        if (rifleTail && t-rifleTail.time < .16) {
+          const gain = rifleTail.gain;
+          gain.cancelScheduledValues(t+.015);
+          gain.setValueAtTime(amp,t+.015);
+          gain.linearRampToValueAtTime(.42*amp,t+.04);
+          gain.linearRampToValueAtTime(0,t+.24);
+        }
+        rifleTail = {time:t, gain:envelope.gain};
+      }
       envelope.gain.setValueAtTime(amp, t + duration - .012);
       envelope.gain.linearRampToValueAtTime(0, t + duration);
     } else envelope.gain.exponentialRampToValueAtTime(floor, t + duration);
@@ -493,8 +508,8 @@ export function createAudio(seed = 0x454d4252) {
       source.buffer = reports;
       if (isSniper) sniperTake ^= 1;
       else rifleTake = (rifleTake + 1 + Math.floor(random()*3)) % 4;
-      const offset = isSniper ? 1 + .9*sniperTake : .25*rifleTake;
-      voice(source, [], t, isSniper ? 1.06 : .36, isSniper ? .9 : .25, 0, .00035,
+      const offset = isSniper ? sniperStart + sniperSlot*sniperTake : rifleSlot*rifleTake;
+      voice(source, [], t, isSniper ? 1.06 : .34, isSniper ? sniperSlot : rifleSlot, 0, .00035,
         offset, isSniper ? sniperBus : bus);
       return;
     }

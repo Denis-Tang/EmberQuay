@@ -45,6 +45,18 @@
       "thanks": "Thanks for joining us at Ember Quay. Have fun out there!"
     }
   },
+  "1.4.1-preview.18": {
+    "zh": {
+      "title": "AK 点射更干脆了",
+      "items": ["步枪换上了 AK 实录。开火第一下更有力，余音少了发颤的感觉。", "按住连发，上一枪的余音会轻下来，给对手的脚步留点空间。"],
+      "thanks": "谢谢你陪我们反复试听，祝你下一枪正中靶心！"
+    },
+    "en": {
+      "title": "A crisper crack for the AK",
+      "items": ["New AK recordings give each rifle shot a sharper attack and a steadier tail.", "In a burst, the previous shot fades back to leave room for enemy footsteps."],
+      "thanks": "Thanks for listening so closely. Hope your next shot hits the mark!"
+    }
+  },
   "1.4.1-preview.17": {
     "zh": {
       "title": "步枪更扎实，狙击更有分量",

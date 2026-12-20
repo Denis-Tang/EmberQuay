@@ -110,7 +110,8 @@ test('the combat gate checks both cold and warm guns, material variants, masking
   const mix = {entryGunOverWalk:6, gunOverWalk44100:6.3, gunOverWalk96000:6.2,
     onShot:-10, betweenShots:-9, crossfire:-12, airPeak:-63, reloadPeak:-39, takes:36, maxSimilarity:.84,
     sniperOnset:-14, sniperTail:-10, minStepRetention:-2,
-    rifleBodyDb:-1, sniperBodyDb:-7, rifleSideDb:-15, sniperSideDb:-17,
+    rifleBodyDb:-1, rifleAttackDb:1, rifleMinT90Ms:190, rifleMaxT90Ms:275, rifleRippleDb:2.25,
+    sniperBodyDb:-7, rifleSideDb:-15, sniperSideDb:-17,
     depthTakes:36, slow2OverFast5:1, slow3OverFast9:5, slow9OverFast16:4.5, tilt3Over16:2,
     quietest:-42, spread:1, attack:1, tail:-75, stepDecay:10, heelOverScuff:18, peak:-1, muted:-120};
   assert.deepEqual(checkCombatMix(levels,mix),[]);
@@ -121,7 +122,8 @@ test('the combat gate checks both cold and warm guns, material variants, masking
   for (const [name,value] of Object.entries({
     entryGunOverWalk:5.9, gunOverWalk96000:5.84, onShot:-10.1, betweenShots:undefined, takes:35, maxSimilarity:1,
     sniperOnset:-14.01, sniperTail:undefined, minStepRetention:-2.01,
-    rifleBodyDb:-13.95, sniperBodyDb:-28.43, rifleSideDb:-Infinity, sniperSideDb:-7.9,
+    rifleBodyDb:-13.95, rifleAttackDb:.99, rifleMinT90Ms:189, rifleMaxT90Ms:276, rifleRippleDb:2.26,
+    sniperBodyDb:-28.43, rifleSideDb:-Infinity, sniperSideDb:-7.9,
     stepDecay:9.99, heelOverScuff:17.99,
     depthTakes:35, slow2OverFast5:-1.73, slow3OverFast9:4.99, slow9OverFast16:undefined, tilt3Over16:1.99,
     crossfire:-12.1, airPeak:-62.9, reloadPeak:-36, quietest:-150, spread:5, attack:-10, tail:-60, peak:-.6, muted:-119,

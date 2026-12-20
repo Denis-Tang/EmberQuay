@@ -7,7 +7,7 @@
   "extraMetadata": {
     "name": "ember-quay-preview",
     "productName": "Ember Quay Preview",
-    "version": "1.4.1-preview.17"
+    "version": "1.4.1-preview.18"
   },
   "directories": {
     "output": "release/preview",

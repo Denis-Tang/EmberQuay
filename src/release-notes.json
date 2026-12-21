@@ -1,4 +1,16 @@
 {
+  "1.4.3": {
+    "zh": {
+      "title": "步枪点射更脆，连发时更容易听清脚步",
+      "items": ["步枪换上了 AK 实录。第一枪更有力，余音也不那么颤了。", "连续开火时，上一枪的余音会变轻，附近的脚步声不容易被盖住。"],
+      "thanks": "谢谢你陪我们试枪，祝你下局听准脚步，抢先出手！"
+    },
+    "en": {
+      "title": "Crisper rifle shots, clearer footsteps",
+      "items": ["Fresh AK recordings give the first shot more punch and a steadier echo.", "During a burst, each shot fades sooner so nearby footsteps are easier to hear."],
+      "thanks": "Thanks for testing the sound with us. Hope you hear them coming next round!"
+    }
+  },
   "1.4.2": {
     "zh": {
       "title": "主枪打空了？拔出手枪反击！",

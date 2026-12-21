@@ -6,11 +6,15 @@
 
 Ember Quay is a free, open-source first-person arena shooter. **The host installs the Windows app, and friends on the same LAN join straight from their browser.** Each match supports up to 4 human players plus 0–10 configurable AI bots in Free-For-All combat where everyone is a rival.
 
-**[Download Windows Release · v1.4.2](https://github.com/Denis-Tang/EmberQuay/releases/download/v1.4.2/EmberQuay-Setup-1.4.2.exe)** · [Play with Friends](#play-with-friends) · [Six Arenas](#six-arenas) · [Latest Release & Notes](https://github.com/Denis-Tang/EmberQuay/releases/latest)
+**[Download Windows Release · v1.4.3](https://github.com/Denis-Tang/EmberQuay/releases/download/v1.4.3/EmberQuay-Setup-1.4.3.exe)** · [Play with Friends](#play-with-friends) · [Six Arenas](#six-arenas) · [Latest Release & Notes](https://github.com/Denis-Tang/EmberQuay/releases/latest)
 
 ![Arc Undercity in-game view with a power stack beneath a skyway and neon reflected in the street](docs/images/arc-undercity.webp)
 
-## What's New in 1.4.2?
+## What's New in 1.4.3?
+
+New AK recordings give rifle shots a crisper sound. During bursts, each shot fades sooner so nearby footsteps are easier to hear.
+
+### Highlights from 1.4.2
 
 Press 2 to draw your pistol and Q to switch back. Find new landmarks across all six arenas, judge distance by footsteps and listen for sounds muffled by thick walls. Update together before playing over LAN.
 

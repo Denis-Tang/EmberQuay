@@ -6,11 +6,15 @@
 
 《余烬港》是一款免费开源的第一人称射击游戏。**房主在 Windows 上装好游戏，局域网里的朋友点开链接就能玩。** 每局最多 4 名真人，另可设置 0–10 名 AI，人人都是对手。
 
-**[下载 Windows 正式版 · v1.4.2](https://github.com/Denis-Tang/EmberQuay/releases/download/v1.4.2/EmberQuay-Setup-1.4.2.exe)**　·　[和朋友开一局](#和朋友开一局)　·　[六张地图](#六张地图)　·　[最新版本与更新说明](https://github.com/Denis-Tang/EmberQuay/releases/latest)
+**[下载 Windows 正式版 · v1.4.3](https://github.com/Denis-Tang/EmberQuay/releases/download/v1.4.3/EmberQuay-Setup-1.4.3.exe)**　·　[和朋友开一局](#和朋友开一局)　·　[六张地图](#六张地图)　·　[最新版本与更新说明](https://github.com/Denis-Tang/EmberQuay/releases/latest)
 
 ![弧光下城实机画面，高架下是供电塔，积水映着两侧的霓虹灯](docs/images/arc-undercity.webp)
 
-## 1.4.2 有什么新变化？
+## 1.4.3 有什么新变化？
+
+步枪换上了 AK 实录，点射更干脆。连发时上一枪的余音会变轻，更容易听清附近的脚步。
+
+### 1.4.2 主要变化
 
 每局都带手枪，按 2 拔枪，按 Q 切回上一件武器。六张地图换了新地标，脚步远近更好分辨，厚墙也能挡住声音。联机前请和朋友一起更新。
 

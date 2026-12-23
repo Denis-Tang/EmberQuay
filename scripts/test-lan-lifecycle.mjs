@@ -202,3 +202,35 @@ test('returnToSoloInPlace invalidates LAN prewarm state so returning to LAN neve
   assert.equal(ctx.prewarmedLayout, null);
   assert.equal(ctx.prewarmToken, 5);
 });
+
+test('changing primary in pause while dead applies on respawn, and LAN equip updates primary immediately', () => {
+  // 1. Solo dead in pause: selecting sniper updates primary so respawn spawns with sniper.
+  const solo = weaponFixture({ mode: 'pause', player: { alive: false } });
+  solo.handlePrimaryChange('sniper', { fromLobby: true });
+  assert.equal(solo.primary, 'sniper');
+  solo.spawn({ x: 0, z: 0, yaw: 0 });
+  assert.equal(solo.weapon, 'sniper');
+  assert.deepEqual([solo.ammo, solo.reserve], [5, 20]);
+
+  // 2. LAN alive in pause: switching primary updates both lanWeapon and primary immediately.
+  const sent = [];
+  const lan = weaponFixture({
+    mode: 'pause',
+    player: { alive: true },
+    session: { room: { phase: 'playing', paused: true } },
+    sendLanInput: active => sent.push({ active, lanWeapon: lan.lanWeapon, primary: lan.primary }),
+    lanEquipFromScope: false, lanReload: false,
+    document: { pointerLockElement: null }, surface: {}, lanProbe: null,
+  });
+  lan.handlePrimaryChange('sniper', { fromLobby: true });
+  assert.equal(lan.lanWeapon, 'sniper');
+  assert.equal(lan.primary, 'sniper');
+  assert.deepEqual(sent, [{ active: false, lanWeapon: 'sniper', primary: 'sniper' }]);
+
+  // 3. LAN dead in pause: switching primary records the new primary and notifies server.
+  lan.player.alive = false;
+  lan.handlePrimaryChange('rifle', { fromLobby: true });
+  assert.equal(lan.primary, 'rifle');
+  assert.equal(lan.lanWeapon, 'rifle');
+  assert.deepEqual(sent.at(-1), { active: false, lanWeapon: 'rifle', primary: 'rifle' });
+});

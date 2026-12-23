@@ -1403,7 +1403,15 @@ async function boot({
     const next=savePrimary(kind);
     // The pause modal is also outside the HUD, but it is still the current match.
     if(mode==='backpack'||mode==='pause'){
-      equip(next,mode==='backpack'?packFromScope:undefined);
+      if(!player?.alive){
+        primary=next;
+        if(session){
+          lanWeapon=next;
+          sendLanInput(false);
+        }
+      }else{
+        equip(next,mode==='backpack'?packFromScope:undefined);
+      }
       if(mode==='backpack')closePack();
     }else if(fromLobby){
       primary=lanWeapon=next;
@@ -1689,6 +1697,7 @@ async function boot({
     confirmedUntil=0;
     aim=rezoom=aimTap=aimMouse=trigger=fireTap=heavyTap=emptyHeld=false;
     if(session){
+      if(weaponSlot(next)==='primary')primary=next;
       lanWeapon=next;lanEquipFromScope=wasScoped;lanReload=false;
       if(mode!=='playing'||(!lanProbe?.active&&document.pointerLockElement!==surface))sendLanInput(false);
       return;

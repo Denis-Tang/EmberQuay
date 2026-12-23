@@ -194,7 +194,10 @@ export function createMatch(world, {players = [], botCount = 0, botDifficulty = 
     // Cosmetics follow the latest valid input, independently of the movement queue.
     if (STYLE_IDS.includes(msg.handStyle)) p.handStyle = msg.handStyle;
     if (STYLE_IDS.includes(msg.weaponStyle)) (p.weaponStyles ??= {})[msg.weapon] = msg.weaponStyle;
-    if (!p.alive) return true;
+    if (!p.alive) {
+      if (msg.weapon === 'rifle' || msg.weapon === 'sniper') p.primary = msg.weapon;
+      return true;
+    }
     if (p.staged && (msg.active !== true || !activate(p))) return true;
     const prev = p.inputs.at(-1)?.control ?? p.control;
     const control = {weapon: msg.weapon, yaw: yawAngle(msg.yaw), pitch: clamp(msg.pitch, -PITCH_LIMIT, PITCH_LIMIT), heavy: Boolean(msg.heavy)};
@@ -252,7 +255,8 @@ export function createMatch(world, {players = [], botCount = 0, botDifficulty = 
         if (!older || older.clock < p.historyStart || historySlice(older.clock) !== slice) continue;
         if (older.clock > at) { newer = older; end = older.clock; continue; }
         if (!older.alive || !older.connected || older.staged || older.rejoinedAt !== p.rejoinedAt) break;
-        const t = (at-older.clock)/(end-older.clock);
+        const span = end - older.clock;
+        const t = span > 0 ? (at - older.clock) / span : 0;
         poses.push({id: p.id, connected: true, alive: true,
           x: mix(older.x, newer.x, t), y: mix(older.y, newer.y, t), z: mix(older.z, newer.z, t),
           yaw: older.yaw+yawAngle(newer.yaw-older.yaw)*t, pitch: mix(older.pitch, newer.pitch, t),

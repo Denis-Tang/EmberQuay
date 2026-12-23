@@ -26,11 +26,92 @@ import {
   isEnglish, onLocaleChange, setLocale, t, translateServerMessage,
 } from './i18n.js';
 import { createLobbyUpdates, lobbyUpdatesButton } from './lobby-updates.js';
+import { MODE_IDS } from './modes/registry.js';
+import { mountRunMenu } from './run/run-menu.js';
 
 export const PRIMARY_STORAGE_KEY = 'ember-quay.primary';
+export const LOBBY_MODE_STORAGE_KEY = 'ember-quay.lobby-mode';
 export const ONBOARDING_STORAGE_KEY = 'ember-quay.onboarding.v1';
 const DESKTOP_NICK_KEY = 'ember-quay.desktop-nick';
 const DESKTOP_DYE_KEY = 'ember-quay.desktop-dye';
+
+const SECONDARY_MODE_ORDER = ['infection', 'arsenal', 'deathmatch'];
+
+function normalizeLobbyModes(modes) {
+  const source = Array.isArray(modes) ? modes : MODE_IDS;
+  const list = [];
+  for (const id of source) {
+    if (typeof id === 'string' && id && !list.includes(id)) list.push(id);
+  }
+  return list;
+}
+
+function normalizeResume(value) {
+  const station = value?.station;
+  if (typeof station === 'number' && Number.isInteger(station) && station >= 1) {
+    return { station };
+  }
+  return null;
+}
+
+function readSavedLobbyMode(validModes) {
+  try {
+    const saved = localStorage.getItem(LOBBY_MODE_STORAGE_KEY);
+    return typeof saved === 'string' && validModes.includes(saved) ? saved : null;
+  } catch {
+    return null;
+  }
+}
+
+function writeSavedLobbyMode(id) {
+  try {
+    localStorage.setItem(LOBBY_MODE_STORAGE_KEY, id);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function safeLocalStorage() {
+  try {
+    return globalThis.localStorage ?? null;
+  } catch {
+    return null;
+  }
+}
+
+function modeIconSvg(id) {
+  switch (id) {
+    case 'expedition':
+      return `<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle cx="5" cy="18" r="2.2" fill="currentColor"/><circle cx="12" cy="12" r="2.2" stroke="currentColor" stroke-width="1.8"/><circle cx="19" cy="6" r="2.6" fill="currentColor"/><path d="M6.7 16.4 10.3 13.5m3.5-3 3.4-2.8" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>`;
+    case 'infection':
+      return `<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle cx="12" cy="12" r="2.5" stroke="currentColor" stroke-width="1.7"/><path d="M12 4.5a4.5 4.5 0 0 1 3.9 6.75M18.5 15.75a4.5 4.5 0 0 1-7.8 0M8.1 11.25A4.5 4.5 0 0 1 12 4.5" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/><circle cx="12" cy="12" r="8.8" stroke="currentColor" stroke-width="1.2" stroke-dasharray="3 3"/></svg>`;
+    case 'arsenal':
+      return `<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M5 17.5 12 12l7 5.5M5 12.5 12 7l7 5.5M8.5 6.5 12 3.8l3.5 2.7" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+    case 'deathmatch':
+      return `<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle cx="12" cy="12" r="6.5" stroke="currentColor" stroke-width="1.7"/><path d="M12 2.8v4.2m0 10v4.2M2.8 12H7m10 0h4.2" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/><circle cx="12" cy="12" r="1.7" fill="currentColor"/></svg>`;
+    case 'friends':
+      return `<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle cx="8.5" cy="9.5" r="3" stroke="currentColor" stroke-width="1.7"/><circle cx="16.5" cy="10.5" r="2.4" stroke="currentColor" stroke-width="1.6"/><path d="M3.5 19c.7-3 2.7-4.5 5-4.5s4.3 1.5 5 4.5M14.2 18.8c.5-2.1 1.9-3.3 3.6-3.3 1.3 0 2.4.7 3 2" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>`;
+    default:
+      return reticle;
+  }
+}
+
+function primaryWatermarkSvg(id) {
+  if (id === 'expedition') {
+    return `<svg class="eq-mode-watermark" viewBox="0 0 180 88" fill="none" aria-hidden="true">
+      <path d="M14 70 46 48 82 54 118 28 148 34 168 14" stroke="currentColor" stroke-width="2.2" stroke-dasharray="4 4"/>
+      <circle cx="14" cy="70" r="4" fill="currentColor"/><circle cx="46" cy="48" r="4" fill="currentColor"/>
+      <circle cx="82" cy="54" r="4" fill="currentColor"/><circle cx="118" cy="28" r="4" fill="currentColor"/>
+      <circle cx="148" cy="34" r="4" fill="currentColor"/><circle cx="168" cy="14" r="6.5" stroke="currentColor" stroke-width="2.4"/>
+    </svg>`;
+  }
+  return `<svg class="eq-mode-watermark" viewBox="0 0 120 120" fill="none" aria-hidden="true">
+    <circle cx="60" cy="60" r="42" stroke="currentColor" stroke-width="2" stroke-dasharray="6 5"/>
+    <circle cx="60" cy="60" r="22" stroke="currentColor" stroke-width="2"/>
+    <path d="M60 6v24m0 60v24M6 60h24m60 0h24" stroke="currentColor" stroke-width="2"/>
+  </svg>`;
+}
 
 export function loadPrimary() {
   try {
@@ -164,9 +245,13 @@ export function createUI(root, {
   capabilities = { mode: 'web-only', hasDesktop: false },
   desktopUpdate,
   initialPrimary = loadPrimary(),
+  modes = MODE_IDS,
+  resume = null,
   onLobby,
   onDistrict,
   onModeChange,
+  onModeSelect,
+  onRunSelection,
   onLanTabChange,
   onLanOpenInvite,
   onLanCloseInvite,
@@ -210,9 +295,29 @@ export function createUI(root, {
   const settings = loadSettings();
   const styles = loadStyles();
 
+  const lobbyModes = normalizeLobbyModes(modes);
+  const primaryModeId = lobbyModes.includes('expedition')
+    ? 'expedition'
+    : (lobbyModes.includes('deathmatch') ? 'deathmatch' : (lobbyModes[0] ?? null));
+  const secondaryModeIds = lobbyModes
+    .filter((id) => id !== primaryModeId)
+    .sort((a, b) => {
+      const ia = SECONDARY_MODE_ORDER.indexOf(a);
+      const ib = SECONDARY_MODE_ORDER.indexOf(b);
+      if (ia === -1 && ib === -1) return 0;
+      if (ia === -1) return 1;
+      if (ib === -1) return -1;
+      return ia - ib;
+    });
+
   // Unified lobby state (all rendered cleanly inside .eq-ui, zero .eq-lan reparenting).
   const lobby = {
     mode: 'solo', // 'solo' | 'lan'
+    view: 'home', // 'home' | 'mode-setup' | 'expedition-setup'
+    setupMode: null,
+    lastSelectedMode: readSavedLobbyMode(lobbyModes),
+    resume: normalizeResume(resume),
+    runMenu: null,
     lanTab: 'host', // 'host' | 'join'
     lanStatus: { hosting: false, invite: null, address: null, listenerActive: false, friends: 0, inMatch: false },
     nics: [],
@@ -343,56 +448,84 @@ export function createUI(root, {
       <div class="eq-menu-frame" aria-hidden="true"></div>
       <div class="eq-menu-scroll">
         <header class="eq-masthead" data-eq="masthead">
-          <div class="eq-brand">${marker}<div><strong>EMBER QUAY</strong><span data-eq="brand-sub">${esc(t('app.brandSub'))}</span></div></div>
-          <div class="eq-mode-slot" data-eq="mode-slot"></div>
+          <div class="eq-brand">${marker}<div><strong data-eq="brand-title">${esc(t('app.brandTitle'))}</strong></div></div>
+          <div class="eq-mode-slot" data-eq="mode-slot" hidden></div>
           <div class="eq-top-actions">
             <div class="eq-topbar-lan-pill eq-glass" data-testid="topbar-lan-pill" hidden>
               <button type="button" class="eq-topbar-lan-jump" data-eq="topbar-lan-jump"><i class="eq-dot-live"></i><span data-eq="topbar-lan-text"></span></button>
               <button type="button" class="eq-mini-btn" data-eq="topbar-copy">${esc(t('topbar.copy'))}</button>
             </div>
-            ${langToggleMarkup(false, true)}
-            ${lobbyUpdatesButton()}
             <button type="button" class="eq-top-btn" data-testid="open-backpack">${iconPack}<span data-eq="top-bp-lbl">${esc(t('topbar.loadout'))}</span></button>
+            ${lobbyUpdatesButton()}
             <button type="button" class="eq-top-btn" data-testid="open-settings">${iconGear}<span data-eq="top-set-lbl">${esc(t('topbar.settings'))}</span></button>
+            ${langToggleMarkup(false, true)}
           </div>
         </header>
 
         <div class="eq-menu-main">
           <!-- SOLO / LAN START PANEL -->
           <div data-eq-panel="start">
-            <div class="eq-solo-stage" data-eq="solo-stage">
-              <div class="eq-chapter" data-eq="chapter"></div>
-              <div class="eq-hero-row">
-                <h1 class="eq-hero-title" data-eq="district-name"></h1>
-                <span class="eq-hero-en" data-eq="district-en" lang="en"></span>
-              </div>
-              <p class="eq-description" data-eq="solo-desc"></p>
-              <div class="eq-rules-strip eq-glass" data-testid="rules-strip">
-                <strong data-eq="rules-mode">${esc(t('solo.rulesMode'))}</strong><i>·</i><span data-eq="rules-win">${esc(t('solo.rulesWin'))}</span><i>·</i><span data-eq="rules-ai"></span><i>·</i><span data-eq="rules-respawn">${esc(t('solo.rulesRespawn'))}</span>
-              </div>
-              ${legacyLan ? '' : districtPicker('solo.pickDistrict')}
-              ${legacyLan ? '' : botConfigBar('solo', false)}
-              <div class="eq-loadout-chip eq-glass" data-testid="loadout-chip">
-                <div class="eq-loadout-chip-art" data-eq="chip-art"></div>
-                <div class="eq-loadout-chip-info">
-                  <div class="eq-loadout-chip-title" data-eq="chip-weapon"></div>
-                  <div class="eq-loadout-chip-sub" data-eq="chip-skin"></div>
+            <div class="eq-solo-stage eq-lobby-stage" data-eq="solo-stage">
+              ${legacyLan ? `
+              <div class="eq-legacy-stage" data-eq="legacy-stage">
+                <h1 class="eq-lobby-headline" data-eq="district-name"></h1>
+                <p class="eq-lobby-tagline" data-eq="solo-desc">${esc(t('solo.legacyDesc'))}</p>
+                <div class="eq-start-actions">
+                  <button class="eq-button eq-primary" type="button" data-testid="start"><span>${reticle} <span data-eq="start-label">${esc(t('solo.enter'))}</span></span>${arrow}</button>
                 </div>
-                <button type="button" class="eq-config-button eq-chip-btn" data-testid="loadout-change">${esc(t('solo.change'))}</button>
+                <button class="eq-quiet" type="button" data-eq-action="lobby" data-eq="legacy-leave-btn">${esc(t('solo.leaveLegacy'))}</button>
+              </div>` : `
+              <div class="eq-lobby-home" data-eq="lobby-home">
+                <div class="eq-lobby-pitch">
+                  <h1 class="eq-lobby-headline" data-eq="lobby-headline"></h1>
+                  <p class="eq-lobby-tagline" data-eq="lobby-tagline"></p>
+                </div>
+                <div class="eq-lobby-modes" data-eq="lobby-modes"></div>
               </div>
-              <div class="eq-start-actions">
-                <button class="eq-button eq-primary" type="button" data-testid="start"><span>${reticle} <span data-eq="start-label">${esc(legacyLan ? t('solo.enter') : t('solo.start'))}</span></span>${arrow}</button>
-                <span class="eq-start-hint" data-eq="start-hint">${legacyLan ? '' : esc(t('solo.startHint'))}</span>
-              </div>
-              ${legacyLan ? `<button class="eq-quiet" type="button" data-eq-action="lobby" data-eq="legacy-leave-btn">${esc(t('solo.leaveLegacy'))}</button>` : ''}
+
+              <section class="eq-lobby-setup eq-glass" data-eq="lobby-mode-setup" hidden>
+                <div class="eq-setup-head">
+                  <div class="eq-setup-title-group">
+                    <span class="eq-setup-icon" data-eq="setup-icon" aria-hidden="true"></span>
+                    <div>
+                      <h2 data-eq="setup-title"></h2>
+                      <p class="eq-setup-line" data-eq="setup-line"></p>
+                    </div>
+                  </div>
+                  <button type="button" class="eq-config-button eq-setup-back" data-testid="lobby-back">${esc(t('lobby.back'))}</button>
+                </div>
+                ${districtPicker('solo.pickDistrict')}
+                ${botConfigBar('solo', false)}
+                <div class="eq-setup-foot">
+                  <button type="button" class="eq-config-button" data-eq="setup-back-foot">${esc(t('lobby.back'))}</button>
+                  <button type="button" class="eq-button eq-primary" data-testid="mode-start"><span>${reticle} <span data-eq="mode-start-lbl">${esc(t('solo.start'))}</span></span>${arrow}</button>
+                </div>
+              </section>
+
+              <section class="eq-lobby-setup eq-glass" data-eq="lobby-run-setup" hidden>
+                <div class="eq-setup-head">
+                  <div class="eq-setup-title-group">
+                    <span class="eq-setup-icon eq-setup-icon-expedition" aria-hidden="true">${modeIconSvg('expedition')}</span>
+                    <div>
+                      <h2 data-eq="run-setup-title">${esc(t('lobby.mode.expedition.title'))}</h2>
+                      <p class="eq-setup-line" data-eq="run-setup-line">${esc(t('lobby.mode.expedition.line'))}</p>
+                    </div>
+                  </div>
+                  <button type="button" class="eq-config-button eq-setup-back" data-testid="lobby-run-back">${esc(t('lobby.back'))}</button>
+                </div>
+                <div class="eq-run-menu-host" data-eq="run-menu-host"></div>
+              </section>`}
             </div>
 
             <!-- UNIFIED DESKTOP LAN CARD (inside .eq-ui, zero .eq-lan reparenting) -->
             <div class="eq-lan-card eq-glass" data-eq="lan-stage" data-testid="lan-panel" hidden>
               <div class="eq-lan-card-head">
-                <div class="eq-subseg" role="tablist" data-eq="lan-subseg" aria-label="${esc(t('lan.modeAria'))}">
-                  <button type="button" role="tab" data-lan-tab="host" data-testid="lan-tab-host" aria-selected="true">${esc(t('lan.tabHost'))}</button>
-                  <button type="button" role="tab" data-lan-tab="join" data-testid="lan-tab-join" aria-selected="false">${esc(t('lan.tabJoin'))}</button>
+                <div class="eq-lan-head-left">
+                  <button type="button" class="eq-config-button eq-lan-back" data-testid="mode-solo">${esc(t('lobby.back'))}</button>
+                  <div class="eq-subseg" role="tablist" data-eq="lan-subseg" aria-label="${esc(t('lan.modeAria'))}">
+                    <button type="button" role="tab" data-lan-tab="host" data-testid="lan-tab-host" aria-selected="true">${esc(t('lan.tabHost'))}</button>
+                    <button type="button" role="tab" data-lan-tab="join" data-testid="lan-tab-join" aria-selected="false">${esc(t('lan.tabJoin'))}</button>
+                  </div>
                 </div>
                 <span class="eq-live-pill" data-testid="lan-status-pill" hidden><i class="eq-dot-live"></i><span data-eq="lan-status-text"></span></span>
               </div>
@@ -562,19 +695,7 @@ export function createUI(root, {
           <p class="eq-menu-message" data-eq="menu-message" role="status" hidden></p>
         </div>
 
-        <footer class="eq-menu-footer" data-eq="menu-footer">
-          <div class="eq-instructions" data-eq="core-strip">
-            <div class="eq-core-keys" data-eq="core-keys">
-              <span><kbd data-eq="strip-move">WASD</kbd> <span data-eq="strip-move-lbl">${esc(t('strip.move'))}</span></span>
-              <i>·</i>
-              <span><kbd data-eq="strip-lmb-key">${esc(t('hud.lmb'))}</kbd> <span data-eq="strip-fire-lbl">${esc(t('strip.fire'))}</span></span>
-              <i>·</i>
-              <span><kbd data-eq="strip-rmb-key">${esc(t('hud.rmb'))}</kbd> <span data-eq="strip-aim-lbl">${esc(t('strip.aim'))}</span></span>
-              <i>·</i>
-              <span><kbd data-eq="strip-swap">${esc(swapKeysLabel())}</kbd> <span data-eq="strip-swap-lbl">${esc(t('strip.swap'))}</span></span>
-            </div>
-            <button class="eq-config-button eq-strip-btn" type="button" data-testid="edit-bindings" aria-haspopup="dialog" aria-controls="eq-bindings">${esc(t('strip.allControls'))}</button>
-          </div>
+        <footer class="eq-menu-footer" data-eq="menu-footer" hidden>
           <span class="eq-footer-id"></span>
         </footer>
       </div>
@@ -596,7 +717,7 @@ export function createUI(root, {
           <label class="eq-setting-row" for="eq-kill-fx"><span data-eq="kill-fx-label">${esc(t('settings.killFx'))}</span><select id="eq-kill-fx" data-testid="kill-fx"><option value="full">${esc(t('settings.killFx.full'))}</option><option value="clean">${esc(t('settings.killFx.clean'))}</option><option value="off">${esc(t('settings.killFx.off'))}</option></select></label>
           <label class="eq-setting-row" for="eq-crosshair-style"><span data-eq="cross-label">${esc(t('settings.crosshair'))}</span><select id="eq-crosshair-style" data-testid="crosshair-style"><option value="cross">${esc(t('settings.crosshair.cross'))}</option><option value="dot">${esc(t('settings.crosshair.dot'))}</option></select></label>
           <label class="eq-setting-row" for="eq-auto-rezoom"><span data-eq="rezoom-label">${esc(t('settings.autoRezoom'))}</span><select id="eq-auto-rezoom" data-testid="auto-rezoom"><option value="on">${esc(t('settings.on'))}</option><option value="off">${esc(t('settings.off'))}</option></select></label>
-          <div class="eq-setting-row"><span data-eq="controls-label">${esc(t('settings.controls'))}</span><button class="eq-config-button" type="button" data-eq="drawer-bindings" aria-haspopup="dialog" aria-controls="eq-bindings">${esc(t('settings.editBindings'))}</button></div>
+          <div class="eq-setting-row"><span data-eq="controls-label">${esc(t('settings.controls'))}</span><button class="eq-config-button" type="button" data-eq="drawer-bindings" data-testid="edit-bindings" aria-haspopup="dialog" aria-controls="eq-bindings">${esc(t('settings.editBindings'))}</button></div>
           <div class="eq-setting-row"><span data-eq="armory-label">${esc(t('settings.armory'))}</span><a class="eq-config-button" data-eq="armory-open-link" href="./armory.html" target="_blank" rel="opener">${esc(t('settings.openArmory'))}</a></div>
           <div class="eq-setting-hint" data-eq="desktop-f11-hint" hidden><kbd>F11</kbd> <span data-eq="desktop-f11-text">${esc(t('settings.f11Hint'))}</span></div>
         </div>
@@ -724,6 +845,11 @@ export function createUI(root, {
   const masthead = named('masthead');
   const modeSlot = named('mode-slot');
   const soloStage = named('solo-stage');
+  const lobbyHome = named('lobby-home');
+  const lobbyModesEl = named('lobby-modes');
+  const lobbyModeSetup = named('lobby-mode-setup');
+  const lobbyRunSetup = named('lobby-run-setup');
+  const runMenuHost = named('run-menu-host');
   const lanStage = named('lan-stage');
   const guestStage = named('guest-stage');
   const guestBg = named('guest-bg');
@@ -913,28 +1039,8 @@ export function createUI(root, {
     const inGuest = isGuestMode && current === 'start';
     masthead.hidden = inGuest || current === 'loading' || current === 'ready_gate' || current === 'error';
     test('open-release-notes').hidden = current !== 'start';
-    menuFooter.hidden = inGuest || current !== 'start' || lobby.desktopGuestState === 'waiting';
-
-    if (caps.mode === 'desktop' || caps.mode === 'legacy') {
-      const soloActive = lobby.mode === 'solo';
-      const lanActive = lobby.mode === 'lan';
-      const showLanDot = !lanActive && Boolean(lobby.lanStatus.hosting);
-      modeSlot.innerHTML = `<div class="eq-seg eq-glass" role="tablist" aria-label="${esc(t('mode.switchAria'))}">
-        <button type="button" role="tab" data-mode="solo" data-testid="mode-solo" aria-selected="${soloActive}">
-          ${soloActive ? '<i class="eq-seg-dot"></i>' : ''}<span>${esc(t('mode.solo'))}</span>
-        </button>
-        <button type="button" role="tab" data-mode="lan" data-testid="lan-entry" aria-selected="${lanActive}">
-          ${lanActive ? '<i class="eq-seg-dot"></i>' : showLanDot ? '<i class="eq-dot-live"></i>' : ''}<span>${esc(t('mode.lan'))}</span>
-        </button>
-      </div>`;
-    } else if (!legacyLan) {
-      modeSlot.innerHTML = `<div class="eq-seg eq-glass">
-        <span class="eq-seg-static"><i class="eq-seg-dot"></i><span>${esc(t('mode.solo'))}</span></span>
-        <button type="button" class="eq-seg-quiet" data-testid="web-lan-info">${esc(t('mode.lanInfo'))}</button>
-      </div>`;
-    } else {
-      modeSlot.innerHTML = '';
-    }
+    menuFooter.hidden = true;
+    modeSlot.hidden = true;
 
     // Strict #25 trim: NEVER show top-bar hosting pill when already viewing LAN · 开房间!
     const pill = test('topbar-lan-pill');
@@ -951,6 +1057,129 @@ export function createUI(root, {
       esc: isMultiplayerLive() ? t('hud.matchMenu') : t('hud.pause'),
       f11: caps.hasDesktop ? t('bind.f11Part') : '',
     }));
+  }
+
+  let lastLobbyModesKey = '';
+
+  function disposeRunMenu() {
+    if (lobby.runMenu) {
+      lobby.runMenu.dispose();
+      lobby.runMenu = null;
+    }
+  }
+
+  function ensureRunMenu() {
+    if (!runMenuHost) return;
+    if (lobby.runMenu) {
+      lobby.runMenu.refresh();
+      return;
+    }
+    lobby.runMenu = mountRunMenu(runMenuHost, {
+      storage: safeLocalStorage(),
+      onStart: (selection) => {
+        lobby.resume = null;
+        onRunSelection?.(selection);
+        triggerModeStart('expedition', { ...selection, fresh: true });
+      },
+      onResume: (selection) => {
+        triggerModeStart('expedition', { ...selection, resume: true });
+      },
+      onChange: (selection) => {
+        onRunSelection?.(selection);
+      },
+    });
+  }
+
+  function triggerModeStart(id, extraOptions) {
+    if (!id || !lobbyModes.includes(id)) return;
+    clearFeedback();
+    if (writeSavedLobbyMode(id)) {
+      lobby.lastSelectedMode = id;
+    }
+    lastLobbyModesKey = '';
+    renderSoloLobby();
+    onModeSelect?.(id, extraOptions);
+  }
+
+  function renderSoloLobby() {
+    if (legacyLan || !lobbyHome || !lobbyModesEl) return;
+    const inSolo = !isGuestMode && lobby.mode === 'solo' && current === 'start';
+    if (!inSolo) return;
+
+    const hasExpedition = primaryModeId === 'expedition';
+    const activeResume = hasExpedition ? lobby.resume : null;
+
+    setText(named('lobby-headline'), t(hasExpedition ? 'lobby.headline' : 'lobby.headline.basic'));
+    setText(named('lobby-tagline'), t(hasExpedition ? 'lobby.tagline' : 'lobby.tagline.basic'));
+
+    const modesKey = JSON.stringify([
+      getLocale(),
+      lobby.lastSelectedMode,
+      activeResume?.station ?? null,
+      primaryModeId,
+      secondaryModeIds,
+    ]);
+    if (modesKey !== lastLobbyModesKey || !lobbyModesEl.firstElementChild) {
+      lastLobbyModesKey = modesKey;
+      const focusSnap = captureFocus(lobbyModesEl);
+      let primaryHtml = '';
+      if (primaryModeId) {
+        const primaryTitle = activeResume
+          ? t('lobby.resume.title', { station: activeResume.station })
+          : t(`lobby.mode.${primaryModeId}.title`);
+        const primaryLine = t(`lobby.mode.${primaryModeId}.line`);
+        const primaryCta = activeResume
+          ? t('lobby.resume.cta')
+          : t(hasExpedition ? 'lobby.primary.cta.expedition' : 'lobby.primary.cta.default');
+        const setupTid = hasExpedition ? 'lobby-expedition-setup' : 'lobby-primary-setup';
+        const setupLabel = t(hasExpedition ? 'lobby.expedition.setup' : 'lobby.primary.setup');
+        primaryHtml = `<div class="eq-primary-row">
+          <button type="button" class="eq-mode-card eq-mode-primary eq-mode-card-${esc(primaryModeId)}" data-testid="lobby-primary" data-eq-mode="${esc(primaryModeId)}" aria-pressed="${String(lobby.lastSelectedMode === primaryModeId)}">
+            ${primaryWatermarkSvg(primaryModeId)}
+            <span class="eq-mode-head"><span class="eq-mode-icon">${modeIconSvg(primaryModeId)}</span><strong class="eq-mode-title">${esc(primaryTitle)}</strong></span>
+            <span class="eq-mode-line">${esc(primaryLine)}</span>
+            <em class="eq-mode-cta"><span>${esc(primaryCta)}</span>${arrow}</em>
+          </button>
+          <button type="button" class="eq-mode-setup-trigger eq-glass" data-testid="${setupTid}">
+            ${iconGear}
+            <span>${esc(setupLabel)}</span>
+          </button>
+        </div>`;
+      }
+      const friendsWide = secondaryModeIds.length % 2 === 0;
+      const othersHtml = secondaryModeIds.map((id) => `<button type="button" class="eq-mode-card eq-mode-card-${esc(id)}" data-eq-mode="${esc(id)}" aria-pressed="${String(lobby.lastSelectedMode === id)}">
+        <span class="eq-mode-head"><span class="eq-mode-icon">${modeIconSvg(id)}</span><strong class="eq-mode-title">${esc(t(`lobby.mode.${id}.title`))}</strong></span>
+        <span class="eq-mode-line">${esc(t(`lobby.mode.${id}.line`))}</span>
+        <em class="eq-mode-cta"><span>${esc(t('lobby.card.configure'))}</span>${arrow}</em>
+      </button>`).join('');
+      const friendsHtml = `<button type="button" class="eq-mode-card eq-mode-card-friends${friendsWide ? ' is-wide' : ''}" data-testid="lobby-friends">
+        <span class="eq-mode-head"><span class="eq-mode-icon">${modeIconSvg('friends')}</span><strong class="eq-mode-title">${esc(t('lobby.friends.title'))}</strong></span>
+        <span class="eq-mode-line">${esc(t('lobby.friends.line'))}</span>
+        <em class="eq-mode-cta"><span>${esc(t('lobby.friends.cta'))}</span>${arrow}</em>
+      </button>`;
+
+      lobbyModesEl.innerHTML = `${primaryHtml}<div class="eq-mode-grid">${othersHtml}${friendsHtml}</div>`;
+      restoreFocus(lobbyModesEl, focusSnap);
+    }
+
+    lobbyHome.hidden = lobby.view !== 'home';
+    if (lobbyModeSetup) lobbyModeSetup.hidden = lobby.view !== 'mode-setup';
+    if (lobbyRunSetup) lobbyRunSetup.hidden = lobby.view !== 'expedition-setup';
+
+    if (lobby.view === 'mode-setup' && lobby.setupMode) {
+      const setupIcon = named('setup-icon');
+      if (setupIcon) {
+        setupIcon.innerHTML = modeIconSvg(lobby.setupMode);
+        setupIcon.dataset.mode = lobby.setupMode;
+      }
+      setText(named('setup-title'), t(`lobby.mode.${lobby.setupMode}.title`));
+      setText(named('setup-line'), t(`lobby.mode.${lobby.setupMode}.line`));
+      setText(named('mode-start-lbl'), t('solo.start'));
+    } else if (lobby.view === 'expedition-setup') {
+      setText(named('run-setup-title'), t('lobby.mode.expedition.title'));
+      setText(named('run-setup-line'), t('lobby.mode.expedition.line'));
+      ensureRunMenu();
+    }
   }
 
   function formatBotSummary(count, difficulty) {
@@ -1629,9 +1858,17 @@ export function createUI(root, {
     renderTopBar();
     syncBotControls();
     renderLanPanel();
+    renderSoloLobby();
     renderGuestStage();
     renderReconnectOverlay();
     if (current === 'pause') renderPausePanel();
+  }
+
+  function setResume(nextResume) {
+    lobby.resume = normalizeResume(nextResume);
+    lastLobbyModesKey = '';
+    renderSoloLobby();
+    if (lobby.view === 'expedition-setup') lobby.runMenu?.refresh();
   }
 
   function setCapabilities(nextCaps) {
@@ -1775,14 +2012,66 @@ export function createUI(root, {
     }
   });
 
-  modeSlot.addEventListener('click', (e) => {
-    const modeBtn = e.target.closest('[data-mode]');
-    if (modeBtn) {
-      onModeChange?.(modeBtn.dataset.mode);
+  lobbyModesEl?.addEventListener('click', (e) => {
+    const primaryBtn = e.target.closest('[data-testid="lobby-primary"]');
+    if (primaryBtn && primaryModeId) {
+      triggerModeStart(primaryModeId);
       return;
     }
-    if (e.target.closest('[data-testid="web-lan-info"]')) {
-      if (!webLanDialog.open) webLanDialog.showModal();
+    if (e.target.closest('[data-testid="lobby-expedition-setup"]')) {
+      lobby.view = 'expedition-setup';
+      lobby.setupMode = null;
+      renderSoloLobby();
+      return;
+    }
+    if (e.target.closest('[data-testid="lobby-primary-setup"]')) {
+      if (primaryModeId) {
+        lobby.view = 'mode-setup';
+        lobby.setupMode = primaryModeId;
+        renderSoloLobby();
+      }
+      return;
+    }
+    const modeBtn = e.target.closest('[data-eq-mode]');
+    if (modeBtn) {
+      const id = modeBtn.dataset.eqMode;
+      if (id && id !== primaryModeId && lobbyModes.includes(id)) {
+        lobby.view = 'mode-setup';
+        lobby.setupMode = id;
+        renderSoloLobby();
+      }
+      return;
+    }
+    if (e.target.closest('[data-testid="lobby-friends"]')) {
+      if (caps.mode === 'desktop' || caps.mode === 'legacy') {
+        if (onModeChange) onModeChange('lan');
+        else {
+          lobby.mode = 'lan';
+          renderLobbyAll();
+        }
+      } else if (!webLanDialog.open) {
+        webLanDialog.showModal();
+      }
+    }
+  });
+  test('mode-start')?.addEventListener('click', () => {
+    if (lobby.setupMode) triggerModeStart(lobby.setupMode);
+  });
+  const returnToLobbyHome = () => {
+    lobby.view = 'home';
+    lobby.setupMode = null;
+    renderSoloLobby();
+  };
+  test('lobby-back')?.addEventListener('click', returnToLobbyHome);
+  named('setup-back-foot')?.addEventListener('click', returnToLobbyHome);
+  test('lobby-run-back')?.addEventListener('click', returnToLobbyHome);
+  test('mode-solo')?.addEventListener('click', () => {
+    if (onModeChange) onModeChange('solo');
+    else {
+      lobby.mode = 'solo';
+      lobby.view = 'home';
+      lobby.setupMode = null;
+      renderLobbyAll();
     }
   });
   test('web-lan-close').addEventListener('click', () => webLanDialog.close());
@@ -2004,7 +2293,7 @@ export function createUI(root, {
     backpack(true, primary);
   }
   test('open-backpack').addEventListener('click', openBackpackModal);
-  test('loadout-change').addEventListener('click', openBackpackModal);
+  test('loadout-change')?.addEventListener('click', openBackpackModal);
   test('open-settings').addEventListener('click', () => openSettings(settingsDrawer.dataset.open !== 'true'));
   test('close-settings').addEventListener('click', () => openSettings(false));
   settingsDrawer.addEventListener('click', (e) => {
@@ -2050,11 +2339,12 @@ export function createUI(root, {
     setText(find('.eq-radar-label span'), info.radar);
     radar.setAttribute('aria-label', t('hud.radarAria', { name: info.radar.replace(/图$/, '') }));
     setText(find('.eq-radar-caption span'), `${info.code}·${info.number}`);
-    chapter.innerHTML = `<span>${info.number}</span><i></i><span>${esc(info.chapter)}</span>`;
+    if (chapter) chapter.innerHTML = `<span>${info.number}</span><i></i><span>${esc(info.chapter)}</span>`;
     setText(named('district-name'), info.name);
     setText(named('district-en'), isEnglish() ? `${info.code} // ${info.number}` : info.en);
     setText(named('solo-desc'), legacyLan ? t('solo.legacyDesc') : info.description);
-    find('.eq-footer-id').innerHTML = `${esc(info.name)} <i></i> ${info.code} / ${info.number}`;
+    const footerId = find('.eq-footer-id');
+    if (footerId) footerId.innerHTML = `${esc(info.name)} <i></i> ${info.code} / ${info.number}`;
     setText(backpackDialog.querySelector('.eq-eyebrow'), `${info.code} / ${info.number} · FIELD LOADOUT`);
     for (const button of mapButtons) {
       const selected = button.dataset.map === currentDistrict;
@@ -2166,8 +2456,7 @@ export function createUI(root, {
     stopBinding();
     if (!bindingDialog.open) bindingDialog.showModal();
   }
-  test('edit-bindings').addEventListener('click', openBindingsDialog);
-  named('drawer-bindings').addEventListener('click', openBindingsDialog);
+  named('drawer-bindings')?.addEventListener('click', openBindingsDialog);
   named('close-bindings').addEventListener('click', () => { stopBinding(); bindingDialog.close(); });
   bindingDialog.addEventListener('cancel', (event) => {
     if (!editing) return;
@@ -2220,11 +2509,15 @@ export function createUI(root, {
     stopBinding();
   }, true);
 
-  // Close settings drawer on Escape when open outside dialogs
+  // Close settings drawer or lobby setup panel on Escape when open outside dialogs
   window.addEventListener('keydown', (event) => {
-    if (event.code === 'Escape' && settingsDrawer.dataset.open === 'true' && !bindingDialog.open && !backpackDialog.open && !confirmDialog.open && !updatesDialog.open) {
+    if (event.code !== 'Escape' || bindingDialog.open || backpackDialog.open || confirmDialog.open || updatesDialog.open || webLanDialog.open) return;
+    if (settingsDrawer.dataset.open === 'true') {
       event.preventDefault();
       openSettings(false);
+    } else if (current === 'start' && !isGuestMode && !legacyLan && lobby.mode === 'solo' && lobby.view !== 'home') {
+      event.preventDefault();
+      returnToLobbyHome();
     }
   });
 
@@ -2245,7 +2538,7 @@ export function createUI(root, {
     damage.classList.remove('is-active');
   };
 
-  test('start').addEventListener('click', () => {
+  test('start')?.addEventListener('click', () => {
     clearFeedback();
     onStart?.();
   });
@@ -2555,6 +2848,12 @@ export function createUI(root, {
 
     if (kind === 'results') renderResultsPanel(details);
     if (kind === 'pause') renderPausePanel();
+    if (kind === 'start') {
+      lobby.view = 'home';
+      lobby.setupMode = null;
+    } else {
+      disposeRunMenu();
+    }
     if (prev !== kind) {
       if (kind === 'results') onResult?.(Boolean(rankedRows(details.rows ?? lastState?.rows)[0]?.isPlayer));
       if (kind === 'ready_gate') onReady?.();
@@ -2806,9 +3105,15 @@ export function createUI(root, {
     }
 
     // Masthead & top actions
+    setText(named('brand-title'), t('app.brandTitle'));
     setText(named('brand-sub'), t('app.brandSub'));
     setText(named('top-bp-lbl'), t('topbar.loadout'));
     setText(named('top-set-lbl'), t('topbar.settings'));
+    setText(test('lobby-back'), t('lobby.back'));
+    setText(named('setup-back-foot'), t('lobby.back'));
+    setText(test('lobby-run-back'), t('lobby.back'));
+    setText(test('mode-solo'), t('lobby.back'));
+    setText(named('mode-start-lbl'), t('solo.start'));
 
     // HUD static labels
     const isLan = Boolean(roomSession || legacyLan);
@@ -2915,14 +3220,13 @@ export function createUI(root, {
     setText(test('results-leave'), t('dg.leaveRoom'));
     setText(named('error-lobby-lbl'), t('error.backLan'));
 
-    // Footer control strip
+    // Footer control strip (only update if present)
     setText(named('strip-move-lbl'), t('strip.move'));
     setText(named('strip-lmb-key'), t('hud.lmb'));
     setText(named('strip-fire-lbl'), t('strip.fire'));
     setText(named('strip-rmb-key'), t('hud.rmb'));
     setText(named('strip-aim-lbl'), t('strip.aim'));
     setText(named('strip-swap-lbl'), t('strip.swap'));
-    setText(test('edit-bindings'), t('strip.allControls'));
 
     // Settings drawer
     named('settings-aside')?.setAttribute('aria-label', t('settings.aria'));
@@ -3042,6 +3346,7 @@ export function createUI(root, {
     setText(test('web-lan-close'), t('weblan.ok'));
 
     // Invalidate memoized panels & refresh active views
+    lastLobbyModesKey = '';
     lastLanJoinKey = '';
     lastGuestKey = '';
     boardKey = '';
@@ -3074,6 +3379,7 @@ export function createUI(root, {
     setRoom,
     setCapabilities,
     setLobbyState,
+    setResume,
     setPrimary,
     localRendering,
     setDistrict,

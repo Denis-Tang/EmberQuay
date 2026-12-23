@@ -1706,8 +1706,10 @@ async function boot({
     if(mode!=='playing'||(!lanProbe?.active&&document.pointerLockElement!==surface)||!event.deltaY)return;
     event.preventDefault();
     const now=performance.now();
-    if(now-lastWheel>170)equip(cycleWeapon(session?lanWeapon:weapon,primary,event.deltaY));
-    lastWheel=now;
+    if(now-lastWheel>170){
+      lastWheel=now;
+      equip(cycleWeapon(session?lanWeapon:weapon,primary,event.deltaY));
+    }
   },{passive:false});
   window.addEventListener('keydown',event=>{
     if(mode!=='playing')return;
@@ -1779,7 +1781,7 @@ async function boot({
       audio.step(pace,stepSurface(map,origin),contact);
     }
   }
-  function botShot({x,z,target,hit,damage,from,to,actor,wall}) {
+  function botShot({x,z,target,hit,head=false,damage,from,to,actor,wall}) {
     const path=shotSpatial(player,from,to,map,target===player);
     if(path.routes?.length!==0)audio.enemyShot(path.distance,path.pan,'rifle',{...path,id:actor.id});
     if(wall)audio.impact(impactSpatial(player,to,map),'rifle');
@@ -1792,7 +1794,7 @@ async function boot({
       deathEyeY=camera.position.y;
       player.alive=false;respawnFor=RESPAWN_SECONDS;reloadFor=slashContact=0;
       aim=rezoom=sprint=false;view()?.cancelInspect?.();audio.stopReload();inputsOff();
-      onKill({victim:player,killer:actor,head:false});syncHud();
+      onKill({victim:player,killer:actor,head:Boolean(head)});syncHud();
     }else{
       ui.hurt(Math.atan2(x-player.x,-(z-player.z))+player.yaw);
       aimWobble=clamp(aimWobble+.013,0,.034);
@@ -1836,7 +1838,7 @@ async function boot({
     const n=Math.hypot(ahead,across);if(n>1){ahead/=n;across/=n;}
     const wantCrouch=held('crouch'), low=wantCrouch||player.crouch>0;
     const wasSprinting=sprint;
-    sprint=ahead>0&&held('sprint')&&!low&&!aim&&reloadFor===0&&!trigger;
+    sprint=ahead>0&&held('sprint')&&!low&&!aim&&reloadFor===0&&!trigger&&!fireTap&&!(weapon==='knife'&&(aimMouse||heavyTap));
     const s=Math.sin(player.yaw), c=Math.cos(player.yaw);
     const speed=(low?(aim?1.76:2.32):sprint?7.05:aim?3.0:5.35)*(weapon==='knife'?1.12:1);
     const response=grounded?(wantCrouch?22:17):4.4;

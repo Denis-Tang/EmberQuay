@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { parseArgs } from 'node:util';
-import { chromium } from 'playwright-core';
+import { launchSilent } from './silent-browser.mjs';
 import { createServer } from 'vite';
 import { createRoomCore } from '../server/room-core.mjs';
 import { deliver, DESKTOP_ORIGIN, listenRoom } from '../server/index.mjs';
@@ -169,7 +169,7 @@ async function pair(browser, map, feel = false) {
 }
 
 const report = { quality, maps: {}, passed: true };
-const browser = await chromium.launch({ executablePath, headless: true,
+const browser = await launchSilent({ executablePath,
   args: ['--disable-renderer-backgrounding', '--disable-background-timer-throttling'] });
 try {
   const deadline = performance.now() + 240000;

@@ -28,4 +28,4 @@ printf '证据目录：%s\n' "$evidence"
 - **启动和就绪：** 不要另起常驻服务。脚本在回环随机端口启动自己的 Vite 或联机服务。单机等真实菜单/场景就绪；联机等两端进同一房间并确认好地图再开局。
 - **退出和取证：** 所选命令须退出 `0`，并核对对应结果；只要有失败就保留日志和已生成的部分证据。脚本自行关闭所启动的浏览器与服务；不清除其他实例或 `dist/`。CI 归档整个证据目录。`$evidence/lan` 不可预建；不要用 `--capture` 覆盖历史目录。
 
-跨设备、玩法专项和美术验收分别见 [联机契约](../../../../verification/lan-acceptance.md)、[玩法标准](../../../../verification/gameplay-acceptance.md) 和 [美术审查入口](../../../../README.md#agent-美术审查)。
+跨设备、玩法专项和美术验收分别见 [联机契约](../../../../verification/lan-acceptance.md)、[玩法标准](../../../../verification/gameplay-acceptance.md) 和 [美术审查入口](../../../../docs/DEVELOPMENT.md#美术审查)。

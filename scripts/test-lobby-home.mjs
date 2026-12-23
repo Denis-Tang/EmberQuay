@@ -73,7 +73,11 @@ function mount({ key, saved, fault, lang = 'zh', ...options }) {
   setLocale(lang);
   if (saved !== undefined) localStorage.setItem(key, saved);
   const calls = { modes: [], oldStart: 0, weapons: [], joins: [], invites: 0, connects: [], maps: [] };
-  if (fault) {
+  if (fault === 'unavailable') {
+    Object.defineProperty(window, 'localStorage', {
+      get() { throw new DOMException('Storage unavailable', 'SecurityError'); },
+    });
+  } else if (fault) {
     const original = Storage.prototype[fault];
     Storage.prototype[fault] = function (name, ...args) {
       if (name === key) throw new DOMException('Storage unavailable', 'SecurityError');
@@ -251,12 +255,16 @@ async function checkCopy(page, ids, lang) {
   for (const k of absent) {
     if (dict[k]) assert.ok(!full.includes(compact(dict[k])), 'advertising unavailable content: ' + k);
   }
+  checkLabels(labels, lang, dict['lang.zh']);
+  return labels;
+}
+
+function checkLabels(labels, lang, chineseOption) {
   for (const text of labels) {
     assert.doesNotMatch(text, /\b(?:lobby|mode|solo|topbar|updates|settings|lang|bot)\.[\w.-]+|\{\w+\}|\b(?:undefined|null|NaN)\b/);
-    if (lang === 'en' && ![dict['lang.zh'], '中文'].includes(text)) assert.doesNotMatch(text, /\p{Script=Han}/u);
+    if (lang === 'en' && ![chineseOption, '中文'].includes(text)) assert.doesNotMatch(text, /\p{Script=Han}/u);
     for (const token of text.split(/[^A-Za-z0-9_-]+/)) assert.ok(!all.includes(token), 'raw mode id in ' + text);
   }
-  return labels;
 }
 
 describe('G6 lobby home', { concurrency: 4 }, () => {
@@ -334,6 +342,15 @@ describe('G6 lobby home', { concurrency: 4 }, () => {
     scenario(`3 · map, bot count and difficulty for ${mode}`, async (open, page) => {
       await open({ modes: all });
       await expand(page, mode);
+      for (const lang of ['zh', 'en']) {
+        const { labels, action, chinese } = await page.evaluate(lang => {
+          Lobby.setLocale(lang);
+          const start = one(tid('mode-start'));
+          return { labels: copy(), action: copy(start).join(' ') || start.ariaLabel, chinese: t('lang.zh') };
+        }, lang);
+        checkLabels(labels, lang, chinese);
+        assert.match(action, lang === 'zh' ? /\p{Script=Han}/u : /[a-z]/i);
+      }
       const result = await page.evaluate(() => {
         const { botCount, botDifficulty } = ui.settings;
         const other = Lobby.BOT_DIFFICULTY_IDS.find(id => id !== botDifficulty);
@@ -368,7 +385,7 @@ describe('G6 lobby home', { concurrency: 4 }, () => {
 
   scenario('4 · missing, corrupt, removed and throwing storage', async (open, page) => {
     for (const options of [{}, { saved: '{"broken' }, { saved: 'expedition' },
-      { saved: 'arsenal', fault: 'getItem' }, { saved: '', fault: 'setItem' }]) {
+      { fault: 'unavailable' }, { saved: 'arsenal', fault: 'getItem' }, { saved: '', fault: 'setItem' }]) {
       await open({ modes: basic, ...options });
       assert.deepEqual((await readHome(page)).pressed, [], JSON.stringify(options));
       await play(page, basic, 'deathmatch');

@@ -106,9 +106,15 @@ function pickTarget(actor, targets, map, rules, canSeeFn) {
   return visibleBest ?? fallbackBest;
 }
 
-function applyPose(actor, dt, slash, setPose) {
+function applyPose(actor, dt, slash, setPose, windup = 0) {
+  const extra = {
+    weapon: 'knife',
+    slash,
+    infected: actor.kind === 'infected',
+    windup,
+  };
   if (typeof setPose === 'function') {
-    setPose(actor, dt, { weapon: 'knife', slash });
+    setPose(actor, dt, extra);
     return;
   }
   if (!actor.model) return;
@@ -125,8 +131,7 @@ function applyPose(actor, dt, slash, setPose) {
     idle: actor.clock ?? 0,
     motion: true,
     dt,
-    weapon: 'knife',
-    slash,
+    ...extra,
   });
   if (actor.model.skull && actor.skull) {
     actor.model.skull.getWorldPosition(actor.skull);
@@ -169,17 +174,40 @@ export function stepMelee(actor, {
       actor.focus = null;
     } else {
       actor.focus = locked;
-      actor.vx = 0;
-      actor.vz = 0;
-      const targetYaw = Math.atan2(locked.x - actor.x, locked.z - actor.z);
+      const dxLock = locked.x - actor.x;
+      const dzLock = locked.z - actor.z;
+      const horizBefore = Math.hypot(dxLock, dzLock);
+      const targetYaw = Math.atan2(dxLock, dzLock);
       actor.yaw = (actor.yaw ?? 0) + offset(actor.yaw ?? 0, targetYaw) * (1 - Math.exp(-dt * 16));
-      actor.gait = (actor.gait ?? 0) * Math.exp(-dt * 14);
+      if (horizBefore > 0.72) {
+        const lungeSpeed = m.speed * (actor.speedScale ?? 1) * 0.42;
+        const dirX = dxLock / horizBefore;
+        const dirZ = dzLock / horizBefore;
+        actor.vx = dirX * lungeSpeed;
+        actor.vz = dirZ * lungeSpeed;
+        const stepX = actor.vx * dt;
+        const stepZ = actor.vz * dt;
+        if (!map?.blocked || !map.blocked(actor.x + stepX, actor.z + stepZ, MELEE_RADIUS)) {
+          actor.x += stepX;
+          actor.z += stepZ;
+        } else {
+          if (!map.blocked(actor.x + stepX, actor.z, MELEE_RADIUS)) actor.x += stepX;
+          else actor.vx = 0;
+          if (!map.blocked(actor.x, actor.z + stepZ, MELEE_RADIUS)) actor.z += stepZ;
+          else actor.vz = 0;
+        }
+      } else {
+        actor.vx = 0;
+        actor.vz = 0;
+      }
+      actor.gait = (actor.gait ?? 0) * Math.exp(-dt * 10);
       actor.legYaw = (actor.legYaw ?? 0) * Math.exp(-dt * 14);
       const horiz = Math.hypot(locked.x - actor.x, locked.z - actor.z);
       const vert = Math.abs(groundY(locked) - groundY(actor));
       actor.pitch = Math.atan2(groundY(locked) + chestHeight(locked) - groundY(actor) - 1.34, Math.max(0.1, horiz));
 
       m.windup = Math.max(0, m.windup - dt);
+      const windupProgress = 1 - m.windup / Math.max(EPS, m.windupDuration);
       if (m.windup <= EPS) {
         const sight = hasMeleeSight(map, actor, locked, canSee);
         const hit = horiz <= m.reach && vert <= MELEE_VERTICAL_REACH && sight;
@@ -197,11 +225,11 @@ export function stepMelee(actor, {
             distance: horiz,
           });
         }
-        applyPose(actor, dt, m.slash, setPose);
+        applyPose(actor, dt, m.slash, setPose, 0);
         return { attacked: true, hit, phase: m.phase, target: locked };
       }
 
-      applyPose(actor, dt, m.slash, setPose);
+      applyPose(actor, dt, m.slash, setPose, windupProgress);
       return { attacked: false, hit: false, phase: m.phase, target: locked };
     }
   }
@@ -295,6 +323,9 @@ export function stepMelee(actor, {
         mx = (wp.x - actor.x) / dist;
         mz = (wp.z - actor.z) / dist;
       }
+    } else if (horiz > 0.05) {
+      mx = dxTarget / horiz;
+      mz = dzTarget / horiz;
     }
   } else if (horiz > 0.05) {
     mx = dxTarget / horiz;
@@ -339,6 +370,17 @@ export function stepMelee(actor, {
   }
 
   actor.stuck = walkLen > 0.3 && moved < dt * 0.27 ? (actor.stuck ?? 0) + dt : Math.max(0, (actor.stuck ?? 0) - dt * 2);
+  if ((actor.stuck ?? 0) > 0.55 && walkLen > 0.05) {
+    const nudgeSign = ((actor.phase ?? 0) % 2) > 1 ? 1 : -1;
+    const perpX = -mz * nudgeSign;
+    const perpZ = mx * nudgeSign;
+    const nudge = 0.22;
+    if (!map?.blocked || !map.blocked(actor.x + perpX * nudge, actor.z + perpZ * nudge, MELEE_RADIUS)) {
+      actor.x += perpX * nudge * Math.min(1, dt * 8);
+      actor.z += perpZ * nudge * Math.min(1, dt * 8);
+    }
+    m.repath = 0;
+  }
   const targetYaw = walkLen > 0.05 ? Math.atan2(mx, mz) : Math.atan2(dxTarget, dzTarget);
   actor.yaw = (actor.yaw ?? 0) + offset(actor.yaw ?? 0, targetYaw) * (1 - Math.exp(-dt * 12));
   const v = moved / dt;

@@ -204,12 +204,13 @@ export function createBotPool(count = DEFAULT_BOT_COUNT) {
   return { group, rigs, ensure, flashMeshes: models.flashMeshes, dispose: models.dispose };
 }
 
-export function createBots({ scene, map, onShot, onKill, onStep, onMeleeHit, onBeforeDamage, count, difficulty = DEFAULT_BOT_DIFFICULTY, seed = 0x454d4245, pool, rules = null }) {
+export function createBots({ scene, map, onShot, onKill, onStep, onMeleeHit, onBeforeDamage, onTelegraph, count, difficulty = DEFAULT_BOT_DIFFICULTY, seed = 0x454d4245, pool, rules = null }) {
   const targetCount = count === undefined ? (pool ? pool.rigs.length : DEFAULT_BOT_COUNT) : normalizeBotCount(count);
   const activeDifficulty = normalizeBotDifficulty(difficulty);
   let activeRules = rules;
   let meleeHitHandler = onMeleeHit ?? null;
   let beforeDamageHandler = onBeforeDamage ?? null;
+  let telegraphHandler = onTelegraph ?? null;
   const resolveRules = () => (typeof activeRules === 'function' ? activeRules() : activeRules) ?? null;
   const actorProfile = (a, r) => {
     const profiles = r?.profiles;
@@ -243,6 +244,71 @@ export function createBots({ scene, map, onShot, onKill, onStep, onMeleeHit, onB
   let disposed = false;
   const eye = new THREE.Vector3(), sightRay = new THREE.Vector3();
   const directionScratch = new THREE.Vector3();
+  let aimBeamGroup = null;
+  let aimBeamMat = null;
+  const aimBeamLines = new Map();
+
+  function setAimBeam(a, active, from = null, to = null, kind = null) {
+    if (!active || !from || !to) {
+      if (a.aimBeam) a.aimBeam.active = false;
+      const line = aimBeamLines.get(a);
+      if (line) line.visible = false;
+      return;
+    }
+    a.aimBeam = {
+      active: true,
+      kind,
+      from: { x: from.x, y: from.y, z: from.z },
+      to: { x: to.x, y: to.y, z: to.z },
+    };
+    if (!scene) return;
+    let line = aimBeamLines.get(a);
+    if (!line) {
+      if (!aimBeamGroup) {
+        aimBeamGroup = new THREE.Group();
+        aimBeamGroup.name = 'Ember Quay · Aim Beams';
+        aimBeamMat = new THREE.LineBasicMaterial({ color: 0xff6247, transparent: true, opacity: 0.72 });
+        scene.add(aimBeamGroup);
+      }
+      const geo = new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3()]);
+      line = new THREE.Line(geo, aimBeamMat);
+      line.frustumCulled = false;
+      aimBeamGroup.add(line);
+      aimBeamLines.set(a, line);
+    }
+    const pos = line.geometry.attributes.position;
+    pos.setXYZ(0, from.x, from.y, from.z);
+    pos.setXYZ(1, to.x, to.y, to.z);
+    pos.needsUpdate = true;
+    line.visible = true;
+  }
+
+  function findSafeModeSpawn(avoid, player) {
+    if (!startPoints.length) throw new Error('Ember Quay: no wall-safe bot spawn found');
+    const avoidance = Array.isArray(avoid) ? avoid : avoid ? [avoid] : [];
+    const others = actors.filter(p => p.alive && !avoidance.some(a => p.id === a.id)).concat(avoidance);
+    const candidates = startPoints.length >= 4 ? startPoints : [...startPoints, ...fallbackSpawns];
+    const checkHidden = (p) => !player?.alive || !canSee(p.x, 1.47, p.z, player.x, groundY(player) + chestHeight(player) + .09, player.z);
+    let best = null, score = -Infinity;
+    for (const p of candidates) {
+      const playerDist = player?.alive ? Math.sqrt(d2(p, player)) : 20;
+      const hidden = checkHidden(p);
+      let nearest = Infinity;
+      for (const rival of others) {
+        const d = d2(p, rival);
+        if (d < nearest) nearest = d;
+      }
+      let value = Math.min(28, Math.sqrt(nearest)) + random() * 2.1;
+      if (playerDist >= 12 && hidden) value += 40;
+      else {
+        if (playerDist < 12) value -= (12 - playerDist) * 3.5;
+        if (!hidden) value -= 20;
+      }
+      if (nearest < 1.5 * 1.5) value -= 100;
+      if (value > score) { score = value; best = p; }
+    }
+    return { x: best.x, z: best.z, yaw: best.yaw ?? random() * TAU };
+  }
 
   function canSee(x, y, z, tx, ty, tz) {
     eye.set(x, y, z);
@@ -279,14 +345,15 @@ export function createBots({ scene, map, onShot, onKill, onStep, onMeleeHit, onB
     const projected = px*dir.x + pz*dir.z;
     const horizontal = dir.x*dir.x + dir.z*dir.z;
     const nearest = horizontal > 1e-9 ? THREE.MathUtils.clamp(-projected/horizontal, 0, maxDist) : 0;
-    if (sq(px + nearest*dir.x) + sq(pz + nearest*dir.z) > .5*.5) return null;
-    const tall = a.model?.tall ?? 1, crouch = a.crouch ?? 0;
-    const skullRadius = a.model ? .139 * a.model.frame : .139;
+    const bodyScale = a.kind === 'heavy' ? 1.15 : 1;
+    if (sq(px + nearest*dir.x) + sq(pz + nearest*dir.z) > sq(.5 * bodyScale)) return null;
+    const tall = (a.model?.tall ?? 1) * bodyScale, crouch = a.crouch ?? 0;
+    const skullRadius = (a.model ? .139 * a.model.frame : .139) * bodyScale;
     const headDist = a.model
       ? sphereDistance(origin.x-a.skull.x, origin.y-a.skull.y, origin.z-a.skull.z, dir, skullRadius)
-      : sphereDistance(px, py-targetHeight(a,true), pz, dir, skullRadius);
-    const torso = capsuleDistance(px, py, pz, dir, (.76-.28*crouch)*tall, chestHeight(a)*tall, .232);
-    const lower = capsuleDistance(px, py, pz, dir, .18*tall, (.79-.29*crouch)*tall, .196);
+      : sphereDistance(px, py-targetHeight(a,true)*bodyScale, pz, dir, skullRadius);
+    const torso = capsuleDistance(px, py, pz, dir, (.76-.28*crouch)*tall, chestHeight(a)*tall, .232*bodyScale);
+    const lower = capsuleDistance(px, py, pz, dir, .18*tall, (.79-.29*crouch)*tall, .196*bodyScale);
     const distance = Math.min(headDist, torso, lower);
     return Number.isFinite(distance) && distance <= maxDist
       ? { actor: a, distance, head: headDist <= Math.min(torso, lower) } : null;
@@ -370,6 +437,7 @@ export function createBots({ scene, map, onShot, onKill, onStep, onMeleeHit, onB
   function spawnActor(a, spec = {}, player = null) {
     if (disposed || !owned.has(a)) return false;
     const place = spec.place ?? 'start';
+    const r = resolveRules();
     let pos;
     if (place === 'here' && Number.isFinite(a.x) && Number.isFinite(a.z)) {
       pos = { x: a.x, z: a.z, yaw: a.yaw ?? 0 };
@@ -379,32 +447,66 @@ export function createBots({ scene, map, onShot, onKill, onStep, onMeleeHit, onB
       for (const other of actors) {
         if (other !== a && other.alive && (spec.team == null || other.team !== spec.team)) avoid.push(other);
       }
-      pos = findSpawn(avoid.length ? avoid : player);
+      pos = r ? findSafeModeSpawn(avoid.length ? avoid : player, player) : findSpawn(avoid.length ? avoid : player);
     } else {
-      pos = findSpawn(player);
+      pos = r ? findSafeModeSpawn(player, player) : findSpawn(player);
     }
     const maxHp = Number.isFinite(spec.hp) && spec.hp > 0 ? spec.hp : (a.maxHp ?? 100);
     const kind = spec.kind ?? a.kind ?? 'soldier';
     const isMelee = kind === 'melee' || kind === 'infected' || spec.weapon === 'knife';
-    const r = resolveRules();
+    const profile = r?.profiles?.[kind] ?? null;
     const reactScale = r && Number.isFinite(r.reactionTime) && r.reactionTime > 0 ? r.reactionTime : 1;
+    const keepMotion = place === 'here' && kind === 'boss';
+    const prevPhase = a.phase ?? 0;
+    const prevGait = a.gait ?? 0;
+    const prevLegYaw = a.legYaw ?? 0;
+    const prevClock = a.clock ?? 0;
+    const bossPhaseMatch = typeof spec.id === 'string' ? /^boss-(\d+)$/.exec(spec.id) : null;
+    const bossPhase = kind === 'boss' ? (bossPhaseMatch ? Number(bossPhaseMatch[1]) : 1) : 0;
     if (typeof spec.id === 'string' && spec.id) a.id = spec.id;
     if (typeof spec.name === 'string' && spec.name) a.name = spec.name;
+    const meleeDefaults = isMelee ? {
+      ...(Number.isFinite(profile?.damage) ? { damage: profile.damage } : {}),
+      ...(Number.isFinite(profile?.speed) ? { speed: profile.speed } : {}),
+      ...(Number.isFinite(profile?.windup) ? { windup: profile.windup } : {}),
+      ...(Number.isFinite(profile?.stepWeight) ? { stepWeight: profile.stepWeight } : {}),
+      ...(spec.meleeConfig ?? {}),
+    } : null;
     Object.assign(a, {
       x: pos.x, y: 0, z: pos.z, hp: maxHp, maxHp,
       shieldHp: Number.isFinite(spec.shield) ? spec.shield : (a.shieldHp ?? 0),
       maxShieldHp: Number.isFinite(spec.shield) ? spec.shield : (a.maxShieldHp ?? 0),
       alive: true, shield: place === 'here' ? 0 : BOT_SPAWN_SHIELD,
       yaw: place === 'here' ? pos.yaw : pos.yaw + Math.PI,
-      vx: 0, vz: 0, phase: random() * TAU, gait: 0, legYaw: 0, aim: 0, pitch: 0,
-      recoil: 0, flash: 0, clock: random() * TAU, focus: null, memory: null, goal: null, path: [],
-      think: botInitialThink(random, activeDifficulty), aimHead: false, plan: 0, strafe: random() < .5 ? -1 : 1, switchIn: .5,
-      shotIn: botFirstShot(random, activeDifficulty) * reactScale, burst: 0, stuck: 0, respawnIn: 0, deadFor: 0,
+      vx: keepMotion ? (a.vx ?? 0) : 0, vz: keepMotion ? (a.vz ?? 0) : 0,
+      phase: keepMotion ? prevPhase : random() * TAU,
+      gait: keepMotion ? prevGait : 0,
+      legYaw: keepMotion ? prevLegYaw : 0,
+      aim: 0, pitch: 0,
+      recoil: 0, flash: 0, clock: keepMotion ? prevClock : random() * TAU,
+      focus: keepMotion ? a.focus : null, memory: null, goal: null, path: [],
+      think: keepMotion ? 0 : botInitialThink(random, activeDifficulty), aimHead: false, plan: 0,
+      strafe: random() < .5 ? -1 : 1, switchIn: bossPhase === 3 ? .35 : .5,
+      shotIn: keepMotion ? .25 : botFirstShot(random, activeDifficulty) * reactScale,
+      burst: 0, stuck: 0, respawnIn: 0, deadFor: 0,
       fallX: 0, fallZ: 0, notice: null, stepTravel: 0, life: (a.life ?? 0) + 1,
       kind,
       weapon: spec.weapon ?? (isMelee ? 'knife' : 'rifle'),
-      melee: isMelee ? createMeleeState(spec.meleeConfig ?? {}) : null,
+      melee: isMelee ? createMeleeState(meleeDefaults) : null,
+      sniper: kind === 'sniper' ? { aimFor: 0, lockSounded: false } : null,
+      heavy: kind === 'heavy' ? { phase: 'fire', timer: profile?.suppressTime ?? 2.5 } : null,
+      elite: kind === 'elite' ? { repositionIn: profile?.repositionInterval ?? 8, movingFor: 0 } : null,
+      boss: kind === 'boss' ? {
+        phase: bossPhase,
+        mode: bossPhase === 3 ? 'volley' : 'fight',
+        timer: bossPhase === 2 ? 1.8 : bossPhase === 3 ? (profile?.volleyDuration ?? 1.6) : 0,
+        sweepBaseYaw: pos.yaw,
+        sweepProgress: 0,
+        sweepHitCooldown: 0,
+        telegraphed: false,
+      } : null,
     });
+    setAimBeam(a, false);
     if ('team' in spec) a.team = spec.team;
     if (Number.isFinite(spec.speedScale)) {
       a.baseSpeedScale = spec.speedScale;
@@ -415,8 +517,11 @@ export function createBots({ scene, map, onShot, onKill, onStep, onMeleeHit, onB
     a.model.root.scale?.setScalar?.(kind === 'heavy' ? 1.15 : 1);
     a.model.root.visible = true;
     a.model.collapse(null, 0);
-    a.model.pose();
+    if (!keepMotion) a.model.pose();
     setPose(a, 0, isMelee ? { weapon: 'knife', slash: 0 } : null);
+    if (place !== 'here' && r) {
+      telegraphHandler?.({ kind: 'spawn', actor: a, x: pos.x, y: 1.4, z: pos.z });
+    }
     return true;
   }
 
@@ -466,12 +571,18 @@ export function createBots({ scene, map, onShot, onKill, onStep, onMeleeHit, onB
     }
     a.hp = Math.max(0, a.hp - remaining);
     if (a.hp > 0) {
+      if (a.sniper) {
+        a.sniper.aimFor = 0;
+        a.sniper.lockSounded = false;
+        setAimBeam(a, false);
+      }
       if (source?.alive) {
         a.notice = { x: source.x, z: source.z, remaining: .85 };
         a.think = 0;
       }
       return true;
     }
+    setAimBeam(a, false);
     a.alive = false;
     a.focus = a.goal = a.memory = null;
     a.path = [];
@@ -590,6 +701,42 @@ export function createBots({ scene, map, onShot, onKill, onStep, onMeleeHit, onB
     }
     const profile = actorProfile(a, r);
     if (profile && Number.isFinite(profile.speed) && profile.speed > 0) speed = profile.speed;
+    if (r) {
+      if (a.sniper && a.sniper.aimFor > 0) {
+        mx = 0;
+        mz = 0;
+        speed = 0;
+      } else if (a.elite && a.elite.movingFor > 0 && a.goal) {
+        while (a.path.length > 1 && d2(a, a.path[0]) < .3 * .3) {
+          a.path.shift();
+          while (a.path.length > 1 && navigation.clear(a.x, a.z, a.path[1].x, a.path[1].z)) a.path.shift();
+        }
+        const gp = a.path[0] ?? a.goal;
+        const gdist = Math.hypot(gp.x - a.x, gp.z - a.z);
+        if (gdist > .35) {
+          mx = (gp.x - a.x) / gdist;
+          mz = (gp.z - a.z) / gdist;
+          speed = (profile?.speed ?? TRAVEL_SPEED) * 1.1;
+        }
+      } else if (a.boss) {
+        if (a.boss.phase === 2 && (a.boss.mode === 'telegraph' || a.boss.mode === 'sweep')) {
+          mx = 0;
+          mz = 0;
+          speed = 0;
+          if (a.boss.mode === 'sweep') {
+            targetYaw = a.boss.sweepBaseYaw + (a.boss.sweepProgress * 2 - 1) * 0.55;
+          }
+        } else if (a.boss.phase === 3) {
+          if (a.boss.mode === 'vulnerable') {
+            mx *= 0.2;
+            mz *= 0.2;
+            speed *= 0.25;
+          } else {
+            speed = profile?.phase3Speed ?? 6.35;
+          }
+        }
+      }
+    }
     if (a.speedScale != null && a.speedScale !== 1) speed *= a.speedScale;
     const walkLength = Math.hypot(mx, mz);
     if (walkLength > .03) {
@@ -643,7 +790,186 @@ export function createBots({ scene, map, onShot, onKill, onStep, onMeleeHit, onB
     }
   }
 
+  function updateArchetypeAI(a, dt, player, r) {
+    if (!r) return;
+    const profile = actorProfile(a, r);
+    const target = a.focus?.alive && !isAlly(a, a.focus, r) ? a.focus : null;
+
+    if (a.heavy) {
+      a.heavy.timer -= dt;
+      if (a.heavy.timer <= 0) {
+        if (a.heavy.phase === 'fire') {
+          a.heavy.phase = 'pause';
+          a.heavy.timer = profile?.pauseTime ?? 1.5;
+          a.burst = 0;
+        } else {
+          a.heavy.phase = 'fire';
+          a.heavy.timer = profile?.suppressTime ?? 2.5;
+        }
+      }
+    }
+
+    if (a.elite) {
+      if (a.elite.movingFor > 0) {
+        a.elite.movingFor = Math.max(0, a.elite.movingFor - dt);
+        if (!a.goal || d2(a, a.goal) < 1.1 * 1.1 || a.elite.movingFor <= 0) {
+          a.elite.movingFor = 0;
+          a.elite.repositionIn = profile?.repositionInterval ?? 8;
+          a.goal = null;
+          a.path = [];
+        }
+      } else {
+        a.elite.repositionIn -= dt;
+        if (a.elite.repositionIn <= 0) {
+          const anchor = navigation.near(a.x, a.z);
+          const poolNodes = anchor ? navigation.components[anchor.component] : navigation.main;
+          let pick = null, bestScore = -Infinity;
+          for (let i = 0; i < 12 && poolNodes.length; i++) {
+            const p = poolNodes[Math.floor(random() * poolNodes.length)];
+            const dist = Math.sqrt(d2(a, p));
+            const score = -Math.abs(dist - 11) + random() * 3;
+            if (dist >= 5 && score > bestScore) { pick = p; bestScore = score; }
+          }
+          if (pick) {
+            a.goal = pick;
+            a.path = navigation.route(a.x, a.z, pick);
+            a.elite.movingFor = 2.6;
+          } else {
+            a.elite.repositionIn = profile?.repositionInterval ?? 8;
+          }
+        }
+      }
+    }
+
+    if (a.sniper) {
+      const aimTime = profile?.aimTime ?? 1.2;
+      const hasSight = target && canSee(a.x, a.y + 1.53, a.z, target.x, groundY(target) + targetHeight(target, a.aimHead), target.z);
+      if (!hasSight || a.shield > 0) {
+        a.sniper.aimFor = 0;
+        a.sniper.lockSounded = false;
+        setAimBeam(a, false);
+      } else {
+        if (!a.sniper.lockSounded) {
+          a.sniper.lockSounded = true;
+          telegraphHandler?.({ kind: 'sniper', actor: a, x: a.x, y: a.y + 1.48, z: a.z });
+        }
+        a.sniper.aimFor += dt;
+        const from = a.model.muzzle.getWorldPosition(new THREE.Vector3());
+        if (!canSee(a.x, a.y + 1.42, a.z, from.x, from.y, from.z)) from.set(a.x, a.y + 1.42, a.z);
+        const aimTo = new THREE.Vector3(target.x, groundY(target) + targetHeight(target, a.aimHead), target.z);
+        const beamDir = aimTo.clone().sub(from).normalize();
+        const wallDist = map.raycast(from, beamDir, SHOT_RANGE);
+        const endDist = Math.min(wallDist, from.distanceTo(aimTo));
+        setAimBeam(a, true, from, from.clone().addScaledVector(beamDir, endDist), 'sniper');
+        if (a.sniper.aimFor >= aimTime) {
+          a.sniper.aimFor = 0;
+          a.sniper.lockSounded = false;
+          setAimBeam(a, false);
+          const limit = Math.min(SHOT_RANGE, wallDist);
+          const contact = traceActors(from, beamDir, limit - .005, a, player);
+          const hitTarget = contact?.actor;
+          const hit = Boolean(hitTarget && !protectedActor(hitTarget) && !isAlly(a, hitTarget, r));
+          let damage = 0;
+          if (hit) {
+            damage = (profile?.damage ?? 45) * (a.damageScale ?? 1);
+          }
+          a.recoil = 1;
+          a.flash = .064;
+          a.shotIn = 1.4;
+          setPose(a);
+          const hitPos = from.clone().addScaledVector(beamDir, contact?.distance ?? limit);
+          onShot?.({ x: from.x, y: from.y, z: from.z, target: hitTarget, hit, head: Boolean(contact?.head), damage, from, to: hitPos, actor: a, weapon: 'sniper', wall: !contact && wallDist < SHOT_RANGE });
+          if (hit && owned.has(hitTarget)) hurt(hitTarget, damage, a, contact.head, hitPos, 'sniper');
+        }
+      }
+    }
+
+    if (a.boss) {
+      if (a.boss.phase === 2) {
+        a.boss.sweepHitCooldown = Math.max(0, a.boss.sweepHitCooldown - dt);
+        if (a.boss.mode === 'fight') {
+          setAimBeam(a, false);
+          a.boss.timer -= dt;
+          if (a.boss.timer <= 0 && target) {
+            a.boss.mode = 'telegraph';
+            a.boss.timer = profile?.sweepTelegraph ?? 0.9;
+            a.boss.sweepBaseYaw = Math.atan2(target.x - a.x, target.z - a.z);
+            a.boss.sweepProgress = 0;
+            a.boss.telegraphed = false;
+            a.burst = 0;
+          }
+        } else if (a.boss.mode === 'telegraph') {
+          if (!a.boss.telegraphed) {
+            a.boss.telegraphed = true;
+            telegraphHandler?.({ kind: 'boss-sweep', actor: a, x: a.x, y: a.y + 1.45, z: a.z });
+          }
+          const from = a.model.muzzle.getWorldPosition(new THREE.Vector3());
+          if (!canSee(a.x, a.y + 1.42, a.z, from.x, from.y, from.z)) from.set(a.x, a.y + 1.42, a.z);
+          const startYaw = a.boss.sweepBaseYaw - 0.55;
+          const beamDir = new THREE.Vector3(Math.sin(startYaw), 0, Math.cos(startYaw)).normalize();
+          const wallDist = map.raycast(from, beamDir, SHOT_RANGE);
+          setAimBeam(a, true, from, from.clone().addScaledVector(beamDir, Math.min(SHOT_RANGE, wallDist)), 'boss-sweep');
+          a.boss.timer -= dt;
+          if (a.boss.timer <= 0) {
+            a.boss.mode = 'sweep';
+            a.boss.timer = profile?.sweepDuration ?? 1.4;
+            a.boss.sweepProgress = 0;
+          }
+        } else if (a.boss.mode === 'sweep') {
+          const duration = profile?.sweepDuration ?? 1.4;
+          a.boss.timer -= dt;
+          a.boss.sweepProgress = THREE.MathUtils.clamp(1 - a.boss.timer / duration, 0, 1);
+          const yaw = a.boss.sweepBaseYaw + (a.boss.sweepProgress * 2 - 1) * 0.55;
+          const from = a.model.muzzle.getWorldPosition(new THREE.Vector3());
+          if (!canSee(a.x, a.y + 1.42, a.z, from.x, from.y, from.z)) from.set(a.x, a.y + 1.42, a.z);
+          const beamDir = new THREE.Vector3(Math.sin(yaw), 0, Math.cos(yaw)).normalize();
+          const wallDist = map.raycast(from, beamDir, SHOT_RANGE);
+          const limit = Math.min(SHOT_RANGE, wallDist);
+          const contact = traceActors(from, beamDir, limit - .005, a, player);
+          const beamEnd = from.clone().addScaledVector(beamDir, contact?.distance ?? limit);
+          setAimBeam(a, true, from, beamEnd, 'boss-sweep');
+          const hitTarget = contact?.actor;
+          if (hitTarget && !protectedActor(hitTarget) && !isAlly(a, hitTarget, r) && a.boss.sweepHitCooldown <= 0) {
+            a.boss.sweepHitCooldown = 0.45;
+            const damage = (profile?.damage ?? 12) * 1.4 * (a.damageScale ?? 1);
+            onShot?.({ x: from.x, y: from.y, z: from.z, target: hitTarget, hit: true, head: false, damage, from, to: beamEnd, actor: a, wall: false });
+            if (owned.has(hitTarget)) hurt(hitTarget, damage, a, false, beamEnd, 'rifle');
+          }
+          if (a.boss.timer <= 0) {
+            a.boss.mode = 'fight';
+            a.boss.timer = profile?.sweepInterval ?? 5.2;
+            setAimBeam(a, false);
+          }
+        }
+      } else if (a.boss.phase === 3) {
+        setAimBeam(a, false);
+        a.boss.timer -= dt;
+        if (a.boss.timer <= 0) {
+          if (a.boss.mode === 'volley') {
+            a.boss.mode = 'vulnerable';
+            a.boss.timer = profile?.vulnerableDuration ?? 2.0;
+            a.burst = 0;
+          } else {
+            a.boss.mode = 'volley';
+            a.boss.timer = profile?.volleyDuration ?? 1.6;
+            a.shotIn = Math.min(a.shotIn, 0.08);
+          }
+        }
+      } else {
+        setAimBeam(a, false);
+      }
+    }
+  }
+
   function shoot(a, player, r = null, activeShooters = null, shooterBudget = null) {
+    if (r) {
+      if (a.sniper) return;
+      if (a.heavy && a.heavy.phase === 'pause') return;
+      if (a.boss) {
+        if (a.boss.phase === 2 && (a.boss.mode === 'telegraph' || a.boss.mode === 'sweep')) return;
+        if (a.boss.phase === 3 && a.boss.mode === 'vulnerable') return;
+      }
+    }
     const intended = a.focus;
     if (!intended?.alive || isAlly(a, intended, r) || !botReadyToFire(a, a.shield)) return;
     if (shooterBudget !== null) {
@@ -762,11 +1088,14 @@ export function createBots({ scene, map, onShot, onKill, onStep, onMeleeHit, onB
       if (a.notice && (a.notice.remaining -= dt) <= 0) a.notice = null;
       if (a.switchIn <= 0) {
         a.strafe *= -1;
-        a.switchIn = .68 + random()*.89;
+        a.switchIn = a.boss?.phase === 3 ? .32 + random()*.38 : .68 + random()*.89;
       }
       if (a.think <= 0 || (a.focus && (!a.focus.alive || isAlly(a, a.focus, r)))) {
         sense(a,player,r);
         a.think = botThink(random, activeDifficulty);
+      }
+      if (r && (a.sniper || a.heavy || a.elite || a.boss)) {
+        updateArchetypeAI(a, dt, player, r);
       }
       move(a,dt,r);
     }
@@ -790,6 +1119,14 @@ export function createBots({ scene, map, onShot, onKill, onStep, onMeleeHit, onB
   function dispose() {
     if (disposed) return;
     disposed = true;
+    if (aimBeamGroup) {
+      for (const line of aimBeamLines.values()) line.geometry.dispose();
+      aimBeamLines.clear();
+      aimBeamMat?.dispose();
+      aimBeamGroup.removeFromParent();
+      aimBeamGroup = null;
+      aimBeamMat = null;
+    }
     models.group.removeFromParent();
     if (!pool) models.dispose();
   }
@@ -806,11 +1143,15 @@ export function createBots({ scene, map, onShot, onKill, onStep, onMeleeHit, onB
     beforeDamageHandler = typeof fn === 'function' ? fn : null;
   }
 
+  function setTelegraph(fn) {
+    telegraphHandler = typeof fn === 'function' ? fn : null;
+  }
+
   reset();
   return {
     actors, count: targetCount, difficulty: activeDifficulty,
     update, trace, traceAll, hurt, hideCorpse, reset, findSpawn, dispose,
-    spawnActor, setActorSpeed, setActorMelee, setRules, setMeleeHit, setBeforeDamage, getRules: resolveRules,
+    spawnActor, setActorSpeed, setActorMelee, setRules, setMeleeHit, setBeforeDamage, setTelegraph, getRules: resolveRules,
     navigation, canSee, flashMeshes: models.flashMeshes,
   };
 }

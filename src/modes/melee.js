@@ -10,6 +10,7 @@ export const MELEE_COOLDOWN = 0.72;
 export const MELEE_SPEED = 5.35;
 export const MELEE_DAMAGE = 25;
 export const MELEE_RADIUS = 0.34;
+export const MELEE_TARGET_INTERVAL = 0.25;
 
 const TAU = Math.PI * 2;
 const VIEW_RANGE = 37;
@@ -63,6 +64,9 @@ export function createMeleeState(options = {}) {
     cooldown: 0,
     slash: 0,
     repath: 0,
+    targetTimer: 0,
+    targetInterval: Number.isFinite(options.targetInterval) && options.targetInterval > 0
+      ? options.targetInterval : MELEE_TARGET_INTERVAL,
     targetId: null,
     lastGoalX: null,
     lastGoalZ: null,
@@ -150,6 +154,7 @@ export function stepMelee(actor, {
   if (m.cooldown > 0) m.cooldown = Math.max(0, m.cooldown - dt);
   if (m.slash > 0) m.slash = Math.max(0, m.slash - dt * 3.8);
   if (m.repath > 0) m.repath = Math.max(0, m.repath - dt);
+  if (m.targetTimer > 0) m.targetTimer = Math.max(0, m.targetTimer - dt);
 
   actor.aim = 0;
   actor.flash = 0;
@@ -205,7 +210,20 @@ export function stepMelee(actor, {
     m.phase = 'chase';
   }
 
-  const target = pickTarget(actor, targets, map, rules, canSee);
+  let target = m.targetId
+    ? (targets.find((t) => t?.id === m.targetId && t.alive && !isAlly(actor, t, rules)) ?? null)
+    : null;
+  if (target && target.id === 'player') {
+    const detectScale = rules?.player?.detectRange;
+    if (Number.isFinite(detectScale) && detectScale > 0 && detectScale < 1) {
+      const maxDetect = VIEW_RANGE * detectScale;
+      if (d2(actor, target) > maxDetect * maxDetect) target = null;
+    }
+  }
+  if (!target || m.targetTimer <= EPS) {
+    target = pickTarget(actor, targets, map, rules, canSee);
+    m.targetTimer = m.targetInterval;
+  }
   actor.focus = target;
   if (!target) {
     m.targetId = null;

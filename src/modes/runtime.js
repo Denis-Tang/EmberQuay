@@ -1,6 +1,6 @@
 import { checkCommands, checkMode } from './contract.js';
 
-export function createRuntime({ mode, options = {}, host = () => {}, onSave = null } = {}) {
+export function createRuntime({ mode, options = {}, host = () => {}, onSave = null, onSettle = null } = {}) {
   checkMode(mode);
   if (typeof host !== 'function') {
     throw new TypeError('Runtime host must be a function');
@@ -8,9 +8,13 @@ export function createRuntime({ mode, options = {}, host = () => {}, onSave = nu
   if (onSave !== null && typeof onSave !== 'function') {
     throw new TypeError('Runtime onSave must be a function or null');
   }
+  if (onSettle !== null && typeof onSettle !== 'function') {
+    throw new TypeError('Runtime onSettle must be a function or null');
+  }
 
   let state = mode.create(options);
   let finished = false;
+  let settled = false;
   let dispatching = false;
   const queue = [];
 
@@ -26,7 +30,13 @@ export function createRuntime({ mode, options = {}, host = () => {}, onSave = nu
     }
     state = nextState;
     for (const command of commands) {
-      if (command.type === 'finish') finished = true;
+      if (command.type === 'finish') {
+        finished = true;
+        if (!settled) {
+          settled = true;
+          onSettle?.(state, command.result);
+        }
+      }
       host(command);
       if (command.type === 'offer' || command.type === 'loadMap') {
         onSave?.(state, command);

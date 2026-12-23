@@ -204,12 +204,19 @@ export function createBotPool(count = DEFAULT_BOT_COUNT) {
   return { group, rigs, ensure, flashMeshes: models.flashMeshes, dispose: models.dispose };
 }
 
-export function createBots({ scene, map, onShot, onKill, onStep, onMeleeHit, count, difficulty = DEFAULT_BOT_DIFFICULTY, seed = 0x454d4245, pool, rules = null }) {
+export function createBots({ scene, map, onShot, onKill, onStep, onMeleeHit, onBeforeDamage, count, difficulty = DEFAULT_BOT_DIFFICULTY, seed = 0x454d4245, pool, rules = null }) {
   const targetCount = count === undefined ? (pool ? pool.rigs.length : DEFAULT_BOT_COUNT) : normalizeBotCount(count);
   const activeDifficulty = normalizeBotDifficulty(difficulty);
   let activeRules = rules;
   let meleeHitHandler = onMeleeHit ?? null;
+  let beforeDamageHandler = onBeforeDamage ?? null;
   const resolveRules = () => (typeof activeRules === 'function' ? activeRules() : activeRules) ?? null;
+  const actorProfile = (a, r) => {
+    const profiles = r?.profiles;
+    if (!profiles || typeof profiles !== 'object') return null;
+    const kind = a?.kind ?? 'soldier';
+    return profiles[kind] ?? null;
+  };
   const isAlly = (a, b, r) => Boolean(
     r && r.rivalry === 'teams' && a && b && a.team !== undefined && a.team !== null && a.team === b.team
   );
@@ -379,6 +386,8 @@ export function createBots({ scene, map, onShot, onKill, onStep, onMeleeHit, cou
     const maxHp = Number.isFinite(spec.hp) && spec.hp > 0 ? spec.hp : (a.maxHp ?? 100);
     const kind = spec.kind ?? a.kind ?? 'soldier';
     const isMelee = kind === 'melee' || kind === 'infected' || spec.weapon === 'knife';
+    const r = resolveRules();
+    const reactScale = r && Number.isFinite(r.reactionTime) && r.reactionTime > 0 ? r.reactionTime : 1;
     if (typeof spec.id === 'string' && spec.id) a.id = spec.id;
     if (typeof spec.name === 'string' && spec.name) a.name = spec.name;
     Object.assign(a, {
@@ -390,7 +399,7 @@ export function createBots({ scene, map, onShot, onKill, onStep, onMeleeHit, cou
       vx: 0, vz: 0, phase: random() * TAU, gait: 0, legYaw: 0, aim: 0, pitch: 0,
       recoil: 0, flash: 0, clock: random() * TAU, focus: null, memory: null, goal: null, path: [],
       think: botInitialThink(random, activeDifficulty), aimHead: false, plan: 0, strafe: random() < .5 ? -1 : 1, switchIn: .5,
-      shotIn: botFirstShot(random, activeDifficulty), burst: 0, stuck: 0, respawnIn: 0, deadFor: 0,
+      shotIn: botFirstShot(random, activeDifficulty) * reactScale, burst: 0, stuck: 0, respawnIn: 0, deadFor: 0,
       fallX: 0, fallZ: 0, notice: null, stepTravel: 0, life: (a.life ?? 0) + 1,
       kind,
       weapon: spec.weapon ?? (isMelee ? 'knife' : 'rifle'),
@@ -437,10 +446,18 @@ export function createBots({ scene, map, onShot, onKill, onStep, onMeleeHit, cou
     }
   }
 
-  function hurt(a, amount, source, head = false, hitPoint) {
+  function hurt(a, amount, source, head = false, hitPoint, weapon = 'rifle') {
     if (disposed || !owned.has(a) || !a.alive || protectedActor(a) || !Number.isFinite(amount) || amount <= 0) return false;
     const r = resolveRules();
     if (isAlly(a, source, r)) return false;
+    if (beforeDamageHandler) {
+      const prevTeam = a.team;
+      beforeDamageHandler({ victim: a, attacker: source, weapon, head: Boolean(head), amount, hitPoint });
+      const rAfter = resolveRules();
+      if (!a.alive || a.team !== prevTeam || isAlly(a, source, rAfter)) {
+        return true;
+      }
+    }
     let remaining = amount;
     if (a.shieldHp > 0) {
       const absorbed = Math.min(a.shieldHp, remaining);
@@ -471,7 +488,7 @@ export function createBots({ scene, map, onShot, onKill, onStep, onMeleeHit, cou
     const canSlide = !map.blocked(a.x+x, a.z+z, RADIUS);
     a.fallX = canSlide ? x : 0;
     a.fallZ = canSlide ? z : 0;
-    onKill?.({ victim: a, killer: source, head: !!head, hitPoint });
+    onKill?.({ victim: a, killer: source, head: !!head, hitPoint, weapon });
     return true;
   }
 
@@ -500,7 +517,9 @@ export function createBots({ scene, map, onShot, onKill, onStep, onMeleeHit, cou
     for (const other of actors) consider(other);
     if (best) {
       if (a.focus !== best) {
-        a.shotIn = Math.max(a.shotIn, botReaction(random, activeDifficulty));
+        const baseReact = botReaction(random, activeDifficulty);
+        const reactScale = r && Number.isFinite(r.reactionTime) && r.reactionTime > 0 ? r.reactionTime : 1;
+        a.shotIn = Math.max(a.shotIn, reactScale === 1 ? baseReact : baseReact * reactScale);
         a.burst = 0;
       }
       a.focus = best;
@@ -569,6 +588,8 @@ export function createBots({ scene, map, onShot, onKill, onStep, onMeleeHit, cou
         if (!facing) targetYaw = Math.atan2(mx, mz);
       }
     }
+    const profile = actorProfile(a, r);
+    if (profile && Number.isFinite(profile.speed) && profile.speed > 0) speed = profile.speed;
     if (a.speedScale != null && a.speedScale !== 1) speed *= a.speedScale;
     const walkLength = Math.hypot(mx, mz);
     if (walkLength > .03) {
@@ -648,8 +669,18 @@ export function createBots({ scene, map, onShot, onKill, onStep, onMeleeHit, cou
     const target = contact?.actor;
     const friendly = isAlly(a, target, r);
     const hit = !!target && !protectedActor(target) && !friendly;
-    let damage = hit ? botDamage(contact.head, random, activeDifficulty) : 0;
-    if (hit && a.damageScale != null && a.damageScale !== 1) damage *= a.damageScale;
+    const profile = actorProfile(a, r);
+    let damage = 0;
+    if (hit) {
+      if (profile && Number.isFinite(profile.damage)) {
+        const headMult = contact.head && Number.isFinite(profile.headMultiplier) ? profile.headMultiplier : 1;
+        damage = contact.head && Number.isFinite(profile.headDamage)
+          ? profile.headDamage : profile.damage * headMult;
+      } else {
+        damage = botDamage(contact.head, random, activeDifficulty);
+      }
+      if (a.damageScale != null && a.damageScale !== 1) damage *= a.damageScale;
+    }
     advanceBotBurst(a, random, activeDifficulty);
     a.recoil = 1;
     a.flash = .056;
@@ -657,14 +688,15 @@ export function createBots({ scene, map, onShot, onKill, onStep, onMeleeHit, cou
     const to = from.clone().addScaledVector(dir,contact?.distance ?? limit);
     onShot?.({ x: from.x, y: from.y, z: from.z, target, hit, head: Boolean(contact?.head), damage, from, to, actor: a,
       wall: !contact && world<SHOT_RANGE });
-    if (hit && owned.has(target)) hurt(target,damage,a,contact.head,to);
+    if (hit && owned.has(target)) hurt(target,damage,a,contact.head,to,'rifle');
   }
 
   function handleMeleeHit(event) {
-    meleeHitHandler?.(event);
     if (owned.has(event.victim)) {
-      hurt(event.victim, event.damage, event.attacker, false);
+      hurt(event.victim, event.damage, event.attacker, false, undefined, 'knife');
+      return;
     }
+    meleeHitHandler?.(event);
   }
 
   function update(dt, player) {
@@ -701,6 +733,11 @@ export function createBots({ scene, map, onShot, onKill, onStep, onMeleeHit, cou
       if (isMeleeActor(a)) {
         a.flash = 0;
         a.recoil = 0;
+        const profile = actorProfile(a, r);
+        if (profile && a.melee) {
+          if (Number.isFinite(profile.damage)) a.melee.damage = profile.damage;
+          if (Number.isFinite(profile.speed) && profile.speed > 0) a.melee.speed = profile.speed;
+        }
         stepMelee(a, {
           dt,
           map,
@@ -765,11 +802,15 @@ export function createBots({ scene, map, onShot, onKill, onStep, onMeleeHit, cou
     meleeHitHandler = typeof fn === 'function' ? fn : null;
   }
 
+  function setBeforeDamage(fn) {
+    beforeDamageHandler = typeof fn === 'function' ? fn : null;
+  }
+
   reset();
   return {
     actors, count: targetCount, difficulty: activeDifficulty,
     update, trace, traceAll, hurt, hideCorpse, reset, findSpawn, dispose,
-    spawnActor, setActorSpeed, setActorMelee, setRules, setMeleeHit, getRules: resolveRules,
+    spawnActor, setActorSpeed, setActorMelee, setRules, setMeleeHit, setBeforeDamage, getRules: resolveRules,
     navigation, canSee, flashMeshes: models.flashMeshes,
   };
 }

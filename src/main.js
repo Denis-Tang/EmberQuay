@@ -2195,6 +2195,8 @@ async function boot({
       onKill({victim:player,killer:attacker,head:false,weapon:hitWeapon});syncHud();
     }
   }
+  // 队友不算雷达上的敌人。
+  const radarFoes=()=>modeHost?bots.actors.filter(a=>!modeHost.isAlly(player,a)):bots?.actors??[];
   // 玩法管复活时按玩法的计时显示；null 表示本回合不再复活。
   function modeRespawnFor(){
     if(player.alive||!modeHost||modeHost.rules()?.autoRespawn!==false)return respawnFor;
@@ -2209,7 +2211,7 @@ async function boot({
       dead:!player.alive,respawn:modeRespawnFor(),spread:4+(aim?1:Math.hypot(moveX,moveZ)*1.10)+burst*.36+(grounded?0:6),
       crouched:player.crouch>0,videoHeight:stream?.video.videoHeight,
       sniperCharge:clamp(1-sniperCooldown/SNIPER_CADENCE,0,1),sniperShots,rezoom,elapsed,
-      rows,scores:held('scores'),player,enemies:stream?lanRenderedPeers.filter(p=>p.id!==session.id&&!p.staged&&p.connected!==false):remote?.actors??bots?.actors??[],map:match.radar});
+      rows,scores:held('scores'),player,enemies:stream?lanRenderedPeers.filter(p=>p.id!==session.id&&!p.staged&&p.connected!==false):remote?.actors??radarFoes(),reveal:Boolean(modeHost?.revealsFoes()),map:match.radar});
     syncModeHud();
   }
   function tickHud(dt){
@@ -3120,7 +3122,7 @@ async function boot({
     render();
     if(measureFrames)menuMs=performance.now()-loadingStarted;
     if(initial)audio.prepare();
-    await ui.warmHud({player,enemies:remote?.actors??bots?.actors??[],map:match.radar});
+    await ui.warmHud({player,enemies:remote?.actors??radarFoes(),reveal:Boolean(modeHost?.revealsFoes()),map:match.radar});
     if(mode==='error')return;
     const peers=session?.single ? [...(session.room?.players??[]),
       ...Array.from({length:session.room?.botCount??0},(_,i)=>({kind:'bot',appearance:i%6}))] : session?.latest?.players;

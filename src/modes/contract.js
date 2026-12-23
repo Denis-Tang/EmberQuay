@@ -100,6 +100,9 @@ export function checkRules(rules) {
   if (rules.reactionTime !== undefined && !isPositiveNumber(rules.reactionTime)) {
     throw new TypeError(`Invalid rules.reactionTime: ${String(rules.reactionTime)}`);
   }
+  if (rules.reveal !== undefined && typeof rules.reveal !== 'boolean') {
+    throw new TypeError('rules.reveal must be a boolean when provided');
+  }
   if (rules.aim !== undefined && !isBotDifficulty(rules.aim)) {
     throw new TypeError(`Invalid rules.aim: ${String(rules.aim)}`);
   }

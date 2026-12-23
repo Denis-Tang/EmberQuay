@@ -7,6 +7,8 @@ import { modeText } from './strings.js';
 
 const SHIELD_REGEN_DELAY = 5;
 const SHIELD_REGEN_RATE = 15;
+const REVEAL_LEFT = 2;
+const REVEAL_AFTER = 15;
 const GUN_KINDS = ['rifle', 'sniper', 'pistol'];
 
 function safeStorage(storage) {
@@ -67,6 +69,7 @@ export function createModeHost({
   let playerRescuedInDown = false;
   let lastResult = null;
   let storyCounter = 0;
+  let quietFor = 0;
   let previousPrimary = null;
 
   let prevNoCooldown = false;
@@ -537,6 +540,7 @@ export function createModeHost({
   });
 
   function dispatchWithSync(event, { rearmNoCooldown = false } = {}) {
+    if (event.type === 'hit' || event.type === 'down') quietFor = 0;
     if (disposed || runtime.finished) return [];
     const emitted = runtime.dispatch(event);
     if (!runtime.finished) syncNoCooldown({ rearm: rearmNoCooldown });
@@ -832,8 +836,14 @@ export function createModeHost({
         }
       }
     }
+    const bots = getBots?.();
+    const foesLeft = bots?.actors.filter((a) => a.alive && !isAlly(player, a)).length ?? 0;
+    quietFor = foesLeft > 0 && foesLeft <= REVEAL_LEFT ? quietFor + dt : 0;
     dispatchWithSync({ type: 'tick', dt });
   }
+
+  // 只剩一两个敌人又迟迟碰不上时，把他们标在雷达上。
+  const revealsFoes = () => Boolean(resolveRules()?.reveal) && quietFor >= REVEAL_AFTER;
 
   // 首领分段、精英单段的生命，供界面画血条；最后一段在最左边。
   function foes() {
@@ -882,6 +892,8 @@ export function createModeHost({
     tick,
     choose,
     dispose,
+    isAlly,
+    revealsFoes,
     syncBotHooks,
     reportHit,
     reportDown,

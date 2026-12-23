@@ -693,6 +693,7 @@ export function runRules(state) {
     maxShooters: maxShootersFor(state.difficulty, state.heat),
     // 难度只由敌人的伤害和生命体现；枪法再叠加，标准难度就打不过。
     aim: 'easy',
+    reveal: true,
     reactionTime: h.reactionTime,
     profiles: buildEnemyProfiles(state.difficulty, state.heat),
   };

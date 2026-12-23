@@ -810,3 +810,18 @@ test('rules.aim fixes enemy marksmanship regardless of the lobby difficulty', t 
   assert.deepEqual(styles[0].inMode, styles[1].inMode);
   assert.ok(styles[1].own > styles[0].own, 'lobby difficulty returns after the mode ends');
 });
+
+test('reveal marks the last foes only after fifteen quiet seconds', t => {
+  const { host, bots, player, actors } = match(t, { count: 3, rules: () => ({ reveal: true }),
+    commands: script([spawn(actor('player', 'blue'), ...[1, 2, 3].map(n => actor('bot-' + n, 'red')))]) });
+  const wait = seconds => { for (let i = 0; i < seconds; i++) host.tick(1); };
+  wait(20);
+  assert.equal(host.revealsFoes(), false, 'three foes left');
+  bots.hurt(actors[0], 999, player);
+  wait(14);
+  assert.equal(host.revealsFoes(), false);
+  wait(1);
+  assert.equal(host.revealsFoes(), true);
+  bots.hurt(actors[1], 1, player);
+  assert.equal(host.revealsFoes(), false, 'contact resets the wait');
+});

@@ -2696,7 +2696,7 @@ export function createUI(root, {
     }));
   }
 
-  function paintRadar({ player, enemies = [], map }) {
+  function paintRadar({ player, enemies = [], map, reveal = false }) {
     if (!radarContext || !player || !map) return;
     const [gridInk, wallInk, rangeInk, enemyInk, playerInk, outlineInk] = radarInk[currentDistrict];
     const size = radar.width;
@@ -2731,7 +2731,7 @@ export function createUI(root, {
     ctx.stroke();
     ctx.fillStyle = enemyInk;
     for (const enemy of enemies) {
-      if (enemy.alive && (enemy.x - player.x) ** 2 + (enemy.z - player.z) ** 2 < range ** 2) {
+      if (enemy.alive && (reveal || (enemy.x - player.x) ** 2 + (enemy.z - player.z) ** 2 < range ** 2)) {
         ctx.beginPath();
         ctx.arc(x(enemy.x), y(enemy.z), 2.5, 0, Math.PI * 2);
         ctx.fill();

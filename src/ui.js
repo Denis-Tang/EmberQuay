@@ -713,7 +713,9 @@ export function createUI(root, {
           <label class="eq-setting-row" for="eq-quality"><span data-eq="quality-label">${esc(t('settings.quality'))}</span><select id="eq-quality" data-testid="quality"><option value="auto" selected>${esc(t('settings.q.auto'))}</option><option value="ultra">${esc(t('settings.q.ultra'))}</option><option value="high">${esc(t('settings.q.high'))}</option><option value="balanced">${esc(t('settings.q.balanced'))}</option><option value="fast">${esc(t('settings.q.fast'))}</option></select></label>
           <label class="eq-setting-row" for="eq-frame-rate"><span data-eq="fps-label">${esc(t('settings.frameRate'))}</span><select id="eq-frame-rate" data-testid="frame-rate"><option value="full" selected>${esc(t('settings.fps.full'))}</option><option value="half">${esc(t('settings.fps.half'))}</option></select></label>
           <label class="eq-setting-row" for="eq-volume"><span><span data-eq="vol-label">${esc(t('settings.volume'))}</span> <output for="eq-volume">65%</output></span><input id="eq-volume" data-testid="volume" type="range" min="0" max="1" step="0.01" value="0.65"></label>
-          <label class="eq-setting-row" for="eq-sensitivity"><span><span data-eq="sens-label">${esc(t('settings.sensitivity'))}</span> <output for="eq-sensitivity">1.00</output></span><input id="eq-sensitivity" data-testid="sensitivity" type="range" min="0.3" max="2.5" step="0.05" value="1"></label>
+          <div class="eq-setting-row"><label for="eq-sensitivity" data-eq="sens-label">${esc(t('settings.sensitivity'))}</label><div class="eq-range-pair"><input id="eq-sensitivity" data-testid="sensitivity" type="range" min="0.1" max="12" step="0.01" value="1.5"><input id="eq-sensitivity-input" data-testid="sensitivity-input" type="number" min="0.1" max="12" step="0.01" value="1.50" inputmode="decimal" aria-label="${esc(t('settings.sensitivity'))}"></div></div>
+          <div class="eq-setting-row"><label for="eq-ads-sensitivity" data-eq="ads-sens-label">${esc(t('settings.adsSensitivity'))}</label><div class="eq-range-pair"><input id="eq-ads-sensitivity" data-testid="ads-sensitivity" type="range" min="0.5" max="2" step="0.01" value="1"><input id="eq-ads-sensitivity-input" data-testid="ads-sensitivity-input" type="number" min="0.5" max="2" step="0.01" value="1.00" inputmode="decimal" aria-label="${esc(t('settings.adsSensitivity'))}"></div></div>
+          <div class="eq-setting-row"><label for="eq-fov" data-eq="fov-label">${esc(t('settings.fov'))}</label><div class="eq-range-pair"><input id="eq-fov" data-testid="fov" type="range" min="60" max="80" step="1" value="65"><input id="eq-fov-input" data-testid="fov-input" type="number" min="60" max="80" step="1" value="65" inputmode="numeric" aria-label="${esc(t('settings.fov'))}"></div></div>
           <label class="eq-setting-row" for="eq-kill-fx"><span data-eq="kill-fx-label">${esc(t('settings.killFx'))}</span><select id="eq-kill-fx" data-testid="kill-fx"><option value="full">${esc(t('settings.killFx.full'))}</option><option value="clean">${esc(t('settings.killFx.clean'))}</option><option value="off">${esc(t('settings.killFx.off'))}</option></select></label>
           <label class="eq-setting-row" for="eq-crosshair-style"><span data-eq="cross-label">${esc(t('settings.crosshair'))}</span><select id="eq-crosshair-style" data-testid="crosshair-style"><option value="cross">${esc(t('settings.crosshair.cross'))}</option><option value="dot">${esc(t('settings.crosshair.dot'))}</option></select></label>
           <label class="eq-setting-row" for="eq-auto-rezoom"><span data-eq="rezoom-label">${esc(t('settings.autoRezoom'))}</span><select id="eq-auto-rezoom" data-testid="auto-rezoom"><option value="on">${esc(t('settings.on'))}</option><option value="off">${esc(t('settings.off'))}</option></select></label>
@@ -2406,25 +2408,69 @@ export function createUI(root, {
     cross.dataset.shape = crosshairStyle.value;
     try { localStorage.setItem(crosshairStyleKey, crosshairStyle.value); } catch {}
   });
-  for (const [key, handler, format] of [
-    ['volume', onVolume, (x) => `${Math.round(x * 100)}%`],
-    ['sensitivity', onSensitivity, (x) => x.toFixed(2)],
-  ]) {
-    const slider = test(key);
+  {
+    const slider = test('volume');
     const output = slider.closest('label').querySelector('output');
     const paint = () => {
       const x = Number(slider.value);
       slider.style.setProperty('--eq-range', `${100 * (x - slider.min) / (slider.max - slider.min)}%`);
-      output.value = format(x);
+      output.value = `${Math.round(x * 100)}%`;
       return x;
     };
-    slider.value = settings[key];
-    settings[key] = paint();
+    slider.value = settings.volume;
+    settings.volume = paint();
     slider.addEventListener('input', () => {
-      settings[key] = paint();
+      settings.volume = paint();
       saveSettings(settings);
-      handler?.(settings[key]);
+      onVolume?.(settings.volume);
     });
+  }
+  for (const [key, testId, handler, decimals] of [
+    ['sensitivity', 'sensitivity', onSensitivity, 2],
+    ['adsSensitivity', 'ads-sensitivity', null, 2],
+    ['fov', 'fov', null, 0],
+  ]) {
+    const slider = test(testId);
+    const numberInput = test(`${testId}-input`);
+    const min = Number(slider.min);
+    const max = Number(slider.max);
+    const scale = 10 ** decimals;
+    const quantize = (value) => Math.round(Math.max(min, Math.min(max, value)) * scale) / scale;
+    const syncSlider = (value) => {
+      slider.value = String(value);
+      slider.style.setProperty('--eq-range', `${100 * (value - min) / (max - min)}%`);
+    };
+    const commit = (value, updateText = true) => {
+      const next = quantize(value);
+      settings[key] = next;
+      syncSlider(next);
+      if (updateText) numberInput.value = next.toFixed(decimals);
+      return next;
+    };
+    commit(settings[key]);
+    slider.addEventListener('input', () => {
+      const next = commit(Number(slider.value));
+      saveSettings(settings);
+      handler?.(next);
+    });
+    numberInput.addEventListener('input', () => {
+      const text = numberInput.value.trim();
+      if (!text) return;
+      const parsed = Number(text);
+      if (!Number.isFinite(parsed) || parsed < min || parsed > max) return;
+      const next = commit(parsed, false);
+      saveSettings(settings);
+      handler?.(next);
+    });
+    const finalizeNumber = () => {
+      const text = numberInput.value.trim();
+      const parsed = text ? Number(text) : NaN;
+      const next = commit(Number.isFinite(parsed) ? parsed : settings[key], true);
+      saveSettings(settings);
+      handler?.(next);
+    };
+    numberInput.addEventListener('change', finalizeNumber);
+    numberInput.addEventListener('blur', finalizeNumber);
   }
 
   function paintBindings() {
@@ -3246,6 +3292,11 @@ export function createUI(root, {
     if (fpsHalf) fpsHalf.textContent = t('settings.fps.half');
     setText(named('vol-label'), t('settings.volume'));
     setText(named('sens-label'), t('settings.sensitivity'));
+    setText(named('ads-sens-label'), t('settings.adsSensitivity'));
+    setText(named('fov-label'), t('settings.fov'));
+    test('sensitivity-input')?.setAttribute('aria-label', t('settings.sensitivity'));
+    test('ads-sensitivity-input')?.setAttribute('aria-label', t('settings.adsSensitivity'));
+    test('fov-input')?.setAttribute('aria-label', t('settings.fov'));
     setText(named('kill-fx-label'), t('settings.killFx'));
     const kfxFull = killFx.querySelector('[value="full"]');
     const kfxClean = killFx.querySelector('[value="clean"]');

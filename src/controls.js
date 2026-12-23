@@ -75,8 +75,21 @@ export function keyLabel(code, locale) {
 }
 
 const SETTINGS_KEY = 'ember-quay.settings';
+export const SENSITIVITY_VERSION = 1;
+export const LEGACY_SENSITIVITY_SCALE = 4.5837;
+export const DEFAULT_SENSITIVITY = 1.5;
+export const MIN_SENSITIVITY = 0.1;
+export const MAX_SENSITIVITY = 12;
+export const DEFAULT_ADS_SENSITIVITY = 1;
+export const MIN_ADS_SENSITIVITY = 0.5;
+export const MAX_ADS_SENSITIVITY = 2;
+export const DEFAULT_FOV = 65;
+export const MIN_FOV = 60;
+export const MAX_FOV = 80;
+
 const numberSetting = (value, fallback, low, high) => Number.isFinite(value)
   ? Math.max(low, Math.min(high, value)) : fallback;
+const roundHundredths = (value) => Math.round(value * 100) / 100;
 
 export function loadSettings() {
   let saved;
@@ -110,6 +123,12 @@ export function loadSettings() {
   const pistolCodes = [defaultPistol, ...[...'45678901'].map((key) => `Digit${key}`), ...[...'ZXVGHJKL'].map((key) => `Key${key}`)];
   bindings.pistol = isBindingCode(savedPistol, 'pistol') && !used.has(savedPistol)
     ? savedPistol : pistolCodes.find((code) => !used.has(code));
+  const hasCurrentSensitivity = Number.isInteger(saved?.sensitivityVersion) && saved.sensitivityVersion >= SENSITIVITY_VERSION;
+  const sensitivity = hasCurrentSensitivity
+    ? numberSetting(saved?.sensitivity, DEFAULT_SENSITIVITY, MIN_SENSITIVITY, MAX_SENSITIVITY)
+    : Number.isFinite(saved?.sensitivity)
+      ? numberSetting(roundHundredths(saved.sensitivity * LEGACY_SENSITIVITY_SCALE), DEFAULT_SENSITIVITY, MIN_SENSITIVITY, MAX_SENSITIVITY)
+      : DEFAULT_SENSITIVITY;
   return {
     // Older saves said 'high' for the supersampled 2K look; it now means native resolution,
     // and that look is the explicit 'ultra' choice. New players start on 'auto'.
@@ -118,7 +137,10 @@ export function loadSettings() {
     autoRezoom: saved?.autoRezoom !== false,
     killFxQuality: ['full', 'clean', 'off'].includes(saved?.killFxQuality) ? saved.killFxQuality : 'full',
     volume: numberSetting(saved?.volume, 0.65, 0, 1),
-    sensitivity: numberSetting(saved?.sensitivity, 1, 0.3, 2.5),
+    sensitivityVersion: SENSITIVITY_VERSION,
+    sensitivity,
+    adsSensitivity: numberSetting(saved?.adsSensitivity, DEFAULT_ADS_SENSITIVITY, MIN_ADS_SENSITIVITY, MAX_ADS_SENSITIVITY),
+    fov: numberSetting(saved?.fov, DEFAULT_FOV, MIN_FOV, MAX_FOV),
     botCount: isBotCount(saved?.botCount) ? saved.botCount : DEFAULT_BOT_COUNT,
     botDifficulty: isBotDifficulty(saved?.botDifficulty) ? saved.botDifficulty : DEFAULT_BOT_DIFFICULTY,
     bindings: new Set(Object.values(bindings)).size === Object.keys(bindings).length ? bindings : { ...DEFAULT_BINDINGS },

@@ -255,7 +255,7 @@ export function createPistolShowcase(styles) {
   function update(dt, {
     isOrbit = false, showGrip = false, inspecting,
     moving = 0, sprinting = false, grounded = true, aim = false,
-    lookX = 0, lookY = 0, raise = 1, reload = 0, equip = 1, stow = 0,
+    lookX = 0, lookY = 0, lookDt, raise = 1, reload = 0, equip = 1, stow = 0,
   } = {}) {
     dt = Number.isFinite(dt) ? Math.max(0, dt) : 0;
     clock.value = (clock.value + dt) % 60;
@@ -291,8 +291,8 @@ export function createPistolShowcase(styles) {
     stride = damp(stride, move, 13, dt);
     run = damp(run, sprinting ? move : 0, 9, dt);
     airborne = damp(airborne, grounded ? 0 : 1, 8, dt);
-    swayX = damp(swayX, clamp(lookX, -36, 36) * .002, 16, dt);
-    swayY = damp(swayY, clamp(lookY, -32, 32) * .002, 16, dt);
+    swayX = damp(swayX, 0.0145 * Math.tanh(lookX * 0.032), 36, lookDt ?? dt);
+    swayY = damp(swayY, 0.012 * Math.tanh(lookY * 0.08), 36, lookDt ?? dt);
     phase += dt * (5.2 + run * 3.3);
     const hip = 1 - aimWeight;
     const motion = stride * (1 - .86 * aimWeight);

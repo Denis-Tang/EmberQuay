@@ -9,7 +9,7 @@ import { createViewmodel } from '../src/viewmodel.js';
 import { createPistolShowcase } from '../src/pistol-showcase.js';
 import { createKnifeViewmodel } from '../src/knife-viewmodel.js';
 import { DEFAULT_STYLES } from '../src/viewmodel-styles.js';
-import { applyAnisotropy, createSceneWarmup, QUALITY_PRESETS } from '../src/render-budget.js';
+import { applyAnisotropy, createSceneWarmup, QUALITY_PRESETS, shadowDue } from '../src/render-budget.js';
 import { precompileScene, warmCombatRendering } from '../src/render-warmup.js';
 import { createBenchTrigger, startBenchMatch } from '../src/perf-probe.js';
 
@@ -64,7 +64,7 @@ function game(session) {
     modeHost: null, modeHud: null, usedPointerLock: false,
     ui: { styles, screen: noop, backpack: noop }, primary: 'rifle', audio: { unlock: noop, stopActions: noop, ui: noop },
     models, modelList, vm: models.rifle, sniperVM: models.sniper, knifeVM: models.knife,
-    config: QUALITY_PRESETS.fast, applyAnisotropy, maxAnisotropy: 16, mode: 'start', scene: new Scene(),
+    quality: 'fast', config: QUALITY_PRESETS.fast, shadowDue, applyAnisotropy, maxAnisotropy: 16, mode: 'start', scene: new Scene(),
     camera: new PerspectiveCamera(), fx: { warmupMeshes: [] }, bots: { flashMeshes: [] },
     remote: session ? { flashMeshes: [] } : null, remotePool: null, createSceneWarmup, precompileScene, warmCombatRendering,
     enterPlay() { context.missingAtEntry = context.missing(); context.mode = 'playing'; },
@@ -75,6 +75,7 @@ function game(session) {
     },
   };
   runInNewContext([
+    section('  let shadowLastAt=', '  function baseFov('),
     section('  applyStyles=', '  function inputsOff('),
     section('  function pause(', '  function enterPlay('),
     section('  function frame(now)', '  // Bench phases:'),

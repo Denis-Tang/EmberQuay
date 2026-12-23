@@ -1465,8 +1465,9 @@ video.game-canvas { object-fit: contain; background: #060a11; pointer-events: no
   font-size: 13px;
 }
 .eq-setting-row:first-child { border-top: 0; }
-.eq-setting-row > span { color: var(--eq-paper); line-height: 1.3; min-width: 0; }
-.eq-setting-row select, .eq-ui .eq-config-button {
+.eq-setting-row > :is(span, label) { color: var(--eq-paper); line-height: 1.3; min-width: 0; }
+.eq-range-pair { display: flex; align-items: center; gap: 8px; flex: none; }
+.eq-setting-row select, .eq-ui .eq-config-button, .eq-setting-row input[type="number"] {
   flex: none;
   min-width: 82px;
   padding: 5px 9px;
@@ -1476,11 +1477,30 @@ video.game-canvas { object-fit: contain; background: #060a11; pointer-events: no
   color: var(--eq-paper);
   cursor: pointer;
 }
+.eq-setting-row input[type="number"] {
+  min-width: 0;
+  width: 60px;
+  padding: 4px 6px;
+  text-align: right;
+  font: 700 11.5px/1.2 var(--eq-mono);
+  color: var(--eq-amber);
+  cursor: text;
+  appearance: textfield;
+}
+.eq-setting-row input[type="number"]::-webkit-inner-spin-button,
+.eq-setting-row input[type="number"]::-webkit-outer-spin-button {
+  appearance: none;
+  margin: 0;
+}
+.eq-setting-row input[type="number"]:focus {
+  outline: none;
+  border-color: var(--eq-amber);
+}
 .eq-ui .eq-config-button { font-size: 12.5px; line-height: 1.4; }
 .eq-ui a.eq-config-button { display: inline-flex; align-items: center; justify-content: center; text-decoration: none; white-space: nowrap; }
 .eq-config-button:hover { border-color: var(--eq-amber); color: var(--eq-amber); }
 .eq-setting-row output { margin-left: 3px; font: 700 11.5px/1 var(--eq-mono); color: var(--eq-amber); }
-.eq-setting-row input {
+.eq-setting-row input[type="range"] {
   appearance: none;
   width: 112px;
   min-width: 60px;
@@ -1490,16 +1510,17 @@ video.game-canvas { object-fit: contain; background: #060a11; pointer-events: no
   background: transparent;
   cursor: pointer;
 }
-.eq-setting-row input::-webkit-slider-runnable-track {
+.eq-range-pair input[type="range"] { width: 102px; }
+.eq-setting-row input[type="range"]::-webkit-slider-runnable-track {
   height: 4px; background: linear-gradient(90deg, var(--eq-amber) var(--eq-range), #5a4436 var(--eq-range));
 }
-.eq-setting-row input::-webkit-slider-thumb {
+.eq-setting-row input[type="range"]::-webkit-slider-thumb {
   appearance: none; width: 12px; height: 12px; border-radius: 999px; margin-top: -4px; border: 1px solid #ffd3ac; background: var(--eq-amber);
 }
-.eq-setting-row input::-moz-range-track {
+.eq-setting-row input[type="range"]::-moz-range-track {
   height: 4px; background: linear-gradient(90deg, var(--eq-amber) var(--eq-range), #5a4436 var(--eq-range));
 }
-.eq-setting-row input::-moz-range-thumb {
+.eq-setting-row input[type="range"]::-moz-range-thumb {
   width: 10px; height: 10px; border-radius: 999px; border: 1px solid #ffd3ac; background: var(--eq-amber);
 }
 .eq-setting-hint {
@@ -2206,7 +2227,7 @@ video.game-canvas { object-fit: contain; background: #060a11; pointer-events: no
 .eq-ui:is([data-district="cyber"], [data-district="arcade"]) :is(.eq-brand span, .eq-chapter, .eq-footer-id, .eq-radar-label, .eq-radar-caption, .eq-clock > div, .eq-weapon-state, .eq-vitals span, .eq-hud-label .eq-label-en) { color: #a4d9e4; }
 .eq-ui:is([data-district="cyber"], [data-district="arcade"]) :is(.eq-hero-title, .eq-description) { color: #e1f8ff; }
 .eq-ui:is([data-district="cyber"], [data-district="arcade"]) :is(.eq-section-title > span) { color: #ff70be; }
-.eq-ui:is([data-district="cyber"], [data-district="arcade"]) :is(.eq-radar, .eq-feed-row, .eq-notice, .eq-setting-row select, .eq-config-button, kbd) { background: #102532e8; border-color: var(--eq-stroke); }
+.eq-ui:is([data-district="cyber"], [data-district="arcade"]) :is(.eq-radar, .eq-feed-row, .eq-notice, .eq-setting-row select, .eq-setting-row input[type="number"], .eq-config-button, kbd) { background: #102532e8; border-color: var(--eq-stroke); }
 .eq-ui:is([data-district="cyber"], [data-district="arcade"]) .eq-primary { background: linear-gradient(105deg, #9bfff8, #4ad7e6); border-color: #b5ffff; color: #071e2a; box-shadow: 0 7px 25px #28e9ef33; }
 .eq-ui:is([data-district="cyber"], [data-district="arcade"]) :is(.eq-settings, .eq-clock, .eq-respawn) { border-color: var(--eq-amber); }
 .eq-ui:is([data-district="cyber"], [data-district="arcade"]) :is(.eq-status, .eq-loadout) { border-left-color: var(--eq-amber); border-right-color: var(--eq-amber); }
@@ -2214,10 +2235,10 @@ video.game-canvas { object-fit: contain; background: #060a11; pointer-events: no
 .eq-ui:is([data-district="cyber"], [data-district="arcade"]) :is(.eq-board, .eq-binding-dialog) { background: linear-gradient(130deg, #102c3afa, #0a1524f9); }
 .eq-ui:is([data-district="cyber"], [data-district="arcade"]) .eq-board .eq-player-row td { color: #afffff; background: #24cdd52b; }
 .eq-ui:is([data-district="cyber"], [data-district="arcade"]) .eq-cross.is-aimed { --eq-cross-ink: #76fff7; }
-.eq-ui:is([data-district="cyber"], [data-district="arcade"]) .eq-setting-row input::-webkit-slider-runnable-track { background: linear-gradient(90deg, #64f3ed var(--eq-range), #285563 var(--eq-range)); }
-.eq-ui:is([data-district="cyber"], [data-district="arcade"]) .eq-setting-row input::-webkit-slider-thumb { background: #64f3ed; border-color: #b5ffff; }
-.eq-ui:is([data-district="cyber"], [data-district="arcade"]) .eq-setting-row input::-moz-range-track { background: linear-gradient(90deg, #64f3ed var(--eq-range), #285563 var(--eq-range)); }
-.eq-ui:is([data-district="cyber"], [data-district="arcade"]) .eq-setting-row input::-moz-range-thumb { background: #64f3ed; border-color: #b5ffff; }
+.eq-ui:is([data-district="cyber"], [data-district="arcade"]) .eq-setting-row input[type="range"]::-webkit-slider-runnable-track { background: linear-gradient(90deg, #64f3ed var(--eq-range), #285563 var(--eq-range)); }
+.eq-ui:is([data-district="cyber"], [data-district="arcade"]) .eq-setting-row input[type="range"]::-webkit-slider-thumb { background: #64f3ed; border-color: #b5ffff; }
+.eq-ui:is([data-district="cyber"], [data-district="arcade"]) .eq-setting-row input[type="range"]::-moz-range-track { background: linear-gradient(90deg, #64f3ed var(--eq-range), #285563 var(--eq-range)); }
+.eq-ui:is([data-district="cyber"], [data-district="arcade"]) .eq-setting-row input[type="range"]::-moz-range-thumb { background: #64f3ed; border-color: #b5ffff; }
 
 /* Ridge, Ruins & Garden daylight palettes */
 .eq-ui[data-district="ridge"] {
@@ -2245,19 +2266,19 @@ video.game-canvas { object-fit: contain; background: #060a11; pointer-events: no
   & .eq-glass { background: linear-gradient(135deg, var(--eq-menu-option), var(--eq-ink)); }
   & :is(.eq-brand span, .eq-chapter, .eq-footer-id, .eq-radar-label, .eq-radar-caption, .eq-clock > div,
     .eq-weapon-state, .eq-vitals span, .eq-hud-label .eq-label-en) { color: var(--eq-muted); }
-  & :is(.eq-hero-title, .eq-description, .eq-setting-row > span) { color: var(--eq-paper); }
+  & :is(.eq-hero-title, .eq-description, .eq-setting-row > :is(span, label)) { color: var(--eq-paper); }
   & :is(.eq-section-title > span) { color: var(--eq-stop); }
   & :is(.eq-menu-frame, .eq-setting-row, .eq-menu-footer, .eq-chapter span:first-child) { border-color: var(--eq-stroke); }
-  & :is(.eq-radar, .eq-feed-row, .eq-notice, .eq-setting-row select, .eq-config-button, kbd, .eq-board, .eq-binding-dialog) {
+  & :is(.eq-radar, .eq-feed-row, .eq-notice, .eq-setting-row select, .eq-setting-row input[type="number"], .eq-config-button, kbd, .eq-board, .eq-binding-dialog) {
     background: var(--eq-menu-option); border-color: var(--eq-stroke); color: var(--eq-paper);
   }
   & :is(.eq-settings, .eq-clock, .eq-respawn) { border-color: var(--eq-amber); }
   & :is(.eq-status, .eq-loadout) { border-inline-color: var(--eq-amber); }
-  & .eq-setting-row output { color: var(--eq-amber); }
-  & .eq-setting-row input::-webkit-slider-runnable-track { background: linear-gradient(90deg, var(--eq-amber) var(--eq-range), var(--eq-stroke) var(--eq-range)); }
-  & .eq-setting-row input::-webkit-slider-thumb { background: var(--eq-amber); border-color: var(--eq-paper); }
-  & .eq-setting-row input::-moz-range-track { background: linear-gradient(90deg, var(--eq-amber) var(--eq-range), var(--eq-stroke) var(--eq-range)); }
-  & .eq-setting-row input::-moz-range-thumb { background: var(--eq-amber); border-color: var(--eq-paper); }
+  & .eq-setting-row :is(output, input[type="number"]) { color: var(--eq-amber); }
+  & .eq-setting-row input[type="range"]::-webkit-slider-runnable-track { background: linear-gradient(90deg, var(--eq-amber) var(--eq-range), var(--eq-stroke) var(--eq-range)); }
+  & .eq-setting-row input[type="range"]::-webkit-slider-thumb { background: var(--eq-amber); border-color: var(--eq-paper); }
+  & .eq-setting-row input[type="range"]::-moz-range-track { background: linear-gradient(90deg, var(--eq-amber) var(--eq-range), var(--eq-stroke) var(--eq-range)); }
+  & .eq-setting-row input[type="range"]::-moz-range-thumb { background: var(--eq-amber); border-color: var(--eq-paper); }
   & .eq-primary {
     background: linear-gradient(105deg, var(--eq-amber), var(--eq-button-end));
     border-color: var(--eq-amber); color: var(--eq-ink); box-shadow: 0 7px 25px #0003;

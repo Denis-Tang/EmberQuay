@@ -3,11 +3,11 @@ import { test } from 'node:test';
 import { setImmediate } from 'node:timers/promises';
 import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
-import { Group, Object3D, PerspectiveCamera, Scene, Vector3 } from 'three';
+import { Group, MathUtils, Object3D, PerspectiveCamera, Scene, Vector3 } from 'three';
 import { createBots } from '../src/bots.js';
 import { LAN_WEAPONS } from '../src/lan-movement.js';
 import { gunDamage, rifleCooldown, shotBloom } from '../src/lan-weapon.js';
-import { stepSniperScope } from '../src/sniper-scope.js';
+import { DEFAULT_FOV, gameplayFov, stepSniperScope } from '../src/sniper-scope.js';
 import { createModeHost, resolveModeSeed } from '../src/modes/host.js';
 import deathmatch from '../src/modes/deathmatch.js';
 import { collisionWorld } from '../src/world-kit.js';
@@ -510,7 +510,8 @@ function solo({ gun, player, bots, host }) {
     dir: new Vector3(), side: new Vector3(), impactPoint: new Vector3(),
     session: null, previousSlot: 'knife', scoped: () => false, view: noop, freezeBots: true,
     equipment: { select: noop, update: noop }, audio: { stopReload: noop, equip: noop, reload: noop, hit: noop, impact: noop },
-    ui: { completeOnboardingStep: noop, impact: noop, settings: {} }, fx: { update: noop, impact: noop },
+    ui: { completeOnboardingStep: noop, impact: noop, settings: { sensitivity: 1.5, adsSensitivity: 1, fov: DEFAULT_FOV } },
+    aiming: 0, zoomWeapon: 'rifle', lastTurnRate: 0, damp: MathUtils.damp, DEFAULT_FOV, gameplayFov, fx: { update: noop, impact: noop },
     move: noop, applyMouseLook: () => ({}), mouseScale: noop, poseCamera: noop, decayRecoil: noop,
     fireModel: noop, localGunEffects: noop, kickCamera: noop, confirmCrosshairHit: noop, impactSpatial: noop,
     syncHud: noop, tickHud: noop, clamp: x => x, parity: false, lanProbe: null, frameOnFire: false,
@@ -522,6 +523,7 @@ function solo({ gun, player, bots, host }) {
   runInNewContext([
     "'use strict'; Math.random = () => .75;",
     section('const rifleAim=', 'const keys='),
+    section('  function baseFov(', '  function mouseScale('),
     section('function weaponSlot(', 'function swap('),
     section('function beginReload(', 'function currentCrosshair('),
     section('function discharge(', 'function meleeContact('),

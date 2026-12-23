@@ -81,6 +81,26 @@ export function renderDue({ mode, sinceLastMs, frameDivisor = 1, refreshMs = 100
   return frameDivisor <= 1 || sinceLastMs >= refreshMs * frameDivisor - 1;
 }
 
+export const SHADOW_TURN_RATE = 0.25;
+export const SHADOW_MAX_GAP_MS = 250;
+
+/**
+ * Decide whether the sun shadow map should refresh this frame.
+ * At rest, preserve each preset's cadence without raising idle cost.
+ * While turning, ultra/high refresh every frame for even frame pacing;
+ * balanced/fast defer until rest, capped at 250 ms.
+ */
+export function shadowDue({ sinceLastMs = Infinity, turnRate = 0, preset = 'high', framesSince } = {}) {
+  const config = QUALITY_PRESETS[preset] ?? QUALITY_PRESETS.high;
+  const turning = Number.isFinite(turnRate) && Math.abs(turnRate) >= SHADOW_TURN_RATE;
+  if (turning) {
+    if (preset === 'ultra' || preset === 'high') return true;
+    return sinceLastMs >= SHADOW_MAX_GAP_MS;
+  }
+  if (Number.isFinite(framesSince)) return framesSince >= config.tick;
+  return sinceLastMs >= config.tick * (1000 / 60) - 1;
+}
+
 /**
  * First-run quality from measured GPU time of the high preset on the start screen.
  * Leaves 25% of the display frame free for gameplay effects and bots; without a timer

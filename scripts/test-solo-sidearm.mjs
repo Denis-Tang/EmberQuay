@@ -2,9 +2,10 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {test} from 'node:test';
 import {runInNewContext} from 'node:vm';
-import {PerspectiveCamera, Vector3} from 'three';
+import {MathUtils, PerspectiveCamera, Vector3} from 'three';
 import {LAN_WEAPONS} from '../src/lan-movement.js';
 import {gunDamage, newLanLoadout, shotBloom} from '../src/lan-weapon.js';
+import {DEFAULT_FOV, gameplayFov} from '../src/sniper-scope.js';
 
 // Exercise the actual solo frame loop without a renderer, DOM input or audio device.
 const main = readFileSync(new URL('../src/main.js', import.meta.url), 'utf8');
@@ -23,15 +24,18 @@ test('solo pistol: click, hold, cancel reload, replace primary and return via Q'
     mode:'playing', models:null, syncHud:noop, tickHud:noop, duration:300, WIN_SCORE:30, freezeBots:true,
     bots:{actors:[], trace:()=>({head:false,distance:8}), hurt:(_,n)=>{hits.push(n);}}, map:{impact:noop},
     camera:new PerspectiveCamera(), dir:new Vector3(), impactPoint:new Vector3(), fx:{update:noop},
-    ui:{completeOnboardingStep:noop}, applyMouseLook:()=>({yawDelta:0,lookX:0,lookY:0}),
-    mouseScale:()=>1, clamp:x=>x, move:noop, poseCamera:noop, decayRecoil:noop,
+    ui:{completeOnboardingStep:noop, settings:{sensitivity:1.5, adsSensitivity:1, fov:65}},
+    applyMouseLook:()=>({yawDelta:0,lookX:0,lookY:0}),
+    mouseScale:()=>1, clamp:x=>x, damp:MathUtils.damp, DEFAULT_FOV, gameplayFov,
+    move:noop, poseCamera:noop, decayRecoil:noop,
     localGunEffects:noop, kickCamera:noop, lanProbe:null, parity:false, measureFrames:false, frameOnFire:false,
     mouseX:0, mouseY:0, moveX:0, moveZ:0, grounded:true, shield:0, sprint:false, sniperCooldown:0,
-    aim:false, rezoom:false, aimTap:false, aimMouse:false, trigger:false, fireTap:false, heavyTap:false,
+    aim:false, aiming:0, zoomWeapon:'rifle', lastTurnRate:0, rezoom:false, aimTap:false, aimMouse:false, trigger:false, fireTap:false, heavyTap:false,
     emptyHeld:false, confirmedUntil:0, equipFor:0, reloadFor:0, shotCool:0, slashContact:0, burst:0, lastHitWeapon:null, modeHost:null,
   };
   runInNewContext(`'use strict';\n` + [section('const DRAW_TIME=', 'const KNIFE_REACH='),
-    main.match(/  const rifleAim=.*;/)[0], section('  function weaponSlot(', "  surface.addEventListener('wheel'"),
+    main.match(/  const rifleAim=.*;/)[0], section('  function baseFov(', '  function mouseScale('),
+    section('  function weaponSlot(', "  surface.addEventListener('wheel'"),
     section('  function beginReload(', '  function currentCrosshair('), section('  function fireModel(', '  function localGunEffects('),
     section('  function discharge(', '  function meleeContact('), section('  function simulation(', '  function animateSlash(')].join('\n'), g);
   const step = n => {for(let i=0;i<n;i++) g.simulation(.01,.01);};
@@ -82,12 +86,14 @@ test('solo sprint cancels on knife heavy stab and single-frame fireTap, and whee
     bots: { actors: [], trace: () => null, hurt: noop },
     map: { impact: noop, raycast: () => 50, blocks: [], bounds: { minX: -20, maxX: 20, minZ: -20, maxZ: 20 } },
     camera: new PerspectiveCamera(), dir: new Vector3(), impactPoint: new Vector3(), fx: { update: noop },
-    ui: { completeOnboardingStep: noop }, applyMouseLook: () => ({ yawDelta: 0, lookX: 0, lookY: 0 }),
-    mouseScale: () => 1, clamp: MathUtils.clamp, damp: MathUtils.damp, poseCamera: noop, decayRecoil: noop,
+    ui: { completeOnboardingStep: noop, settings: { sensitivity: 1.5, adsSensitivity: 1, fov: 65 } },
+    applyMouseLook: () => ({ yawDelta: 0, lookX: 0, lookY: 0 }),
+    mouseScale: () => 1, clamp: MathUtils.clamp, damp: MathUtils.damp, DEFAULT_FOV, gameplayFov,
+    poseCamera: noop, decayRecoil: noop,
     localGunEffects: noop, kickCamera: noop, lanProbe: null, parity: false, measureFrames: false, frameOnFire: false,
     held: k => heldSet.has(k), stepPlayer, JUMP_SPEED, localStep: noop, SUBSTEP: 1 / 60,
     mouseX: 0, mouseY: 0, moveX: 0, moveZ: 0, dy: 0, grounded: true, shield: 0, sprint: true, sniperCooldown: 0,
-    aim: false, rezoom: false, aimTap: false, aimMouse: false, trigger: false, fireTap: false, heavyTap: false,
+    aim: false, aiming: 0, zoomWeapon: 'knife', lastTurnRate: 0, rezoom: false, aimTap: false, aimMouse: false, trigger: false, fireTap: false, heavyTap: false,
     jumpTap: false, emptyHeld: false, confirmedUntil: 0, equipFor: 0, reloadFor: 0, shotCool: 0,
     slashContact: 0, slashDamage: 55, burst: 0, lastHitWeapon: null, lastWheel: -Infinity,
     surface, document: { pointerLockElement: surface }, performance: { now: () => now },
@@ -97,6 +103,7 @@ test('solo sprint cancels on knife heavy stab and single-frame fireTap, and whee
   runInNewContext(`'use strict';\n` + [
     section('const DRAW_TIME=', 'const KNIFE_REACH='),
     main.match(/  const rifleAim=.*;/)[0],
+    section('  function baseFov(', '  function mouseScale('),
     section('  function weaponSlot(', '  window.addEventListener(\'keydown\''),
     section('  function beginReload(', '  function currentCrosshair('),
     section('  function move(', '  function cameraLook('),

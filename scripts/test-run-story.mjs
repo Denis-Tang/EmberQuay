@@ -212,12 +212,14 @@ test('story module is pure, frozen, avoids Math.random, and selects deterministi
   assert.deepEqual(formatStory(pickStory('intro'), 'en'), STORY.intro.map(p => p.en));
   assert.equal(formatStory(null, 'zh'), null);
 
+  // Boundary check: 1-3 early, 4-5 middle, 6 late (explicitly covering 3/4 and 5/6 edges)
   assert.equal(downBucket(1), 'early');
   assert.equal(downBucket(2), 'early');
-  assert.equal(downBucket(3), 'middle');
+  assert.equal(downBucket(3), 'early');
   assert.equal(downBucket(4), 'middle');
-  assert.equal(downBucket(5), 'late');
+  assert.equal(downBucket(5), 'middle');
   assert.equal(downBucket(6), 'late');
+  assert.equal(downBucket(Number.NaN), 'early');
 
   // Invalid rolls and unknown / prototype-polluting slots
   for (const badRoll of [-0.01, 1.01, Number.NaN, Number.POSITIVE_INFINITY, '0.5']) {

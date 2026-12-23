@@ -100,22 +100,22 @@ export const STORY = deepFreeze({
         en: 'Spray and machine oil. Under the bridge is where they wait.',
       },
       {
-        zh: '潮水撞在涡轮上，脚步声容易被吞掉。',
-        en: 'Tide slams the turbine wall. Easy to lose footsteps in here.',
+        zh: '湿亮中路一眼望到底，绕东边检修台更稳。',
+        en: 'The wet center lane is wide open—take the east service deck instead.',
       },
       {
-        zh: '两边步桥都通控制室，别死磕中路。',
-        en: "Both catwalks reach the core. Don't die in the middle lane.",
+        zh: '步桥两端都能上，西边低管廊也藏着捷径。',
+        en: 'Climb the bridge from either side, or crouch through the west duct.',
       },
     ],
     harbor: [
       {
-        zh: '石拱底下海缆还温着，从这儿起锚。',
-        en: 'The cable under the stone arches is still warm. Starting here.',
+        zh: '石拱底下海缆还温着，老港的闸就在前头。',
+        en: "The cable under the stone arches is still warm. Harbor breaker's ahead.",
       },
       {
-        zh: '咸风灌进窄巷，高处窗沿多留个心眼。',
-        en: 'Salt wind cuts the alleys. Watch the upper ledges.',
+        zh: '咸风灌进盐巷，穿拱门前先扫一眼石台。',
+        en: 'Salt wind cuts the alleys. Check the stone terraces past the arch.',
       },
       {
         zh: '码头钟早停了，闸合上它才肯接着走。',
@@ -132,12 +132,12 @@ export const STORY = deepFreeze({
         en: 'Cable cars froze solid. The red lodges break the wind.',
       },
       {
-        zh: '星环在东边穹顶转，天线底下好绕后。',
-        en: 'Bronze rings spin east. Slip under the central dish to flank.',
+        zh: '东边穹顶立着星环，天线底下好绕后。',
+        en: 'Bronze sky rings crown the east dome. Slip under the central dish to flank.',
       },
       {
-        zh: '雪地反光刺眼，瞄准线一亮就得缩头。',
-        en: 'Snow glare hides nothing. Duck the second a laser shows.',
+        zh: '雪地反光刺眼，两座装卸台能压住外道。',
+        en: 'Snow glare hides nothing. Both loading decks watch the outer lanes.',
       },
       {
         zh: '全网就靠这口大锅往外发信，得拿下它。',
@@ -168,8 +168,8 @@ export const STORY = deepFreeze({
         en: 'Jellyfish north, sunwheels south. Never linger under the lotus.',
       },
       {
-        zh: '西边树海藏得住身，东边拱桥好架枪。',
-        en: 'The west trees hide movement; the east bridge begs for a scope.',
+        zh: '花房间风道好绕路，东西观景台视野最开。',
+        en: 'Slip between the glasshouses, or climb either viewing terrace for sightlines.',
       },
       {
         zh: '温室没断水，净水泵还在替环网喘气。',
@@ -196,8 +196,8 @@ export const STORY = deepFreeze({
       en: 'Shen sent out a shift lead. Time your reloads around it.',
     },
     {
-      zh: '脚步沉得多，它绕侧翼比普通兵快。',
-      en: 'Heavier boots. It flanks faster than the regulars.',
+      zh: '脚步沉得多，打两枪它就会换个掩体。',
+      en: 'Heavier boots. Hit it twice and it shifts to new cover.',
     },
   ],
 
@@ -261,16 +261,16 @@ export const STORY = deepFreeze({
   down: {
     early: [
       {
-        zh: '回锚把你拽回石阶，海风正凉。印记还在兜里，换把顺手的枪再进一趟。',
-        en: 'The tether hauled you back to the quay steps. Marks are still in your pocket—grab a better kit and go again.',
+        zh: '回锚把你拽回石阶，海风正凉。站里的拐角刚认熟，喘口气再进一趟。',
+        en: 'The tether hauled you back to the quay steps. You just learned those corners—catch your breath and go back in.',
       },
       {
-        zh: '刚热完枪就被拉回来了。第一站的掩体已经认全，下把能少吃一半暗枪。',
-        en: 'Pulled back before the barrel even warmed. You know the first-stop cover now; next run cuts half those hits.',
+        zh: '刚热完枪就被拉回来了。掩体和来路已经摸清，下把不会再吃这闷亏。',
+        en: "Pulled back before the barrel even warmed. You know the cover and angles now—you won't eat that ambush twice.",
       },
       {
-        zh: '沈铁连面都没露，巡逻兵就先把你送回了港。拆张新强化，回头讨回来。',
-        en: "Shen didn't even show—his patrol sent you home. Unlock a fresh mod and pay them back.",
+        zh: '沈铁连面都没露，巡逻兵就先把你送回了港。这口气咽不下，回头讨回来。',
+        en: "Shen didn't even show—his patrol sent you home. Hard to swallow; go right back and settle it.",
       },
       {
         zh: '护盾碎得太急，人倒是完好回来了。喘两口气，这一趟就当踩点。',
@@ -279,20 +279,20 @@ export const STORY = deepFreeze({
     ],
     middle: [
       {
-        zh: '过半程才触发回锚，枪感刚起来。带回来的印记够换张硬货，别让手感凉了。',
-        en: 'Tether tripped past the halfway mark just as your aim locked in. Spend the marks before your hands go cold.',
+        zh: '过半程才触发回锚，枪感刚起来。趁手还没凉，立刻再推一趟。',
+        en: 'Tether tripped past halfway just as your aim locked in. Go again before your hands go cold.',
       },
       {
         zh: '精英和狙击线都见识过了，套路就那么两招。再进一次，该换你掐着表清场。',
         en: "You've seen the elite and the sniper beams now—same tricks every time. Next run, you set the pace.",
       },
       {
-        zh: '闸门跳回红灯，可兜里沉甸甸的全是印记。多一张核心强化，刚才那关早过了。',
-        en: 'Breakers flipped red again, yet your pockets are heavy with marks. One core mod earlier and that room was yours.',
+        zh: '闸门跳回红灯，刚才那道火网也摸出了缝。顺着这股劲，再冲一趟就能穿过去。',
+        en: 'Breakers flipped red again, yet you found the seam in their crossfire. Ride that read and break through next run.',
       },
       {
-        zh: '半路折回码头的滋味最勾人——你已经看清他们怎么包抄了，再来一把直接破局。',
-        en: 'Getting pulled halfway hurts the right way—you saw how they flank. One more drop and you break right through.',
+        zh: '卡在半路被拽回来最不甘心。包抄的路数你已经看透，下一把直接反手压回去。',
+        en: "Getting hauled back halfway stings. You've read their flanks now—push right back and take the room.",
       },
     ],
     late: [
@@ -301,12 +301,12 @@ export const STORY = deepFreeze({
         en: "One breaker away! Shen's hand shook when he tripped your tether—go right back in and finish him.",
       },
       {
-        zh: '摸到重装防线和总闸边上了，火候只差一寸。拿这趟印记补齐最后一块拼图。',
-        en: 'You reached the heavy line and the final gate, an inch short. Use these marks to slot the last piece.',
+        zh: '都打到最后一站总闸边上了，火候只差一寸。回港稳稳手，下把直接把他按住。',
+        en: 'You pushed all the way to the final breaker, an inch short. Steady your hands at the quay and finish him next run.',
       },
       {
-        zh: '刚才那轮齐射的破绽你已经看见了。回码头补满子弹，下一局把第六站亮起来。',
-        en: 'You already spotted the gap after his volley. Top off at the quay and light up station six next run.',
+        zh: '沈铁的架势已经摸清了，破绽就藏在他换手那一刻。回港喘口气，下把亮起第六站。',
+        en: "You've got Shen's rhythm now—his opening comes the beat he shifts. Catch your breath at the quay and light station six.",
       },
       {
         zh: '五座站都曾亮在你手里，只剩沈铁硬撑着最后一道门。他快守不住了，再来。',
@@ -359,7 +359,7 @@ export const STORY = deepFreeze({
     },
     pierce: {
       zh: '敌人爱排成一列冲锋，这发弹刚好省事。',
-      en: 'They love rushing single file. This round handles the whole row.',
+      en: 'They love rushing single file. One shot cuts right into the next behind them.',
     },
     'one-line': {
       zh: '前一个刚倒，枪栓还没落稳，下一个已经进镜。',
@@ -394,8 +394,8 @@ export const STORY = deepFreeze({
       en: 'Extra cells soldered in—shrug off stray fire and keep pushing.',
     },
     'fast-charge': {
-      zh: '往墙角缩半秒，护盾就嗡一声重新亮起来。',
-      en: 'Duck behind stone for half a beat and the shield hums right back.',
+      zh: '往掩体后缩一会儿，护盾比平时更早嗡一声亮回来。',
+      en: 'Duck behind cover and your shield kicks back in sooner than usual.',
     },
     'shield-break': {
       zh: '护盾炸开别慌，那股余电正好灌进枪口。',
@@ -406,8 +406,8 @@ export const STORY = deepFreeze({
       en: 'Clear five heads and the belt med-pack clicks green.',
     },
     'hold-ground': {
-      zh: '蹲稳了把肩抵实，正面泼过来的子弹轻一半。',
-      en: 'Drop low, brace your shoulder, and let the cover eat the storm.',
+      zh: '蹲稳了把肩抵实，正面泼来的子弹没那么咬肉。',
+      en: "Drop low and brace your shoulder—incoming fire won't bite as hard.",
     },
     'last-breath': {
       zh: '眼看要触发回锚，护盾硬生生替你抢回一口气。',
@@ -521,8 +521,8 @@ export const STORY = deepFreeze({
         en: "Don't count how many are behind you. Keep firing.",
       },
       {
-        zh: '弹药锁开了，这一分钟整张图都盯着你。',
-        en: 'Ammo lock is off, and the whole map is hunting you.',
+        zh: '弹药锁开了，现在整张图都盯着你。',
+        en: 'Ammo lock is off, and the whole map is on you now.',
       },
       {
         zh: '就剩最后一口气，把每一发都压在头上。',
@@ -584,8 +584,8 @@ export function pickFrom(list, roll = 0) {
 
 export function downBucket(station) {
   if (typeof station !== 'number' || !Number.isFinite(station)) return 'early';
-  if (station <= 2) return 'early';
-  if (station <= 4) return 'middle';
+  if (station <= 3) return 'early';
+  if (station <= 5) return 'middle';
   return 'late';
 }
 

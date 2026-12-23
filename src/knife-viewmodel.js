@@ -1421,8 +1421,8 @@ export function createKnifeViewmodel({
       stride = damp(stride, grounded ? move : 0, 11, subDt);
       run = damp(run, sprinting && grounded ? move : 0, 9, subDt);
       air = damp(air, grounded ? 0 : 1, 8, subDt);
-      swayX = damp(swayX, clamp(lookX * 0.0018, -0.072, 0.072), 15, swayDt);
-      swayY = damp(swayY, clamp(lookY * 0.0017, -0.063, 0.063), 15, swayDt);
+      swayX = damp(swayX, 0.024 * Math.tanh(lookX * 0.032), 36, swayDt);
+      swayY = damp(swayY, 0.020 * Math.tanh(lookY * 0.08), 36, swayDt);
       phase = (phase + subDt * (1.8 + stride * (5.6 + run * 3.1))) % TAU;
       idle = (idle + subDt * 1.25) % (2 * TAU);
 

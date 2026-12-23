@@ -7,20 +7,22 @@ import {DISTRICT_IDS, loadDistrict} from '../src/districts.js';
 import {createKnifeViewmodel} from '../src/knife-viewmodel.js';
 import {guestLook} from '../src/lan-cameras.js';
 import {loadLanLayout} from '../src/lan-layout.js';
-import {PITCH_LIMIT, SUBSTEP} from '../src/lan-movement.js';
+import {LAN_WEAPONS, PITCH_LIMIT, SUBSTEP} from '../src/lan-movement.js';
 import {eyeHeight, JUMP_SPEED, stepPlayer} from '../src/player-collision.js';
 import {advanceFootstep, stepSurface} from '../src/footsteps.js';
-import {gameplayFov, scopeLocked, SCOPE_VISIBLE_AT, stepSniperScope} from '../src/sniper-scope.js';
+import {QUALITY_PRESETS, shadowDue} from '../src/render-budget.js';
+import {CS_RADIANS_PER_COUNT, DEFAULT_FOV, gameplayFov, lookScale, predictLanAim, scopeLocked, SCOPE_VISIBLE_AT, stepSniperScope} from '../src/sniper-scope.js';
 import {createEquipMotion, createViewmodel} from '../src/viewmodel.js';
 
 // Execute the actual browser frame functions, as the LAN prediction tests do.
 // Supply deterministic network state and use Three cameras, collision and viewmodel poses.
 const source = file => readFileSync(new URL(`../src/${file}`, import.meta.url), 'utf8');
 const fn = (text, name) => text.match(new RegExp(`^  function ${name}\\([^]*?^  }`, 'm'))[0];
-const main = source('main.js');
+const main = source('main.js').replaceAll('\r\n', '\n');
 const production = new Script('"use strict";\n'+[
-  ...main.match(/^  const (?:BASE_MOUSE_SCALE|rifleAim)=.+;/gm),
-  ...['mouseScale', 'moveMouse', 'applyMouseLook', 'move', 'localStep', 'cameraLook', 'poseCamera', 'decayRecoil', 'simulation', 'lanSimulation']
+  ...main.match(/^  const (?:rifleAim)=.+;/gm),
+  main.match(/^  surface\.addEventListener\('webglcontextlost'[^]*?^  }\);([^]*?)^  document\.addEventListener\('mousemove'/m)[1],
+  ...['move', 'localStep', 'cameraLook', 'poseCamera', 'decayRecoil', 'simulation', 'lanSimulation']
     .map(name => fn(main, name)),
 ].join('\n'));
 const guestDraw = new Script('"use strict";\n'+fn(source('lan-cameras.js'), 'draw'));
@@ -45,9 +47,10 @@ function game({lan = false, weapon = 'rifle', sensitivity = 1, model, map = worl
     player, map, weapon, primary: weapon === 'knife' ? 'rifle' : weapon, camera: camera(),
     keys, held: key => keys.has(key), ui: {settings: {sensitivity}},
     maxAng: PITCH_LIMIT, TAU: 2*Math.PI, clamp, damp, SUBSTEP, performance, advanceFootstep, stepSurface, lanFootsteps:{update:noop},
-    JUMP_SPEED, stepPlayer, eyeHeight, scopeLocked, gameplayFov, stepSniperScope,
+    JUMP_SPEED, stepPlayer, eyeHeight, LAN_WEAPONS, QUALITY_PRESETS, shadowDue,
+    CS_RADIANS_PER_COUNT, DEFAULT_FOV, gameplayFov, lookScale, predictLanAim, scopeLocked, stepSniperScope,
     guns: {rifle: {capacity: 30, reload: 1.2}, sniper: {capacity: 5, reload: 2}},
-    duration: 300, elapsed: 0, mode: 'playing', WIN_SCORE: 30,
+    duration: 300, elapsed: 0, then: 0, mode: 'playing', WIN_SCORE: 30,
     grounded: true, sprint: false, aim: false, aiming: 0, aimTap: false, aimMouse: false, rezoom: false,
     xKick: 0, yKick: 0, aimWobble: 0, zoomWeapon: weapon, mouseX: 0, mouseY: 0,
     moveX: 0, moveZ: 0, dy: 0, stepDist: 0, burst: 0, parity: false, lanProbe: null,
@@ -141,14 +144,15 @@ test('real movement height, ADS, recoil and death presentation still reach the w
   for (let i = 0; i < 30; i++) g.step();
   near(g.camera.position.y, g.deathEyeY-.45, 'the death fall still eases downward');
 
-  for (const [weapon, target, sensitivityMultiplier] of [['rifle', 48, .72], ['sniper', 18, .30]]) {
+  for (const [weapon, target] of [['rifle', 48], ['sniper', 18]]) {
     const aiming = game({weapon});
     aiming.aimMouse = aiming.aimTap = true;
     aiming.step();
     assert.ok(aiming.camera.fov < 65 && aiming.camera.fov > target, `${weapon}: zoom still eases`);
     const yaw = aiming.player.yaw;
     aiming.step(1/60, 20);
-    near(aiming.camera.rotation.y, yaw-20*.00176*sensitivityMultiplier, `${weapon}: ADS look is direct`);
+    const scale = CS_RADIANS_PER_COUNT * Math.tan(aiming.camera.fov*Math.PI/360) / Math.tan(65*Math.PI/360);
+    near(aiming.camera.rotation.y, yaw-20*scale, `${weapon}: ADS look is direct`);
     for (let i = 0; i < 40; i++) aiming.step();
     near(aiming.camera.fov, target, `${weapon}: ADS endpoint`, .03);
   }
@@ -170,7 +174,7 @@ test('equal mouse travel gives equal yaw per count across speeds, event batching
       for (let i = 1; i <= frames; i++) {
         for (let j = 0; j < events; j++) onMove({movementX: count / events, movementY: 0});
         g.step(dt);
-        const error = g.camera.rotation.y - (startYaw - i * count * .00176 * sensitivity);
+        const error = g.camera.rotation.y - (startYaw - i * count * CS_RADIANS_PER_COUNT * sensitivity);
         near(Math.atan2(Math.sin(error), Math.cos(error)), 0, `LAN=${lan}, ${frames} frames, ${events} events, frame ${i}`);
       }
     }
@@ -213,15 +217,15 @@ test('mouse deltas are consumed immediately and never feed foreground lag back i
   for (const lan of [false, true]) {
     const g = game({lan, sensitivity: 2.5});
     g.step(.09, -173, 52);
-    near(g.camera.rotation.y, (startYaw+173*.00176*2.5)%(2*Math.PI), 'unfiltered yaw on the first frame');
-    near(g.camera.rotation.x, -52*.00176*2.5, 'unfiltered pitch on the first frame');
+    near(g.camera.rotation.y, (startYaw+173*CS_RADIANS_PER_COUNT*2.5)%(2*Math.PI), 'unfiltered yaw on the first frame');
+    near(g.camera.rotation.x, -52*CS_RADIANS_PER_COUNT*2.5, 'unfiltered pitch on the first frame');
     const previous = g.camera.rotation.toArray();
     g.step(1/240);
     assert.deepEqual(g.camera.rotation.toArray(), previous, 'no angular drift when input ends');
     g.step(1/120, 0, -10000);
     assert.equal(g.camera.rotation.x, PITCH_LIMIT);
     g.step(1/120, 0, 1);
-    near(g.camera.rotation.x, PITCH_LIMIT-.00176*2.5, 'pitch reverses at the limit with no backlog');
+    near(g.camera.rotation.x, PITCH_LIMIT-CS_RADIANS_PER_COUNT*2.5, 'pitch reverses at the limit with no backlog');
   }
 });
 
@@ -234,7 +238,7 @@ for (const [weapon, lan] of [['rifle', false], ['sniper', false], ['knife', true
     const g = game({lan, sensitivity, weapon, model}), control = game({lan, sensitivity, weapon, model: idle});
     const response = () => [turning.y-resting.y, turning.x-resting.x];
     for (const dt of turn) {
-      g.step(dt, -1.7*dt/(.00176*sensitivity), .8*dt/(.00176*sensitivity));
+      g.step(dt, -1.7*dt/(CS_RADIANS_PER_COUNT*sensitivity), .8*dt/(CS_RADIANS_PER_COUNT*sensitivity));
       control.step(dt);
     }
     const rotating = response();

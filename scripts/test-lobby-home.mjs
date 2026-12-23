@@ -351,16 +351,19 @@ describe('G6 lobby home', { concurrency: 4 }, () => {
         checkLabels(labels, lang, chinese);
         assert.match(action, lang === 'zh' ? /\p{Script=Han}/u : /[a-z]/i);
       }
-      const result = await page.evaluate(() => {
+      // 生化感染固定 10 人，不提供调了也没用的人数。
+      const fixedCast = mode === 'infection';
+      assert.equal(await page.locator('[data-testid="solo-bot-dec"]').isVisible(), !fixedCast);
+      const result = await page.evaluate(fixedCast => {
         const { botCount, botDifficulty } = ui.settings;
         const other = Lobby.BOT_DIFFICULTY_IDS.find(id => id !== botDifficulty);
         activate(control(null, Lobby.localizedDistrict('harbor').name));
-        activate(control('solo-bot-dec', t('bot.decAria')));
+        if (!fixedCast) activate(control('solo-bot-dec', t('bot.decAria')));
         activate(control('solo-bot-diff-' + other, Lobby.botDifficultyLabel(other)));
         return { maps: calls.maps, botCount, other, count: ui.settings.botCount, difficulty: ui.settings.botDifficulty };
-      });
+      }, fixedCast);
       assert.deepEqual(result.maps, ['harbor']);
-      assert.equal(result.count, result.botCount - 1);
+      assert.equal(result.count, result.botCount - (fixedCast ? 0 : 1));
       assert.equal(result.difficulty, result.other);
       await started(page);
       await click(page, 'mode-start');

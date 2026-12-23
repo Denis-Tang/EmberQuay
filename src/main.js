@@ -570,7 +570,8 @@ async function boot({
     if(!activeMode||session||guestMode)return null;
     const actors=[
       {id:player.id,name:player.name},
-      ...(bots?.actors??[]).map(a=>({id:a.id,name:a.name})),
+      // 玩法固定人数时，场上不够的 AI 稍后才补，名字先定好。
+      ...Array.from({length:bots?(activeMode.cast?activeMode.cast-1:bots.actors.length):0},(_,i)=>bots.identity(i)),
     ];
     const runSel=activeMode.id==='expedition'?pendingRunOptions:null;
     const seed=runSel?.daily&&Number.isFinite(runSel.seed)?runSel.seed:resolveModeSeed(query);

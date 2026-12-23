@@ -827,3 +827,12 @@ test('reveal marks the last foes only after fifteen quiet seconds', t => {
   bots.hurt(actors[1], 1, player);
   assert.equal(host.revealsFoes(), false, 'contact resets the wait');
 });
+
+test('late recruits carry the names announced before the match', t => {
+  const { bots } = match(t, { count: 2, spare: 3, commands: script([
+    spawn(actor('player', 'blue'), ...[1, 2, 3, 4, 5].map(n => actor('bot-' + n, 'red')))]) });
+  const recruit = bots.actors[4];
+  assert.equal(recruit.id, 'bot-5');
+  assert.equal(recruit.name, bots.identity(4).name);
+  assert.notEqual(recruit.name, recruit.id);
+});

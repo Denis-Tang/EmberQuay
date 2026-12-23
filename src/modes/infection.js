@@ -568,6 +568,7 @@ function handleDown(state, event) {
 
 export default {
   id: 'infection',
+  cast: TARGET_ACTORS,
 
   create({ seed = 42, district = 'harbor', primary = 'rifle', difficulty = 'standard', actors = [] } = {}) {
     const safeSeed = Number.isFinite(seed) ? Math.trunc(seed) : 42;

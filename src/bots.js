@@ -1199,7 +1199,7 @@ export function createBots({ scene, map, onShot, onKill, onStep, onMeleeHit, onB
   reset();
   return {
     actors, get count() { return actors.length; }, difficulty: activeDifficulty,
-    grow, clearField, update, trace, traceAll, hurt, hideCorpse, reset, findSpawn, dispose,
+    grow, clearField, identity, update, trace, traceAll, hurt, hideCorpse, reset, findSpawn, dispose,
     spawnActor, setActorSpeed, setActorMelee, setRules, setMeleeHit, setBeforeDamage, setTelegraph, getRules: resolveRules,
     navigation, canSee, flashMeshes: models.flashMeshes,
   };

@@ -296,6 +296,7 @@ export function createUI(root, {
   const styles = loadStyles();
 
   const lobbyModes = normalizeLobbyModes(modes);
+  const FIXED_CAST_MODES = new Set(['infection']);
   const primaryModeId = lobbyModes.includes('expedition')
     ? 'expedition'
     : (lobbyModes.includes('deathmatch') ? 'deathmatch' : (lobbyModes[0] ?? null));
@@ -497,7 +498,6 @@ export function createUI(root, {
                 ${districtPicker('solo.pickDistrict')}
                 ${botConfigBar('solo', false)}
                 <div class="eq-setup-foot">
-                  <button type="button" class="eq-config-button" data-eq="setup-back-foot">${esc(t('lobby.back'))}</button>
                   <button type="button" class="eq-button eq-primary" data-testid="mode-start"><span>${reticle} <span data-eq="mode-start-lbl">${esc(t('solo.start'))}</span></span>${arrow}</button>
                 </div>
               </section>
@@ -1177,6 +1177,8 @@ export function createUI(root, {
       setText(named('setup-title'), t(`lobby.mode.${lobby.setupMode}.title`));
       setText(named('setup-line'), t(`lobby.mode.${lobby.setupMode}.line`));
       setText(named('mode-start-lbl'), t('solo.start'));
+      const countGroup = lobbyModeSetup?.querySelector('.eq-bot-count-group');
+      if (countGroup) countGroup.hidden = FIXED_CAST_MODES.has(lobby.setupMode);
     } else if (lobby.view === 'expedition-setup') {
       setText(named('run-setup-title'), t('lobby.mode.expedition.title'));
       setText(named('run-setup-line'), t('lobby.mode.expedition.line'));
@@ -2070,7 +2072,6 @@ export function createUI(root, {
     renderSoloLobby();
   };
   test('lobby-back')?.addEventListener('click', returnToLobbyHome);
-  named('setup-back-foot')?.addEventListener('click', returnToLobbyHome);
   test('lobby-run-back')?.addEventListener('click', returnToLobbyHome);
   test('mode-solo')?.addEventListener('click', () => {
     if (onModeChange) onModeChange('solo');
@@ -3161,7 +3162,6 @@ export function createUI(root, {
     setText(named('top-bp-lbl'), t('topbar.loadout'));
     setText(named('top-set-lbl'), t('topbar.settings'));
     setText(test('lobby-back'), t('lobby.back'));
-    setText(named('setup-back-foot'), t('lobby.back'));
     setText(test('lobby-run-back'), t('lobby.back'));
     setText(test('mode-solo'), t('lobby.back'));
     setText(named('mode-start-lbl'), t('solo.start'));

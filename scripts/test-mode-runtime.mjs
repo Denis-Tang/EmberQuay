@@ -1,9 +1,13 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { setImmediate } from 'node:timers/promises';
-import { Group, Object3D, Scene } from 'three';
+import { readFileSync } from 'node:fs';
+import { runInNewContext } from 'node:vm';
+import { Group, Object3D, PerspectiveCamera, Scene, Vector3 } from 'three';
 import { createBots } from '../src/bots.js';
 import { LAN_WEAPONS } from '../src/lan-movement.js';
+import { gunDamage, rifleCooldown, shotBloom } from '../src/lan-weapon.js';
+import { stepSniperScope } from '../src/sniper-scope.js';
 import { createModeHost, resolveModeSeed } from '../src/modes/host.js';
 import { collisionWorld } from '../src/world-kit.js';
 
@@ -454,3 +458,109 @@ test('player spawning far uses the incoming team, including on a new round', t =
   host.tick(dt);
   assert.equal(player.x, 18);
 });
+
+// Same headless approach as test-solo-sidearm: execute the production solo loop
+// with a fixed aim sample and inert audiovisual outputs, sharing the host's gun.
+const main = readFileSync(new URL('../src/main.js', import.meta.url), 'utf8');
+function section(from, to) {
+  const start = main.indexOf(from), end = main.indexOf(to, start);
+  assert.ok(start >= 0 && end > start, from);
+  return main.slice(start, end);
+}
+function solo({ gun, player, bots, host }) {
+  const noop = () => {};
+  Object.assign(gun, {
+    player, bots, modeHost: host, map, LAN_WEAPONS, gunDamage, shotBloom, rifleCooldown, stepSniperScope,
+    SNIPER_CADENCE: LAN_WEAPONS.sniper.cadence, camera: new PerspectiveCamera(),
+    dir: new Vector3(), side: new Vector3(), impactPoint: new Vector3(),
+    session: null, previousSlot: 'knife', scoped: () => false, view: noop, freezeBots: true,
+    equipment: { select: noop, update: noop }, audio: { stopReload: noop, equip: noop, reload: noop, hit: noop, impact: noop },
+    ui: { completeOnboardingStep: noop, impact: noop, settings: {} }, fx: { update: noop, impact: noop },
+    move: noop, applyMouseLook: () => ({}), mouseScale: noop, poseCamera: noop, decayRecoil: noop,
+    fireModel: noop, localGunEffects: noop, kickCamera: noop, confirmCrosshairHit: noop, impactSpatial: noop,
+    syncHud: noop, tickHud: noop, clamp: x => x, parity: false, lanProbe: null, frameOnFire: false,
+    aim: false, rezoom: false, aimMouse: false, aimTap: false, trigger: false, fireTap: false, heavyTap: false,
+    grounded: true, sprint: false, emptyHeld: false, mouseX: 0, mouseY: 0, moveX: 0, moveZ: 0, shield: 0,
+    equipFor: 0, reloadFor: 0, shotCool: 0, slashContact: 0, burst: 0, confirmedUntil: 0, lastHitWeapon: null,
+  });
+  gun.camera.position.y = 1;
+  runInNewContext([
+    "'use strict'; Math.random = () => .75;",
+    section('const rifleAim=', 'const keys='),
+    section('function weaponSlot(', 'function swap('),
+    section('function beginReload(', 'function currentCrosshair('),
+    section('function discharge(', 'function meleeContact('),
+    section('function simulation(', 'function animateSlash('),
+  ].join('\n'), gun);
+  return gun;
+}
+
+test('solo: draw, reload with zero reserve, magazine, fire interval, free ammo, spread and pierce', t => {
+  const game = match(t, {
+    count: 3,
+    commands: script([spawn(actor('player', 'blue'), ...[1, 2, 3].map(n => actor('bot-' + n, 'red')))]),
+    rules: () => ({ player: { magazine: 1.5, reload: .5, drawTime: .5, fireRate: 2,
+      spread: .25, freeAmmo: true, infiniteReserve: true, pierce: 1 } }),
+  });
+  const g = solo(game);
+  game.actors.forEach((a, i) => Object.assign(a, { x: 0, z: -3 - i * 2 }));
+  assert.equal(g.ammo, 45);
+  g.equip('pistol');
+  assert.deepEqual([g.weapon, g.equipFor], ['pistol', .13]);
+  g.simulation(.15, .15);
+  assert.equal(g.reserve, 0);
+  assert.ok(g.beginReload());
+  assert.equal(g.reloadFor, .55);
+  for (let i = 0; i < 6; i++) g.simulation(.1, .1);
+  assert.deepEqual([g.ammo, g.reserve], [18, 0]);
+  g.fireTap = true;
+  g.simulation(dt, dt);
+  assert.deepEqual([g.ammo, g.shotCool], [18, .09]);
+  const bloom = shotBloom({ precision: false, scoped: false, aim: false, moving: 0, burst: 1, grounded: true });
+  assert.ok(Math.abs(g.dir.x / -g.dir.z - .5 * bloom * .25) < 1e-10);
+  assert.deepEqual(game.actors.map(a => a.hp), [68, 68, 100]);
+});
+
+test('shieldMax and shieldDelay change absorption, regeneration time and ceiling', t => {
+  const { host, player, actors: [bot] } = match(t, {
+    commands: script([spawn(actor('player', 'blue', { shield: 20 }), actor('bot-1', 'red')),
+      { type: 'heal', id: 'player', shield: 50 }]),
+    rules: () => ({ player: { shieldMax: 10, shieldDelay: -2 } }),
+  });
+  assert.equal(player.shieldHp, 30);
+  host.applyPlayerDamage({ attacker: bot, amount: 35 });
+  assert.deepEqual([player.hp, player.shieldHp, player.shieldDelayLeft], [95, 0, 3]);
+  host.tick(3);
+  assert.equal(player.shieldHp, 0);
+  host.tick(1);
+  assert.equal(player.shieldHp, 15);
+  host.tick(2);
+  assert.equal(player.shieldHp, 30);
+});
+
+for (const outcome of ['miss', 'body kill']) {
+  test('noCooldown clears current delay for just one shot: ' + outcome, t => {
+    const game = match(t, {
+      commands: script([duel, ...loadout('sniper', true)]),
+      rules: state => ({ player: { noCooldown: state.events.some(e => e.type === 'down' && e.head) } }),
+    });
+    const g = solo(game);
+    g.equip('rifle');
+    assert.equal(g.weapon, 'sniper');
+    g.sniperCooldown = .9;
+    game.host.reportDown({ killer: g.player, victim: 'previous', weapon: 'sniper', head: true });
+    assert.equal(g.sniperCooldown, 0);
+    assert.equal(game.host.isNoCooldown(), true);
+    const [bot] = game.actors;
+    Object.assign(bot, { x: outcome === 'miss' ? 5 : 0, z: -4, hp: 1 });
+    g.fireTap = true;
+    g.simulation(dt, dt);
+    assert.equal(bot.alive, outcome === 'miss');
+    assert.equal(g.ammo, 4);
+    assert.equal(game.host.isNoCooldown(), false);
+    assert.equal(g.sniperCooldown, LAN_WEAPONS.sniper.cadence);
+    g.fireTap = true;
+    g.simulation(dt, dt);
+    assert.equal(g.ammo, 4);
+  });
+}

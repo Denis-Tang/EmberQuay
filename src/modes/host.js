@@ -773,7 +773,7 @@ export function createModeHost({
       killer: killerId,
       weapon,
       head: Boolean(head),
-    }, { rearmNoCooldown: killerId === 'player' && weapon === 'sniper' });
+    }, { rearmNoCooldown: killerId === 'player' && weapon === 'sniper' && head });
   }
 
   function choose(event) {

@@ -403,6 +403,55 @@ test('wave schedule, reinforcements and ammunition', () => {
   }
 });
 
+const CORE = ['one-line', 'no-ceasefire', 'last-breath', 'shadow-step'];
+const reach = (g, reward) => {
+  g.clear();
+  while (g.pending.slot === 'perk') g.choose(g.pending.ids[0]);
+  if (g.pending.slot !== 'route') return null;
+  const { ids, rewards } = g.pending;
+  assert.deepEqual(Object.keys(rewards).sort(), [...ids].sort(), 'every destination names its reward');
+  assert.deepEqual(Object.values(rewards).sort(), ['core', 'marks'], 'one of each reward');
+  g.choose(ids.find(id => rewards[id] === reward));
+  return reward;
+};
+
+test('a core route guarantees a core card and a marks route pays 15 at settlement', () => {
+  let guaranteed = 0;
+  for (let seed = 1; seed <= 300; seed++) {
+    const primary = seed % 2 ? 'rifle' : 'sniper';
+    const g = new Game({ seed, primary });
+    g.enter();
+    let marks = 125; // Six stations, one elite and the win.
+    for (let station = 1; station < 6; station++) {
+      const reward = reach(g, (seed >> station) % 2 ? 'core' : 'marks');
+      if (reward === 'marks') marks += 15;
+      g.enter();
+      if (reward !== 'core') continue;
+      g.clear();
+      const usable = CORE.filter(id => (primary === 'sniper' || id !== 'one-line') &&
+        g.picks.filter(p => p === id).length < 2);
+      if (!usable.length) continue;
+      guaranteed++;
+      assert.ok(g.pending.ids.some(id => CORE.includes(id)), `seed ${seed} station ${station + 1}: no core card`);
+    }
+    g.clear();
+    assert.equal(g.pending.type, 'finish');
+    assert.equal(g.pending.result.marks, marks, `seed ${seed} marks`);
+  }
+  assert.ok(guaranteed > 100, 'core routes were hardly exercised');
+});
+
+for (const [i, marks] of [0, 10, 20, 45, 55, 65].entries()) {
+  test(`defeat at station ${i + 1} still pays the ${marks} marks already earned`, () => {
+    const g = new Game({ difficulty: 'hard', unlocked: neutral });
+    g.enter();
+    for (let n = 0; n < i; n++) { reach(g, 'core'); g.enter(); }
+    g.die();
+    assert.equal(g.pending?.type, 'finish');
+    assert.equal(g.pending.result.marks, marks);
+  });
+}
+
 test('a pending choice pauses the run even after a long wait', () => {
   const g = new Game();
   g.enter();

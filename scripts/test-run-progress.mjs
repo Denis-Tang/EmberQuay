@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { loadRun, saveRun, loadProgress, saveProgress, dailySeed } from '../src/run/progress.js';
+import { loadRun, saveRun, loadProgress, saveProgress, dailySeed, PERK_PRICES, unlockPerk, settleRun } from '../src/run/progress.js';
 import expedition from '../src/modes/expedition.js';
 import { PERK_IDS } from '../src/run/story.js';
 
@@ -159,6 +159,49 @@ test('unlocks expand the pool without permanent damage, health or shield bonuses
     assert.equal(initial.spawn.shield, 50);
   }
   assert.deepEqual(opening(loaded.unlocked), initial);
+});
+
+test('marks buy exactly the ten locked cards, at their price and only once', () => {
+  const base = Object.freeze({ ...fresh(), marks: 200 });
+  Object.freeze(base.unlocked);
+  const locked = PERK_IDS.filter(id => !base.unlocked.includes(id));
+  assert.deepEqual(Object.keys(PERK_PRICES).sort(), [...locked].sort());
+  for (const id of locked) {
+    const price = PERK_PRICES[id];
+    assert.ok(Number.isInteger(price) && price >= 60 && price <= 120, `${id} costs ${price}`);
+    const poor = { ...base, marks: price - 1 };
+    assert.deepEqual(unlockPerk(poor, id), poor, `${id} sold below its price`);
+    const bought = unlockPerk({ ...base, marks: price }, id);
+    assert.equal(bought.marks, 0);
+    assert.deepEqual([...bought.unlocked].sort(), [...base.unlocked, id].sort());
+    const rich = { ...bought, marks: 500 };
+    assert.deepEqual(unlockPerk(rich, id), rich, `${id} charged twice`);
+  }
+  for (const id of [base.unlocked[0], 'missing-perk', '__proto__', undefined]) {
+    assert.deepEqual(unlockPerk(base, id), base, `${id} changed progress`);
+  }
+});
+
+test('settlement banks marks and opens challenge levels one at a time, never on easy', () => {
+  const base = Object.freeze(fresh());
+  assert.equal(base.heat, 0);
+  const settle = (progress, won, marks, difficulty = 'standard', heat = 0) =>
+    settleRun(progress, { won, marks, difficulty, heat });
+  const lost = settle(base, false, 45);
+  assert.deepEqual([lost.marks, lost.heat], [45, 0]);
+  assert.deepEqual(lost.unlocked, base.unlocked);
+  assert.equal(settle(base, true, 125, 'easy').heat, 0);
+  let progress = settle(lost, true, 125);
+  assert.deepEqual([progress.marks, progress.heat], [170, 1]);
+  assert.equal(settle(progress, true, 125).heat, 1, 'replaying a lower level opened another');
+  for (let heat = 1; heat <= 8; heat++) progress = settle(progress, true, 0, 'standard', heat);
+  assert.equal(progress.heat, 8);
+  const storage = memory();
+  saveProgress(storage, progress);
+  assert.deepEqual(loadProgress(storage), progress);
+  for (const marks of [-5, NaN, Infinity, '9', undefined]) {
+    assert.equal(settle(progress, false, marks).marks, progress.marks, `invalid marks ${marks}`);
+  }
 });
 
 function populated() {

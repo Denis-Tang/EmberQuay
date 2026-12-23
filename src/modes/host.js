@@ -469,7 +469,9 @@ export function createModeHost({
         loadingMap = true;
         const token = ++loadToken;
         Promise.resolve()
-          .then(() => onLoadMap(cmd.district))
+          .then(() => {
+            if (!disposed && token === loadToken) return onLoadMap(cmd.district);
+          })
           .then(
             () => {
               if (disposed || token !== loadToken) return;

@@ -170,6 +170,33 @@ for (const fault of [null, 'options', 'save', 'settle', 'storage']) {
 
 const loadFirst = e => e.type === 'start' ? [load] : [];
 
+test('exiting before the queued load starts leaves the current district intact', async t => {
+  let district = 'home';
+  const { host } = match(t, { commands: loadFirst, onLoadMap: next => { district = next; } });
+  host.dispose();
+  await setImmediate();
+  assert.equal(district, 'home');
+  assert.deepEqual(host.hud().lines, ['start']);
+});
+
+test('a superseded load in the same host cannot signal readiness for its replacement', async t => {
+  const west = Promise.withResolvers(), east = Promise.withResolvers();
+  const { host } = match(t, {
+    commands: script([load], [{ type: 'loadMap', district: 'east' }]),
+    onLoadMap: district => district === 'west' ? west.promise : east.promise,
+  });
+  await setImmediate();
+  host.dispatch({ type: 'down', victim: 'bot-1', killer: 'player', weapon: 'rifle', head: false });
+  west.resolve();
+  await setImmediate();
+  assert.equal(host.loadingMap, true);
+  assert.deepEqual(host.hud().lines, ['start', 'down']);
+  east.resolve();
+  await setImmediate();
+  assert.equal(host.pausedByMode, false);
+  assert.deepEqual(host.hud().lines, ['start', 'down', 'mapReady']);
+});
+
 test('loadMap rejection ends pause, exposes failed district and never emits mapReady', async t => {
   const failure = new Error('map unavailable');
   let failed;

@@ -452,7 +452,7 @@ export function createBots({ scene, map, onShot, onKill, onStep, onMeleeHit, onB
     if (isAlly(a, source, r)) return false;
     if (beforeDamageHandler) {
       const prevTeam = a.team;
-      beforeDamageHandler({ victim: a, attacker: source, weapon, head: Boolean(head), amount, hitPoint });
+      if (beforeDamageHandler({ victim: a, attacker: source, weapon, head: Boolean(head), amount, hitPoint }) === false) return false;
       const rAfter = resolveRules();
       if (!a.alive || a.team !== prevTeam || isAlly(a, source, rAfter)) {
         return true;

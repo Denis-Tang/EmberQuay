@@ -486,6 +486,7 @@ export function createModeHost({
       }
 
       case 'finish': {
+        loadToken++;
         lastResult = cmd.result;
         offerPending = null;
         loadingMap = false;
@@ -521,9 +522,9 @@ export function createModeHost({
   });
 
   function dispatchWithSync(event, { rearmNoCooldown = false } = {}) {
-    if (disposed) return [];
+    if (disposed || runtime.finished) return [];
     const emitted = runtime.dispatch(event);
-    syncNoCooldown({ rearm: rearmNoCooldown });
+    if (!runtime.finished) syncNoCooldown({ rearm: rearmNoCooldown });
     return emitted;
   }
 
@@ -533,11 +534,12 @@ export function createModeHost({
     bots.setRules?.(() => runtime.rules());
     bots.setBeforeDamage?.(({ victim, attacker, weapon }) => {
       reportHit({ victim, attacker, weapon });
+      return !runtime.finished;
     });
   }
 
   function start() {
-    if (disposed) return;
+    if (disposed || runtime.finished) return;
     const player = getPlayer?.();
     if (player) {
       player.team = null;
@@ -669,7 +671,7 @@ export function createModeHost({
     playerSpeed = 0,
   }) {
     const player = getPlayer?.();
-    if (disposed || !player || !player.alive || player.invulnerable) {
+    if (disposed || runtime.finished || !player || !player.alive || player.invulnerable) {
       return { damaged: false, converted: false, downed: false, rescued: false, damage: 0 };
     }
     if (isAlly(player, attacker)) {
@@ -696,7 +698,7 @@ export function createModeHost({
       weapon,
     });
 
-    if (!player.alive || player.team !== prevTeam || isAlly(player, attacker)) {
+    if (runtime.finished || !player.alive || player.team !== prevTeam || isAlly(player, attacker)) {
       return {
         damaged: true,
         converted: player.team !== prevTeam,
@@ -767,7 +769,7 @@ export function createModeHost({
   }
 
   function choose(event) {
-    if (disposed) return [];
+    if (disposed || runtime.finished) return [];
     offerPending = null;
     onClearOffer();
     return dispatchWithSync(event);

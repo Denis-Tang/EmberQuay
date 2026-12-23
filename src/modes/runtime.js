@@ -19,15 +19,13 @@ export function createRuntime({ mode, options = {}, host = () => {}, onSave = nu
   const queue = [];
 
   function stepOne(event) {
+    if (finished) return [];
     const result = mode.reduce(state, event);
     if (!result || typeof result !== 'object' || !('state' in result) || !('commands' in result)) {
       throw new TypeError(`Mode "${mode.id}" reduce must return { state, commands }`);
     }
     const { state: nextState, commands } = result;
     checkCommands(commands);
-    if (finished && commands.length > 0) {
-      throw new Error(`Mode "${mode.id}" emitted commands after finish`);
-    }
     state = nextState;
     for (const command of commands) {
       if (command.type === 'finish') {

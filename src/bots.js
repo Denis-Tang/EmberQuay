@@ -208,6 +208,7 @@ export function createBots({ scene, map, onShot, onKill, onStep, onMeleeHit, cou
   const targetCount = count === undefined ? (pool ? pool.rigs.length : DEFAULT_BOT_COUNT) : normalizeBotCount(count);
   const activeDifficulty = normalizeBotDifficulty(difficulty);
   let activeRules = rules;
+  let meleeHitHandler = onMeleeHit ?? null;
   const resolveRules = () => (typeof activeRules === 'function' ? activeRules() : activeRules) ?? null;
   const isAlly = (a, b, r) => Boolean(
     r && r.rivalry === 'teams' && a && b && a.team !== undefined && a.team !== null && a.team === b.team
@@ -660,7 +661,7 @@ export function createBots({ scene, map, onShot, onKill, onStep, onMeleeHit, cou
   }
 
   function handleMeleeHit(event) {
-    onMeleeHit?.(event);
+    meleeHitHandler?.(event);
     if (owned.has(event.victim)) {
       hurt(event.victim, event.damage, event.attacker, false);
     }
@@ -760,11 +761,15 @@ export function createBots({ scene, map, onShot, onKill, onStep, onMeleeHit, cou
     activeRules = next ?? null;
   }
 
+  function setMeleeHit(fn) {
+    meleeHitHandler = typeof fn === 'function' ? fn : null;
+  }
+
   reset();
   return {
     actors, count: targetCount, difficulty: activeDifficulty,
     update, trace, traceAll, hurt, hideCorpse, reset, findSpawn, dispose,
-    spawnActor, setActorSpeed, setActorMelee, setRules, getRules: resolveRules,
+    spawnActor, setActorSpeed, setActorMelee, setRules, setMeleeHit, getRules: resolveRules,
     navigation, canSee, flashMeshes: models.flashMeshes,
   };
 }

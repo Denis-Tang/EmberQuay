@@ -32,6 +32,9 @@ import {CROSSHAIR_HIT_SECONDS,crosshairMode,crosshairTone,hasVisibleEnemy} from 
 import {connectLanSession,openDesktopRoomSession} from './room-state.js';
 import {cleanDesktopError} from './desktop-bridge.js';
 import {displayActorName,isEnglish,onLocaleChange,syncDesktopLocale,t} from './i18n.js';
+import {DEFAULT_MODE_ID,hasMode,loadMode} from './modes/registry.js';
+import {createModeHost,loadModeSave} from './modes/host.js';
+import {createModeHud} from './modes/hud.js';
 import './style.css';
 
 const ROUND_SECONDS=300, WIN_SCORE=30, RESPAWN_SECONDS=2.18, DEATH_FALL_SECONDS=1;
@@ -42,6 +45,9 @@ const {clamp,damp}=T.MathUtils;
 const TAU=2*Math.PI;
 const root=document.querySelector('#app');
 const query=new URLSearchParams(location.search);
+const requestedModeId=query.get('mode');
+const directModeLaunch=Boolean(requestedModeId&&hasMode(requestedModeId));
+const selectedModeId=directModeLaunch?requestedModeId:DEFAULT_MODE_ID;
 const parity=import.meta.env.DEV&&navigator.webdriver===true&&query.has('hostparity')&&window.__hostParity;
 const defaultDistrict=districtInfo(query.get('map')).id;
 let bootDistrict=defaultDistrict;
@@ -75,6 +81,8 @@ async function boot({
 }={}) {
   const desktop=window.emberDesktop??null;
   const bootRoom=session?.room;
+  const activeMode=!session&&!guestMode?await loadMode(selectedModeId):null;
+  let modeHost=null, modeHud=null, usedPointerLock=false;
   let guestCameras, videoUnavailable=false;
   const verifyMode=!session&&!guestMode&&import.meta.env.DEV&&query.has('verify');
   const renderReference=verifyMode&&query.has('render-reference');
@@ -156,6 +164,18 @@ async function boot({
   if(hostParity)ui.setLobbyState({mode:'lan',lanTab:'host',hostParity:true});
   if(bootNotice)ui.toast(bootNotice,{tone:'w',ms:4800});
   if(desktop)syncDesktopLocale();
+  if(activeMode){
+    modeHud=createModeHud(root.querySelector('.eq-ui')??root,{
+      onChoose:event=>{
+        modeHost?.choose(event);
+        syncModeHud();
+        if(mode==='playing'&&usedPointerLock&&!modeHost?.pausedByMode&&!directModeLaunch&&surface.requestPointerLock){
+          requestGameLock();
+        }
+      },
+    });
+    modeHud.setEnabled(!activeMode.useLegacyHud);
+  }
 
   let stream=session?.video ? receiveView(session,localFallback,ui.styles) : null;
   audio.setVolume(ui.settings.volume);
@@ -255,6 +275,7 @@ async function boot({
     map=match?.map;
     player=match?.player;
     bots=match?.bots??null;
+    bots?.setMeleeHit?.(botMeleeHit);
   }
   async function mountMatch({withBots=!session&&!guestMode}={}){
     surface.setAttribute('aria-label',t('main.surfaceAria',{map:localizedDistrict(district).name}));
@@ -436,17 +457,144 @@ async function boot({
     xKick=yKick=aimWobble=0;
     shield=fresh?1.25:1.55;grounded=true;killStreak=0;ui.resetKillBadge?.();
   }
-  function resetRound() {
+  function syncModeHud() {
+    if(!modeHud)return;
+    const active=!session&&Boolean(activeMode&&!activeMode.useLegacyHud&&modeHost);
+    modeHud.setEnabled(active);
+    modeHud.setVisible(active&&mode==='playing');
+    if(!active)return;
+    modeHud.setScoped(scoped());
+    modeHud.setShowAllRanks(held('scores'));
+    modeHud.render(modeHost.hud());
+  }
+  async function loadModeDistrict(nextDistrict) {
+    if(!isDistrict(nextDistrict))return;
+    if(nextDistrict===district&&match){
+      bots?.reset?.(player);
+      bots?.setMeleeHit?.(botMeleeHit);
+      return;
+    }
+    const prevMode=mode;
+    inputsOff();
+    await unmountMatch();
+    district=nextDistrict;
+    ui.setDistrict(district);
+    updateDocumentTitle();
+    await mountMatch({withBots:true});
+    changeQuality(ui.quality);
+    if(materialReady)await materialReady;
+    await warmScene?.request();
+    spawn(match.defaultSpawn,false);
+    bots?.setMeleeHit?.(botMeleeHit);
+    mode=prevMode;
+    ready=true;
+    document.documentElement.dataset.emberReady='1';
+    then=performance.now();
+  }
+  function createSoloModeHost({useSaved=false}={}) {
+    if(!activeMode||session||guestMode)return null;
+    const saved=useSaved?loadModeSave(activeMode.id):null;
+    const actors=[
+      {id:player.id,name:player.name},
+      ...(bots?.actors??[]).map(a=>({id:a.id,name:a.name})),
+    ];
+    const seedParam=Number(query.get('seed'));
+    const seed=Number.isFinite(seedParam)?seedParam:42;
+    const host=createModeHost({
+      mode:activeMode,
+      options:{
+        seed,
+        district,
+        primary,
+        difficulty:ui.settings.botDifficulty,
+        actors,
+        run:{heat:0,unlocked:[],first:false,saved},
+      },
+      getPlayer:()=>player,
+      getBots:()=>bots,
+      getDefaultSpawn:()=>match?.defaultSpawn??{x:0,z:0,yaw:0},
+      getWeaponState:()=>({weapon,primary,stored,ammo,reserve,reloadFor,equipFor,sniperCooldown,burst}),
+      applyWeaponState:patch=>{
+        if(patch.primary)primary=patch.primary;
+        if(patch.weapon&&patch.weapon!==weapon){
+          const prev=weapon;
+          const wasScoped=scoped();
+          if(stored?.[prev]&&prev!=='knife')Object.assign(stored[prev],{ammo,reserve});
+          equipment?.select(patch.weapon,wasScoped);
+          weapon=patch.weapon;
+          audio.stopReload();
+          audio.equip(weapon);
+        }
+        if(patch.ammo!==undefined)ammo=patch.ammo;
+        if(patch.reserve!==undefined)reserve=patch.reserve;
+        if(patch.reloadFor!==undefined)reloadFor=patch.reloadFor;
+        if(patch.equipFor!==undefined)equipFor=patch.equipFor;
+        if(patch.weapon&&stored?.[patch.weapon]&&patch.weapon!=='knife'){
+          stored[patch.weapon].ammo=ammo;
+          stored[patch.weapon].reserve=reserve;
+        }
+        syncHud();
+      },
+      ensureBots:needed=>{
+        if(!match)return bots;
+        bots=match.attachBots(ensureBotPool(needed),{
+          onShot:botShot,onKill,onStep:enemyStep,
+          count:needed,difficulty:ui.settings.botDifficulty,
+        });
+        bots?.setMeleeHit?.(botMeleeHit);
+        return bots;
+      },
+      onPlayerSpawn:(pos,{fresh,keepWeapon,hp,shield:shieldHp,respawnHere}={})=>{
+        if(respawnHere||keepWeapon){
+          Object.assign(player,{x:pos.x,y:player.y??0,z:pos.z,yaw:pos.yaw??player.yaw,alive:true,hp:hp??player.hp,invulnerable:false});
+          if(shieldHp!==undefined)player.shieldHp=shieldHp;
+          respawnFor=0;
+          return;
+        }
+        spawn(pos,Boolean(fresh));
+        if(hp!==undefined){player.maxHp=Math.max(player.maxHp??100,hp);player.hp=hp;}
+        if(shieldHp!==undefined)player.shieldHp=shieldHp;
+      },
+      onActorVisual:(actor,kind,team)=>{
+        actor.model?.setInfected?.(kind==='infected',team);
+      },
+      onNotice:text=>{if(text)ui.notice(text);},
+      onOffer:cmd=>{
+        inputsOff();
+        modeHud?.showOffer(cmd);
+        if(document.pointerLockElement===surface)document.exitPointerLock();
+        syncModeHud();
+      },
+      onClearOffer:()=>{
+        modeHud?.clearOffer();
+        syncModeHud();
+      },
+      onLoadMap:nextDistrict=>loadModeDistrict(nextDistrict),
+      onFinish:()=>finish(),
+    });
+    return host;
+  }
+  function resetRound(roundOptions={}) {
     duration=ROUND_SECONDS;player.kills=player.deaths=0;
     if(bots){
       for(const a of bots.actors)a.kills=a.deaths=0;
       fx?.reset();
       spawn(match.defaultSpawn,true);
       bots.reset(player);
+      bots.setMeleeHit?.(botMeleeHit);
       if(parity)parity.place(player,bots.actors);
     }else if(match){
       fx?.reset();
       spawn(match.defaultSpawn,true);
+    }
+    if(!session&&typeof createSoloModeHost==='function'){
+      modeHost=createSoloModeHost(roundOptions);
+      if(modeHost){
+        modeHost.start();
+        const hudData=modeHost.hud();
+        if(typeof hudData?.clock==='number'&&Number.isFinite(hudData.clock))duration=hudData.clock;
+      }
+      if(typeof syncModeHud==='function')syncModeHud();
     }
     syncHud();
   }
@@ -717,6 +865,7 @@ async function boot({
         onShot:botShot,onKill,onStep:enemyStep,
         count:botCount,difficulty:botDifficulty,
       });
+      bots?.setMeleeHit?.(botMeleeHit);
       resetRound();
       if(sun)sun.shadow.needsUpdate=true;
     }
@@ -815,6 +964,7 @@ async function boot({
         onShot:botShot,onKill,onStep:enemyStep,
         count:ui.settings.botCount,difficulty:ui.settings.botDifficulty,
       });
+      bots?.setMeleeHit?.(botMeleeHit);
       fx?.reset();
       resetRound();
       if(sun)sun.shadow.needsUpdate=true;
@@ -1366,6 +1516,17 @@ async function boot({
   function rankRows(){
     if(session)return lanPeers.map(({id,name,kills,deaths,kind,connected})=>({name,kills,deaths,connected,isPlayer:id===session.id,
       role:kind==='bot'?'BOT':id===session.room.hostId?'房主':'玩家'}));
+    if(typeof activeMode!=='undefined'&&activeMode&&!activeMode.useLegacyHud&&typeof modeHost!=='undefined'&&modeHost){
+      const ranks=modeHost.hud()?.ranks??[];
+      if(ranks.length){
+        return ranks.map(r=>({
+          name:r.name??(r.id==='player'?player.name:r.id),
+          isPlayer:Boolean(r.isPlayer??r.id==='player'),
+          kills:r.score??r.kills??0,
+          deaths:r.deaths??0,
+        }));
+      }
+    }
     const {rows}=match;
     rows[0].kills=player.kills;rows[0].deaths=player.deaths;
     for(let i=0;i<bots.actors.length;i++){const a=bots.actors[i];rows[i+1].kills=a.kills;rows[i+1].deaths=a.deaths;}
@@ -1374,6 +1535,7 @@ async function boot({
   function finish() {
     if(session?(mode==='results'||mode==='error'):mode!=='playing')return;
     ui.clearOnboarding();
+    if(typeof modeHud!=='undefined'&&modeHud){modeHud.clearOffer();modeHud.setVisible(false);}
     lanShotTimeline?.reset();
     clearKillFinishers();
     audio.stopActions();
@@ -1387,6 +1549,7 @@ async function boot({
     audio.stopActions();
     audio.ui('close');
     mode='pause';inputsOff();ui.screen('pause');
+    if(typeof modeHud!=='undefined'&&modeHud)modeHud.setVisible(false);
     if(session?.view?.canPause)session.pause();
     syncArmory();
     warmScene?.resume();
@@ -1400,6 +1563,7 @@ async function boot({
     if(document.pointerLockElement)document.exitPointerLock();
   }
   function handlePrimaryChange(kind,{fromLobby=false}={}){
+    if(!session&&!fromLobby&&player?.lockedPrimary)return;
     const next=savePrimary(kind);
     // The pause modal is also outside the HUD, but it is still the current match.
     if(mode==='backpack'||mode==='pause'){
@@ -1526,9 +1690,11 @@ async function boot({
     syncHud();
     if(kind==='new'){
       audio.spawn();
-      ui.notice(typeof t==='function'?t(session?'main.noticeLanFfa':'main.noticeSoloFfa'):(session?'联机死斗 · 击倒任意对手得分':'个人死斗 · 击倒任意对手得分'));
-      if(!verifyMode&&!benchMode&&!lanProbeMode&&!parity)ui.startOnboarding();
+      const legacyHud=session||!(typeof activeMode!=='undefined'&&activeMode&&!activeMode.useLegacyHud);
+      if(legacyHud)ui.notice(typeof t==='function'?t(session?'main.noticeLanFfa':'main.noticeSoloFfa'):(session?'联机死斗 · 击倒任意对手得分':'个人死斗 · 击倒任意对手得分'));
+      if(legacyHud&&!verifyMode&&!benchMode&&!lanProbeMode&&!parity)ui.startOnboarding();
     }
+    if(typeof syncModeHud==='function')syncModeHud();
   }
 
   const lanProbe=lanProbeMode?(()=>{
@@ -1621,10 +1787,11 @@ async function boot({
       const wasFast=pending==='lan-start';
       cancelEntry();
       if(wasFast&&lanFrame)showRoomEntry();
-      else if(!lanProbe?.active)pause();
+      else if(!lanProbe?.active&&!(typeof modeHost!=='undefined'&&modeHost?.pausedByMode))pause();
     }else if(pending==='lan-start'){
       maybeCompleteFastLanStart();
     }else if(pending){
+      if(typeof usedPointerLock!=='undefined')usedPointerLock=true;
       await warmScene?.resume();
       if(pending&&mode!=='error'&&document.pointerLockElement===surface)beginEntry(pending);
     }else if(mode==='error'||session)document.exitPointerLock();
@@ -1690,6 +1857,7 @@ async function boot({
   function equip(next,wasScoped=scoped()) {
     const current=session?lanWeapon:weapon;
     if(!player?.alive||next===current)return;
+    if(!session&&typeof modeHost!=='undefined'&&modeHost&&!modeHost.canEquip(next))return;
     // Remember the slot, never a primary that the backpack has since replaced.
     if(weaponSlot(current)!==weaponSlot(next))previousSlot=weaponSlot(current);
     ui.completeOnboardingStep('swap');
@@ -1702,11 +1870,12 @@ async function boot({
       if(mode!=='playing'||(!lanProbe?.active&&document.pointerLockElement!==surface))sendLanInput(false);
       return;
     }
+    if(typeof modeHost!=='undefined'&&modeHost)modeHost.onWeaponChanged(weapon,next,ammo);
     Object.assign(stored[weapon],{ammo,reserve});
     ({ammo,reserve}=stored[next]);
     if(weaponSlot(next)==='primary')primary=next;
     equipment.select(next,wasScoped);
-    weapon=next;equipFor=DRAW_TIME[next];reloadFor=shotCool=slashContact=burst=0;
+    weapon=next;equipFor=typeof modeHost!=='undefined'&&modeHost?modeHost.effectiveDrawTime(next):DRAW_TIME[next];reloadFor=shotCool=slashContact=burst=0;
     audio.stopReload();
     audio.equip(next);syncHud();
   }
@@ -1727,6 +1896,7 @@ async function boot({
       if(document.pointerLockElement===surface)document.exitPointerLock();
       return;
     }
+    if(modeHost?.pausedByMode)return;
     const binding=ui.settings.bindings;
     if(!Object.values(binding).includes(event.code))return;
     event.preventDefault();keys.add(event.code);
@@ -1764,11 +1934,14 @@ async function boot({
   function playKillFinisher(options){
     if(fx&&camera)fx.spawnKillFinisher({...options,cameraPosition:camera.position});
   }
-  function onKill({victim,killer,head,hitPoint}) {
+  function onKill({victim,killer,head,hitPoint,skipRuntimeDown=false}) {
     victim.deaths++;
     if(killer&&killer!==victim)killer.kills++;
     const own=killer===player;
     ui.killfeed({killer:killer?.name??localizedDistrict(district).name,victim:victim.name,head,weapon:own?lastHitWeapon:undefined,local:own||victim===player});
+    if(!session&&!skipRuntimeDown&&typeof modeHost!=='undefined'&&modeHost){
+      modeHost.reportDown({victim,killer,weapon:own?lastHitWeapon:(killer?.melee?'knife':'rifle'),head:Boolean(head)});
+    }
     if(victim===player){killStreak=0;ui.resetKillBadge?.();return;}
     const kind=own?lastHitWeapon:'rifle';
     if(own)celebrateKill(head,kind,victim.name);
@@ -1795,7 +1968,28 @@ async function boot({
     if(path.routes?.length!==0)audio.enemyShot(path.distance,path.pan,'rifle',{...path,id:actor.id});
     if(wall)audio.impact(impactSpatial(player,to,map),'rifle');
     if(path.distance<61&&(path.distance<24||seq%3===0))fx.tracer(from,to,false);
+    if(hit&&target&&target!==player&&typeof modeHost!=='undefined'&&modeHost){
+      modeHost.reportHit({victim:target,attacker:actor,weapon:'rifle'});
+    }
     if(!hit||target!==player||!player.alive||player.invulnerable)return;
+    if(typeof modeHost!=='undefined'&&modeHost){
+      const result=modeHost.applyPlayerDamage({amount:damage,attacker:actor,weapon:'rifle',head:Boolean(head),distance:path.distance,playerSpeed:Math.hypot(moveX,moveZ)});
+      if(!result.damaged)return;
+      audio.hurt(path.pan);
+      if(result.rescued){syncHud();return;}
+      if(result.downed){
+        if(result.finished)return;
+        audio.death();
+        deathEyeY=camera.position.y;
+        player.alive=false;respawnFor=RESPAWN_SECONDS;reloadFor=slashContact=0;
+        aim=rezoom=sprint=false;view()?.cancelInspect?.();audio.stopReload();inputsOff();
+        onKill({victim:player,killer:actor,head:Boolean(head),skipRuntimeDown:true});syncHud();
+      }else{
+        ui.hurt(Math.atan2(x-player.x,-(z-player.z))+player.yaw);
+        aimWobble=clamp(aimWobble+.013,0,.034);
+      }
+      return;
+    }
     player.hp=Math.max(0,player.hp-damage);
     audio.hurt(path.pan);
     if(player.hp===0){
@@ -1810,8 +2004,10 @@ async function boot({
     }
   }
   function beginReload(){
-    if(!player.alive||weapon==='knife'||equipFor>0||reloadFor>0||ammo===LAN_WEAPONS[weapon].capacity||reserve===0)return false;
-    reloadFor=LAN_WEAPONS[weapon].reload;burst=0;audio.reload(reloadFor);return true;
+    const cap=typeof modeHost!=='undefined'&&modeHost?modeHost.effectiveCapacity(weapon):LAN_WEAPONS[weapon].capacity;
+    const hasReserve=reserve>0||(typeof modeHost!=='undefined'&&modeHost&&modeHost.isInfiniteReserve());
+    if(!player.alive||weapon==='knife'||equipFor>0||reloadFor>0||ammo>=cap||!hasReserve)return false;
+    reloadFor=typeof modeHost!=='undefined'&&modeHost?modeHost.effectiveReload(weapon):LAN_WEAPONS[weapon].reload;burst=0;audio.reload(reloadFor);return true;
   }
   function currentCrosshair() {
     return crosshairMode(weapon,aim,scoped(),mode!=='playing'||!player.alive||sprint||held('scores'));
@@ -1826,6 +2022,40 @@ async function boot({
       map,camera.position,crosshairRay.set(0,0,-1).applyQuaternion(camera.quaternion),traceAimTargets);
     ui.setCrosshair(display,crosshairTone(display,onTarget,elapsed,confirmedUntil),scoped()&&!held('scores'));
   }
+  function botMeleeHit({attacker,victim,weapon:hitWeapon='knife',damage=25,distance=0}){
+    if(!victim||!attacker)return;
+    if(victim!==player){
+      modeHost?.reportHit({victim,attacker,weapon:hitWeapon});
+      return;
+    }
+    if(!player.alive||player.invulnerable)return;
+    const prevKind=player.kind;
+    if(modeHost){
+      const result=modeHost.applyPlayerDamage({amount:damage,attacker,weapon:hitWeapon,head:false,distance,playerSpeed:Math.hypot(moveX,moveZ)});
+      if(!result.damaged)return;
+      const converted=player.kind!==prevKind;
+      audio.hurt(0);
+      if(result.rescued){syncHud();return;}
+      if(result.downed){
+        if(result.finished)return;
+        audio.death();
+        deathEyeY=camera.position.y;
+        player.alive=false;respawnFor=RESPAWN_SECONDS;reloadFor=slashContact=0;
+        aim=rezoom=sprint=false;view()?.cancelInspect?.();audio.stopReload();inputsOff();
+        onKill({victim:player,killer:attacker,head:false,skipRuntimeDown:true});syncHud();
+      }else if(!converted){
+        ui.hurt(Math.atan2(attacker.x-player.x,-(attacker.z-player.z))+player.yaw);
+      }
+      return;
+    }
+    player.hp=Math.max(0,player.hp-damage);
+    if(player.hp===0){
+      audio.death();
+      deathEyeY=camera.position.y;
+      player.alive=false;respawnFor=RESPAWN_SECONDS;
+      onKill({victim:player,killer:attacker,head:false});syncHud();
+    }
+  }
   function syncHud() {
     if(!player||!match)return;
     displayedKills=player.kills;
@@ -1836,6 +2066,7 @@ async function boot({
       crouched:player.crouch>0,videoHeight:stream?.video.videoHeight,
       sniperCharge:clamp(1-sniperCooldown/SNIPER_CADENCE,0,1),sniperShots,rezoom,elapsed,
       rows,scores:held('scores'),player,enemies:stream?lanRenderedPeers.filter(p=>p.id!==session.id&&!p.staged&&p.connected!==false):remote?.actors??bots?.actors??[],map:match.radar});
+    if(typeof syncModeHud==='function')syncModeHud();
   }
   function tickHud(dt){
     hudClock+=dt;
@@ -1849,7 +2080,7 @@ async function boot({
     const wasSprinting=sprint;
     sprint=ahead>0&&held('sprint')&&!low&&!aim&&reloadFor===0&&!trigger&&!fireTap&&!(weapon==='knife'&&(aimMouse||heavyTap));
     const s=Math.sin(player.yaw), c=Math.cos(player.yaw);
-    const speed=(low?(aim?1.76:2.32):sprint?7.05:aim?3.0:5.35)*(weapon==='knife'?1.12:1);
+    const speed=(low?(aim?1.76:2.32):sprint?7.05:aim?3.0:5.35)*(weapon==='knife'?1.12:1)*(player.speedScale??1);
     const response=grounded?(wantCrouch?22:17):4.4;
     // Only trim sprint momentum if normal acceleration would still step backwards
     // after a flick. Reduce sideways drift in proportion to the opposing speed.
@@ -1937,35 +2168,72 @@ async function boot({
   }
   function discharge(scope) {
     const precision=weapon==='sniper', wasScoped=scoped(),shotAim=aim;
+    const hasHost=typeof modeHost!=='undefined'&&modeHost;
     if(scope)aim=scope.aim;
     if(ammo<=0){
       if(precision||!emptyHeld){emptyHeld=true;audio.empty();}
-      if(reserve&&reloadFor<=0)beginReload();return;
+      if((reserve||(hasHost&&modeHost.isInfiniteReserve()))&&reloadFor<=0)beginReload();return;
     }
-    ammo--;burst=Math.min(burst+1,18);shield=0;player.invulnerable=false;
+    const ammoBefore=ammo;
+    if(!hasHost||!modeHost.isFreeAmmo())ammo--;
+    burst=Math.min(burst+1,18);shield=0;player.invulnerable=false;
     lastHitWeapon=weapon;
-    if(precision)sniperCooldown=SNIPER_CADENCE;
+    if(precision)sniperCooldown=hasHost?(modeHost.isNoCooldown()?0:modeHost.effectiveFireInterval(SNIPER_CADENCE)):SNIPER_CADENCE;
     fireModel(weapon);
-    const bloom=shotBloom({precision,scoped:wasScoped,aim:shotAim,moving:Math.hypot(moveX,moveZ),burst,grounded});
+    const rawBloom=shotBloom({precision,scoped:wasScoped,aim:shotAim,moving:Math.hypot(moveX,moveZ),burst,grounded});
+    const bloom=hasHost?modeHost.effectiveSpread(rawBloom):rawBloom;
     dir.set((Math.random()+Math.random()-1)*bloom,(Math.random()+Math.random()-1)*bloom,-1).normalize().applyQuaternion(camera.quaternion);
     const wall=map.impact(camera.position,dir,98);
-    const hit=bots.trace(camera.position,dir,wall?.distance??98);
-    if(lanProbe?.mark)lanProbe.mark('contact');
-    if(hit){
-      const damage=gunDamage(weapon,hit.head,hit.distance);
-      impactPoint.copy(camera.position).addScaledVector(dir,hit.distance);
-      if(bots.hurt(hit.actor,damage,player,hit.head,impactPoint)){
-        confirmCrosshairHit(weapon);
-        ui.impact(hit.head);audio.hit(hit.head);fx.impact(impactPoint,side.copy(dir).negate(),true);
+    const maxDist=wall?.distance??98;
+    const shotMeta=hasHost?modeHost.beginPlayerShot(weapon,ammoBefore,burst):null;
+    const pierce=hasHost?modeHost.pierceCount():0;
+    let firstHit=null, anyHit=false;
+    if(pierce>0&&typeof bots.traceAll==='function'){
+      const targets=bots.traceAll(camera.position,dir,maxDist).slice(0,pierce+1);
+      firstHit=targets[0]??null;
+      for(let idx=0;idx<targets.length;idx++){
+        const h=targets[idx];
+        const base=gunDamage(weapon,h.head,h.distance);
+        const damage=modeHost.computeDamage({attacker:player,victim:h.actor,weapon,head:h.head,distance:h.distance,baseDamage:base,shotMeta,pierced:idx,victimSpeed:Math.hypot(h.actor.vx??0,h.actor.vz??0)});
+        impactPoint.copy(camera.position).addScaledVector(dir,h.distance);
+        if(bots.hurt(h.actor,damage,player,h.head,impactPoint)){
+          anyHit=true;
+          confirmCrosshairHit(weapon);
+          ui.impact(h.head);audio.hit(h.head);fx.impact(impactPoint,side.copy(dir).negate(),true);
+          modeHost.reportHit({victim:h.actor,attacker:player,weapon});
+        }
+      }
+      if(!targets.length){
+        impactPoint.copy(camera.position).addScaledVector(dir,wall?.distance??63);
+        if(wall&&wall.normal.lengthSq()>.5){
+          fx.impact(impactPoint,wall.normal,false);
+          audio.impact(impactSpatial(player,impactPoint,map),weapon);
+        }
       }
     }else{
-      impactPoint.copy(camera.position).addScaledVector(dir,wall?.distance??63);
-      if(wall&&wall.normal.lengthSq()>.5){
-        fx.impact(impactPoint,wall.normal,false);
-        audio.impact(impactSpatial(player,impactPoint,map),weapon);
+      const hit=bots.trace(camera.position,dir,maxDist);
+      firstHit=hit;
+      if(lanProbe?.mark)lanProbe.mark('contact');
+      if(hit){
+        const base=gunDamage(weapon,hit.head,hit.distance);
+        const damage=hasHost?modeHost.computeDamage({attacker:player,victim:hit.actor,weapon,head:hit.head,distance:hit.distance,baseDamage:base,shotMeta,pierced:0,victimSpeed:Math.hypot(hit.actor.vx??0,hit.actor.vz??0)}):base;
+        impactPoint.copy(camera.position).addScaledVector(dir,hit.distance);
+        if(bots.hurt(hit.actor,damage,player,hit.head,impactPoint)){
+          anyHit=true;
+          confirmCrosshairHit(weapon);
+          ui.impact(hit.head);audio.hit(hit.head);fx.impact(impactPoint,side.copy(dir).negate(),true);
+          if(hasHost)modeHost.reportHit({victim:hit.actor,attacker:player,weapon});
+        }
+      }else{
+        impactPoint.copy(camera.position).addScaledVector(dir,wall?.distance??63);
+        if(wall&&wall.normal.lengthSq()>.5){
+          fx.impact(impactPoint,wall.normal,false);
+          audio.impact(impactSpatial(player,impactPoint,map),weapon);
+        }
       }
     }
-    localGunEffects(weapon,wasScoped,hit?.distance??wall?.distance??63);
+    if(hasHost)modeHost.finishPlayerShot(weapon,anyHit);
+    localGunEffects(weapon,wasScoped,firstHit?.distance??wall?.distance??63);
     kickCamera(precision,aim,burst);
     if(frameOnFire){
       frameOnFire=false;
@@ -1975,6 +2243,8 @@ async function boot({
   }
   function meleeContact() {
     if(lanProbe?.mark)lanProbe.mark('contact');
+    const hasHost=typeof modeHost!=='undefined'&&modeHost;
+    const shotMeta=hasHost?modeHost.beginPlayerShot('knife',0,0):null;
     let wall=false;
     for(const x of [0,-.18,.18,-.34,.34]){
       dir.set(x,-.12,-1).normalize().applyQuaternion(camera.quaternion);
@@ -1989,15 +2259,25 @@ async function boot({
       }
       lastHitWeapon='knife';
       impactPoint.copy(camera.position).addScaledVector(dir,hit.distance);
-      if(bots.hurt(hit.actor,slashDamage,player,false,impactPoint)){
+      const damage=hasHost?modeHost.computeDamage({attacker:player,victim:hit.actor,weapon:'knife',head:false,distance:hit.distance,baseDamage:slashDamage,shotMeta,pierced:0,victimSpeed:Math.hypot(hit.actor.vx??0,hit.actor.vz??0)}):slashDamage;
+      if(bots.hurt(hit.actor,damage,player,false,impactPoint)){
         fx.impact(impactPoint,side.copy(dir).negate(),true);ui.impact();audio.hit(false,'knife');
+        if(hasHost){modeHost.reportHit({victim:hit.actor,attacker:player,weapon:'knife'});modeHost.finishPlayerShot('knife',true);}
       }
       return;
     }
+    if(hasHost)modeHost.finishPlayerShot('knife',false);
     if(wall)audio.impact(impactSpatial(player,impactPoint,map),'knife');
   }
   function simulation(dt,rawDt) {
-    duration=Math.max(0,duration-Math.min(.25,rawDt));
+    const hasHost=typeof modeHost!=='undefined'&&modeHost;
+    if(hasHost&&modeHost.pausedByMode){
+      mouseX=mouseY=0;fireTap=aimTap=heavyTap=false;
+      tickHud(dt);
+      return;
+    }
+    const stepDt=Math.min(.25,rawDt);
+    if(!hasHost)duration=Math.max(0,duration-stepDt);
     let lookX=0,lookY=0;
     if(player.alive){
       const lockedAtPress=aimTap&&scopeLocked(equipFor,reloadFor,sniperCooldown);
@@ -2009,10 +2289,16 @@ async function boot({
       shield=Math.max(0,shield-dt);player.invulnerable=shield>0;
       if(reloadFor>0){
         reloadFor-=dt;
-        if(reloadFor<=0){const n=Math.min(LAN_WEAPONS[weapon].capacity-ammo,reserve);ammo+=n;reserve-=n;reloadFor=0;}
+        if(reloadFor<=0){
+          const cap=hasHost?modeHost.effectiveCapacity(weapon):LAN_WEAPONS[weapon].capacity;
+          if(hasHost&&modeHost.isInfiniteReserve()){ammo=cap;}
+          else{const n=Math.min(cap-ammo,reserve);ammo+=n;reserve-=n;}
+          reloadFor=0;
+          if(hasHost)modeHost.onPlayerReloaded(weapon);
+        }
       }
       sniperCooldown=Math.max(0,sniperCooldown-dt);
-      const scope=weapon==='sniper'?stepSniperScope({aim,rezoom},{aimTap,lockedAtPress,fireTap,ammo,reserve,
+      const scope=weapon==='sniper'?stepSniperScope({aim,rezoom},{aimTap,lockedAtPress,fireTap,ammo,reserve:hasHost&&modeHost.isInfiniteReserve()?Math.max(reserve,1):reserve,
         equipFor,reloadFor,cooldown:sniperCooldown,autoRezoom:ui.settings.autoRezoom}):null;
       aim=scope?scope.aiming:rifleAim();
       move(Math.min(rawDt,.12),yawDelta);
@@ -2034,24 +2320,33 @@ async function boot({
           slash(false);
         }else{
           discharge();
-          shotCool=weapon==='pistol'?LAN_WEAPONS.pistol.cadence:rifleCooldown(shotCool,dt,trigger);
+          const baseCool=weapon==='pistol'?LAN_WEAPONS.pistol.cadence:rifleCooldown(shotCool,dt,trigger);
+          shotCool=hasHost?modeHost.effectiveFireInterval(baseCool):baseCool;
         }
       }else if(weapon==='knife'&&heavyTap&&!sprint&&!equipFor&&shotCool<=0){
         slash(true);
       }
     }else{
       aim=sprint=false;
-      respawnFor=Math.max(0,respawnFor-dt);
-      if(respawnFor===0){spawn(bots.findSpawn());if(parity)lanProbe.resumeHold();audio.spawn();ui.notice(typeof t==='function'?t('main.respawned'):'已重生');syncHud();}
+      const autoRespawn=!hasHost||modeHost.rules()?.autoRespawn!==false;
+      if(autoRespawn){
+        respawnFor=Math.max(0,respawnFor-dt);
+        if(respawnFor===0){spawn(bots.findSpawn());if(parity)lanProbe.resumeHold();audio.spawn();ui.notice(typeof t==='function'?t('main.respawned'):'已重生');syncHud();}
+      }
       poseCamera(dt);
     }
     equipment.update(dt,{moving:clamp(Math.hypot(moveX,moveZ)/5.35,0,1),sprinting:sprint,grounded,aim,
-      lookX,lookY,lookDt:rawDt,raise:player.alive?1:0,reload:reloadFor>0?1-reloadFor/LAN_WEAPONS[weapon].reload:0});
+      lookX,lookY,lookDt:rawDt,raise:player.alive?1:0,reload:reloadFor>0?1-reloadFor/(hasHost?modeHost.effectiveReload(weapon):LAN_WEAPONS[weapon].reload):0});
     mouseX=mouseY=0;fireTap=aimTap=heavyTap=false;
     if(!freezeBots)bots.update(dt,player);
     fx.update(dt,camera.position);
+    if(hasHost){
+      modeHost.tick(stepDt);
+      const hudClockVal=modeHost.hud()?.clock;
+      if(typeof hudClockVal==='number'&&Number.isFinite(hudClockVal))duration=hudClockVal;
+    }
     tickHud(dt);
-    if(duration<=0||player.kills>=WIN_SCORE||bots.actors.some(a=>a.kills>=WIN_SCORE))finish();
+    if(!hasHost&&(duration<=0||player.kills>=WIN_SCORE||bots.actors.some(a=>a.kills>=WIN_SCORE)))finish();
   }
   function animateSlash(wantsHeavy){
     const heavy=wantsHeavy&&typeof knifeVM?.heavySlash==='function';
@@ -2600,7 +2895,17 @@ async function boot({
         a.model.pose({stride,gait:stride?.8:0,aim:1,pitch:0,recoil:0,flashTime:0,idle:0});a.model.skull.getWorldPosition(a.skull);
         sun.shadow.needsUpdate=true;return true;
       },
-      expire:(s=.1)=>{duration=s;},
+      expire:(s=.1)=>{
+        if(modeHost&&!modeHost.finished){
+          let guard=0;
+          while(!modeHost.finished&&guard++<2000){
+            const cur=modeHost.hud()?.clock;
+            if(typeof cur!=='number'||cur<=s)break;
+            modeHost.tick(Math.min(.25,cur-s));
+          }
+        }
+        duration=s;
+      },
       unlock:()=>document.exitPointerLock(),
       gpu:()=>gpuName(),
     };
@@ -2722,6 +3027,11 @@ async function boot({
       lanTab='join';
       if(match){match.detachBots();bots=null;fx?.reset();}
       ui.setLobbyState({mode:'lan',lanTab:'join',dgInvite:initialDesktopGuestUrl});
+    }else if(directModeLaunch&&activeMode&&!benchMode&&!parity){
+      resetRound({useSaved:true});
+      poseCamera(0);
+      mode='playing';
+      showPlay('new');
     }
   }
 

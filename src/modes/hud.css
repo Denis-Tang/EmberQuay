@@ -1,0 +1,310 @@
+/* Shared mode HUD and choice overlay: minimal, static, flicker-free. */
+
+.eq-hud.has-mode-hud > .eq-clock,
+.eq-hud.has-mode-hud > .eq-ob-banner {
+  display: none !important;
+}
+
+.eq-mode-hud {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  pointer-events: none;
+  --mh-edge: clamp(14px, 2.6vw, 44px);
+  --mh-bg: linear-gradient(135deg, rgba(28, 21, 17, 0.88), rgba(16, 13, 11, 0.88));
+  --mh-border: var(--eq-stroke, rgba(247, 215, 180, 0.22));
+  --mh-accent: var(--eq-amber, #f4ad68);
+  --mh-text: var(--eq-paper, #fff4e4);
+  --mh-muted: var(--eq-muted, #d1c2b2);
+  --mh-display: var(--eq-display, Bahnschrift, "Segoe UI", "Microsoft YaHei UI", sans-serif);
+  --mh-mono: var(--eq-mono, Consolas, "Cascadia Mono", monospace);
+}
+
+.eq-mode-hud[hidden] {
+  display: none !important;
+}
+
+.eq-mode-hud.is-scoped .eq-mh-top,
+.eq-mode-hud.is-scoped .eq-mh-ranks {
+  visibility: hidden;
+}
+
+/* Top center header: title, steady tabular clock, compact lines. */
+.eq-mh-top {
+  position: absolute;
+  top: clamp(14px, 2.8vh, 36px);
+  left: 50%;
+  transform: translateX(-50%);
+  min-width: 156px;
+  max-width: min(420px, 56vw);
+  padding: 7px 14px 8px;
+  border: 1px solid var(--mh-border);
+  border-top: 2px solid var(--mh-accent);
+  background: var(--mh-bg);
+  color: var(--mh-text);
+  text-align: center;
+}
+
+.eq-mh-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: center;
+  gap: 12px;
+}
+
+.eq-mh-title {
+  color: var(--mh-accent);
+  font: 700 11px/1.2 var(--mh-mono);
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.eq-mh-clock {
+  display: block;
+  margin-top: 2px;
+  font: 700 clamp(22px, 3.4vh, 34px)/1.02 var(--mh-display);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.02em;
+  color: var(--mh-text);
+}
+
+.eq-mh-clock[hidden] {
+  display: none;
+}
+
+.eq-mh-lines {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-top: 4px;
+  font-size: 12px;
+  line-height: 1.3;
+  color: var(--mh-muted);
+}
+
+.eq-mh-lines[hidden] {
+  display: none;
+}
+
+.eq-mh-line {
+  display: flex;
+  justify-content: center;
+  gap: 6px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.eq-mh-line-val {
+  color: var(--mh-text);
+  font: 700 12px/1.3 var(--mh-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Compact standings below radar on the left edge. */
+.eq-mh-ranks {
+  position: absolute;
+  left: var(--mh-edge);
+  top: clamp(190px, 29vh, 264px);
+  width: clamp(152px, 14vw, 212px);
+  padding: 6px 9px;
+  border: 1px solid var(--mh-border);
+  border-left: 2px solid var(--mh-accent);
+  background: var(--mh-bg);
+  color: var(--mh-text);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.eq-mh-ranks[hidden] {
+  display: none;
+}
+
+.eq-mh-rank-row {
+  display: grid;
+  grid-template-columns: 20px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 3px;
+  border-top: 1px solid rgba(247, 215, 180, 0.08);
+}
+
+.eq-mh-rank-row:first-child {
+  border-top: 0;
+}
+
+.eq-mh-rank-row.is-self {
+  background: rgba(244, 173, 104, 0.14);
+  color: var(--mh-accent);
+  font-weight: 700;
+}
+
+.eq-mh-rank-pos {
+  color: var(--mh-muted);
+  font-family: var(--mh-mono);
+  font-size: 11px;
+}
+
+.eq-mh-rank-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.eq-mh-rank-score {
+  font-family: var(--mh-mono);
+  font-weight: 700;
+  text-align: right;
+}
+
+/* Full scoreboard overlay when holding the scores key. */
+.eq-mh-board {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  width: min(460px, 86vw);
+  max-height: 70vh;
+  overflow: auto;
+  padding: 14px 16px;
+  border: 1px solid var(--mh-border);
+  border-top: 2px solid var(--mh-accent);
+  background: rgba(18, 14, 11, 0.94);
+  color: var(--mh-text);
+  font-variant-numeric: tabular-nums;
+}
+
+.eq-mh-board[hidden] {
+  display: none;
+}
+
+.eq-mh-board-title {
+  margin: 0 0 8px;
+  color: var(--mh-accent);
+  font: 700 13px/1.2 var(--mh-mono);
+  letter-spacing: 0.1em;
+}
+
+.eq-mh-board table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+
+.eq-mh-board th,
+.eq-mh-board td {
+  padding: 5px 8px;
+  border-top: 1px solid rgba(247, 215, 180, 0.12);
+  text-align: left;
+}
+
+.eq-mh-board th {
+  border-top: 0;
+  color: var(--mh-muted);
+  font-size: 11px;
+}
+
+.eq-mh-board th:last-child,
+.eq-mh-board td:last-child {
+  text-align: right;
+  font-family: var(--mh-mono);
+}
+
+.eq-mh-board tr.is-self td {
+  color: var(--mh-accent);
+  background: rgba(244, 173, 104, 0.14);
+  font-weight: 700;
+}
+
+/* Choice cards overlay (offer command): mouse and 1/2/3 keys. */
+.eq-mh-offer {
+  position: absolute;
+  inset: 0;
+  z-index: 12;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 16px;
+  padding: 24px;
+  background: rgba(12, 10, 8, 0.72);
+  pointer-events: auto;
+}
+
+.eq-mh-offer[hidden] {
+  display: none;
+}
+
+.eq-mh-offer-title {
+  color: var(--mh-accent);
+  font: 700 14px/1.2 var(--mh-mono);
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+}
+
+.eq-mh-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(186px, 236px));
+  justify-content: center;
+  gap: 14px;
+  width: min(760px, 92vw);
+}
+
+.eq-mh-card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  min-height: 120px;
+  padding: 14px 16px;
+  border: 1px solid var(--mh-border);
+  border-top: 2px solid var(--mh-accent);
+  background: rgba(24, 19, 15, 0.94);
+  color: var(--mh-text);
+  text-align: left;
+  cursor: pointer;
+}
+
+.eq-mh-card:hover,
+.eq-mh-card:focus-visible {
+  border-color: var(--mh-accent);
+  background: rgba(38, 29, 22, 0.96);
+  outline: none;
+}
+
+.eq-mh-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  gap: 8px;
+}
+
+.eq-mh-card-key {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border: 1px solid var(--mh-accent);
+  color: var(--mh-accent);
+  font: 700 12px/1 var(--mh-mono);
+}
+
+.eq-mh-card-tag {
+  color: var(--mh-muted);
+  font: 600 11px/1.2 var(--mh-mono);
+}
+
+.eq-mh-card-title {
+  font: 700 17px/1.25 var(--mh-display);
+  color: var(--mh-text);
+}
+
+.eq-mh-card-sub {
+  font-size: 12.5px;
+  line-height: 1.35;
+  color: var(--mh-muted);
+}

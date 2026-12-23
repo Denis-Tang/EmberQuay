@@ -19,7 +19,7 @@ function match(quality = 'full') {
     fx: { spawnKillFinisher: data => effects.push(data), clearKillFinishers() {} },
     audio: { kill: (streak, data) => sounds.push({streak, ...data}) },
     session: { id: player.id, takeEvents: () => events.splice(0) },
-    lanPendingFinishers: [], lanNames: new Map(),
+    lanPendingFinishers: [], lanNames: new Map(), modeHost: null,
   };
   runInNewContext(callbacks, game);
   return { game, player, badges, sounds, effects, events };

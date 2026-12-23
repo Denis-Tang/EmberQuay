@@ -61,7 +61,7 @@ function game({lan = false, weapon = 'rifle', sensitivity = 1, model, map = worl
     lanSelf: self, lanWeapon: weapon, lanReload: false, lanStepTime: 0, lanInputDue: () => false,
     predictor: {sample: () => self}, lanCorrection: new Vector3(), lanPoseStep: 0, lanView: undefined,
     lanRenderedPeers: [], lanSampleMode: undefined, lanEvents: noop, lanPendingShots: [], lanPendingFinishers: [],
-    lanShotTimeline: {takeThrough: () => []}, remote: null, sun: null,
+    lanShotTimeline: {takeThrough: () => []}, remote: null, sun: null, modeHost: null,
   };
   production.runInNewContext(g);
   g.step = (rawDt = 1/60, dx = 0, dy = 0) => {

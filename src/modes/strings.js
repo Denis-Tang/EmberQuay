@@ -19,6 +19,7 @@ export const MODE_STRINGS = Object.freeze({
     'result.draw': '对局结束',
     'result.marks': '获得印记',
     'mode.loadMapFailed': '切换地图失败，已返回大厅。',
+    'mode.loadModeFailed': '载入玩法失败，请稍后重试。',
   }),
   en: Object.freeze({
     'mode.deathmatch.title': 'Deathmatch',
@@ -37,6 +38,7 @@ export const MODE_STRINGS = Object.freeze({
     'result.draw': 'Match Over',
     'result.marks': 'Marks Earned',
     'mode.loadMapFailed': 'Failed to load the next map. Returned to lobby.',
+    'mode.loadModeFailed': 'Failed to load mode. Please try again.',
   }),
 });
 

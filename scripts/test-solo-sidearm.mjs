@@ -28,7 +28,7 @@ test('solo pistol: click, hold, cancel reload, replace primary and return via Q'
     localGunEffects:noop, kickCamera:noop, lanProbe:null, parity:false, measureFrames:false, frameOnFire:false,
     mouseX:0, mouseY:0, moveX:0, moveZ:0, grounded:true, shield:0, sprint:false, sniperCooldown:0,
     aim:false, rezoom:false, aimTap:false, aimMouse:false, trigger:false, fireTap:false, heavyTap:false,
-    emptyHeld:false, confirmedUntil:0, equipFor:0, reloadFor:0, shotCool:0, slashContact:0, burst:0, lastHitWeapon:null,
+    emptyHeld:false, confirmedUntil:0, equipFor:0, reloadFor:0, shotCool:0, slashContact:0, burst:0, lastHitWeapon:null, modeHost:null,
   };
   runInNewContext(`'use strict';\n` + [section('const DRAW_TIME=', 'const KNIFE_REACH='),
     main.match(/  const rifleAim=.*;/)[0], section('  function weaponSlot(', "  surface.addEventListener('wheel'"),
@@ -91,7 +91,7 @@ test('solo sprint cancels on knife heavy stab and single-frame fireTap, and whee
     jumpTap: false, emptyHeld: false, confirmedUntil: 0, equipFor: 0, reloadFor: 0, shotCool: 0,
     slashContact: 0, slashDamage: 55, burst: 0, lastHitWeapon: null, lastWheel: -Infinity,
     surface, document: { pointerLockElement: surface }, performance: { now: () => now },
-    cycleWeapon, knifeModel: {}, knifeVM: { heavySlash: noop, slash: noop },
+    cycleWeapon, knifeModel: {}, knifeVM: { heavySlash: noop, slash: noop }, modeHost: null,
   };
   const wheelEnd = main.indexOf('\n  window.addEventListener(\'keydown\'');
   runInNewContext(`'use strict';\n` + [
@@ -149,7 +149,7 @@ test('solo botShot forwards lethal headshot flag to onKill', () => {
     fx: { tracer: noop }, camera: { position: { y: 1.6 } },
     deathEyeY: 0, respawnFor: 0, reloadFor: 0, slashContact: 0, aim: false, rezoom: false, sprint: false,
     view: noop, inputsOff: noop, syncHud: noop, ui: { hurt: noop }, aimWobble: 0, clamp: x => x,
-    onKill: ev => kills.push(ev),
+    onKill: ev => kills.push(ev), modeHost: null,
   };
   runInNewContext(`'use strict';\n` + section('  function botShot(', '  function beginReload('), g);
   g.botShot({ x: 0, z: -5, target: player, hit: true, head: true, damage: 45, from: { x: 0, y: 1.5, z: -5 }, to: { x: 0, y: 1.6, z: 0 }, actor: { id: 'bot-1', name: '岬鸦' }, wall: false });

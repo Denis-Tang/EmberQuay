@@ -162,6 +162,29 @@ test('AI progresses with its rifle, needs headshots and can win only by knife', 
   g.down(bot, target, 'knife', false, bot);
 });
 
+test('an AI hunts with a knife only while it stands on the last stage', () => {
+  const kinds = commands => commands.filter(c => c.type === 'convert').map(c => [c.id, c.kind]);
+  const g = match([player, bot, target, rival]);
+  for (let i = 0; i < 8; i++) assert.deepEqual(kinds(g.frag(bot, target)), []);
+  assert.deepEqual(kinds(g.frag(bot, target, 'rifle', true)), []);
+  assert.deepEqual(kinds(g.frag(bot, target, 'rifle', true)), [[bot, 'melee']]);
+  assert.deepEqual(kinds([...g.down(rival, bot, 'rifle'), ...g.advance(2)]), [], 'a gun kill keeps the knife');
+  assert.deepEqual(kinds([...g.down(rival, bot, 'knife'), ...g.advance(2)]), [[bot, 'soldier']]);
+  assert.deepEqual(kinds(g.frag(bot, target, 'rifle', true)), []);
+  assert.deepEqual(kinds(g.frag(bot, target, 'rifle', true)), [[bot, 'melee']]);
+  g.down(bot, target, 'knife', false, bot);
+});
+
+test('the player is never converted on the last stage', () => {
+  const g = match();
+  const commands = [];
+  for (const [weapon, kills, head] of [['rifle', 3], ['sniper', 2], ['pistol', 3], ['rifle', 2, true]]) {
+    for (let i = 0; i < kills; i++) commands.push(...g.frag(player, target, weapon, head));
+  }
+  assert.equal(weapons(commands).at(-1), 'knife');
+  assert.ok(commands.every(c => c.type !== 'convert'));
+});
+
 for (const first of [player, bot]) {
   test(`same-tick trade counts both third kills with ${first} downing the other first`, () => {
     const g = match([player, bot, target, rival]);

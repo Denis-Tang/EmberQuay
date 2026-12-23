@@ -7,6 +7,7 @@ import {BOT_SPAWN_SHIELD, DEFAULT_BOT_COUNT, DEFAULT_BOT_DIFFICULTY, SHOT_RANGE,
   botReadyToFire, botShotAligned, botShotError, botStyle, botThink,
   normalizeBotCount, normalizeBotDifficulty} from './bot-gunner.js';
 import { createMeleeState, stepMelee } from './modes/melee.js';
+import { LAN_WEAPONS } from './lan-movement.js';
 
 const NAMES = ['岬鸦', '铁锚', '渡鸫', '砂雀', '白砾', '烟舟', '盐雁', '山鹞', '潮隼', '礁鸥'];
 const RADIUS = .34;
@@ -254,7 +255,9 @@ export function createBots({ scene, map, onShot, onKill, onStep, onMeleeHit, onB
   function findSpawn(avoid) {
     if (!startPoints.length) throw new Error('Ember Quay: no wall-safe bot spawn found');
     const avoidance = Array.isArray(avoid) ? avoid : avoid ? [avoid] : [];
-    const others = actors.filter(p => p.alive && !avoidance.some(a => p.id === a.id)).concat(avoidance);
+    // A list is the mode's explicit set of enemies for a far spawn.
+    const others = Array.isArray(avoid) ? avoidance
+      : actors.filter(p => p.alive && !avoidance.some(a => p.id === a.id)).concat(avoidance);
     let best = null, score = -Infinity;
     function consider(p) {
       let nearest = Infinity, second = Infinity, threat;
@@ -367,17 +370,24 @@ export function createBots({ scene, map, onShot, onKill, onStep, onMeleeHit, onB
     if (!disposed && owned.has(a) && !a.alive && a.life === life) a.model.root.visible = false;
   }
 
+  function equipActor(a, weapon, config) {
+    const { capacity, spare } = LAN_WEAPONS[weapon];
+    Object.assign(a, { weapon, ammo: capacity, reserve: spare, reloadFor: 0,
+      melee: weapon === 'knife' ? createMeleeState(config) : null });
+  }
+
   function spawnActor(a, spec = {}, player = null) {
     if (disposed || !owned.has(a)) return false;
     const place = spec.place ?? 'start';
+    const r = resolveRules();
     let pos;
     if (place === 'here' && Number.isFinite(a.x) && Number.isFinite(a.z)) {
       pos = { x: a.x, z: a.z, yaw: a.yaw ?? 0 };
     } else if (place === 'far') {
       const avoid = [];
-      if (player?.alive) avoid.push(player);
+      if (player?.alive && !isAlly(spec, player, r)) avoid.push(player);
       for (const other of actors) {
-        if (other !== a && other.alive && (spec.team == null || other.team !== spec.team)) avoid.push(other);
+        if (other !== a && other.alive && !isAlly(spec, other, r)) avoid.push(other);
       }
       pos = findSpawn(avoid.length ? avoid : player);
     } else {
@@ -386,7 +396,6 @@ export function createBots({ scene, map, onShot, onKill, onStep, onMeleeHit, onB
     const maxHp = Number.isFinite(spec.hp) && spec.hp > 0 ? spec.hp : (a.maxHp ?? 100);
     const kind = spec.kind ?? a.kind ?? 'soldier';
     const isMelee = kind === 'melee' || kind === 'infected' || spec.weapon === 'knife';
-    const r = resolveRules();
     const reactScale = r && Number.isFinite(r.reactionTime) && r.reactionTime > 0 ? r.reactionTime : 1;
     if (typeof spec.id === 'string' && spec.id) a.id = spec.id;
     if (typeof spec.name === 'string' && spec.name) a.name = spec.name;
@@ -402,9 +411,8 @@ export function createBots({ scene, map, onShot, onKill, onStep, onMeleeHit, onB
       shotIn: botFirstShot(random, activeDifficulty) * reactScale, burst: 0, stuck: 0, respawnIn: 0, deadFor: 0,
       fallX: 0, fallZ: 0, notice: null, stepTravel: 0, life: (a.life ?? 0) + 1,
       kind,
-      weapon: spec.weapon ?? (isMelee ? 'knife' : 'rifle'),
-      melee: isMelee ? createMeleeState(spec.meleeConfig ?? {}) : null,
     });
+    equipActor(a, isMelee ? 'knife' : (spec.weapon ?? 'rifle'), spec.meleeConfig);
     if ('team' in spec) a.team = spec.team;
     if (Number.isFinite(spec.speedScale)) {
       a.baseSpeedScale = spec.speedScale;
@@ -435,14 +443,10 @@ export function createBots({ scene, map, onShot, onKill, onStep, onMeleeHit, onB
 
   function setActorMelee(a, enabled, config = {}) {
     if (!owned.has(a)) return;
+    equipActor(a, enabled ? 'knife' : (config.weapon ?? 'rifle'), config);
     if (enabled) {
-      a.melee = createMeleeState(config);
       a.burst = 0;
       a.flash = 0;
-      a.weapon = 'knife';
-    } else {
-      a.melee = null;
-      a.weapon = 'rifle';
     }
   }
 
@@ -644,6 +648,7 @@ export function createBots({ scene, map, onShot, onKill, onStep, onMeleeHit, onB
   }
 
   function shoot(a, player, r = null, activeShooters = null, shooterBudget = null) {
+    if (r && a.ammo === 0) return;
     const intended = a.focus;
     if (!intended?.alive || isAlly(a, intended, r) || !botReadyToFire(a, a.shield)) return;
     if (shooterBudget !== null) {
@@ -681,6 +686,7 @@ export function createBots({ scene, map, onShot, onKill, onStep, onMeleeHit, onB
       }
       if (a.damageScale != null && a.damageScale !== 1) damage *= a.damageScale;
     }
+    if (r && a.ammo > 0) a.ammo--;
     advanceBotBurst(a, random, activeDifficulty);
     a.recoil = 1;
     a.flash = .056;
@@ -688,7 +694,7 @@ export function createBots({ scene, map, onShot, onKill, onStep, onMeleeHit, onB
     const to = from.clone().addScaledVector(dir,contact?.distance ?? limit);
     onShot?.({ x: from.x, y: from.y, z: from.z, target, hit, head: Boolean(contact?.head), damage, from, to, actor: a,
       wall: !contact && world<SHOT_RANGE });
-    if (hit && owned.has(target)) hurt(target,damage,a,contact.head,to,'rifle');
+    if (hit && owned.has(target)) hurt(target,damage,a,contact.head,to,a.weapon ?? 'rifle');
   }
 
   function handleMeleeHit(event) {
@@ -751,6 +757,15 @@ export function createBots({ scene, map, onShot, onKill, onStep, onMeleeHit, onB
           setPose,
         });
         continue;
+      }
+      if (r && a.ammo === 0 && a.reserve > 0) {
+        const gun = LAN_WEAPONS[a.weapon];
+        a.reloadFor = (a.reloadFor || gun.reload) - dt;
+        if (a.reloadFor <= 0) {
+          a.ammo = Math.min(gun.capacity, a.reserve);
+          a.reserve -= a.ammo;
+          a.reloadFor = 0;
+        }
       }
       a.flash = Math.max(0,a.flash-dt);
       a.recoil *= Math.exp(-dt*17);

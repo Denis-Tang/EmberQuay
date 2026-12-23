@@ -336,3 +336,121 @@ test('player damageScale and mode.damage multiply actual outgoing and incoming d
   host.applyPlayerDamage({ amount: 10, attacker: bot });
   assert.deepEqual([bot.hp, player.hp], [85, 80]);
 });
+
+const both = fields => ['player', 'bot-1'].map(id => ({ ...fields, id }));
+
+test('spawn and respawn: start points, here preserves coordinates, far avoids enemies', t => {
+  const pair = (type, place, hp) => both({ type, hp, place });
+  const { host, player, gun, actors: [bot] } = match(t, {
+    commands: script(
+      [spawn(actor('player', 'blue', { hp: 120, shield: 30, weapon: 'pistol', place: 'start' }),
+        actor('bot-1', 'red', { kind: 'heavy', hp: 150, shield: 40, weapon: 'sniper', place: 'start' }))],
+      pair('respawn', 'here', 50), pair('respawn', 'far', 70), pair('respawn', 'start', 90)),
+  });
+  assert.deepEqual([player.x, player.z, player.yaw, player.hp, player.shieldHp, gun.weapon],
+    [home.x, home.z, home.yaw, 120, 30, 'pistol']);
+  assert.ok(spawnPoints.some(p => p.x === bot.x && p.z === bot.z));
+  assert.deepEqual([bot.hp, bot.shieldHp, bot.weapon], [150, 40, 'sniper']);
+  Object.assign(player, { alive: false, x: 6, z: 4 });
+  Object.assign(bot, { alive: false, x: -16, z: 5 });
+  host.tick(dt);
+  assert.deepEqual([player.x, player.z, bot.x, bot.z], [6, 4, -16, 5]);
+  assert.deepEqual([player.alive, player.hp, bot.alive, bot.hp], [true, 50, true, 50]);
+  host.tick(dt);
+  assert.deepEqual([player.x, bot.x, player.hp, bot.hp], [18, -18, 70, 70]);
+  host.tick(dt);
+  assert.deepEqual([player.x, player.z, player.hp, bot.hp], [-8, 3, 90, 90]);
+  assert.ok(spawnPoints.some(p => p.x === bot.x && p.z === bot.z));
+  assert.deepEqual([player.team, player.kind, bot.team, bot.kind], ['blue', 'soldier', 'red', 'heavy']);
+});
+
+for (const id of ['player', 'bot-1']) {
+  test('far prioritizes enemies over teammates for ' + id, t => {
+    const { host, player, actors: [bot, enemy] } = match(t, { count: 2,
+      commands: script([spawn(actor('player', 'blue'), actor('bot-1', 'blue'), actor('bot-2', 'red'))],
+        [{ type: 'respawn', id, place: 'far', hp: 60 }]) });
+    const [self, ally] = id === 'player' ? [player, bot] : [bot, player];
+    Object.assign(self, { alive: false, x: -5, z: 0 });
+    Object.assign(ally, { x: 14, z: 0 });
+    Object.assign(enemy, { x: -18, z: 0 });
+    host.tick(dt);
+    assert.equal(self.x, 18);
+  });
+}
+
+test('heal applies deltas independently, capped at spawn health and shield for either actor', t => {
+  const { host, player, actors: [bot] } = match(t, { commands: script(
+    [spawn(actor('player', 'blue', { hp: 80, shield: 20 }), actor('bot-1', 'red', { hp: 80, shield: 20 }))],
+    both({ type: 'heal', hp: 5 }), both({ type: 'heal', shield: 6 }), both({ type: 'heal', hp: 100, shield: 100 })) });
+  for (const a of [player, bot]) Object.assign(a, { hp: 40, shieldHp: 2, shieldDelayLeft: 3 });
+  for (const expected of [[45, 2], [45, 8], [80, 20]]) {
+    host.tick(dt);
+    for (const a of [player, bot]) assert.deepEqual([a.hp, a.shieldHp], expected);
+  }
+});
+
+test('speed overrides instead of stacking, expires back to the persistent multiplier', t => {
+  const { host, bots, player, actors: [bot] } = match(t, { commands: script(
+    [duel, ...both({ type: 'speed', scale: 1.2 })],
+    [...both({ type: 'speed', scale: .8, seconds: 1 }), ...both({ type: 'speed', scale: .5, seconds: .125 })]) });
+  assert.deepEqual([player.speedScale, bot.speedScale], [1.2, 1.2]);
+  host.tick(dt);
+  for (const scale of [.5, 1.2, 1.2]) {
+    host.tick(.0625);
+    bots.update(.0625, player);
+    assert.deepEqual([player.speedScale, bot.speedScale], [scale, scale]);
+  }
+});
+
+const loadout = (weapon, lock) => both({ type: 'loadout', weapon, lock });
+test('loadout immediately fills the selected weapon, locks primary, permits knife and unlocks', t => {
+  const { host, gun, actors: [bot] } = match(t, { commands: script([duel],
+    loadout('sniper', true), loadout('knife', true), loadout('pistol', false)) });
+  for (const [weapon, lock] of [['sniper', true], ['knife', true], ['pistol', false]]) {
+    host.tick(dt);
+    const { capacity, spare } = LAN_WEAPONS[weapon];
+    assert.equal(host.canEquip('rifle'), !lock);
+    assert.ok(host.canEquip(weapon) && host.canEquip('knife'));
+    if (weapon === 'sniper') assert.equal(gun.primary, 'sniper');
+    for (const slot of [gun, bot]) assert.deepEqual([slot.weapon, slot.ammo, slot.reserve], [weapon, capacity, spare]);
+    assert.equal(Boolean(bot.melee), weapon === 'knife');
+  }
+});
+
+for (const what of ['mag', 'reserve', 'all']) {
+  for (const rounds of [3, undefined]) {
+    test('refill ' + what + ' ' + (rounds ?? 'full') + ' for player and AI', t => {
+      const { host, gun, actors: [bot] } = match(t, { commands: script([duel],
+        both({ type: 'refill', what, ...(rounds ? { rounds } : {}) })) });
+      for (const slot of [gun, bot]) Object.assign(slot, { ammo: 2, reserve: 7 });
+      host.tick(dt);
+      const ammo = what === 'reserve' ? 2 : rounds ? 5 : 30;
+      const reserve = what === 'mag' ? 7 : rounds ? 10 : 120;
+      for (const slot of [gun, bot]) assert.deepEqual([slot.ammo, slot.reserve], [ammo, reserve]);
+      assert.deepEqual(gun.stored.rifle, { ammo, reserve });
+    });
+  }
+}
+
+test('AI consumes actual rounds, runs dry and can reload from a reserve refill', t => {
+  const { host, bots, player, actors: [bot] } = match(t, {
+    commands: script([duel], [{ type: 'refill', id: 'bot-1', what: 'reserve', rounds: 4 }]),
+  });
+  Object.assign(bot, { x: 0, z: -3, yaw: 0, focus: player, aim: 1, think: 1, shotIn: 0, ammo: 1, reserve: 0 });
+  bots.update(dt, player);
+  assert.equal(bot.ammo, 0);
+  player.alive = false;
+  host.tick(dt);
+  for (let i = 0; i < 90; i++) bots.update(dt, player);
+  assert.deepEqual([bot.ammo, bot.reserve], [4, 0]);
+});
+
+test('player spawning far uses the incoming team, including on a new round', t => {
+  const { host, player, actors: [ally, enemy] } = match(t, { count: 2,
+    commands: script([spawn(actor('bot-1', 'blue'), actor('bot-2', 'red'))],
+      [spawn(actor('player', 'blue', { place: 'far' }))]) });
+  Object.assign(ally, { x: 14, z: 0 });
+  Object.assign(enemy, { x: -18, z: 0 });
+  host.tick(dt);
+  assert.equal(player.x, 18);
+});

@@ -172,19 +172,19 @@ export function createModeHost({
     return bots?.findSpawn ? bots.findSpawn(player) : getDefaultSpawn();
   }
 
-  function fillWeapon(stored, kind, what, rounds) {
+  function fillSlot(slot, kind, what, rounds, cap) {
     const def = LAN_WEAPONS[kind];
-    if (!def || !stored?.[kind]) return;
-    const cap = effectiveCapacity(kind);
-    const slot = stored[kind];
-    if (what === 'mag') {
+    if (!def || !slot) return;
+    if (what === 'mag' || what === 'all') {
       slot.ammo = rounds == null ? cap : Math.min(cap, slot.ammo + rounds);
-    } else if (what === 'reserve') {
-      slot.reserve = rounds == null ? def.spare : slot.reserve + rounds;
-    } else if (what === 'all') {
-      slot.ammo = rounds == null ? cap : Math.min(cap, slot.ammo + rounds);
+    }
+    if (what === 'reserve' || what === 'all') {
       slot.reserve = rounds == null ? def.spare : slot.reserve + rounds;
     }
+  }
+
+  function fillWeapon(stored, kind, what, rounds) {
+    fillSlot(stored[kind], kind, what, rounds, effectiveCapacity(kind));
   }
 
   function syncActiveWeaponFromStored(stored, currentWeapon) {
@@ -199,9 +199,9 @@ export function createModeHost({
   function applySpawnItem(item) {
     const player = getPlayer?.();
     if (item.id === 'player' && player) {
-      const pos = pickPlace(item.place, player);
       player.kind = item.kind;
       player.team = item.team ?? null;
+      const pos = pickPlace(item.place, player);
       player.maxHp = item.hp;
       player.hp = item.hp;
       player.baseShieldMax = item.shield ?? 0;
@@ -362,14 +362,21 @@ export function createModeHost({
         }
         const bot = findActor(cmd.id);
         if (bot) {
-          bot.weapon = cmd.weapon;
-          bots?.setActorMelee?.(bot, cmd.weapon === 'knife');
+          bots?.setActorMelee?.(bot, cmd.weapon === 'knife', { weapon: cmd.weapon });
         }
         break;
       }
 
       case 'refill': {
-        if (cmd.id !== 'player') break;
+        if (cmd.id !== 'player') {
+          const bot = findActor(cmd.id);
+          const gun = LAN_WEAPONS[bot?.weapon];
+          if (gun?.capacity) {
+            fillSlot(bot, bot.weapon, cmd.what, cmd.rounds, gun.capacity);
+            if (bot.ammo > 0) bot.reloadFor = 0;
+          }
+          break;
+        }
         const ws = getWeaponState();
         const stored = ws.stored;
         if (!stored) break;

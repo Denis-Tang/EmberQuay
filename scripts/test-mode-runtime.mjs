@@ -225,3 +225,114 @@ test('finish blocks late damage to both sides and late map failure', async t => 
   host.applyPlayerDamage({ attacker: bot, amount: 25 });
   assert.deepEqual([errors.length, bot.hp, player.hp], [0, 100, 100]);
 });
+
+function actor(id, team, extra = {}) {
+  return { id, team, kind: 'soldier', hp: 100, shield: 0, weapon: 'rifle', place: 'here', ...extra };
+}
+const spawn = (...list) => ({ type: 'spawn', list });
+const convert = (id, team, kind = 'soldier') => ({ type: 'convert', id, team, kind, hp: 80 });
+const duel = spawn(actor('player', 'blue'), actor('bot-1', 'red'));
+const script = (...steps) => (_, state) => steps[state.events.length - 1] ?? [];
+
+function strike({ host, player, bots }, target, weapon = 'rifle', baseDamage = 100) {
+  const shotMeta = host.beginPlayerShot(weapon, LAN_WEAPONS[weapon].capacity, 1);
+  const amount = host.computeDamage({ attacker: player, victim: target, weapon, baseDamage, shotMeta });
+  const hit = bots.hurt(target, amount, player, false, undefined, weapon);
+  host.finishPlayerShot(weapon, hit);
+}
+
+test('convert changes both directions of friendly fire immediately and switches melee restrictions', t => {
+  const switches = [convert('bot-1', 'blue', 'infected'), convert('player', 'red', 'melee'),
+    convert('bot-1', 'red'), convert('player', 'blue')];
+  const game = match(t, { commands: (e, state) => e.type === 'start' ? [duel]
+    : e.type === 'tick' ? [switches[state.events.filter(event => event.type === 'tick').length - 1]] : [] });
+  const { host, gun, player, actors: [bot] } = game;
+  for (let step = 1; step <= switches.length; step++) {
+    host.tick(dt);
+    const { id, team, kind, hp } = switches[step - 1];
+    const changed = id === 'player' ? player : bot;
+    assert.deepEqual([changed.team, changed.kind, changed.hp], [team, kind, hp]);
+    assert.equal(Boolean(bot.melee), step < 3);
+    assert.equal(host.canEquip('rifle'), step === 1 || step === 4);
+    if (step === 2) assert.equal(gun.weapon, 'knife');
+    const loss = step % 2 === 0 ? 9 : 0;
+    const expected = [player.hp - loss, bot.hp - loss];
+    strike(game, bot, gun.weapon, 9);
+    host.applyPlayerDamage({ amount: 9, attacker: bot, weapon: bot.weapon });
+    assert.deepEqual([player.hp, bot.hp], expected);
+  }
+});
+
+function attackUntilHit({ bots, player, host, actors: [attacker, target] }) {
+  Object.assign(attacker, { x: 0, z: 0, yaw: 0, think: 0 });
+  // Keep the second bot a stationary target, so it cannot win the draw.
+  if (target) Object.assign(target, { x: 0, think: 5, shotIn: 5 });
+  for (let i = 0; i < 180 && !host.state.events.some(e => e.type === 'hit'); i++) bots.update(dt, player);
+}
+
+for (const [from, to] of [['player', 'bot-1'], ['bot-1', 'bot-2'], ['bot-1', 'player']]) {
+  for (const weapon of ['rifle', 'knife']) {
+    for (const turn of [false, true]) {
+      test(from + ' → ' + to + ' ' + weapon + (turn ? ' converts on hit' : ' hit before down'), t => {
+        const kind = weapon === 'knife' ? 'melee' : 'soldier';
+        const game = match(t, {
+          count: to === 'bot-2' ? 2 : 1,
+          rules: () => ({ profiles: { [kind]: { damage: 100 } } }),
+          commands(e) {
+            if (e.type === 'start') return [spawn(actor(from, 'red', { kind, weapon }), actor(to, 'blue'))];
+            if (turn && e.type === 'hit') return [convert(e.victim, 'red', 'infected')];
+            return [];
+          },
+        });
+        const { host, player, actors } = game;
+        const victim = [player, ...actors].find(a => a.id === to);
+        victim.z = weapon === 'knife' ? 1.2 : 3;
+        if (to === 'bot-2') player.alive = false;
+        if (from === 'player') strike(game, victim, weapon);
+        else attackUntilHit(game);
+        const events = [{ type: 'hit', attacker: from, victim: to, weapon }];
+        if (!turn) events.push({ type: 'down', killer: from, victim: to, weapon, head: false });
+        assert.deepEqual(host.state.events.slice(1), events);
+        assert.deepEqual([victim.team, victim.hp, victim.alive], turn ? ['red', 80, true] : ['blue', 0, false]);
+      });
+    }
+  }
+}
+
+test('down can rescue the player in place during the same attack', t => {
+  const { player, host, actors: [bot] } = match(t, { commands: e => e.type === 'start' ? [duel]
+    : e.type === 'down' ? [{ type: 'respawn', id: e.victim, hp: 17, place: 'here' }] : [] });
+  player.x = 7;
+  const outcome = host.applyPlayerDamage({ amount: 200, attacker: bot, head: true });
+  assert.deepEqual(host.hud().lines, ['start', 'hit', 'down']);
+  assert.equal(host.state.events.at(-1).head, true);
+  assert.deepEqual([outcome.rescued, outcome.downed, player.alive, player.hp, player.x], [true, false, true, 17, 7]);
+});
+
+for (const kind of ['soldier', 'infected']) {
+  for (const target of ['player', 'bot-2']) {
+    test(kind + ' profile and damageScale apply once against ' + target, t => {
+      const game = match(t, {
+        count: target === 'player' ? 1 : 2,
+        commands: script([spawn(actor('bot-1', 'red', { kind }), actor(target, 'blue')),
+          { type: 'damageScale', id: 'bot-1', scale: 2 }]),
+        rules: () => ({ profiles: { [kind]: { damage: 13 } }, player: { damageTaken: .5 } }),
+      });
+      const { player, actors } = game;
+      if (target !== 'player') player.alive = false;
+      const victim = target === 'player' ? player : actors[1];
+      victim.z = 1.5;
+      attackUntilHit(game);
+      assert.equal(victim.hp, target === 'player' ? 87 : 74);
+    });
+  }
+}
+
+test('player damageScale and mode.damage multiply actual outgoing and incoming damage', t => {
+  const game = match(t, { commands: script([duel, { type: 'damageScale', id: 'player', scale: 3 }]),
+    damage: (_, shot) => shot.attacker === 'player' ? .5 : 2 });
+  const { player, host, actors: [bot] } = game;
+  strike(game, bot, 'rifle', 10);
+  host.applyPlayerDamage({ amount: 10, attacker: bot });
+  assert.deepEqual([bot.hp, player.hp], [85, 80]);
+});

@@ -652,7 +652,8 @@ export function createModeHost({
       braced: Boolean((victim?.crouch ?? 0) > 0 && victimSpeed < 0.15),
     };
     const modeScale = runtime.damage(shot);
-    const atkScale = attacker?.damageScale ?? 1;
+    // Bot shots and melee contacts already include the attacker's multiplier.
+    const atkScale = attackerIsPlayer ? (attacker.damageScale ?? 1) : 1;
     const takenScale = victimIsPlayer ? (playerRules()?.damageTaken ?? 1) : 1;
     return Math.max(0, baseDamage * atkScale * modeScale * takenScale);
   }

@@ -161,6 +161,14 @@ pub fn start_server(opts: ServerOptions) -> Result<RunningServer, String> {
 }
 
 fn find_default_web_dir() -> Option<PathBuf> {
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            let adjacent = dir.join("web");
+            if adjacent.join("index.html").is_file() {
+                return Some(adjacent);
+            }
+        }
+    }
     let candidates = [
         PathBuf::from("rust/web"),
         PathBuf::from("web"),

@@ -68,7 +68,7 @@ jobs:
 
       - name: Build Rust WASM browser client (WebGPU / WebGL2)
         run: |
-          cargo install wasm-bindgen-cli --locked
+          cargo install wasm-bindgen-cli --version 0.2.130 --locked
           cargo build --manifest-path rust/Cargo.toml --profile wasm-release --target wasm32-unknown-unknown -p eq-app --lib --no-default-features
           wasm-bindgen --target web --no-typescript --out-dir rust/web/pkg rust/target/wasm32-unknown-unknown/wasm-release/ember_quay_web.wasm
           mkdir -p release/rust-dev

@@ -506,7 +506,21 @@ impl ApplicationHandler for DesktopApp {
             compatible_surface: Some(&surface),
             force_fallback_adapter: false,
         }))
-        .expect("GPU adapter");
+        .or_else(|| {
+            pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+                power_preference: wgpu::PowerPreference::HighPerformance,
+                compatible_surface: Some(&surface),
+                force_fallback_adapter: false,
+            }))
+        })
+        .or_else(|| {
+            pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+                power_preference: wgpu::PowerPreference::LowPower,
+                compatible_surface: Some(&surface),
+                force_fallback_adapter: true,
+            }))
+        })
+        .expect("No compatible DX12/Vulkan/GL GPU adapter found");
         self.session.adapter_label = format!("{} ({:?})", adapter.get_info().name, adapter.get_info().backend);
         let (device, queue) = pollster::block_on(adapter.request_device(
             &wgpu::DeviceDescriptor {

@@ -158,7 +158,7 @@ const solo = new Script(`"use strict"; (${main.match(/^  function move\([^]*?^  
 function soloMotion(map, spawn, held) {
   const state = {
     player: { ...spawn, y: 0, crouch: 0 }, map, held, JUMP_SPEED, stepPlayer, damp: MathUtils.damp, clamp: MathUtils.clamp, localStep() {},
-    grounded: true, sprint: false, aim: false, reloadFor: 0, trigger: false, jumpTap: false, parity: false,
+    grounded: true, sprint: false, aim: false, reloadFor: 0, trigger: false, fireTap: false, aimMouse: false, heavyTap: false, jumpTap: false, parity: false,
     moveX: 0, moveZ: 0, dy: 0, stepDist: 0, weapon: 'rifle',
   };
   return { state, player: state.player, move: solo.runInNewContext(state) };

@@ -22,7 +22,7 @@ import {receiveView} from './lan-video.js';
 import {createLanShotTimeline} from './lan-shot-timeline.js';
 import {loadLanLayout} from './lan-layout.js';
 import {LAN_WEAPONS,PITCH_LIMIT as maxAng,SUBSTEP} from './lan-movement.js';
-import {CS_RADIANS_PER_COUNT,DEFAULT_FOV,gameplayFov,lookScale,predictLanAim,SCOPE_VISIBLE_AT,scopeLocked,stepSniperScope} from './sniper-scope.js';
+import {CS_RADIANS_PER_COUNT,DEFAULT_FOV,gameplayFov,lookScale,SCOPE_VISIBLE_AT,scopeLocked,stepSniperScope} from './sniper-scope.js';
 import {createLanPredictor,lanInputDue} from './lan-predict.js';
 import {gunDamage,newLanLoadout,rifleCooldown,shotBloom} from './lan-weapon.js';
 import {layoutVersion} from './lan-world.js';
@@ -1475,7 +1475,7 @@ async function boot({
     }
     menu.inert=true;
     return new Promise(resolve=>{
-      ramp={until:performance.now()+100,draws:0,menu,resolve};
+      ramp={until:performance.now()+100,menu,resolve};
       if(stepped)requestAnimationFrame(frame);
     });
   }
@@ -1490,7 +1490,7 @@ async function boot({
   }
   function drawEntry(now) {
     then=lastDraw=now;
-    if(typeof updateShadow==='function')updateShadow(now,0);
+    updateShadow(now,0);
     if(measureFrames&&renderer)entryPrograms+=countPrograms(renderer.info.programs);
     render();
     if(measureFrames&&renderer)entryPrograms+=countPrograms(renderer.info.programs);
@@ -1646,15 +1646,13 @@ async function boot({
   let shadowLastAt=-Infinity, shadowFrames=Infinity, lastTurnRate=0;
   function updateShadow(now,turnRate=0) {
     if(!sun)return;
-    const preset=typeof quality==='string'&&QUALITY_PRESETS[quality]
-      ?quality
-      :(Object.entries(QUALITY_PRESETS).find(([,p])=>p===config)?.[0]??'high');
-    if(shadowDue({sinceLastMs:now-shadowLastAt,turnRate,preset,framesSince:shadowFrames})){
+    const framesSince=shadowFrames+1;
+    if(shadowDue({sinceLastMs:now-shadowLastAt,turnRate,preset:quality,framesSince})){
       sun.shadow.needsUpdate=true;
       shadowLastAt=now;
       shadowFrames=0;
     }else{
-      shadowFrames++;
+      shadowFrames=framesSince;
     }
   }
   function baseFov() {
@@ -1662,29 +1660,22 @@ async function boot({
   }
   function shownFovFor(zoom,blend) {
     const fov=gameplayFov(zoom,blend,baseFov());
-    if(Number.isFinite(camera?.fov)&&Math.abs(camera.fov-fov)<=.025)return camera.fov;
-    return fov;
+    return Math.abs(camera.fov-fov)<=.025?camera.fov:fov;
   }
   function stepAimFov(dt,targetAim=aim) {
     aiming=damp(aiming,targetAim&&player.alive?1:0,15,dt);
     if(targetAim&&player.alive)zoomWeapon=weapon;
     const fov=gameplayFov(zoomWeapon,aiming,baseFov());
-    if(Number.isFinite(camera?.fov)&&Math.abs(camera.fov-fov)>.025){
-      camera.fov=fov;
-      camera.updateProjectionMatrix?.();
-    }
+    if(Math.abs(camera.fov-fov)>.025){camera.fov=fov;camera.updateProjectionMatrix();}
   }
   function mouseScale(state) {
-    const blend=state?.aiming??aiming;
-    const zoom=state?.zoomWeapon??zoomWeapon;
-    const fov=state?.fov??(Number.isFinite(camera?.fov)?camera.fov:undefined);
     return lookScale({
       sensitivity:ui.settings.sensitivity,
       adsSensitivity:ui.settings.adsSensitivity,
-      aiming:blend,
-      fov,
+      aiming:state?.aiming??aiming,
+      fov:state?.fov??camera.fov,
       baseFov:baseFov(),
-      zoomWeapon:zoom,
+      zoomWeapon:state?.zoomWeapon??zoomWeapon,
     });
   }
   function applyMouseLook(scale,rawDt) {
@@ -1700,24 +1691,12 @@ async function boot({
   }
   function previewLanAim(rawDt) {
     const p=lanSelf;
-    if(!p)return false;
+    if(!p||p.staged)return false;
     const active=mode==='playing'&&(lanProbe?.active||document.pointerLockElement===surface);
-    const canAct=active&&player.alive&&!session?.latest?.over;
-    const hasArms=Boolean(!p.staged&&p.arms);
-    const predicted=hasArms?predictor.weaponState():p;
-    const curCool=predicted.loadout?.sniper?.cooldown??sniperCooldown;
-    const canPendIdle=Boolean(session?.view?.host&&!p.staged&&typeof predictor?.pendingIdle==='function'
-      &&predictor.pendingIdle(lanControl(true,cameraLook())));
-    return predictLanAim({
-      canAct,staged:p.staged,alive:player.alive,weapon,lanWeapon,aimMouse,
-      aim:weapon==='sniper'?predicted.aim:aim,rezoom:predicted.rezoom??rezoom,
-      equipFor:predicted.equipFor??equipFor,reloadFor:predicted.reloadFor??reloadFor,
-      ammo:predicted.loadout?.[weapon]?.ammo??ammo,reserve:predicted.loadout?.[weapon]?.reserve??reserve,
-      sniperCooldown:curCool,fireTap,aimTap,heavyTap,lanReload,
-      autoRezoom:ui.settings.autoRezoom,stepTime:lanStepTime,rawDt,substep:SUBSTEP,
-      weapons:typeof LAN_WEAPONS==='object'?LAN_WEAPONS:null,hasArms,canPendIdle,
-      inputDue:typeof lanInputDue==='function'?lanInputDue:null,
-    });
+    if(!active||!player.alive||session?.latest?.over)return false;
+    if(!p.arms)return weapon===lanWeapon&&(weapon==='sniper'?p.aim:rifleAim());
+    const preview=predictor.previewAim(lanControl(true,cameraLook()),lanStepTime,rawDt,{host:Boolean(session.view?.host)});
+    return preview.weapon===lanWeapon&&preview.aim;
   }
   let lastVideoLook=-Infinity;
   function moveMouse(dx,dy) {
@@ -1959,7 +1938,7 @@ async function boot({
     if(dt>0||!alive)stepAimFov(dt);
     else {
       const fov=gameplayFov(zoomWeapon,aiming,baseFov());
-      if(Number.isFinite(camera?.fov)&&Math.abs(camera.fov-fov)>.025){camera.fov=fov;camera.updateProjectionMatrix?.();}
+      if(Math.abs(camera.fov-fov)>.025){camera.fov=fov;camera.updateProjectionMatrix();}
     }
     if(alive){
       const {yaw,pitch}=look??cameraLook();
@@ -2074,7 +2053,7 @@ async function boot({
   }
   function simulation(dt,rawDt) {
     duration=Math.max(0,duration-Math.min(.25,rawDt));
-    if(typeof lastTurnRate==='number')lastTurnRate=0;
+    lastTurnRate=0;
     let lookX=0,lookY=0;
     if(player.alive){
       const lockedAtPress=aimTap&&scopeLocked(equipFor,reloadFor,sniperCooldown);
@@ -2088,7 +2067,7 @@ async function boot({
       const scope=weapon==='sniper'?stepSniperScope({aim,rezoom},{aimTap,lockedAtPress,fireTap,ammo,reserve,
         equipFor,reloadFor,cooldown:sniperCooldown,autoRezoom:ui.settings.autoRezoom}):null;
       aim=scope?scope.aiming:rifleAim();
-      if(typeof stepAimFov==='function')stepAimFov(dt);
+      stepAimFov(dt);
       const mouse=mouseScale();
       if(parity)lanProbe.look(rawDt,mouse);
       let yawDelta;
@@ -2351,11 +2330,11 @@ async function boot({
     const canAct=active&&player.alive&&!state?.over;
     const {players:peers,clock,tick:renderTick,mode:sampleMode}=session.sampleRemote(performance.now());
     lanRenderedPeers=peers;lanSampleMode=sampleMode;lanPoseStep=0;lanView=Number.isFinite(clock)?clock:undefined;
-    if(typeof lastTurnRate==='number')lastTurnRate=0;
+    lastTurnRate=0;
     let look,lookX=0,lookY=0;
     if(canAct){
       aim=previewLanAim(rawDt);
-      if(!p.staged&&typeof stepAimFov==='function')stepAimFov(dt,aim);
+      if(!p.staged)stepAimFov(dt,aim);
       const mouse=mouseScale();
       lanProbe?.look(rawDt,mouse);
       ({lookX,lookY}=applyMouseLook(mouse,rawDt));
@@ -2412,7 +2391,7 @@ async function boot({
     if(!p.staged)tickHud(dt);
     if(state?.over)finish();
     fx?.update(dt,camera.position);
-    if(typeof updateShadow==='function')updateShadow(then,lastTurnRate);
+    updateShadow(then,lastTurnRate);
   }
 
   function placed(p,isMenu=false) {
@@ -2493,7 +2472,7 @@ async function boot({
       placed(inspection);if(inspection.weapon&&!inspection.hold)view().update(dt,{});
     }else if(mode==='playing'&&!session){
       simulation(dt,rawDt);
-      if(typeof updateShadow==='function')updateShadow(then,lastTurnRate);
+      updateShadow(then,lastTurnRate);
     }else if((mode==='start'||mode==='results')&&!stream&&shots){
       warmTime+=dt;
       placed(mode==='start'?(district==='harbor'?{x:.1,z:21.14,y:2.18,yaw:-.157,pitch:.095}:shots.vista):shots.quay,true);

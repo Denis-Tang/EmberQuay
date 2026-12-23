@@ -5,6 +5,7 @@ import { runInNewContext } from 'node:vm';
 import { MathUtils } from 'three';
 import { newLanLoadout } from '../src/lan-weapon.js';
 import { createLanShotTimeline } from '../src/lan-shot-timeline.js';
+import { QUALITY_PRESETS, shadowDue } from '../src/render-budget.js';
 
 // Run the actual boot listeners and LAN frame functions without starting the DOM/WebGL app.
 // Only slice at boot's indentation level. Missing entry points must fail the fixture.
@@ -14,6 +15,7 @@ function block(start) {
   assert.ok(start >= 0 && end > start);
   return main.slice(start, end + 4);
 }
+const shadowHelper = main.slice(main.indexOf('  let shadowLastAt='), main.indexOf('  function baseFov('));
 const functions = ['cancelEntry', 'finish', 'clearKillFinishers', 'applyLanState', 'lanEvents', 'lanSimulation']
   .map(name => block(main.indexOf(`  function ${name}(`))).join('\n');
 const listeners = block(main.lastIndexOf('  if(legacy){', main.indexOf('session.onRoomChange(')));
@@ -31,6 +33,7 @@ function fixture() {
   };
   const timeline = createLanShotTimeline(self.id, { own: assert.fail, hurt: assert.fail });
   const { simulate, startRamp } = runInNewContext(`(function () {
+    ${shadowHelper}
     ${functions}
     ${listeners}
     return { simulate: lanSimulation, startRamp(value) { mode='start'; pending='new'; ramp=value; } };
@@ -44,7 +47,8 @@ function fixture() {
     document: { pointerLockElement: null }, surface: {}, sun: { shadow: {} }, guestCameras: null,
     fx: { update: noop, clearKillFinishers: noop }, camera: { position: {} },
     remote: { update: noop }, warmScene: { resume: noop }, syncLanWeapon: noop, inputsOff: noop, tickHud: noop, poseCamera: noop,
-    rankRows: () => [], returnToLan: noop, performance, clamp: MathUtils.clamp, seq: 1, config: { tick: 2 },
+    rankRows: () => [], returnToLan: noop, performance, clamp: MathUtils.clamp, seq: 1, then: 0,
+    quality: 'high', config: QUALITY_PRESETS.high, shadowDue,
   });
   simulate(1 / 60, 1 / 60); // Queues tick 9 behind the rendered tick 8.
   return { session, timeline, simulate, self, startRamp };

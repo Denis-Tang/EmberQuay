@@ -11,7 +11,7 @@ import {LAN_WEAPONS, PITCH_LIMIT, SUBSTEP} from '../src/lan-movement.js';
 import {eyeHeight, JUMP_SPEED, stepPlayer} from '../src/player-collision.js';
 import {advanceFootstep, stepSurface} from '../src/footsteps.js';
 import {QUALITY_PRESETS, shadowDue} from '../src/render-budget.js';
-import {CS_RADIANS_PER_COUNT, DEFAULT_FOV, gameplayFov, lookScale, predictLanAim, scopeLocked, SCOPE_VISIBLE_AT, stepSniperScope} from '../src/sniper-scope.js';
+import {CS_RADIANS_PER_COUNT, DEFAULT_FOV, gameplayFov, lookScale, scopeLocked, SCOPE_VISIBLE_AT, stepSniperScope} from '../src/sniper-scope.js';
 import {createEquipMotion, createViewmodel} from '../src/viewmodel.js';
 
 // Execute the actual browser frame functions, as the LAN prediction tests do.
@@ -22,7 +22,7 @@ const main = source('main.js').replaceAll('\r\n', '\n');
 const production = new Script('"use strict";\n'+[
   ...main.match(/^  const (?:rifleAim)=.+;/gm),
   main.match(/^  surface\.addEventListener\('webglcontextlost'[^]*?^  }\);([^]*?)^  document\.addEventListener\('mousemove'/m)[1],
-  ...['move', 'localStep', 'cameraLook', 'poseCamera', 'decayRecoil', 'simulation', 'lanSimulation']
+  ...['move', 'localStep', 'cameraLook', 'poseCamera', 'decayRecoil', 'lanControl', 'simulation', 'lanSimulation']
     .map(name => fn(main, name)),
 ].join('\n'));
 const guestDraw = new Script('"use strict";\n'+fn(source('lan-cameras.js'), 'draw'));
@@ -45,12 +45,12 @@ function game({lan = false, weapon = 'rifle', sensitivity = 1, model, map = worl
   const self = {...player, vx: 0, vz: 0, grounded: true, ack: 0, deaths: 0};
   const g = {
     player, map, weapon, primary: weapon === 'knife' ? 'rifle' : weapon, camera: camera(),
-    keys, held: key => keys.has(key), ui: {settings: {sensitivity}},
+    keys, held: key => keys.has(key), ui: {settings: {sensitivity}, styles: {hand: 'shadow'}},
     maxAng: PITCH_LIMIT, TAU: 2*Math.PI, clamp, damp, SUBSTEP, performance, advanceFootstep, stepSurface, lanFootsteps:{update:noop},
     JUMP_SPEED, stepPlayer, eyeHeight, LAN_WEAPONS, QUALITY_PRESETS, shadowDue,
-    CS_RADIANS_PER_COUNT, DEFAULT_FOV, gameplayFov, lookScale, predictLanAim, scopeLocked, stepSniperScope,
+    CS_RADIANS_PER_COUNT, DEFAULT_FOV, gameplayFov, lookScale, scopeLocked, stepSniperScope,
     guns: {rifle: {capacity: 30, reload: 1.2}, sniper: {capacity: 5, reload: 2}},
-    duration: 300, elapsed: 0, then: 0, mode: 'playing', WIN_SCORE: 30,
+    duration: 300, elapsed: 0, then: 0, mode: 'playing', quality: 'high', WIN_SCORE: 30,
     grounded: true, sprint: false, aim: false, aiming: 0, aimTap: false, aimMouse: false, rezoom: false,
     xKick: 0, yKick: 0, aimWobble: 0, zoomWeapon: weapon, mouseX: 0, mouseY: 0,
     moveX: 0, moveZ: 0, dy: 0, stepDist: 0, burst: 0, parity: false, lanProbe: null,

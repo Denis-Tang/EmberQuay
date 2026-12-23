@@ -15,7 +15,7 @@ import { createLanShotTimeline } from '../src/lan-shot-timeline.js';
 import { createLanShotPresentation } from '../src/weapon-presentation.js';
 import { advanceFootstep, createLanFootsteps, impactSpatial, stepSurface, stepSpatial, shotSpatial } from '../src/footsteps.js';
 import { QUALITY_PRESETS, shadowDue } from '../src/render-budget.js';
-import { CS_RADIANS_PER_COUNT, DEFAULT_FOV, gameplayFov, lookScale, predictLanAim, scopeLocked, stepSniperScope } from '../src/sniper-scope.js';
+import { CS_RADIANS_PER_COUNT, DEFAULT_FOV, gameplayFov, lookScale, scopeLocked, stepSniperScope } from '../src/sniper-scope.js';
 
 const tickMs = 1000/30, frames = 10/SUBSTEP, inputDelay = 4, lostSeq = 24;
 const idle = Object.fromEntries(BUTTONS.map(key => [key, false]));
@@ -231,14 +231,14 @@ function lanGame(server, predictor) {
     lanShotTimeline: createLanShotTimeline(session.id, {own: assert.fail, hurt: assert.fail}),
     lanShots: createLanShotPresentation({predicted: assert.fail, fallback: assert.fail, hit: assert.fail, wall: assert.fail}),
     performance, LAN_WEAPONS, SUBSTEP, lanInputDue, advanceFootstep, impactSpatial, stepSurface, stepSpatial, shotSpatial, district:'harbor',
-    QUALITY_PRESETS, shadowDue, CS_RADIANS_PER_COUNT, DEFAULT_FOV, gameplayFov, lookScale, predictLanAim, scopeLocked, stepSniperScope,
+    QUALITY_PRESETS, shadowDue, CS_RADIANS_PER_COUNT, DEFAULT_FOV, gameplayFov, lookScale, scopeLocked, stepSniperScope,
     map: {blocks:[],raycast:()=>Infinity}, TAU: 2*Math.PI, maxAng: 1.5, clamp: (x, a, b) => Math.min(b, Math.max(a, x)),
     damp: (a, b, rate, dt) => b+(a-b)*Math.exp(-rate*dt), held: key => keys.has(key), rifleAim: () => false,
     lanNames: new Map(), lanCorrection: new Vector3(), then: 0, lanStepTime: 0, lanWeapon: 'rifle', weapon: 'rifle', zoomWeapon: 'rifle', mode: 'playing',
     ui: {setCrosshair: noop, startOnboarding: noop, settings: {sensitivity: 1}, styles: {hand: 'shadow', rifle: 'tactical', pistol: 'luminous'}},
     audio: {step: noop, startRound: noop, impact: noop, death: noop, enemyShot: noop}, equipment: {reset: noop, update: noop},
-    remote: {update: noop}, fx: {update: noop}, camera: {position: new Vector3()},
-    poseCamera: noop, lanEvents: noop, tickHud: noop, config: {tick: 2},
+    remote: {update: noop}, fx: {update: noop}, camera: {position: new Vector3(), fov: 65, updateProjectionMatrix: noop},
+    poseCamera: noop, lanEvents: noop, tickHud: noop, quality: 'high', config: QUALITY_PRESETS.high,
     seq: 1, confirmedUntil: 0, lanFrame: null, lanSelf: null, lanPeers: [], lanRenderedPeers: [], lanView: undefined, lanSampleMode: undefined, lanPoseStep: 0,
     primary: 'rifle', previousSlot: 'knife', grounded: true, duration: 60, moveX: 0, moveZ: 0, aim: false, sprint: false, avatarClock: 0,
     killStreak: 0, ammo: 0, reserve: 0, reloadFor: 0, equipFor: 0, respawnFor: 0, hudClock: 0, elapsed: 0,
@@ -274,7 +274,7 @@ function stagedGame() {
     reset(self) { resets.push(self.z); predictor.reset(self); },
     reconcile(self) { const delta = predictor.reconcile(self); corrections.push(delta.dz); return delta; },
   });
-  game.camera = {position: new Vector3(1, 2, 3), rotation: new Vector3()};
+  game.camera = {position: new Vector3(1, 2, 3), rotation: new Vector3(), fov: 65, updateProjectionMatrix: () => {}};
   game.eyeHeight = () => 1.6;
   game.ui.screen = game.ui.notice = game.audio.spawn = game.syncHud = () => {};
   game.mode = 'start';

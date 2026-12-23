@@ -73,6 +73,45 @@ export function createLanPredictor(world) {
     return action;
   }
 
+  // Read-only preview of this frame's post-substep aim and weapon state, reusing the
+  // exact movement and weapon rules without mutating predictor state or emitting shots.
+  function previewAim(control, stepTime, rawDt, { host = false } = {}) {
+    if (!state.alive || !control?.active) return { aim: false, weapon: state.weapon };
+    if (!predictWeapons) {
+      const aim = state.weapon === 'sniper'
+        ? Boolean(state.aim)
+        : Boolean(control.aim && (state.weapon === 'rifle' || state.weapon === 'pistol') && !state.equipFor && !state.reloadFor);
+      return { aim, weapon: state.weapon };
+    }
+    const copy = {
+      ...state,
+      slash: state.slash ? { ...state.slash } : null,
+      loadout: Object.fromEntries(Object.entries(state.loadout).map(([weapon, mag]) => [weapon, { ...mag }])),
+    };
+    let prev = previousControl;
+    let acc = Math.min(stepTime + rawDt, 6 * SUBSTEP);
+    let next = { ...control };
+    let seq = copy.shotSeq ?? 0;
+    let first = true;
+    while (true) {
+      if (first && host && acc > SUBSTEP / 2 && pendingIdle(next)) break;
+      first = false;
+      const weaponEdge = Boolean(next.fireTap || next.aimTap || next.heavy || next.reload || copy.weapon !== next.weapon);
+      if (!lanInputDue(acc, weaponEdge)) break;
+      acc -= SUBSTEP;
+      const edges = inputEdges(prev, next);
+      const start = { yaw: copy.yaw, pitch: copy.pitch };
+      const scope = stepMovement(world, copy, SUBSTEP, next, edges);
+      stepLanWeapon(copy, SUBSTEP, next, edges, ++seq, scope, start);
+      prev = next;
+      next = { ...next, fireTap: false, aimTap: false, heavy: false, jump: false, reload: false };
+    }
+    const aim = copy.weapon === 'sniper'
+      ? Boolean(copy.aim)
+      : Boolean(control.aim && (copy.weapon === 'rifle' || copy.weapon === 'pistol') && !copy.equipFor && !copy.reloadFor);
+    return { aim, weapon: copy.weapon };
+  }
+
   // The press can borrow a tick. Anchor the render clock to that frame, not
   // to the next send. Preview only the next ordinal on a private weapon copy.
   function previewHeld(now, look) {
@@ -146,5 +185,5 @@ export function createLanPredictor(world) {
       step: Math.hypot(state.x-before.x, state.z-before.z)};
   }
 
-  return {reset, advance, previewHeld, pendingHeld, pendingIdle, reconcile, sample, weaponState: () => state};
+  return {reset, advance, previewAim, previewHeld, pendingHeld, pendingIdle, reconcile, sample, weaponState: () => state};
 }

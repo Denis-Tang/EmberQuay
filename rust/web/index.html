@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>余烬港 · Ember Quay (Rust Web 2K Ultra-Light)</title>
+  <style>
+    html, body {
+      margin: 0; padding: 0; width: 100%; height: 100%;
+      overflow: hidden; background: #080c12; color: #e6f0fa;
+      font-family: system-ui, -apple-system, sans-serif;
+    }
+    #eq-canvas {
+      display: block; width: 100vw; height: 100vh; cursor: crosshair;
+    }
+    #status {
+      position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%);
+      padding: 18px 28px; background: rgba(10, 15, 24, 0.9);
+      border: 1px solid rgba(72, 214, 250, 0.5); border-radius: 10px;
+      font-size: 15px; letter-spacing: 0.04em;
+    }
+  </style>
+</head>
+<body>
+  <canvas id="eq-canvas"></canvas>
+  <div id="status">Loading Ember Quay Rust WASM (WebGPU / WebGL2)...</div>
+  <script type="module">
+    import init, { start_web_game } from './pkg/ember_quay_web.js';
+
+    const params = new URLSearchParams(location.search);
+    const map = params.get('map') || 'arcade';
+    const ws = params.get('ws') || (location.port === '4174' ? `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws` : '');
+
+    const status = document.getElementById('status');
+    try {
+      await init();
+      status.remove();
+      start_web_game('eq-canvas', map, ws || undefined);
+    } catch (err) {
+      status.textContent = `Web startup failed: ${err?.message || err}`;
+      console.error(err);
+    }
+  </script>
+</body>
+</html>

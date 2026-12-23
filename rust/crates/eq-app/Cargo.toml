@@ -1,0 +1,51 @@
+[package]
+name = "eq-app"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+name = "ember_quay_web"
+crate-type = ["cdylib", "rlib"]
+path = "src/lib.rs"
+
+[[bin]]
+name = "ember-quay-rs"
+path = "src/main.rs"
+
+[features]
+default = ["native-audio"]
+native-audio = ["eq-audio/native-output"]
+
+[dependencies]
+eq-assets = { path = "../eq-assets" }
+eq-audio = { path = "../eq-audio" }
+eq-core = { path = "../eq-core" }
+eq-render = { path = "../eq-render" }
+glam.workspace = true
+log.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+wgpu.workspace = true
+winit.workspace = true
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+eq-server = { path = "../eq-server" }
+pollster.workspace = true
+tungstenite.workspace = true
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+console_error_panic_hook = "0.1"
+wasm-bindgen = "0.2"
+wasm-bindgen-futures = "0.4"
+wgpu = { version = "24", features = ["webgl"] }
+web-sys = { version = "0.3", features = [
+    "Document",
+    "Element",
+    "HtmlCanvasElement",
+    "Location",
+    "MessageEvent",
+    "Performance",
+    "WebSocket",
+    "Window",
+] }

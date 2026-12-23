@@ -1,0 +1,186 @@
+name: Rust Dev Preview Release (Second Preview Channel)
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Dev preview semver version (must match x.y.z-dev.n, e.g. 1.5.0-dev.1)'
+        required: true
+        default: '1.5.0-dev.1'
+        type: string
+      notes:
+        description: 'Optional extra changelog note for this dev preview build'
+        required: false
+        default: ''
+        type: string
+      dry_run:
+        description: 'Rehearsal mode: build, test, and run 2K smoke without publishing a GitHub Release'
+        required: false
+        default: true
+        type: boolean
+
+permissions:
+  contents: read
+
+env:
+  DEV_VERSION: ${{ inputs.version }}
+  DEV_DRY_RUN: ${{ inputs.dry_run }}
+
+concurrency:
+  group: rust-dev-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  verify-and-wasm:
+    name: Test, 2K Smoke & WASM Web Bundle
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Validate dev version format
+        run: |
+          if [[ ! "$DEV_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+-dev\.[0-9]+$ ]]; then
+            echo "Invalid dev version '$DEV_VERSION'. Expected format like 1.5.0-dev.1"
+            exit 1
+          fi
+
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Install Linux audio/window dev libs and Mesa Lavapipe Vulkan
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq mesa-vulkan-drivers libasound2-dev libx11-dev libxcursor-dev libxi-dev libxrandr-dev libxkbcommon-dev libwayland-dev pkg-config
+
+      - name: Setup Rust stable + wasm32 target
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+
+      - name: Run full Rust unit & LAN E2E tests
+        run: cargo test --manifest-path rust/Cargo.toml --workspace
+
+      - name: Build release binary and run silent 2K (2560x1440) smoke across all 6 maps
+        run: |
+          cargo build --manifest-path rust/Cargo.toml --release -p eq-app --bin ember-quay-rs
+          ./rust/target/release/ember-quay-rs --smoke --out=.cache/ci-rust-smoke --size=2560x1440
+
+      - name: Build Rust WASM browser client (WebGPU / WebGL2)
+        run: |
+          cargo install wasm-bindgen-cli --locked
+          cargo build --manifest-path rust/Cargo.toml --profile wasm-release --target wasm32-unknown-unknown -p eq-app --lib --no-default-features
+          wasm-bindgen --target web --no-typescript --out-dir rust/web/pkg rust/target/wasm32-unknown-unknown/wasm-release/ember_quay_web.wasm
+          mkdir -p release/rust-dev
+          (cd rust/web && zip -r ../../release/rust-dev/EmberQuay-Dev-${DEV_VERSION}-web.zip index.html pkg)
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rust-dev-web-${{ github.run_attempt }}
+          path: |
+            release/rust-dev/EmberQuay-Dev-${{ inputs.version }}-web.zip
+            .cache/ci-rust-smoke/smoke-report.json
+
+  build-windows:
+    name: Build Windows x64 Native Ultra-Light Binaries
+    needs: verify-and-wasm
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: rust-dev-web-${{ github.run_attempt }}
+          path: release/rust-dev
+
+      - name: Build release Windows binaries (Desktop + Dedicated Server)
+        shell: pwsh
+        run: |
+          cargo build --manifest-path rust/Cargo.toml --release -p eq-app --bin ember-quay-rs
+          cargo build --manifest-path rust/Cargo.toml --release -p eq-server --bin ember-quay-server
+
+      - name: Package portable Windows x64 Dev Preview bundle
+        shell: pwsh
+        run: |
+          $ver = $env:DEV_VERSION
+          $stage = "release/rust-dev/stage"
+          New-Item -ItemType Directory -Force -Path "$stage/web" | Out-Null
+          Copy-Item "rust/target/release/ember-quay-rs.exe" "$stage/EmberQuay-Dev.exe"
+          Copy-Item "rust/target/release/ember-quay-server.exe" "$stage/EmberQuay-Dev-Server.exe"
+          Expand-Archive -Path "release/rust-dev/EmberQuay-Dev-$ver-web.zip" -DestinationPath "$stage/web" -Force
+          Compress-Archive -Path "$stage/*" -DestinationPath "release/rust-dev/EmberQuay-Dev-$ver-win-x64.zip" -Force
+          Copy-Item "rust/target/release/ember-quay-server.exe" "release/rust-dev/EmberQuay-Dev-Server-$ver-win-x64.exe"
+
+          $winZip = "release/rust-dev/EmberQuay-Dev-$ver-win-x64.zip"
+          $webZip = "release/rust-dev/EmberQuay-Dev-$ver-web.zip"
+          $srvExe = "release/rust-dev/EmberQuay-Dev-Server-$ver-win-x64.exe"
+          $hWin = (Get-FileHash $winZip -Algorithm SHA256).Hash.ToLower()
+          $hWeb = (Get-FileHash $webZip -Algorithm SHA256).Hash.ToLower()
+          $hSrv = (Get-FileHash $srvExe -Algorithm SHA256).Hash.ToLower()
+          $sizeMB = [Math]::Round((Get-Item $winZip).Length / 1MB, 2)
+
+          @"
+          ## 余烬港 Rust 超轻开发服 $ver（第二体验服 · 办公本 2K 专版）
+
+          完全独立于正式版与主体验服（\`v*-preview.*\`），用于测试全新的 Rust + wgpu 原生 2K 渲染与 WASM 网页双端架构。
+
+          ### 核心特性
+          - **极致轻量化**：脱离 Electron/Chromium，Windows 绿色包仅约 **$sizeMB MB**（含全部 6 张离线烘焙地图 + 内置网页端）。
+          - **办公本原生 2K 流畅**：单 Pass 前向渲染 + 离线烘焙软阴影与 AO + 10× 几何瘦身（余烬港 103 万面 → 10 万面，视锥剔除后可见 3–5 万面）。
+          - **双端无缝局域网联机**：房主按 \`H\` 开启内置 60 Hz 服务器后，朋友既可下载十几 MB 的原生客户端直连 \`ws://<IP>:4174/ws\`，也可直接用浏览器打开 \`http://<IP>:4174/\` 免安装游玩同一对局。
+
+          ### 下载产物
+          - \`EmberQuay-Dev-$ver-win-x64.zip\`（推荐，解压即玩，内置开房服务与网页端）
+          - \`EmberQuay-Dev-$ver-web.zip\`（纯浏览器 WASM WebGPU/WebGL2 静态包）
+          - \`EmberQuay-Dev-Server-$ver-win-x64.exe\`（独立无头 60 Hz 局域网服务端）
+
+          ### SHA-256
+          \`\`\`text
+          $hWin  EmberQuay-Dev-$ver-win-x64.zip
+          $hWeb  EmberQuay-Dev-$ver-web.zip
+          $hSrv  EmberQuay-Dev-Server-$ver-win-x64.exe
+          \`\`\`
+          "@ | Set-Content -Path "release/rust-dev/RELEASE_NOTES.md" -Encoding UTF8
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rust-dev-bundle-${{ github.run_attempt }}
+          path: |
+            release/rust-dev/EmberQuay-Dev-${{ inputs.version }}-win-x64.zip
+            release/rust-dev/EmberQuay-Dev-${{ inputs.version }}-web.zip
+            release/rust-dev/EmberQuay-Dev-Server-${{ inputs.version }}-win-x64.exe
+            release/rust-dev/RELEASE_NOTES.md
+
+  publish:
+    name: Publish Rust Dev Pre-release
+    needs: [verify-and-wasm, build-windows]
+    if: ${{ !cancelled() && !inputs.dry_run && needs.verify-and-wasm.result == 'success' && needs.build-windows.result == 'success' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: rust-dev-bundle-${{ github.run_attempt }}
+          path: release/rust-dev
+
+      - name: Create isolated GitHub Dev Pre-release (v*-dev.*)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          ver="$DEV_VERSION"
+          gh release create "v$ver" \
+            "release/rust-dev/EmberQuay-Dev-$ver-win-x64.zip" \
+            "release/rust-dev/EmberQuay-Dev-$ver-web.zip" \
+            "release/rust-dev/EmberQuay-Dev-Server-$ver-win-x64.exe" \
+            --target "${{ github.sha }}" \
+            --prerelease \
+            --title "Ember Quay Rust 开发服 $ver" \
+            --notes-file "release/rust-dev/RELEASE_NOTES.md"

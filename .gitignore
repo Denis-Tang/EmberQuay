@@ -19,3 +19,8 @@ room-settings.json.corrupt-*
 # Capture results may include device, network and input metadata.
 /verification/*
 !/verification/*.md
+
+# Rust build artifacts (isolated Rust engine)
+rust/target/
+rust/web/pkg/
+

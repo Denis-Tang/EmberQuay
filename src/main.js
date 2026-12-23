@@ -643,7 +643,8 @@ async function boot({
       onActorVisual:(actor,kind,team)=>{
         actor.model?.setInfected?.(kind==='infected',team);
       },
-      onNotice:text=>{if(text)ui.notice(text);},
+      onNotice:text=>{if(text)ui.notice(text,clamp(1400+text.length*(isEnglish()?45:110),2200,5000));},
+      onTelegraph:cueTelegraph,
       onOffer:cmd=>{
         inputsOff();
         modeHud?.showOffer(cmd);
@@ -1643,6 +1644,18 @@ async function boot({
     for(let i=0;i<bots.actors.length;i++){const a=bots.actors[i];rows[i+1].kills=a.kills;rows[i+1].deaths=a.deaths;}
     return rows;
   }
+  // 大厅界面切换语言时会先重画结算页，这里再补上玩法自己的标题和栏目。
+  onLocaleChange(()=>{
+    if(mode==='results'&&modeHost?.result&&!activeMode?.useLegacyHud)modeHud?.applyResultsPanel(root,modeResultView());
+  });
+  function modeResultView(){
+    const hud=modeHost.hud();
+    return buildModeResultView(modeHost.result,{
+      actors:[player,...(bots?.actors??[])],
+      hudRanks:hud?.ranks??[],
+      hudLines:hud?.lines??[],
+    });
+  }
   function finish() {
     if(session?(mode==='results'||mode==='error'):mode!=='playing')return;
     ui.clearOnboarding();
@@ -1654,10 +1667,7 @@ async function boot({
     mode='results';inputsOff();cancelEntry();
     warmScene?.resume();
     if(!session&&activeMode&&!activeMode.useLegacyHud&&modeHost?.result){
-      const view=buildModeResultView(modeHost.result,{
-        actors:[player,...(bots?.actors??[])],
-        hudRanks:modeHost.hud()?.ranks??[],
-      });
+      const view=modeResultView();
       ui.screen('results',{
         rows:view.ranks.map(r=>({name:r.name,isPlayer:r.isPlayer,kills:r.score,deaths:r.deaths})),
         rank:view.rankText,
@@ -2081,6 +2091,17 @@ async function boot({
     const path=stepSpatial(player,actor,map);
     if(path && path.routes?.length!==0)audio.enemyStep(path.distance,path.pan,speed,{...path,id:actor.id,surface:stepSurface(map,actor),contact});
   }
+  let spawnCueAt=-Infinity;
+  function cueTelegraph({kind,x,y,z}) {
+    if(mode!=='playing'||!player?.alive)return;
+    if(kind==='spawn'){
+      // 同一波同时出场只响一次。
+      if(Math.abs(elapsed-spawnCueAt)<.12)return;
+      spawnCueAt=elapsed;
+    }
+    const dx=x-player.x,dz=z-player.z,flat=Math.hypot(dx,dz)||1;
+    audio.telegraph(Math.hypot(flat,y-player.y),(dx*Math.cos(player.yaw)-dz*Math.sin(player.yaw))/flat,kind);
+  }
   function localStep(actor,moved,dt,contact,origin=actor) {
     const step=advanceFootstep(stepDist,moved,dt,actor,true);
     stepDist=contact?0:step.travel;
@@ -2173,13 +2194,18 @@ async function boot({
       onKill({victim:player,killer:attacker,head:false,weapon:hitWeapon});syncHud();
     }
   }
+  // 玩法管复活时按玩法的计时显示；null 表示本回合不再复活。
+  function modeRespawnFor(){
+    if(player.alive||!modeHost||modeHost.rules()?.autoRespawn!==false)return respawnFor;
+    return modeHost.hud()?.respawn??null;
+  }
   function syncHud() {
     if(!player||!match)return;
     displayedKills=player.kills;
     const rows=rankRows();
     if(mode==='playing'&&!lanSelf?.staged)audio.progress(district,duration,rows,weapon,aim,player.alive);
     ui.update({hp:player.hp,weapon,primary,scoped:scoped(),equipping:equipFor>0,ammo,reserve,kills:player.kills,deaths:player.deaths,time:duration,fps:stream?.fps??fps,reloading:reloadFor>0,
-      dead:!player.alive,respawn:respawnFor,spread:4+(aim?1:Math.hypot(moveX,moveZ)*1.10)+burst*.36+(grounded?0:6),
+      dead:!player.alive,respawn:modeRespawnFor(),spread:4+(aim?1:Math.hypot(moveX,moveZ)*1.10)+burst*.36+(grounded?0:6),
       crouched:player.crouch>0,videoHeight:stream?.video.videoHeight,
       sniperCharge:clamp(1-sniperCooldown/SNIPER_CADENCE,0,1),sniperShots,rezoom,elapsed,
       rows,scores:held('scores'),player,enemies:stream?lanRenderedPeers.filter(p=>p.id!==session.id&&!p.staged&&p.connected!==false):remote?.actors??bots?.actors??[],map:match.radar});
@@ -2441,8 +2467,8 @@ async function boot({
     }else{
       aim=sprint=false;
       const autoRespawn=!modeHost||modeHost.rules()?.autoRespawn!==false;
+      respawnFor=Math.max(0,respawnFor-dt);
       if(autoRespawn){
-        respawnFor=Math.max(0,respawnFor-dt);
         if(respawnFor===0){spawn(bots.findSpawn());if(parity)lanProbe.resumeHold();audio.spawn();ui.notice(typeof t==='function'?t('main.respawned'):'已重生');syncHud();}
       }
       poseCamera(dt);

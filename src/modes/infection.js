@@ -669,6 +669,7 @@ export default {
       clock: state.roundRemaining,
       lines,
       ranks,
+      respawn: playerActor?.canRespawn ? playerActor.respawnTimer : null,
     };
   },
 };

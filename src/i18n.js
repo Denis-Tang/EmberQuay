@@ -950,7 +950,7 @@ const MESSAGES = {
     'lobby.mode.deathmatch.line': '5 min free-for-all, first to 30 KOs wins',
     'lobby.mode.infection.title': 'Infection',
     'lobby.mode.infection.line': 'Hold the line and outlast the outbreak',
-    'lobby.mode.arsenal.title': 'Arsenal',
+    'lobby.mode.arsenal.title': 'Arms Race',
     'lobby.mode.arsenal.line': 'Auto-swap guns on KOs, finish with the blade',
     'lobby.resume.title': 'Continue Expedition · Stop {station}',
     'lobby.resume.cta': 'Continue',

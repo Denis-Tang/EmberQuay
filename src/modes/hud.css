@@ -106,7 +106,8 @@
 .eq-mh-ranks {
   position: absolute;
   left: var(--mh-edge);
-  top: clamp(190px, 29vh, 264px);
+  /* 小地图的上边距 + 边长 + 上下两条文字 */
+  top: calc(clamp(14px, 2.8vh, 36px) + clamp(110px, min(12vw, 20vh), 163px) + 66px);
   width: clamp(152px, 14vw, 212px);
   padding: 6px 9px;
   border: 1px solid var(--mh-border);

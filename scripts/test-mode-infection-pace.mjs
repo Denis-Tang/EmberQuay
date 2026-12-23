@@ -6,7 +6,6 @@ import { DISTRICT_IDS, loadDistrict } from '../src/districts.js';
 import { LAN_WEAPONS } from '../src/lan-movement.js';
 import { createModeHost } from '../src/modes/host.js';
 import infection from '../src/modes/infection.js';
-import { modeText } from '../src/modes/strings.js';
 import { loadLanWorld } from '../server/lan-world.mjs';
 
 const SEEDS = [11, 29, 42, 73, 108];
@@ -79,8 +78,6 @@ function runIdleMatch(district, world, defaultSpawn, seed) {
     sniperCooldown: 0,
   };
 
-  const dawnText = modeText('infection.dawn');
-  const overrunText = modeText('infection.overrun');
   const rounds = [];
   let roundTotal = 0;
   let roundCombat = 0;
@@ -136,8 +133,29 @@ function runIdleMatch(district, world, defaultSpawn, seed) {
     ...bots.actors.map((a) => ({ id: a.id, name: a.name })),
   ];
 
+  // 按玩法发出的指令认回合结局；提示文案有多条，会随文案池变化。
+  const tracked = {
+    ...infection,
+    reduce(state, event) {
+      const step = infection.reduce(state, event);
+      for (const { type, key } of step.commands) {
+        if (type !== 'notice' || (key !== 'infection.dawn' && key !== 'infection.overrun')) continue;
+        rounds.push({
+          district,
+          seed,
+          outcome: key === 'infection.dawn' ? 'dawn' : 'overrun',
+          totalSeconds: roundTotal,
+          combatSeconds: roundCombat,
+        });
+        roundTotal = 0;
+        roundCombat = 0;
+      }
+      return step;
+    },
+  };
+
   host = createModeHost({
-    mode: infection,
+    mode: tracked,
     options: {
       seed,
       district,
@@ -167,19 +185,6 @@ function runIdleMatch(district, world, defaultSpawn, seed) {
       if (hp !== undefined) {
         player.maxHp = Math.max(player.maxHp ?? 100, hp);
         player.hp = hp;
-      }
-    },
-    onNotice(text) {
-      if (text === dawnText || text === overrunText) {
-        rounds.push({
-          district,
-          seed,
-          outcome: text === dawnText ? 'dawn' : 'overrun',
-          totalSeconds: roundTotal,
-          combatSeconds: roundCombat,
-        });
-        roundTotal = 0;
-        roundCombat = 0;
       }
     },
   });

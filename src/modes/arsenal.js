@@ -301,6 +301,7 @@ export default {
     return {
       title: { zh: '军备竞赛', en: 'Arms Race' },
       clock: state.remaining,
+      respawn: player?.respawnIn ?? null,
       lines: [
         { label: { zh: '台阶', en: 'Stage' }, value: `${stageIdx + 1}/${STAGES.length}` },
         { label: { zh: '武器', en: 'Weapon' }, value: stageDef.label },

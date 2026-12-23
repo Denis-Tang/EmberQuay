@@ -1795,6 +1795,11 @@ export function createUI(root, {
     const picker = resPanel.querySelector('[data-eq="district"]');
     if (picker) picker.hidden = isGuest;
     setText(named('results-map-label'), localizedDistrict(currentDistrict).name);
+    // 其他玩法会改写标题和三栏文字，每次都从默认写起，避免带到下一局。
+    named('results-title').innerHTML = `${esc(t('results.title'))}<span>.</span>`;
+    setText(named('res-rank-lbl'), t('hud.colRank'));
+    setText(named('res-kills-lbl'), t('hud.colKills'));
+    setText(named('res-deaths-lbl'), t('hud.colDeaths'));
 
     const ranked = rankedRows(details.rows ?? lastState?.rows ?? []);
     const index = ranked.findIndex((row) => row.isPlayer);
@@ -2958,7 +2963,7 @@ export function createUI(root, {
     setText(deaths, state.deaths ?? 0);
     const rate = Math.round(state.fps ?? 0);
     setText(fps, state.videoHeight ? `${state.videoHeight}p · ${rate}` : rate);
-    respawn.hidden = !state.dead || showBoard;
+    respawn.hidden = !state.dead || showBoard || state.respawn === null;
     if (state.dead) setText(respawnTime, Math.max(0, state.respawn ?? 0).toFixed(1));
     if (showBoard) paintBoard(state.rows);
     if (now - radarTime > 80) {
@@ -3063,11 +3068,11 @@ export function createUI(root, {
     });
   }
 
-  function notice(text) {
+  function notice(text, ms = 2200) {
     setText(callout, text);
     callout.hidden = !text;
     clearTimeout(noticeTimeout);
-    if (text) noticeTimeout = window.setTimeout(() => { callout.hidden = true; }, 2200);
+    if (text) noticeTimeout = window.setTimeout(() => { callout.hidden = true; }, ms);
   }
 
   async function warmHud(radarState, frames = 3) {

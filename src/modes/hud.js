@@ -52,7 +52,7 @@ export function formatHudView(data, locale) {
   return { title, clock, lines, ranks };
 }
 
-export function buildModeResultView(result, { actors = [], hudRanks = [], locale } = {}) {
+export function buildModeResultView(result, { actors = [], hudRanks = [], hudLines = [], locale } = {}) {
   const safeResult = result && typeof result === 'object' ? result : { winner: null, ranks: [] };
   const nameMap = new Map();
   const deathMap = new Map();
@@ -95,6 +95,9 @@ export function buildModeResultView(result, { actors = [], hudRanks = [], locale
       : modeText('result.loss', null, locale));
   const rankText = playerIndex >= 0 ? `${playerIndex + 1} / ${ranks.length}` : '—';
   const marks = Number.isFinite(safeResult.marks) ? safeResult.marks : null;
+  // 只有玩家自己的玩法没有名次可比，改为显示第一行进度。
+  const solo = ranks.length === 1 && playerIndex === 0;
+  const progress = solo ? formatHudView({ lines: hudLines.slice(0, 1) }, locale).lines[0] ?? null : null;
 
   return {
     winner,
@@ -105,6 +108,8 @@ export function buildModeResultView(result, { actors = [], hudRanks = [], locale
     playerDeaths: playerRow?.deaths ?? (deathMap.get('player') ?? 0),
     marks,
     ranks,
+    solo,
+    progress,
   };
 }
 
@@ -201,7 +206,8 @@ export function createModeHud(container, { onChoose = () => {}, doc = globalThis
     linesEl.hidden = lines.length === 0;
   }
 
-  function renderRanks(ranks) {
+  function renderRanks(rows) {
+    const ranks = rows.length > 1 ? rows : [];
     ranksEl.replaceChildren();
     for (const row of compactRanks(ranks)) {
       const el = doc.createElement('div');
@@ -351,9 +357,11 @@ export function createModeHud(container, { onChoose = () => {}, doc = globalThis
     const titleNode = panel.querySelector?.('[data-eq="results-title"]');
     if (titleNode) titleNode.textContent = view.outcomeTitle;
     const rankNode = panel.querySelector?.('[data-eq="rank"]');
-    if (rankNode) rankNode.textContent = view.rankText;
+    if (rankNode) rankNode.textContent = view.progress?.value ?? view.rankText;
+    const rankLbl = panel.querySelector?.('[data-eq="res-rank-lbl"]');
+    if (rankLbl) rankLbl.textContent = view.progress?.label ?? modeText('hud.rank');
     const scoreLbl = panel.querySelector?.('[data-eq="res-kills-lbl"]');
-    if (scoreLbl) scoreLbl.textContent = modeText('hud.score');
+    if (scoreLbl) scoreLbl.textContent = modeText(view.solo ? 'result.kills' : 'hud.score');
     const scoreNode = panel.querySelector?.('[data-eq="result-kills"]');
     if (scoreNode) scoreNode.textContent = String(view.playerScore);
     const deathLbl = panel.querySelector?.('[data-eq="res-deaths-lbl"]');
@@ -365,10 +373,12 @@ export function createModeHud(container, { onChoose = () => {}, doc = globalThis
       deathNode.textContent = String(view.playerDeaths);
     }
 
+    const picker = panel.querySelector?.('[data-eq="district"]');
+    if (picker && view.solo) picker.hidden = true;
     const boardHost = panel.querySelector?.('[data-eq="results-board"]');
     if (boardHost) {
       boardHost.replaceChildren();
-      if (view.ranks.length > 0) {
+      if (!view.solo && view.ranks.length > 0) {
         const table = doc.createElement('table');
         table.className = 'eq-res-table';
         const thead = doc.createElement('thead');

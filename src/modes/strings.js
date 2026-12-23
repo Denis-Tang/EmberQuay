@@ -1,3 +1,4 @@
+import { isDistrict, localizedDistrict } from '../districts.js';
 import { displayActorName, getLocale, isEnglish } from '../i18n.js';
 
 export const MODE_STRINGS = Object.freeze({
@@ -11,6 +12,13 @@ export const MODE_STRINGS = Object.freeze({
     'hud.offer.perk': '选择强化',
     'hud.offer.route': '选择下一站',
     'hud.offer.default': '做出选择',
+    'reward.core': '核心强化',
+    'reward.marks': '印记补给',
+    'result.win': '胜利',
+    'result.loss': '败北',
+    'result.draw': '对局结束',
+    'result.marks': '获得印记',
+    'mode.loadMapFailed': '切换地图失败，已返回大厅。',
   }),
   en: Object.freeze({
     'mode.deathmatch.title': 'Deathmatch',
@@ -22,6 +30,13 @@ export const MODE_STRINGS = Object.freeze({
     'hud.offer.perk': 'Choose Upgrade',
     'hud.offer.route': 'Choose Next Stop',
     'hud.offer.default': 'Make a Choice',
+    'reward.core': 'Core Upgrade',
+    'reward.marks': 'Marks Bonus',
+    'result.win': 'Victory',
+    'result.loss': 'Defeat',
+    'result.draw': 'Match Over',
+    'result.marks': 'Marks Earned',
+    'mode.loadMapFailed': 'Failed to load the next map. Returned to lobby.',
   }),
 });
 
@@ -31,6 +46,11 @@ export function registerModeStrings(entries) {
   if (!entries || typeof entries !== 'object') return;
   if (entries.zh && typeof entries.zh === 'object') Object.assign(extraStrings.zh, entries.zh);
   if (entries.en && typeof entries.en === 'object') Object.assign(extraStrings.en, entries.en);
+}
+
+export function clearRegisteredModeStrings() {
+  for (const key of Object.keys(extraStrings.zh)) delete extraStrings.zh[key];
+  for (const key of Object.keys(extraStrings.en)) delete extraStrings.en[key];
 }
 
 function lookup(key, locale) {
@@ -83,25 +103,69 @@ export function resolveOfferTitle(slot, locale = getLocale()) {
   return modeText(key, null, locale);
 }
 
-export function resolveOfferCard(raw, index, slot, locale = getLocale()) {
+export function resolveRewardLabel(rewardKey, locale = getLocale()) {
+  if (!rewardKey) return '';
+  const raw = String(rewardKey);
+  return lookup(`reward.${raw}`, locale)
+    ?? lookup(`offer.reward.${raw}`, locale)
+    ?? lookup(raw, locale)
+    ?? raw;
+}
+
+export function resolveOfferCard(raw, index, slot, locale = getLocale(), rewards = null) {
   if (typeof raw === 'string') {
-    const title = lookup(`offer.${slot}.${raw}`, locale)
+    if (slot === 'route') {
+      const title = isDistrict(raw)
+        ? localizedDistrict(raw, locale).name
+        : (lookup(`route.${raw}.name`, locale)
+          ?? lookup(`route.${raw}`, locale)
+          ?? lookup(`offer.route.${raw}`, locale)
+          ?? lookup(raw, locale)
+          ?? raw);
+      const rewardKey = rewards && typeof rewards === 'object' ? rewards[raw] : null;
+      const rewardLabel = rewardKey ? resolveRewardLabel(rewardKey, locale) : '';
+      const sub = lookup(`route.${raw}.effect`, locale)
+        ?? lookup(`route.${raw}.sub`, locale)
+        ?? lookup(`offer.route.${raw}.sub`, locale)
+        ?? '';
+      return {
+        id: raw,
+        key: String(index + 1),
+        title,
+        subtitle: sub || rewardLabel,
+        tag: sub ? rewardLabel : '',
+      };
+    }
+
+    const title = lookup(`perk.${raw}.name`, locale)
+      ?? lookup(`perk.${raw}`, locale)
+      ?? lookup(`offer.${slot}.${raw}`, locale)
       ?? lookup(`offer.${raw}`, locale)
       ?? lookup(raw, locale)
       ?? raw;
-    const subtitle = lookup(`offer.${slot}.${raw}.sub`, locale)
+    const subtitle = lookup(`perk.${raw}.effect`, locale)
+      ?? lookup(`perk.${raw}.desc`, locale)
+      ?? lookup(`perk.${raw}.sub`, locale)
+      ?? lookup(`offer.${slot}.${raw}.sub`, locale)
       ?? lookup(`offer.${raw}.sub`, locale)
       ?? '';
-    return { id: raw, key: String(index + 1), title, subtitle, tag: '' };
+    const tag = lookup(`perk.${raw}.tag`, locale) ?? '';
+    return { id: raw, key: String(index + 1), title, subtitle, tag };
   }
   if (raw && typeof raw === 'object') {
     const id = String(raw.id ?? index);
+    const rewardKey = raw.reward ?? (rewards && typeof rewards === 'object' ? rewards[id] : null);
+    const rewardLabel = rewardKey ? resolveRewardLabel(rewardKey, locale) : '';
+    const title = raw.title ?? raw.name ?? raw.label
+      ?? (slot === 'route' && isDistrict(id) ? localizedDistrict(id, locale).name : id);
+    const subtitle = modeText(raw.subtitle ?? raw.effect ?? raw.detail ?? '', raw.params, locale);
+    const tag = modeText(raw.tag ?? raw.badge ?? '', raw.params, locale);
     return {
       id,
       key: String(index + 1),
-      title: modeText(raw.title ?? raw.name ?? raw.label ?? id, raw.params, locale),
-      subtitle: modeText(raw.subtitle ?? raw.detail ?? '', raw.params, locale),
-      tag: modeText(raw.tag ?? raw.badge ?? '', raw.params, locale),
+      title: modeText(title, raw.params, locale),
+      subtitle: subtitle || (slot === 'route' ? rewardLabel : ''),
+      tag: tag || (subtitle && slot === 'route' ? rewardLabel : ''),
     };
   }
   return { id: String(index), key: String(index + 1), title: String(raw ?? ''), subtitle: '', tag: '' };

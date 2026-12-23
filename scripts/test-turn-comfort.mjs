@@ -33,7 +33,7 @@ const rates = [30, 60, 144, 240];
 const guns = ['rifle', 'pistol', 'sniper'];
 const {degToRad, radToDeg, clamp, damp} = MathUtils;
 const drawTime = Object.fromEntries(Object.entries(LAN_WEAPONS).map(([name, gun]) => [name, gun.draw]));
-function game(weapon, {lan = false, video = false, models, sensitivity = 1.5} = {}) {
+function game(weapon, {lan = false, video = false, models, sensitivity = 1.5, settings = {}} = {}) {
   const map = {blocks: [], bounds: {minX: -30, maxX: 30, minZ: -30, maxZ: 30}, impact: noop};
   const player = {x: 0, y: 0, z: 0, yaw: 0, pitch: 0, crouch: 0, alive: true, kills: 0};
   const stored = newLanLoadout(), mag = stored[weapon];
@@ -46,7 +46,7 @@ function game(weapon, {lan = false, video = false, models, sensitivity = 1.5} = 
     ...scope, ...controls, ...budget, player, map, weapon, primary, camera, stored, models,
     ammo: mag.ammo, reserve: mag.reserve, LAN_WEAPONS, SUBSTEP, lanInputDue, shotBloom, shotRecoil, rifleCooldown,
     maxAng: PITCH_LIMIT, TAU: Math.PI*2, clamp, damp, JUMP_SPEED, stepPlayer, eyeHeight, advanceFootstep, stepSurface,
-    ui: {settings: {sensitivity, adsSensitivity: 1, fov: 65, autoRezoom: true}, styles: {},
+    ui: {settings: {sensitivity, adsSensitivity: 1, fov: 65, autoRezoom: true, ...settings}, styles: {},
       completeOnboardingStep: noop, killFxQuality: noop},
     surface, document: {pointerLockElement: surface}, held: () => false, performance: {now: () => now},
     mode: 'playing', duration: 300, elapsed: 0, WIN_SCORE: 30, then: 0, parity: false, lanProbe: null,
@@ -177,6 +177,32 @@ for (const weapon of guns) for (const lan of [false, true]) {
     }
     for (const [axis, {value, at}] of Object.entries(previewErrors)) {
       if (value > 1e-9) errors.push(`guest ${axis} ${at}: ${value} rad > 1e-9 rad`);
+    }
+    if (errors.length) assert.fail(errors.join('\n'));
+  });
+}
+
+// Loading a setting is not enough: it must reach the camera in every client.
+for (const weapon of ['rifle', 'sniper']) for (const lan of [false, true]) {
+  test(`1 ${lan ? 'LAN' : 'solo'} ${weapon}: FOV and ADS multiplier settings reach the camera`, () => {
+    const errors = [];
+    for (const fov of [60, 65, 80]) for (const adsSensitivity of [.5, 1, 2]) {
+      const g = game(weapon, {lan, settings: {fov, adsSensitivity}});
+      const drawn = () => radToDeg(2*Math.atan(1/g.camera.projectionMatrix.elements[5]));
+      // Keep below the predictor's unacknowledged input window: no host replies here.
+      const settle = () => { for (let i = 0; i < 30; i++) g.step(1/60); };
+      const label = `FOV ${fov} ADS x${adsSensitivity}`;
+      settle();
+      const hip = drawn(), base = hipScale(g);
+      if (Math.abs(hip-fov) > .1) errors.push(`${label}: hip FOV ${hip}, expected ${fov} ±0.1`);
+      if (Math.abs(radToDeg(base)-.033) > 1e-9) errors.push(`${label}: hip ${radToDeg(base)}°/count, expected 0.033`);
+      g.aimMouse = true;
+      g.aimTap = weapon === 'sniper';
+      settle();
+      const target = weapon === 'sniper' ? 18 : 48;
+      if (Math.abs(drawn()-target) > .1) errors.push(`${label}: ADS FOV ${drawn()}, expected ${target} ±0.1`);
+      const speed = hipScale(g)/base*Math.tan(degToRad(hip)/2)/Math.tan(degToRad(drawn())/2);
+      if (Math.abs(speed/adsSensitivity-1) > .02) errors.push(`${label}: ADS centre speed ${speed}, expected ${adsSensitivity} ±2%`);
     }
     if (errors.length) assert.fail(errors.join('\n'));
   });

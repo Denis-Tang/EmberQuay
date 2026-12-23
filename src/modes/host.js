@@ -1,4 +1,6 @@
 import { LAN_WEAPONS } from '../lan-movement.js';
+import { getLocale } from '../i18n.js';
+import { formatStory, pickStory } from '../run/story.js';
 import { createRuntime } from './runtime.js';
 import { modeText } from './strings.js';
 
@@ -44,6 +46,7 @@ export function createModeHost({
   onPlayerSpawn = () => {},
   onActorVisual = null,
   onNotice = () => {},
+  onTelegraph = null,
   onOffer = () => {},
   onClearOffer = () => {},
   onLoadMap = async () => {},
@@ -62,6 +65,7 @@ export function createModeHost({
   let handlingPlayerDown = false;
   let playerRescuedInDown = false;
   let lastResult = null;
+  let storyCounter = 0;
 
   let prevNoCooldown = false;
   let freeSniperShotReady = false;
@@ -103,9 +107,14 @@ export function createModeHost({
     return baseInterval / Math.max(0.1, Number.isFinite(rate) && rate > 0 ? rate : 1);
   }
 
-  function effectiveSpread(baseBloom) {
+  function effectiveSpread(baseBloom, burst) {
     const mult = playerRules()?.spread ?? 1;
-    return Math.max(0, baseBloom * (Number.isFinite(mult) && mult >= 0 ? mult : 1));
+    const safeMult = Number.isFinite(mult) && mult >= 0 ? mult : 1;
+    if (safeMult < 1) {
+      const count = Number.isFinite(burst) ? burst : getWeaponState?.()?.burst;
+      if (!Number.isFinite(count) || count <= 10) return Math.max(0, baseBloom);
+    }
+    return Math.max(0, baseBloom * safeMult);
   }
 
   function playerMaxShield() {
@@ -196,7 +205,7 @@ export function createModeHost({
     });
   }
 
-  function applySpawnItem(item) {
+  function applySpawnItem(item, { reserveBoss = false } = {}) {
     const player = getPlayer?.();
     if (item.id === 'player' && player) {
       const pos = pickPlace(item.place, player);
@@ -242,7 +251,11 @@ export function createModeHost({
 
     let bots = getBots?.();
     if (!bots) return;
-    let bot = bots.actors.find((a) => a.id === item.id) ?? bots.actors.find((a) => !a.alive);
+    let bot = (item.kind === 'boss' && item.place === 'here'
+      ? bots.actors.find((a) => a.kind === 'boss')
+      : null)
+      ?? bots.actors.find((a) => a.id === item.id)
+      ?? bots.actors.find((a) => !a.alive && !(reserveBoss && item.kind !== 'boss' && a.kind === 'boss'));
     if (!bot && typeof ensureBots === 'function') {
       bots = ensureBots(bots.actors.length + 1);
       syncBotHooks();
@@ -260,7 +273,8 @@ export function createModeHost({
 
     switch (cmd.type) {
       case 'spawn': {
-        for (const item of cmd.list) applySpawnItem(item);
+        const reserveBoss = cmd.list.some((item) => item.kind === 'boss' && item.place === 'here');
+        for (const item of cmd.list) applySpawnItem(item, { reserveBoss });
         break;
       }
 
@@ -481,7 +495,16 @@ export function createModeHost({
       }
 
       case 'notice': {
-        onNotice(modeText(cmd.key, cmd.params));
+        const seedVal = Number.isFinite(runtime?.state?.seed) ? runtime.state.seed : 1;
+        storyCounter += 1;
+        const roll = ((((seedVal * 1103515245 + storyCounter * 12345) >>> 0) % 10000) / 10000);
+        const storyEntry = pickStory(cmd.key, roll);
+        if (storyEntry) {
+          const text = formatStory(storyEntry, getLocale());
+          onNotice(Array.isArray(text) ? text.join(' ') : text);
+        } else {
+          onNotice(modeText(cmd.key, cmd.params));
+        }
         break;
       }
 
@@ -534,6 +557,9 @@ export function createModeHost({
     bots.setBeforeDamage?.(({ victim, attacker, weapon }) => {
       reportHit({ victim, attacker, weapon });
     });
+    if (typeof onTelegraph === 'function') {
+      bots.setTelegraph?.(onTelegraph);
+    }
   }
 
   function start() {

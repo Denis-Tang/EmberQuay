@@ -27,6 +27,8 @@ const tests = [
   'scripts/test-map-surfaces.mjs', 'scripts/test-map-materials.mjs', 'scripts/test-hand-art.mjs', 'scripts/test-hand-motion.mjs', 'scripts/test-districts.mjs', 'scripts/test-gate-maps.mjs', 'scripts/test-host-gates.mjs', 'scripts/test-visual-staging.mjs', 'scripts/test-isolated-gates.mjs', 'scripts/test-style-rewarm.mjs', 'scripts/test-lan-protocol.mjs',
   // gameplay and rendering budgets
   'scripts/test-mode-contract.mjs', 'scripts/test-mode-deathmatch.mjs', 'scripts/test-lobby-home.mjs',
+  'scripts/test-run-story.mjs', 'scripts/test-run-progress.mjs', 'scripts/test-mode-expedition.mjs',
+  'scripts/test-expedition-e2e.mjs',
   'scripts/test-kill-fx.mjs', 'scripts/test-combat-kill-fx.mjs', 'scripts/test-kill-feedback.mjs',
   'scripts/test-finisher-soak.mjs',
   'scripts/test-audio-levels.mjs', 'scripts/footstep-lab/test.mjs',

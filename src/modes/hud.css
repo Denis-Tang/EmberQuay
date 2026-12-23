@@ -24,17 +24,65 @@
   display: none !important;
 }
 
-.eq-mode-hud.is-scoped .eq-mh-top,
+.eq-mode-hud.is-scoped .eq-mh-stack,
 .eq-mode-hud.is-scoped .eq-mh-ranks {
   visibility: hidden;
 }
 
 /* Top center header: title, steady tabular clock, compact lines. */
-.eq-mh-top {
+.eq-mh-stack {
   position: absolute;
   top: clamp(14px, 2.8vh, 36px);
   left: 50%;
   transform: translateX(-50%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+}
+
+.eq-mh-foes {
+  display: grid;
+  gap: 4px;
+  width: clamp(200px, 24vw, 340px);
+}
+
+.eq-mh-foes[hidden] {
+  display: none;
+}
+
+.eq-mh-foe {
+  padding: 4px 8px 6px;
+  border: 1px solid var(--mh-border);
+  background: var(--mh-bg);
+  color: var(--mh-text);
+  font: 700 12px/1.3 var(--mh-display);
+  text-align: center;
+}
+
+.eq-mh-foe-bar {
+  display: flex;
+  gap: 3px;
+  margin-top: 3px;
+}
+
+.eq-mh-foe-bar b {
+  flex: 1;
+  height: 6px;
+  background: color-mix(in srgb, var(--mh-text) 18%, transparent);
+}
+
+.eq-mh-foe-bar i {
+  display: block;
+  height: 100%;
+  background: #e8a13c;
+}
+
+.eq-mh-foe.is-boss .eq-mh-foe-bar i {
+  background: #dd4a3a;
+}
+
+.eq-mh-top {
   min-width: 156px;
   max-width: min(420px, 56vw);
   padding: 7px 14px 8px;

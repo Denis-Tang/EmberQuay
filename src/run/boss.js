@@ -23,6 +23,7 @@ export function buildBossPhaseSpawn({ phase, difficulty, heat, nextSeq }) {
   const bossHp = enemyHp('boss', difficulty, heat);
   const bossEntry = {
     id: bossIdForPhase(phase),
+    name: '沈铁',
     kind: 'boss',
     team: 'enemy',
     hp: bossHp,

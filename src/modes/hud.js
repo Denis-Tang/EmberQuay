@@ -159,6 +159,13 @@ export function createModeHud(container, { onChoose = () => {}, doc = globalThis
   linesEl.hidden = true;
   topBox.append(titleEl, clockEl, linesEl);
 
+  const foesEl = doc.createElement('div');
+  foesEl.className = 'eq-mh-foes';
+  foesEl.hidden = true;
+  const topStack = doc.createElement('div');
+  topStack.className = 'eq-mh-stack';
+  topStack.append(topBox, foesEl);
+
   const ranksEl = doc.createElement('div');
   ranksEl.className = 'eq-mh-ranks';
   ranksEl.hidden = true;
@@ -171,7 +178,7 @@ export function createModeHud(container, { onChoose = () => {}, doc = globalThis
   offerEl.className = 'eq-mh-offer';
   offerEl.hidden = true;
 
-  root.append(topBox, ranksEl, boardEl, offerEl);
+  root.append(topStack, ranksEl, boardEl, offerEl);
   container?.append?.(root);
 
   function syncVisibility() {
@@ -180,6 +187,7 @@ export function createModeHud(container, { onChoose = () => {}, doc = globalThis
     root.hidden = !show;
     root.classList.toggle('is-scoped', scoped);
     topBox.hidden = !(enabled && visible);
+    foesEl.hidden = !(enabled && visible && foesEl.childNodes.length > 0);
     ranksEl.hidden = !(enabled && visible && !showAllRanks && ranksEl.childNodes.length > 0);
     boardEl.hidden = !(enabled && visible && showAllRanks && boardEl.childNodes.length > 0);
     offerEl.hidden = !activeOffer;
@@ -204,6 +212,38 @@ export function createModeHud(container, { onChoose = () => {}, doc = globalThis
       linesEl.append(row);
     }
     linesEl.hidden = lines.length === 0;
+  }
+
+  // 血条掉血很频繁，只改长度，不重建其他面板。
+  let foesKey = '';
+  function renderFoes(foes = []) {
+    const names = foes.map((foe) => foe.kind === 'elite'
+      ? modeText('hud.elite', { name: modeActorName(foe.name) }) : modeActorName(foe.name));
+    const key = JSON.stringify([names, foes.map((foe) => foe.parts.length)]);
+    if (key !== foesKey) {
+      foesKey = key;
+      foesEl.replaceChildren();
+      foes.forEach((foe, i) => {
+        const row = doc.createElement('div');
+        row.className = `eq-mh-foe is-${foe.kind}`;
+        const name = doc.createElement('span');
+        name.textContent = names[i];
+        const bar = doc.createElement('div');
+        bar.className = 'eq-mh-foe-bar';
+        for (let n = 0; n < foe.parts.length; n++) {
+          const part = doc.createElement('b');
+          part.append(doc.createElement('i'));
+          bar.append(part);
+        }
+        row.append(name, bar);
+        foesEl.append(row);
+      });
+    }
+    foes.forEach((foe, i) => {
+      const parts = foesEl.childNodes[i].childNodes[1].childNodes;
+      foe.parts.forEach((left, n) => { parts[n].childNodes[0].style.width = `${Math.ceil(left * 100)}%`; });
+    });
+    foesEl.hidden = !(enabled && visible && foes.length > 0);
   }
 
   function renderRanks(rows) {
@@ -257,6 +297,7 @@ export function createModeHud(container, { onChoose = () => {}, doc = globalThis
 
   function render(data) {
     lastData = data;
+    renderFoes(data?.foes);
     const view = formatHudView(data);
     const key = JSON.stringify(view);
     if (key === lastRenderKey) {

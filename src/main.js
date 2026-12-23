@@ -634,6 +634,7 @@ async function boot({
       },
       onActorVisual:(actor,kind,team)=>{
         actor.model?.setInfected?.(kind==='infected',team);
+        actor.model?.setAccent?.(kind);
       },
       onNotice:text=>{if(text)ui.notice(text,clamp(1400+text.length*(isEnglish()?45:110),2200,5000));},
       onTelegraph:cueTelegraph,
@@ -2993,7 +2994,7 @@ async function boot({
       },
       snapshot:()=>!match?{mode,ready,district}:({mode,ready:ready&&!materialReady,scannedMaterials:map.materialPilot?.active??false,district,seq,cameraY:camera.position.y,cameraAngles:[camera.rotation.x,camera.rotation.y,camera.rotation.z],x:player.x,y:player.y,z:player.z,yaw:player.yaw,pitch:player.pitch,hp:player.hp,weapon,primary,scoped:scoped(),equipFor,ammo,reserve,reloadFor,respawnFor,
         crouched:player.crouch>0,grounded,sprinting:sprint,kills:player.kills,deaths:player.deaths,time:duration,fps,quality,fov:camera.fov,photo:inspection?.hold===true,viewport:[surface.width,surface.height],
-        map:map.stat,stats,renderReference,spawnCount:map.spawnPoints.length,actors:bots.actors.map(({x,z,hp,alive,kills,deaths})=>({x,z,hp,alive,kills,deaths}))}),
+        map:map.stat,stats,renderReference,spawnCount:map.spawnPoints.length,actors:bots.actors.map(({id,kind,team,weapon,x,z,yaw,hp,alive,kills,deaths})=>({id,kind,team,weapon,x,z,yaw,hp,alive,kills,deaths}))}),
       inspect:(name,weapon=false)=>{inspection=name?{...match.shots[name],weapon}:null;if(inspection&&weapon)view().update(.05,{raise:1});},
       lookAt:(cam,weapon=false)=>{inspection=cam?{x:cam.x,y:cam.y??1.52,z:cam.z,yaw:cam.yaw??0,pitch:cam.pitch??0,fov:cam.fov??65,weapon}:null;},
       // Fixed-step combat evidence uses the real solo loop, never startInput or DOM events.

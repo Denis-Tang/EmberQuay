@@ -1,5 +1,6 @@
 import { LAN_WEAPONS } from '../lan-movement.js';
 import { getLocale } from '../i18n.js';
+import { BOSS_PHASES } from '../run/boss.js';
 import { formatStory, pickStory } from '../run/story.js';
 import { createRuntime } from './runtime.js';
 import { modeText } from './strings.js';
@@ -834,6 +835,20 @@ export function createModeHost({
     dispatchWithSync({ type: 'tick', dt });
   }
 
+  // 首领分段、精英单段的生命，供界面画血条；最后一段在最左边。
+  function foes() {
+    const list = [];
+    for (const a of getBots?.()?.actors ?? []) {
+      if (!a.alive || (a.kind !== 'boss' && a.kind !== 'elite')) continue;
+      const left = Math.max(0, Math.min(1, a.hp / (a.maxHp || 1)));
+      const phase = a.boss?.phase ?? BOSS_PHASES;
+      list.push({ kind: a.kind, name: a.name,
+        parts: [...Array(a.kind === 'boss' ? BOSS_PHASES - phase : 0).fill(1), left,
+          ...Array(a.kind === 'boss' ? phase - 1 : 0).fill(0)] });
+    }
+    return list;
+  }
+
   function dispose() {
     if (disposed) return;
     disposed = true;
@@ -861,7 +876,7 @@ export function createModeHost({
     get result() { return lastResult; },
     get freeSniperShotReady() { return freeSniperShotReady; },
     rules: resolveRules,
-    hud: () => runtime.hud(),
+    hud: () => ({ ...runtime.hud(), foes: foes() }),
     playerRules,
     start,
     tick,

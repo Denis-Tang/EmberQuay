@@ -297,6 +297,23 @@ function tintInfectedGeometry(geometry, backup) {
   fin.needsUpdate = true;
 }
 
+// 衣服染成指定颜色，皮肤和镜片不动，用来一眼认出首领和精英。
+const ACCENTS = { boss: { cloth: [.36, .045, .035], armor: [.075, .066, .07] }, elite: { cloth: [.46, .235, .045], armor: null } };
+function tintAccentGeometry(geometry, backup, { armor, cloth }) {
+  const col = geometry.attributes.color, src = backup.color, fin = backup.finish;
+  for (let i = 0; i < col.count; i++) {
+    const r = src[i * 3], g = src[i * 3 + 1], b = src[i * 3 + 2];
+    const fx = fin[i * 4], fy = fin[i * 4 + 1], fz = fin[i * 4 + 2];
+    const isSkin = fz < -0.5 || (fy === 0 && fz > 0.05 && fz < 0.20 && fx > 0.70);
+    const isLens = fx < 0.22 && fy > 0.20;
+    const tint = isSkin || isLens ? null : fx < 0.45 ? armor : cloth;
+    if (!tint) { col.setXYZ(i, r, g, b); continue; }
+    const shade = clamp(0.42 + Math.sqrt(Math.max(0, 0.2126 * r + 0.7152 * g + 0.0722 * b)) * 0.9, 0.4, 1.1);
+    col.setXYZ(i, tint[0] * shade, tint[1] * shade, tint[2] * shade);
+  }
+  col.needsUpdate = true;
+}
+
 function restoreGeometry(geometry, backup) {
   const col = geometry.attributes.color;
   const fin = geometry.attributes.botFinish;
@@ -375,6 +392,7 @@ export function createBotModelKit() {
     const inverseBody = new THREE.Matrix4(), inverseWaist = new THREE.Quaternion(), bodyRotation = new THREE.Quaternion();
     const footwork = createFootwork(frame); let movingPose = false;
     let infectedState = false;
+    let accentState = null;
     let infectedBackup = null;
     let infectedHands = null;
     const excludedVisuals = new Set([gun, flash, core, knife, pistol, offhand].filter(Boolean));
@@ -403,6 +421,10 @@ export function createBotModelKit() {
       if (!infectedHands) {
         infectedHands = limbs.map((limb) => buildInfectedHand(builder, limb.lower, limb.ll, limb.s));
       }
+      backupColors();
+    }
+
+    function backupColors() {
       if (!infectedBackup) {
         infectedBackup = new Map();
         root.traverse((obj) => {
@@ -414,6 +436,18 @@ export function createBotModelKit() {
             finish: Float32Array.from(geo.attributes.botFinish.array),
           });
         });
+      }
+    }
+
+    function setAccent(kind) {
+      const next = Object.hasOwn(ACCENTS, kind ?? '') ? kind : null;
+      if (next === accentState) return;
+      accentState = next;
+      if (infectedState) return;
+      backupColors();
+      for (const [geo, backup] of infectedBackup) {
+        if (next) tintAccentGeometry(geo, backup, ACCENTS[next]);
+        else restoreGeometry(geo, backup);
       }
     }
 
@@ -692,7 +726,7 @@ export function createBotModelKit() {
         pelvis: worldArray(waist), left: limb(limbs[0], 0), right: limb(limbs[1], 1),
       };
     }
-    pose(); return { root, muzzle, skull, pose, collapse, artPose, setInfected, isInfected: () => infectedState, tall, frame, visualMuzzle: flashSocket, archetype: arch };
+    pose(); return { root, muzzle, skull, pose, collapse, artPose, setInfected, setAccent, isInfected: () => infectedState, tall, frame, visualMuzzle: flashSocket, archetype: arch };
   }
   function dispose() { for (const suit of suits) { suit.geometry.dispose(); suit.skeleton.dispose(); } disposeParts(); flashGeo.dispose(); amber.dispose(); white.dispose(); }
   return { create, dispose, flashMeshes };

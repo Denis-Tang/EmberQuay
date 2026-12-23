@@ -109,6 +109,7 @@ export function syncDesktopLocale() {
 // Actor / Bot Display Names (UI-layer translation; preserves simulation IDs)
 // ---------------------------------------------------------------------------
 export const BOT_EN_NAMES = Object.freeze({
+  '沈铁': 'Warden Shen',
   '岬鸦': 'Cape Crow',
   '铁锚': 'Anchor',
   '渡鸫': 'Thrush',

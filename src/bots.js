@@ -498,7 +498,8 @@ export function createBots({ scene, map, onShot, onKill, onStep, onMeleeHit, onB
     const bossPhaseMatch = typeof spec.id === 'string' ? /^boss-(\d+)$/.exec(spec.id) : null;
     const bossPhase = kind === 'boss' ? (bossPhaseMatch ? Number(bossPhaseMatch[1]) : 1) : 0;
     if (typeof spec.id === 'string' && spec.id) a.id = spec.id;
-    if (typeof spec.name === 'string' && spec.name) a.name = spec.name;
+    // 同一个模型会先后扮演不同敌人，没有指定名字就用回自己的。
+    a.name = spec.name || identity(actors.indexOf(a)).name;
     const meleeDefaults = isMelee ? {
       ...(Number.isFinite(profile?.damage) ? { damage: profile.damage } : {}),
       ...(Number.isFinite(profile?.speed) ? { speed: profile.speed } : {}),
@@ -1173,6 +1174,7 @@ export function createBots({ scene, map, onShot, onKill, onStep, onMeleeHit, onB
         }
         a.model.root.scale.setScalar(1);
         a.model.setInfected?.(false);
+        a.model.setAccent?.(null);
       }
     }
     activeRules = next ?? null;

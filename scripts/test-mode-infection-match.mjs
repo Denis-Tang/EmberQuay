@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { Scene } from 'three';
-import { createBots, createBotPool } from '../src/bots.js';
+import { createBots, createBotPool, buildNavigation } from '../src/bots.js';
 import { createBotModelKit } from '../src/bot-model.js';
 import { LAN_WEAPONS } from '../src/lan-movement.js';
 import { createModeHost } from '../src/modes/host.js';
 import infection from '../src/modes/infection.js';
+import { createMeleeState, stepMelee } from '../src/modes/melee.js';
 import { modeText } from '../src/modes/strings.js';
 import { STORY } from '../src/run/story.js';
 import { loadLanWorld } from '../server/lan-world.mjs';
@@ -429,6 +430,32 @@ test('infected bot model uses matte non-emissive body color, hides rifle, hunche
   }
 });
 
+test('solo bot model creates knife and offhand glove on demand for melee bots and restores rifle cleanly', (t) => {
+  const kit = createBotModelKit();
+  t.after(() => kit.dispose());
+
+  for (let i = 0; i < 3; i++) {
+    const model = kit.create(i, { remote: false });
+    const gun = model.root.getObjectByName('Original field carbine and articulated grip contacts');
+    assert.equal(gun.visible, true, `${model.archetype}: gun visible by default`);
+    assert.equal(model.root.getObjectByName('Remote field knife and grip'), undefined, `${model.archetype}: knife lazy before use`);
+    assert.equal(model.root.getObjectByName('Relaxed free glove'), undefined, `${model.archetype}: free glove lazy before use`);
+
+    model.pose({ weapon: 'knife', gait: 0.6, stride: 0.4, slash: 0.5 });
+    const knife = model.root.getObjectByName('Remote field knife and grip');
+    const offhand = model.root.getObjectByName('Relaxed free glove');
+    assert.ok(knife && offhand, `${model.archetype}: knife and offhand created on demand`);
+    assert.equal(gun.visible, false, `${model.archetype}: gun hidden while wielding knife`);
+    assert.equal(knife.visible, true, `${model.archetype}: knife visible while wielding knife`);
+    assert.equal(offhand.visible, true, `${model.archetype}: offhand glove visible while wielding knife`);
+
+    model.pose({ weapon: 'rifle', gait: 0.2, stride: 0 });
+    assert.equal(gun.visible, true, `${model.archetype}: gun restored on rifle swap`);
+    assert.equal(knife.visible, false, `${model.archetype}: knife hidden on rifle swap`);
+    assert.equal(offhand.visible, false, `${model.archetype}: offhand glove hidden on rifle swap`);
+  }
+});
+
 test('headless full match (idle player): real createModeHost + createBots finishes cleanly across 3 rounds', async (t) => {
   const world = await loadLanWorld('harbor');
   const run = runHeadlessMatch(world, { seed: 42, mode: 'idle', dt: 1 / 20 });
@@ -456,4 +483,91 @@ test('headless full match (strong player): real createModeHost + createBots fini
   const playerRow = run.result.ranks.find((r) => r.id === 'player');
   assert.ok(playerRow.score >= 10, `expected high player score, got ${playerRow.score}`);
   t.diagnostic(`strong match: ${run.simulatedSeconds.toFixed(1)}s, winner=${run.result.winner}, playerScore=${playerRow.score}, notices=${run.notices.length}`);
+});
+
+test('infected melee AI climbs and hits players standing on elevated crates, terraces, balconies, and bridges across all 6 maps', async (t) => {
+  const elevatedSpots = [
+    ['arcade', 'power stack deck', { x: 14.6, y: 1.5, z: -7.2 }],
+    ['arcade', 'upper transformer rail', { x: -16.0, y: 3.6, z: 13.3 }],
+    ['cyber', 'central turbine bridge', { x: 4.5, y: 2.96, z: -5.9 }],
+    ['cyber', 'east service deck', { x: 19.2, y: 1.48, z: -1.4 }],
+    ['harbor', 'west stone terrace', { x: -23.9, y: 1.48, z: 1.6 }],
+    ['harbor', 'interior counter behind wall', { x: 1.7, y: 1.05, z: -19.1 }],
+    ['ridge', 'east loading deck', { x: 19.1, y: 1.48, z: 3.2 }],
+    ['ruins', 'west sandstone terrace', { x: -17.2, y: 1.44, z: -1.9 }],
+    ['garden', 'west upper balcony', { x: -21.0, y: 2.75, z: 6.4 }],
+  ];
+  const worlds = new Map();
+  for (const [district, label, targetPt] of elevatedSpots) {
+    let entry = worlds.get(district);
+    if (!entry) {
+      const world = await loadLanWorld(district);
+      entry = { world, nav: buildNavigation(world) };
+      worlds.set(district, entry);
+    }
+    const { world, nav } = entry;
+    let startCell = nav.main[0];
+    let bestD = Infinity;
+    for (const c of nav.main) {
+      const d = Math.hypot(c.x - targetPt.x, c.z - targetPt.z);
+      if (d < bestD && d > 3.0) {
+        bestD = d;
+        startCell = c;
+      }
+    }
+    const actor = {
+      id: 'bot-1',
+      kind: 'infected',
+      team: 'infected',
+      x: startCell.x,
+      y: 0,
+      z: startCell.z,
+      yaw: 0,
+      alive: true,
+      speedScale: 1.1,
+      melee: createMeleeState({ speed: 4.2, cooldown: 1.8 }),
+    };
+    const player = {
+      id: 'player',
+      kind: 'soldier',
+      team: 'survivors',
+      x: targetPt.x,
+      y: targetPt.y,
+      z: targetPt.z,
+      crouch: 0,
+      alive: true,
+    };
+    let hit = false;
+    for (let step = 0; step < 12 * 20; step++) {
+      stepMelee(actor, {
+        dt: 1 / 20,
+        map: world,
+        navigation: nav,
+        targets: [player],
+        actors: [actor],
+        rules: { rivalry: 'teams' },
+        onHit() { hit = true; },
+      });
+      if (hit) break;
+    }
+    assert.equal(hit, true, `${district} (${label}): infected failed to reach/hit elevated player`);
+
+    // Confirm infected returns cleanly to ground once the player drops back to y=0.
+    player.x = startCell.x;
+    player.y = 0;
+    player.z = startCell.z;
+    for (let step = 0; step < 6 * 20; step++) {
+      stepMelee(actor, {
+        dt: 1 / 20,
+        map: world,
+        navigation: nav,
+        targets: [player],
+        actors: [actor],
+        rules: { rivalry: 'teams' },
+      });
+      if ((actor.y ?? 0) <= 0.05) break;
+    }
+    assert.ok((actor.y ?? 0) <= 0.05, `${district} (${label}): infected failed to descend to ground (y=${actor.y})`);
+  }
+  t.diagnostic(`verified ${elevatedSpots.length} high-ground spots across all 6 maps`);
 });

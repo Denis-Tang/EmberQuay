@@ -12,9 +12,12 @@ export const SLOW_FACTOR = 0.75;
 export const INFECTED_SPEED = 1.1;
 export const INFECTED_SLOW_SPEED = INFECTED_SPEED * SLOW_FACTOR;
 export const SURVIVOR_HP = 100;
-export const MOTHER_HP = 1200;
-export const INFECTED_HP = 400;
+export const MOTHER_HP = 800;
+export const INFECTED_HP = 200;
+export const AI_SURVIVOR_DAMAGE_SCALE = 2.5;
 export const LAST_SURVIVOR_DAMAGE_SCALE = 1.3;
+export const INFECTED_PROFILE_SPEED = 4.2;
+export const INFECTED_PROFILE_COOLDOWN = 1.8;
 export const SCORE_CONVERT = 2;
 export const SCORE_DOWN = 1;
 export const SCORE_SURVIVE = 3;
@@ -160,6 +163,11 @@ function finishCommand(actors) {
   };
 }
 
+function survivorDamageScale(id, isLast = false) {
+  const base = id === 'player' ? 1 : AI_SURVIVOR_DAMAGE_SCALE;
+  return isLast ? base * LAST_SURVIVOR_DAMAGE_SCALE : base;
+}
+
 function beginRound(state, nextRound, actors, commands, { resetActors = false } = {}) {
   const resetIds = resetActors
     ? actors.filter((a) => a.role === 'infected').map((a) => a.id)
@@ -194,8 +202,15 @@ function beginRound(state, nextRound, actors, commands, { resetActors = false } 
       weapon: state.primary,
       lock: false,
     });
+    commands.push({ type: 'damageScale', id: 'player', scale: 1 });
     for (const id of resetIds) {
       commands.push({ type: 'speed', id, scale: 1 });
+    }
+  }
+
+  for (const actor of freshActors) {
+    if (actor.id !== 'player') {
+      commands.push({ type: 'damageScale', id: actor.id, scale: AI_SURVIVOR_DAMAGE_SCALE });
     }
   }
 
@@ -290,6 +305,9 @@ function startCombat(state, dt, commands) {
     commands.push({ type: 'convert', id, team: TEAM_INFECTED, kind: 'infected', hp: MOTHER_HP });
     commands.push({ type: 'speed', id, scale: INFECTED_SPEED });
     commands.push({ type: 'loadout', id, weapon: 'knife', lock: true });
+    if (id !== 'player') {
+      commands.push({ type: 'damageScale', id, scale: 1 });
+    }
   }
 
   if (!motherSet.has('player')) {
@@ -316,7 +334,7 @@ function startCombat(state, dt, commands) {
   if (survivors.length === 1) {
     const sole = survivors[0].id;
     nextState = { ...nextState, lastSurvivorId: sole };
-    commands.push({ type: 'damageScale', id: sole, scale: LAST_SURVIVOR_DAMAGE_SCALE });
+    commands.push({ type: 'damageScale', id: sole, scale: survivorDamageScale(sole, true) });
     if (sole === 'player') {
       commands.push({ type: 'notice', key: 'infection.lastSurvivor' });
     }
@@ -448,8 +466,11 @@ function handleHit(state, event) {
     commands.push({ type: 'loadout', id: victimId, weapon: 'knife', lock: true });
 
     let lastSurvivorId = state.lastSurvivorId;
-    if (lastSurvivorId === victimId) {
+    const wasLast = lastSurvivorId === victimId;
+    if (wasLast) {
       lastSurvivorId = null;
+    }
+    if (wasLast || victimId !== 'player') {
       commands.push({ type: 'damageScale', id: victimId, scale: 1 });
     }
 
@@ -460,7 +481,7 @@ function handleHit(state, event) {
 
     if (survivors.length === 1 && lastSurvivorId !== survivors[0].id) {
       lastSurvivorId = survivors[0].id;
-      commands.push({ type: 'damageScale', id: lastSurvivorId, scale: LAST_SURVIVOR_DAMAGE_SCALE });
+      commands.push({ type: 'damageScale', id: lastSurvivorId, scale: survivorDamageScale(lastSurvivorId, true) });
       if (lastSurvivorId === 'player') {
         commands.push({ type: 'notice', key: 'infection.lastSurvivor' });
       }
@@ -607,6 +628,12 @@ export default {
       rivalry: 'teams',
       autoRespawn: false,
       maxShooters: Math.max(TARGET_ACTORS, state.actors.length),
+      profiles: {
+        infected: {
+          speed: INFECTED_PROFILE_SPEED,
+          cooldown: INFECTED_PROFILE_COOLDOWN,
+        },
+      },
     };
     if (playerIsLast) {
       base.player = { infiniteReserve: true };

@@ -387,6 +387,18 @@ export function createBotModelKit() {
       return false;
     }
 
+    function ensureKnifeVisuals() {
+      if (!knife) {
+        knife = remoteKnife(builder, chest, pal);
+        excludedVisuals.add(knife);
+      }
+      if (!offhand) {
+        const rightLimb = limbs[1];
+        offhand = freeGlove(builder, rightLimb.lower, rightLimb.ll, pal);
+        excludedVisuals.add(offhand);
+      }
+    }
+
     function ensureInfectedVisuals() {
       if (!infectedHands) {
         infectedHands = limbs.map((limb) => buildInfectedHand(builder, limb.lower, limb.ll, limb.s));
@@ -431,7 +443,9 @@ export function createBotModelKit() {
 
     function pose({ stride = 0, gait = 0, legYaw = 0, aim = 0, pitch = 0, recoil = 0, flashTime = 0, idle = 0, motion = false, dt = 0, weapon = 'rifle', slash = 0, crouch = 0, infected = false, windup = 0 } = {}) {
       const isInfected = infectedState || Boolean(infected);
-      const blade = !isInfected && knife && weapon === 'knife', sidearm = !isInfected && pistol && weapon === 'pistol';
+      const wantBlade = !isInfected && weapon === 'knife';
+      if (wantBlade && (!knife || !offhand)) ensureKnifeVisuals();
+      const blade = wantBlade && Boolean(knife), sidearm = !isInfected && pistol && weapon === 'pistol';
       const g = clamp(gait, 0, 1), c = clamp(crouch, 0, 1), sway = Math.sin(stride), wave = Math.cos(stride);
       const bounce = Math.abs(sway);
       const lunge = isInfected ? clamp(slash, 0, 1) : 0;
@@ -583,7 +597,14 @@ export function createBotModelKit() {
             flashSocket.scale.setScalar(sidearm ? .60 : 1);
           }
         } else {
-          gun.visible = true;
+          gun.visible = !blade;
+          if (knife) knife.visible = blade;
+          if (offhand) offhand.visible = blade;
+          if (blade) {
+            gun.position.set(-.11, .29 + slash * .10, .24 + slash * .16);
+            gun.rotation.set(.12 - pitch + slash * .16, .36 - slash * 1.04, -.12 - slash * .30);
+            knife.position.copy(gun.position); knife.rotation.copy(gun.rotation);
+          }
         }
       }
 

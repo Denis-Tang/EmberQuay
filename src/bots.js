@@ -1063,6 +1063,7 @@ export function createBots({ scene, map, onShot, onKill, onStep, onMeleeHit, onB
         if (profile && a.melee) {
           if (Number.isFinite(profile.damage)) a.melee.damage = profile.damage;
           if (Number.isFinite(profile.speed) && profile.speed > 0) a.melee.speed = profile.speed;
+          if (Number.isFinite(profile.cooldown) && profile.cooldown >= 0) a.melee.cooldownDuration = profile.cooldown;
         }
         stepMelee(a, {
           dt,

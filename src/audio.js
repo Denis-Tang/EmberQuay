@@ -286,30 +286,69 @@ export function createAudio(seed = 0x454d4252) {
 
   // Mix one mono event (including bass, tails and fallback synth) before splitting
   // it across paths. Each copy has the same take and clock, not a second footfall.
+  // Track temporary routing subgraphs so every node disconnects once its voices finish.
+  const spatialOutputs = new WeakMap();
   function spatialOutput(routes, destination) {
     if (!routes) return destination;
     const input = ctx.createGain();
+    const nodes = [input];
+    let maxDelay = 0;
     for (const {gain, cutoff, delay, pan} of routes) {
       const level = ctx.createGain();
       level.gain.value = gain;
+      nodes.push(level);
       let tail = input.connect(level);
       if (cutoff < 20000) {
         const filter = ctx.createBiquadFilter();
         filter.type = 'lowpass';
         filter.Q.value = -3;
         filter.frequency.value = Math.min(ctx.sampleRate*.47, cutoff);
+        nodes.push(filter);
         tail = tail.connect(filter);
       }
       if (delay > 0) {
         const lag = ctx.createDelay(.1);
         lag.delayTime.value = delay;
+        nodes.push(lag);
+        maxDelay = Math.max(maxDelay, delay);
         tail = tail.connect(lag);
       }
       const ear = ctx.createStereoPanner();
       ear.pan.value = clamp(pan,-1,1)*.84;
+      nodes.push(ear);
       tail.connect(ear).connect(destination);
     }
+    const entry = {
+      nodes,
+      maxDelay,
+      pending: 0,
+      released: false,
+      disconnect() {
+        if (entry.released) return;
+        entry.released = true;
+        for (const node of nodes) node.disconnect?.();
+      },
+    };
+    spatialOutputs.set(input, entry);
     return input;
+  }
+  function attachSpatial(target) {
+    const entry = spatialOutputs.get(target);
+    if (!entry) return null;
+    entry.pending++;
+    return () => {
+      if (--entry.pending > 0) return;
+      if (entry.maxDelay > 0 && typeof setTimeout === 'function') {
+        const timer = setTimeout(entry.disconnect, Math.ceil((entry.maxDelay + 0.03) * 1000));
+        timer.unref?.();
+      } else {
+        entry.disconnect();
+      }
+    };
+  }
+  function releaseSpatialIfUnused(target) {
+    const entry = spatialOutputs.get(target);
+    if (entry && entry.pending === 0) entry.disconnect();
   }
 
   // Give every voice a short attack and tail. The destination is bounded even
@@ -345,11 +384,13 @@ export function createAudio(seed = 0x454d4252) {
     }
     for (let i = 1; i < chain.length; i++) chain[i - 1].connect(chain[i]);
     chain[chain.length - 1].connect(target);
+    const releaseSpatial = attachSpatial(target);
     const supporting=target===details || target===scenery;
     if (supporting) detailVoices.add(source);
     source.onended = () => {
       if (supporting) detailVoices.delete(source);
-      for (const node of chain) node.disconnect();
+      for (const node of chain) node.disconnect?.();
+      releaseSpatial?.();
     };
     if (noiseOffset !== undefined) source.start(t, noiseOffset);
     else source.start(t);
@@ -409,9 +450,11 @@ export function createAudio(seed = 0x454d4252) {
       wetTap.connect(sniperWetSend);
     }
     tail.connect(target);
+    const releaseSpatial = attachSpatial(target);
     source.onended = () => {
-      for (const node of chain) node.disconnect();
-      if (wetTap) wetTap.disconnect();
+      for (const node of chain) node.disconnect?.();
+      if (wetTap) wetTap.disconnect?.();
+      releaseSpatial?.();
     };
     if (noiseOffset !== undefined) source.start(t, noiseOffset);
     else source.start(t);
@@ -579,7 +622,9 @@ export function createAudio(seed = 0x454d4252) {
 
     if (weapon === 'pistol') {
       const gain = 0.64 * level / (1 + distance * 0.10 + distance * distance * 0.0018);
-      return pistolReport(t, gain, pan, grit, brightness / (1 + distance * 0.029), target);
+      pistolReport(t, gain, pan, grit, brightness / (1 + distance * 0.029), target);
+      releaseSpatialIfUnused(target);
+      return;
     }
     if (isSniper) {
       // Heavy distant anti-materiel sniper report: unmistakable deep boom + supersonic crack + canyon echo
@@ -592,6 +637,7 @@ export function createAudio(seed = 0x454d4252) {
       sniperTone(t, 0.28 * g, 0.18, 195 * grit, 48, 'triangle', pan * 0.85, 0.003, { lpFreq: 360, target });
       sniperNoise(t + echoDelay, 0.32 * g, 0.52, 'bandpass', color * 0.45, 0.56, pan * 0.52, color * 0.16, 0.016, { sendWet: 0.82, target });
       sniperNoise(t + echoDelay + 0.065, 0.16 * g, 0.44, 'lowpass', Math.max(280, color * 0.32), 0.6, pan * 0.35, 115, 0.026, { sendWet: 0.42, target });
+      releaseSpatialIfUnused(target);
       return;
     }
 
@@ -601,6 +647,7 @@ export function createAudio(seed = 0x454d4252) {
     tone(t, .39*g, .13, 156*grit, 54, 'sine', pan, .0016, target);
     noise(t+.008, .38*g, .085, 'bandpass', color*.41, .68, pan, color*.18, .002, undefined, target);
     noise(t+.039+Math.min(.045,distance*.001), .26*g, .14, 'bandpass', 560, .68, pan*.65, 220, .006, undefined, target);
+    releaseSpatialIfUnused(target);
   }
 
   function hit(head = false, weapon) {
@@ -703,7 +750,9 @@ export function createAudio(seed = 0x454d4252) {
     const rolloff = occluded && !routes ? 5.35 + .018*distance : 1 + .2*Math.max(0,distance-2);
     const cutoff = 10500 / (rolloff + (footfalls ? .6 : 2.4)*rear);
     const g = routes ? gain : gain * (p === 0 ? Math.SQRT1_2 : 1) * (occluded ? .78 : 1);
-    footfall(t, g, p, actor.take++, surface, contact, cutoff, false, rear, spatialOutput(routes,enemyFeet));
+    const target = spatialOutput(routes, enemyFeet);
+    footfall(t, g, p, actor.take++, surface, contact, cutoff, false, rear, target);
+    releaseSpatialIfUnused(target);
     // Leave room under finishers, brass and ambience. Do not duck gun or hit cues.
     if (distance < 9) {
       const volume = details.gain;

@@ -15,6 +15,9 @@ const ACE_MINOR_CHORD = Object.freeze([
 ]);
 
 const WEAPON_STYLE_TO_ARCHETYPE = {
+  'pistol:tactical': 'ash_burst',
+  'pistol:luminous': 'cryo_shatter',
+  'pistol:shadow': 'cyber_derez',
   'rifle:tactical': 'ash_burst',
   'knife:tactical': 'ash_burst',
   'sniper:luminous': 'seraph_ascension',

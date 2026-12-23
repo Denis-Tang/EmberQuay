@@ -134,6 +134,9 @@ jobs:
       - name: Run silent 2K (2560x1440) 6-map Vulkan smoke test
         run: ./rust/target/release/ember-quay-rs --smoke --out=.cache/ci-linux-smoke --size=2560x1440
 
+      - name: Run full deterministic visual, comfort, surface & viewmodel gates (Linux Vulkan)
+        run: ./rust/target/release/ember-quay-rs --gate --out=.cache/ci-linux-gate
+
       - name: Install wasm-bindgen-cli 0.2.130
         run: |
           set -euo pipefail
@@ -180,6 +183,7 @@ jobs:
           cp rust/target/release/ember-quay-server stage-linux/ember-quay-dev-server
           cp -r rust/web/index.html rust/web/pkg stage-linux/web/
           cp .cache/ci-linux-smoke/smoke-report.json stage-linux/linux-smoke-report.json
+          cp .cache/ci-linux-gate/gate-report.json stage-linux/linux-gate-report.json
 
       - uses: actions/upload-artifact@v4
         with:
@@ -187,7 +191,7 @@ jobs:
           path: stage-linux
 
   build-windows:
-    name: Windows x64 Native MSVC Build & 2K Smoke
+    name: Windows x64 Native MSVC Build, 2K Smoke & Gates
     needs: plan
     runs-on: windows-latest
     timeout-minutes: 30
@@ -217,6 +221,10 @@ jobs:
         shell: pwsh
         run: ./rust/target/release/ember-quay-rs.exe --smoke --out=.cache/ci-win-smoke --size=2560x1440
 
+      - name: Run full deterministic visual, comfort, surface & viewmodel gates (Windows DX12)
+        shell: pwsh
+        run: ./rust/target/release/ember-quay-rs.exe --gate --out=.cache/ci-win-gate
+
       - name: Stage Windows MSVC binaries
         shell: pwsh
         run: |
@@ -224,6 +232,7 @@ jobs:
           Copy-Item rust/target/release/ember-quay-rs.exe stage-win/EmberQuay-Dev.exe
           Copy-Item rust/target/release/ember-quay-server.exe stage-win/EmberQuay-Dev-Server.exe
           Copy-Item .cache/ci-win-smoke/smoke-report.json stage-win/win-smoke-report.json
+          Copy-Item .cache/ci-win-gate/gate-report.json stage-win/win-gate-report.json
 
       - uses: actions/upload-artifact@v4
         with:

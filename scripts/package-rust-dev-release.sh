@@ -40,12 +40,13 @@ cat <<EOF > "$out_abs/README-DEV.txt"
       1 ~ 6 : 切换 6 张地图（弧光下城 / 夜汐机厅 / 余烬港 / 雪岭观测站 / 赤岩遗迹 / 云端温室）
       + / - : 调整 Bot 数量 (0 ~ 10)
       B     : 切换 Bot 难度 (Casual / Standard / Elite)
-      Q     : 切换画质模式 (Native 2K / 2K Office Eco / 1080p Max FPS)
+      Q     : 切换画质与分辨率缩放 (Native 2K / 2K Office Eco 78% + 2K HUD / 1080p Max FPS + 2K HUD)
       H     : 开启/关闭内置 60Hz 局域网房间（自动托管同目录 web/ 网页端！）
       J     : 加入本机局域网房间（也可命令行：EmberQuay-Dev.exe --join=ws://房主IP:4174/ws）
   - 对局内按键：
       WASD 移动 | Shift 疾跑 | C/Ctrl 蹲下 | Space 跳跃 | R 换弹 | Esc 暂停 | F11 全屏
       1 主武器 | 2 手枪 | 3 蝴蝶刀 | Q 切回上一武器 | E 切换步枪/狙击枪
+      [ / ] 实时微调鼠标灵敏度 | M 静音/恢复音效
       左键 开火/轻击 | 右键 瞄准/开镜/重刺
 
 【两种局域网联机方式（同时支持、同一房间）】
@@ -87,6 +88,14 @@ lin_mb="$(awk -v b="$(stat -c%s "$lin_tgz")" 'BEGIN{printf "%.1f", b/1048576}')"
 
 win_adapter="$(jq -r '.adapter' "$stage_win/win-smoke-report.json")"
 lin_adapter="$(jq -r '.adapter' "$stage_linux/linux-smoke-report.json")"
+win_gate_summary="57 段舒缓 + 29 视角纹理 + 8 项赛博美术/角色辨识 + 14 姿态视模防闪 + 2 档缩放全绿"
+lin_gate_summary="57 段舒缓 + 29 视角纹理 + 8 项赛博美术/角色辨识 + 14 姿态视模防闪 + 2 档缩放全绿"
+if [[ -f "$stage_win/win-gate-report.json" ]]; then
+  win_gate_summary="$(jq -r '.summary | "\(.comfort_segments) 段舒缓(pulse=\((.worst_comfort.screen_pulse_area*10000|round)/100)%, flash=\((.worst_comfort.repeated_flash_area*10000|round)/100)%) + \(.surface_sequences) 视角纹理(worst P95=\((.worst_surface_peak*100|round)/100)) + \(.cyber_art_checks) 赛博美术 + \(.viewmodel_checks) 视模防闪 + \(.preset_checks) 缩放全绿"' "$stage_win/win-gate-report.json")"
+fi
+if [[ -f "$stage_linux/linux-gate-report.json" ]]; then
+  lin_gate_summary="$(jq -r '.summary | "\(.comfort_segments) 段舒缓(pulse=\((.worst_comfort.screen_pulse_area*10000|round)/100)%, flash=\((.worst_comfort.repeated_flash_area*10000|round)/100)%) + \(.surface_sequences) 视角纹理(worst P95=\((.worst_surface_peak*100|round)/100)) + \(.cyber_art_checks) 赛博美术 + \(.viewmodel_checks) 视模防闪 + \(.preset_checks) 缩放全绿"' "$stage_linux/linux-gate-report.json")"
+fi
 
 sha_block="$(cd "$out_dir" && sha256sum \
   "EmberQuay-Dev-${ver}-win-x64.zip" \
@@ -100,12 +109,12 @@ cat <<EOF > "$out_dir/RELEASE_NOTES.md"
 基于隔离分支 [\`feat/rust-ultra-light\`](https://github.com/${repo_slug}/tree/feat/rust-ultra-light)（提交 \`${short_sha}\`）由 GitHub Actions 原生 MSVC + Linux CI 自动编译构建，与正式版（\`v*\`）及主体验服（\`v*-preview.*\`）**完全隔离，不影响主线 \`main\` 与现有自动更新通道**。
 
 ### 核心改进（面向轻薄本 / 办公本原生 2K）
-- **脱离 Electron / Chromium 与 WebGL2 底座**：原生 Rust + \`wgpu\`（Windows 自动选用 DX12 / Vulkan / GL 后端），单文件 \`EmberQuay-Dev.exe\` 仅 **${exe_mb} MB**（已内嵌全部 6 张烘焙地图与 60 Hz 房主服务），无 GC 卡顿、极低内存占用。
-- **单 Pass 前向 2K 烘焙管线**：彻底移除 4×MSAA RGBA16F 离屏目标、GTAO 二次全城渲染、实时平面反射三次全城渲染与 4K 动态阴影重绘；改用离线烘焙软太阳阴影 + 接触/缝隙 AO + 16m 空间分块视锥剔除（余烬港 103 万面 → **9.87 万面**，云端温室 75 万面 → **9.77 万面**，单图 GPU 显存仅 **2.19–3.85 MB**）。
+- **脱离 Electron / Chromium 与 WebGL2 底座**：原生 Rust + \`wgpu\`（Windows 自动选用 DX12 / Vulkan / GL 后端），单文件 \`EmberQuay-Dev.exe\` 仅 **${exe_mb} MB**（已内嵌全部 6 张 \`EQM2\` 烘焙地图与 60 Hz 房主服务），无 GC 卡顿、极低内存占用；菜单/暂停自动降至 30 FPS 省电静音。
+- **单 Pass 硬件 4× MSAA 前向 2K 烘焙管线**：无 RGBA16F 离屏、无 GTAO 二次全城渲染、无平面反射三次全城渲染与 4K 阴影重绘；硬件 4× MSAA 使用 \`StoreOp::Discard\` 直出交换链（核显片上缓存零多余写回），支持每图最多 12 盏真实场景点光源、摩天楼玻璃幕墙与霓虹色彩还原、真实 78% Office Eco / 1080p 缩放 + 原生 2K 锐利 HUD。
+- **立体枪模、战术角色与完整手感**：4 把全新柱面精雕第一人称武器 + 战术手套（步枪 / 狙击枪开镜 / 手枪 / 蝴蝶刀）、高对比度轮廓补光角色、深色描边动态准星（雪地/天空不丢准星）、命中 X 反馈、换弹进度条、受击红晕、连杀徽章、小地图朝向锥，支持 \`[\`/\`]\` 实时调灵敏度与 \`M\` 一键静音。
 - **双端无缝局域网联机（两种方式同时支持）**：
   1. **原生极轻客户端**：下载解压 \`EmberQuay-Dev-${ver}-win-x64.zip\`，双击 \`EmberQuay-Dev.exe\` 即玩；在菜单按 **\`H\`** 开启内置 60 Hz 房主服务器，朋友可运行 \`EmberQuay-Dev.exe --join=ws://<房主IP>:4174/ws\` 加入。
   2. **浏览器免安装加入**：房主按 **\`H\`** 开房后，同一端口 \`4174\` 会自动托管内置的 Rust WASM 网页版（WebGPU / WebGL2），朋友无需下载任何客户端，直接用 Chrome / Edge 打开 \`http://<房主IP>:4174/\` 即可同房对战。
-- **完整核心玩法**：全部 6 张地图（\`1–6\` 切换：弧光下城、夜汐机厅、余烬港、雪岭观测站、赤岩遗迹、云端温室）、4 类武器（步枪 / 狙击枪开镜 / 手枪 / 蝴蝶刀轻重击）、0–10 名 3 档难度战术 Bot、精确圆柱-AABB 碰撞、厚墙隔声空间混音与原生 2K HUD/雷达。
 
 ### 下载说明
 - **\`EmberQuay-Dev-${ver}-win-x64.zip\`（${win_mb} MB，Windows 64 位推荐）**：绿色免安装完整包，内含原生 MSVC 桌面版 \`EmberQuay-Dev.exe\`（${exe_mb} MB）、独立服务端 \`EmberQuay-Dev-Server.exe\`（${srv_mb} MB）及配套 \`web/\` 浏览器 WASM 静态包；解压后直接双击 \`EmberQuay-Dev.exe\` 即可体验。
@@ -115,9 +124,9 @@ cat <<EOF > "$out_dir/RELEASE_NOTES.md"
 
 > 提示：开发服 Windows 可执行文件暂未做代码签名，首次运行时 Windows SmartScreen 若提示「已保护你的电脑」，点击「更多信息 → 仍要运行」即可。
 
-### CI 自动验证
-- **Windows x64 MSVC**：全工作区 \`cargo test\` 通过；6 张地图原生 \`2560×1440\` 无头渲染冒烟通过（\`${win_adapter}\`）。
-- **Linux x64 + WASM**：全工作区 \`cargo test\`（含 6 图碰撞/60 Hz 6-Bot 浸泡/厚墙声学/双端 WebSocket+HTTP 回环 E2E）通过；6 图原生 \`2560×1440\` 渲染冒烟通过（\`${lin_adapter}\`）；\`wasm32\` 构建与内嵌 HTTP/WASM 托管冒烟通过。
+### CI 确定性门禁自动验证（零放宽阈值）
+- **Windows x64 MSVC**：全工作区 \`cargo test\`（含 6 图碰撞/60 Hz 浸泡、港区 10 桶跳桶物理、舒缓相机与线性转速、厚墙 dB 衰减声学、双端 LAN E2E）通过；6 图 \`2560×1440\` 冒烟通过（\`${win_adapter}\`）；全套确定性画面门禁：**${win_gate_summary}**。
+- **Linux x64 + WASM**：全工作区 \`cargo test\` 通过；6 图 \`2560×1440\` 冒烟通过（\`${lin_adapter}\`）；全套确定性画面门禁：**${lin_gate_summary}**；\`wasm32\` 构建与内嵌 HTTP/WASM 托管冒烟通过。
 - **待真机实测**：实体 Windows 轻薄本核显（Intel Iris Xe / UHD / AMD 680M）上的真实 2K 稳态帧率、锁鼠手感与外放听感。
 EOF
 

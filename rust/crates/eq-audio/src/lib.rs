@@ -378,4 +378,44 @@ mod tests {
         assert!(rms_open > 0.01, "open footstep audible");
         assert!(rms_blocked < rms_open * 0.15, "thick wall heavily seals/muffles footstep");
     }
+
+    #[test]
+    fn spatial_mixer_wall_thickness_db_drop_gate() {
+        use eq_assets::{CollisionBox, MapBounds};
+        let bounds = MapBounds { min_x: -30.0, max_x: 30.0, min_z: -30.0, max_z: 30.0 };
+        let ear = Vec3::new(-4.5, 1.5, 0.0);
+        let src = Vec3::new(4.5, 1.5, 0.0); // 9m separation matching regression-gates.md
+
+        let measure_rms = |cue: SoundCue, blocks: &[CollisionBox]| -> f32 {
+            let mut m = SpatialMixer::new(false);
+            let _ = m.play_spatial(cue, ear, 0.0, src, &bounds, blocks, 35.0, 1.0);
+            let mut pcm = vec![0.0_f32; 10_584]; // ~120ms stereo @ 44.1kHz
+            m.mix_interleaved(&mut pcm);
+            (pcm.iter().map(|s| s * s).sum::<f32>() / pcm.len() as f32).sqrt()
+        };
+
+        let thin_wall = [CollisionBox { min_x: -0.25, max_x: 0.25, min_z: -5.0, max_z: 5.0, bottom: 0.0, top: 3.4 }];
+        let thick_wall = [CollisionBox { min_x: -2.2, max_x: 2.2, min_z: -9.0, max_z: 9.0, bottom: 0.0, top: 5.0 }];
+        let sealed_building = [CollisionBox { min_x: -2.8, max_x: 2.8, min_z: -24.0, max_z: 24.0, bottom: 0.0, top: 8.0 }];
+
+        for cue in [
+            SoundCue::Footstep { landing: false },
+            SoundCue::Footstep { landing: true },
+            SoundCue::RifleShot,
+            SoundCue::SniperShot,
+            SoundCue::PistolShot,
+        ] {
+            let rms_open = measure_rms(cue, &[]);
+            let rms_thin = measure_rms(cue, &thin_wall);
+            let rms_thick = measure_rms(cue, &thick_wall);
+            let rms_sealed = measure_rms(cue, &sealed_building);
+
+            let db_open_to_thin = 20.0 * (rms_open / rms_thin.max(1e-7)).log10();
+            let db_thin_to_thick = 20.0 * (rms_thin / rms_thick.max(1e-7)).log10();
+            assert!(rms_open > 0.01, "{cue:?} open must be audible");
+            assert!(db_open_to_thin >= 4.0, "{cue:?} open->thin drop {db_open_to_thin:.2} dB < 4 dB");
+            assert!(db_thin_to_thick >= 5.0, "{cue:?} thin->thick drop {db_thin_to_thick:.2} dB < 5 dB");
+            assert!(rms_sealed == 0.0, "{cue:?} behind sealed building must be silent, got {rms_sealed}");
+        }
+    }
 }

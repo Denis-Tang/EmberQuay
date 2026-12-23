@@ -1,4 +1,5 @@
-//! Crisp zero-dependency 2D HUD, minimap radar, sniper scope, crosshair, and bitmap text
+//! Crisp zero-dependency 2D HUD, minimap radar, sniper scope, outlined dynamic crosshair,
+//! diagonal hitmarker, reload bar, directional damage flash, streak badge, and bitmap text
 //! rendered in a single GPU draw call at native 2K (or any resolution).
 
 use bytemuck::{Pod, Zeroable};
@@ -33,6 +34,9 @@ impl HudBatch {
     }
 
     pub fn rect(&mut self, x: f32, y: f32, w: f32, h: f32, color: [f32; 4]) {
+        if w <= 0.0 || h <= 0.0 || color[3] <= 0.001 {
+            return;
+        }
         let p0 = self.to_ndc(x, y);
         let p1 = self.to_ndc(x + w, y);
         let p2 = self.to_ndc(x + w, y + h);
@@ -47,6 +51,39 @@ impl HudBatch {
         ]);
     }
 
+    pub fn quad(&mut self, a: [f32; 2], b: [f32; 2], c: [f32; 2], d: [f32; 2], color: [f32; 4]) {
+        let p0 = self.to_ndc(a[0], a[1]);
+        let p1 = self.to_ndc(b[0], b[1]);
+        let p2 = self.to_ndc(c[0], c[1]);
+        let p3 = self.to_ndc(d[0], d[1]);
+        self.vertices.extend_from_slice(&[
+            HudVertex { pos: p0, color },
+            HudVertex { pos: p1, color },
+            HudVertex { pos: p2, color },
+            HudVertex { pos: p0, color },
+            HudVertex { pos: p2, color },
+            HudVertex { pos: p3, color },
+        ]);
+    }
+
+    pub fn line(&mut self, x0: f32, y0: f32, x1: f32, y1: f32, thickness: f32, color: [f32; 4]) {
+        let dx = x1 - x0;
+        let dy = y1 - y0;
+        let len = dx.hypot(dy);
+        if len < 0.001 {
+            return;
+        }
+        let nx = (-dy / len) * (thickness * 0.5);
+        let ny = (dx / len) * (thickness * 0.5);
+        self.quad(
+            [x0 + nx, y0 + ny],
+            [x1 + nx, y1 + ny],
+            [x1 - nx, y1 - ny],
+            [x0 - nx, y0 - ny],
+            color,
+        );
+    }
+
     pub fn rect_outline(&mut self, x: f32, y: f32, w: f32, h: f32, t: f32, color: [f32; 4]) {
         self.rect(x, y, w, t, color);
         self.rect(x, y + h - t, w, t, color);
@@ -54,21 +91,26 @@ impl HudBatch {
         self.rect(x + w - t, y + t, t, (h - 2.0 * t).max(0.0), color);
     }
 
-    /// Crisp 5×7 pixel-art ASCII font (zero external font files, razor sharp at 2K!).
+    /// Outlined crisp rectangle (guaranteed contrast over bright snow/sky AND dark corridors).
+    pub fn outlined_rect(&mut self, x: f32, y: f32, w: f32, h: f32, pad: f32, fill: [f32; 4]) {
+        self.rect(x - pad, y - pad, w + pad * 2.0, h + pad * 2.0, [0.02, 0.03, 0.04, fill[3] * 0.82]);
+        self.rect(x, y, w, h, fill);
+    }
+
+    /// Crisp 5×7 pixel-art ASCII font with subtle 1px drop shadow for razor readability at 2K.
     pub fn text(&mut self, x: f32, y: f32, scale: f32, color: [f32; 4], s: &str) {
+        let shadow = [0.01, 0.015, 0.02, color[3] * 0.72];
+        let sh = (scale * 0.45).max(1.0);
         let mut cx = x;
         for ch in s.chars() {
             let bits = glyph_5x7(ch.to_ascii_uppercase());
             for (row, &row_bits) in bits.iter().enumerate() {
                 for col in 0..5 {
                     if (row_bits & (1 << (4 - col))) != 0 {
-                        self.rect(
-                            cx + col as f32 * scale,
-                            y + row as f32 * scale,
-                            scale,
-                            scale,
-                            color,
-                        );
+                        let px = cx + col as f32 * scale;
+                        let py = y + row as f32 * scale;
+                        self.rect(px + sh, py + sh, scale, scale, shadow);
+                        self.rect(px, py, scale, scale, color);
                     }
                 }
             }
@@ -94,14 +136,18 @@ pub struct HudState<'a> {
     pub ammo: i32,
     pub reserve: i32,
     pub reloading: bool,
+    pub reload_frac: f32,
     pub scoped: bool,
     pub crosshair_enemy: bool,
+    pub crosshair_spread: f32,
     pub hit_flash: f32,
     pub headshot_flash: bool,
+    pub damage_flash: f32,
     pub remaining_s: f32,
     pub kills: u32,
     pub deaths: u32,
     pub streak: u32,
+    pub streak_flash: f32,
     pub kill_feed: &'a [String],
     pub bounds: &'a MapBounds,
     pub blocks: &'a [CollisionBox],
@@ -116,69 +162,120 @@ pub struct HudState<'a> {
     pub bot_diff: &'a str,
     pub lan_status: &'a str,
     pub quality_label: &'a str,
+    pub sensitivity: f32,
+    pub muted: bool,
 }
 
 pub fn build_hud(batch: &mut HudBatch, width: u32, height: u32, st: &HudState<'_>) {
     batch.begin(width, height);
     let w = width as f32;
     let h = height as f32;
-    let ui = (h / 1080.0).clamp(0.7, 2.2); // scales cleanly for 720p, 1080p, 2K (1440p), 4K
+    let ui = (h / 1080.0).clamp(0.7, 2.2);
 
-    // 1. Sniper Scope Overlay
+    // 0. Subtle crimson damage edge vignette when player takes damage
+    if st.playing && !st.paused && st.damage_flash > 0.01 {
+        let a = (st.damage_flash * 0.42).min(0.45);
+        let edge = 36.0 * ui;
+        let col = [0.95, 0.14, 0.14, a];
+        batch.rect(0.0, 0.0, w, edge, col);
+        batch.rect(0.0, h - edge, w, edge, col);
+        batch.rect(0.0, edge, edge, (h - edge * 2.0).max(0.0), col);
+        batch.rect(w - edge, edge, edge, (h - edge * 2.0).max(0.0), col);
+    }
+
+    // 1. Sniper Scope Overlay (with crisp circular mil-dot crosshairs & range ticks)
     if st.playing && !st.paused && st.scoped {
-        let r = h * 0.41;
+        let r = h * 0.42;
         let cx = w * 0.5;
         let cy = h * 0.5;
-        let dark = [0.01, 0.015, 0.02, 0.96];
-        // Mask outer bands
+        let dark = [0.01, 0.015, 0.02, 0.97];
         batch.rect(0.0, 0.0, (cx - r).max(0.0), h, dark);
         batch.rect(cx + r, 0.0, (w - (cx + r)).max(0.0), h, dark);
         batch.rect(cx - r, 0.0, r * 2.0, (cy - r).max(0.0), dark);
         batch.rect(cx - r, cy + r, r * 2.0, (h - (cy + r)).max(0.0), dark);
-        // Fine reticle lines
-        let line = (2.0 * ui).max(1.5);
-        batch.rect(cx - r, cy - line * 0.5, r * 2.0, line, [0.05, 0.05, 0.06, 0.9]);
-        batch.rect(cx - line * 0.5, cy - r, line, r * 2.0, [0.05, 0.05, 0.06, 0.9]);
-        batch.rect(cx - 3.0 * ui, cy - 3.0 * ui, 6.0 * ui, 6.0 * ui, [1.0, 0.25, 0.2, 0.95]);
+        // Scope bezel border
+        batch.rect_outline(cx - r, cy - r, r * 2.0, r * 2.0, 4.0 * ui, [0.08, 0.12, 0.16, 0.95]);
+        // Fine reticle lines + mil-dot stadia ticks
+        let line = (1.8 * ui).max(1.5);
+        let dark_line = [0.03, 0.03, 0.04, 0.92];
+        batch.rect(cx - r, cy - line * 0.5, r * 2.0, line, dark_line);
+        batch.rect(cx - line * 0.5, cy - r, line, r * 2.0, dark_line);
+        for tick in 1..=4 {
+            let d = tick as f32 * 44.0 * ui;
+            let th = (6.0 - tick as f32 * 0.7) * ui;
+            batch.rect(cx - d - line * 0.5, cy - th, line, th * 2.0, dark_line);
+            batch.rect(cx + d - line * 0.5, cy - th, line, th * 2.0, dark_line);
+            batch.rect(cx - th, cy + d - line * 0.5, th * 2.0, line, dark_line);
+        }
+        let dot_col = if st.crosshair_enemy {
+            [1.0, 0.22, 0.18, 0.98]
+        } else {
+            [1.0, 0.36, 0.24, 0.95]
+        };
+        batch.outlined_rect(cx - 2.5 * ui, cy - 2.5 * ui, 5.0 * ui, 5.0 * ui, 1.0 * ui, dot_col);
     } else if st.playing && !st.paused {
-        // 2. Dynamic Crosshair + Hitmarker
+        // 2. Outlined Dynamic Crosshair + Crisp Diagonal X Hitmarker + Reload Bar
         let cx = w * 0.5;
         let cy = h * 0.5;
         let col = if st.crosshair_enemy {
-            [1.0, 0.26, 0.22, 0.95]
+            [1.0, 0.28, 0.24, 0.98]
         } else {
-            [0.24, 1.0, 0.72, 0.92]
+            [0.24, 1.0, 0.78, 0.96]
         };
-        let gap = 5.0 * ui;
+        let gap = (5.0 + st.crosshair_spread.clamp(0.0, 1.0) * 10.0) * ui;
         let len = 9.0 * ui;
         let th = (2.2 * ui).max(2.0);
-        batch.rect(cx - gap - len, cy - th * 0.5, len, th, col);
-        batch.rect(cx + gap, cy - th * 0.5, len, th, col);
-        batch.rect(cx - th * 0.5, cy - gap - len, th, len, col);
-        batch.rect(cx - th * 0.5, cy + gap, th, len, col);
-        batch.rect(cx - th * 0.5, cy - th * 0.5, th, th, col);
+        let ol = (1.2 * ui).max(1.0);
+        batch.outlined_rect(cx - gap - len, cy - th * 0.5, len, th, ol, col);
+        batch.outlined_rect(cx + gap, cy - th * 0.5, len, th, ol, col);
+        batch.outlined_rect(cx - th * 0.5, cy - gap - len, th, len, ol, col);
+        batch.outlined_rect(cx - th * 0.5, cy + gap, th, len, ol, col);
+        batch.outlined_rect(cx - th * 0.5, cy - th * 0.5, th, th, ol, col);
 
         if st.hit_flash > 0.01 {
+            let alpha = st.hit_flash.min(1.0);
             let hc = if st.headshot_flash {
-                [1.0, 0.25, 0.18, st.hit_flash.min(1.0)]
+                [1.0, 0.22, 0.18, alpha]
             } else {
-                [1.0, 0.92, 0.55, st.hit_flash.min(1.0)]
+                [1.0, 0.92, 0.52, alpha]
             };
-            let d = 10.0 * ui;
-            let s = 4.0 * ui;
-            batch.rect(cx - d - s, cy - d - s, s, s, hc);
-            batch.rect(cx + d, cy - d - s, s, s, hc);
-            batch.rect(cx - d - s, cy + d, s, s, hc);
-            batch.rect(cx + d, cy + d, s, s, hc);
+            let d0 = 7.0 * ui;
+            let d1 = (16.0 + if st.headshot_flash { 4.0 } else { 0.0 }) * ui;
+            let hth = (2.6 * ui).max(2.0);
+            for (sx, sy) in [(-1.0_f32, -1.0_f32), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)] {
+                batch.line(cx + sx * d0, cy + sy * d0, cx + sx * d1, cy + sy * d1, hth + 2.0, [0.02, 0.02, 0.03, alpha * 0.75]);
+                batch.line(cx + sx * d0, cy + sy * d0, cx + sx * d1, cy + sy * d1, hth, hc);
+            }
+        }
+
+        if st.reloading {
+            let rw = 96.0 * ui;
+            let rh = 6.0 * ui;
+            let rx = cx - rw * 0.5;
+            let ry = cy + 28.0 * ui;
+            batch.rect(rx - 2.0, ry - 2.0, rw + 4.0, rh + 4.0, [0.03, 0.05, 0.08, 0.82]);
+            batch.rect(rx, ry, rw * st.reload_frac.clamp(0.0, 1.0), rh, [0.35, 0.88, 1.0, 0.95]);
+        }
+
+        if st.streak >= 2 && st.streak_flash > 0.01 {
+            let badge = match st.streak {
+                2 => "DOUBLE KILL",
+                3 => "TRIPLE KILL",
+                4 => "QUAD KILL",
+                _ => "UNSTOPPABLE",
+            };
+            let alpha = st.streak_flash.min(1.0);
+            batch.text_centered(cx, cy - 66.0 * ui, 2.3 * ui, [1.0, 0.82, 0.34, alpha], badge);
         }
     }
 
-    // 3. Top-Left Minimap Radar (during play)
+    // 3. Top-Left Minimap Radar (with player facing wedge!)
     if st.playing {
         let pad = 20.0 * ui;
-        let size = 176.0 * ui;
-        batch.rect(pad, pad, size, size, [0.04, 0.06, 0.09, 0.74]);
-        batch.rect_outline(pad, pad, size, size, 2.0 * ui, [0.32, 0.76, 0.88, 0.55]);
+        let size = 180.0 * ui;
+        batch.rect(pad, pad, size, size, [0.04, 0.06, 0.09, 0.78]);
+        batch.rect_outline(pad, pad, size, size, 1.8 * ui, [0.32, 0.78, 0.92, 0.62]);
+        batch.rect(pad, pad, size, 3.0 * ui, [0.28, 0.88, 0.98, 0.88]);
         let span_x = (st.bounds.max_x - st.bounds.min_x).max(1.0);
         let span_z = (st.bounds.max_z - st.bounds.min_z).max(1.0);
         let inner = size - 16.0 * ui;
@@ -192,7 +289,7 @@ pub fn build_hud(batch: &mut HudBatch, width: u32, height: u32, st: &HudState<'_
             let z0 = oy + ((b.min_z - st.bounds.min_z) / span_z) * inner;
             let bw = (((b.max_x - b.min_x) / span_x) * inner).max(2.0);
             let bh = (((b.max_z - b.min_z) / span_z) * inner).max(2.0);
-            batch.rect(x0, z0, bw, bh, [0.45, 0.56, 0.66, 0.52]);
+            batch.rect(x0, z0, bw, bh, [0.46, 0.58, 0.68, 0.54]);
         }
         for a in st.actors {
             if !a.alive || a.staged {
@@ -201,17 +298,23 @@ pub fn build_hud(batch: &mut HudBatch, width: u32, height: u32, st: &HudState<'_
             let px = ox + ((a.x - st.bounds.min_x) / span_x) * inner;
             let pz = oy + ((a.z - st.bounds.min_z) / span_z) * inner;
             let is_me = a.id == st.self_id;
-            let dot = (if is_me { 6.5 } else { 5.0 }) * ui;
+            let dot = (if is_me { 7.0 } else { 5.2 }) * ui;
+            if is_me {
+                let (sy, cy) = a.yaw.sin_cos();
+                let fx = px - sy * 12.0 * ui;
+                let fz = pz - cy * 12.0 * ui;
+                batch.line(px, pz, fx, fz, 2.2 * ui, [0.28, 1.0, 0.76, 0.9]);
+            }
             let col = if is_me {
-                [0.25, 1.0, 0.72, 1.0]
+                [0.25, 1.0, 0.76, 1.0]
             } else {
-                [1.0, 0.34, 0.28, 0.92]
+                [1.0, 0.34, 0.28, 0.94]
             };
             batch.rect(px - dot * 0.5, pz - dot * 0.5, dot, dot, col);
         }
     }
 
-    // 4. Top-Center Match Bar (Timer / Score / District)
+    // 4. Top-Center Match Bar
     let mins = (st.remaining_s as u32) / 60;
     let secs = (st.remaining_s as u32) % 60;
     let header = format!("{}  {:02}:{:02}  K:{} D:{}", st.map_name, mins, secs, st.kills, st.deaths);
@@ -219,9 +322,10 @@ pub fn build_hud(batch: &mut HudBatch, width: u32, height: u32, st: &HudState<'_
     let bar_h = 48.0 * ui;
     let bx = (w - bar_w) * 0.5;
     let by = 16.0 * ui;
-    batch.rect(bx, by, bar_w, bar_h, [0.05, 0.07, 0.11, 0.76]);
-    batch.rect_outline(bx, by, bar_w, bar_h, 1.5 * ui, [0.35, 0.78, 0.95, 0.45]);
-    batch.text_centered(w * 0.5, by + 15.0 * ui, 2.3 * ui, [0.92, 0.96, 1.0, 0.96], &header);
+    batch.rect(bx, by, bar_w, bar_h, [0.04, 0.06, 0.10, 0.80]);
+    batch.rect_outline(bx, by, bar_w, bar_h, 1.5 * ui, [0.35, 0.78, 0.95, 0.50]);
+    batch.rect(bx, by, bar_w, 3.0 * ui, [0.28, 0.88, 0.98, 0.85]);
+    batch.text_centered(w * 0.5, by + 16.0 * ui, 2.3 * ui, [0.94, 0.97, 1.0, 0.98], &header);
 
     // 5. Top-Right Performance Telemetry & Kill Feed
     let perf_str = format!(
@@ -233,49 +337,56 @@ pub fn build_hud(batch: &mut HudBatch, width: u32, height: u32, st: &HudState<'_
         st.draw_calls,
         st.triangles / 1000
     );
-    let pw = (perf_str.len() as f32) * 6.0 * (1.8 * ui) + 20.0 * ui;
-    batch.rect(w - pw - 16.0 * ui, 16.0 * ui, pw, 28.0 * ui, [0.04, 0.06, 0.09, 0.72]);
+    let pw = (perf_str.len() as f32) * 6.0 * (1.75 * ui) + 22.0 * ui;
+    batch.rect(w - pw - 16.0 * ui, 16.0 * ui, pw, 28.0 * ui, [0.04, 0.06, 0.09, 0.76]);
     batch.text(
-        w - pw - 6.0 * ui,
+        w - pw - 5.0 * ui,
         24.0 * ui,
-        1.8 * ui,
-        [0.42, 0.96, 0.78, 0.95],
+        1.75 * ui,
+        [0.42, 0.98, 0.80, 0.96],
         &perf_str,
     );
     for (i, line) in st.kill_feed.iter().rev().take(4).enumerate() {
         let ky = 54.0 * ui + i as f32 * 26.0 * ui;
-        let kw = (line.len() as f32) * 6.0 * (1.7 * ui) + 18.0 * ui;
-        batch.rect(w - kw - 16.0 * ui, ky, kw, 22.0 * ui, [0.08, 0.05, 0.07, 0.72]);
-        batch.text(w - kw - 7.0 * ui, ky + 5.0 * ui, 1.7 * ui, [1.0, 0.86, 0.74, 0.95], line);
+        let kw = (line.len() as f32) * 6.0 * (1.7 * ui) + 20.0 * ui;
+        batch.rect(w - kw - 16.0 * ui, ky, kw, 22.0 * ui, [0.07, 0.05, 0.07, 0.78]);
+        batch.rect(w - 19.0 * ui, ky, 3.0 * ui, 22.0 * ui, [1.0, 0.52, 0.28, 0.9]);
+        batch.text(w - kw - 7.0 * ui, ky + 5.0 * ui, 1.7 * ui, [1.0, 0.88, 0.76, 0.96], line);
     }
 
     // 6. Bottom-Left Health Bar & Bottom-Right Ammo / Weapon Bar
     if st.playing {
         let pad = 22.0 * ui;
-        let hp_w = 240.0 * ui;
-        let hp_h = 54.0 * ui;
-        batch.rect(pad, h - hp_h - pad, hp_w, hp_h, [0.05, 0.07, 0.10, 0.78]);
+        let hp_w = 248.0 * ui;
+        let hp_h = 58.0 * ui;
+        batch.rect(pad, h - hp_h - pad, hp_w, hp_h, [0.04, 0.06, 0.10, 0.82]);
+        batch.rect_outline(pad, h - hp_h - pad, hp_w, hp_h, 1.5 * ui, [0.30, 0.72, 0.86, 0.45]);
         let frac = (st.hp / 100.0).clamp(0.0, 1.0);
-        let hp_col = if st.hp > 40.0 {
-            [0.24, 0.88, 0.62, 0.95]
+        let hp_col = if st.hp > 50.0 {
+            [0.24, 0.90, 0.66, 0.96]
+        } else if st.hp > 25.0 {
+            [0.98, 0.74, 0.24, 0.96]
         } else {
-            [0.98, 0.30, 0.25, 0.95]
+            [0.98, 0.26, 0.22, 0.98]
         };
-        batch.rect(pad + 10.0 * ui, h - pad - 18.0 * ui, (hp_w - 20.0 * ui) * frac, 10.0 * ui, hp_col);
+        batch.rect(pad + 12.0 * ui, h - pad - 18.0 * ui, hp_w - 24.0 * ui, 10.0 * ui, [0.14, 0.18, 0.22, 0.75]);
+        batch.rect(pad + 12.0 * ui, h - pad - 18.0 * ui, (hp_w - 24.0 * ui) * frac, 10.0 * ui, hp_col);
         let hp_lbl = if st.shield > 0.05 {
             format!("HP {:3.0}  SHIELD", st.hp)
         } else {
             format!("HP {:3.0}", st.hp)
         };
-        batch.text(pad + 12.0 * ui, h - hp_h - pad + 11.0 * ui, 2.5 * ui, [0.95, 0.98, 1.0, 0.96], &hp_lbl);
+        batch.text(pad + 12.0 * ui, h - hp_h - pad + 11.0 * ui, 2.5 * ui, [0.95, 0.98, 1.0, 0.98], &hp_lbl);
 
         // Weapon & Ammo card
-        let am_w = 280.0 * ui;
-        let am_h = 62.0 * ui;
+        let am_w = 288.0 * ui;
+        let am_h = 64.0 * ui;
         let ax = w - am_w - pad;
         let ay = h - am_h - pad;
-        batch.rect(ax, ay, am_w, am_h, [0.05, 0.07, 0.10, 0.78]);
-        batch.text(ax + 14.0 * ui, ay + 10.0 * ui, 1.9 * ui, [0.58, 0.86, 1.0, 0.92], st.weapon.label_en());
+        batch.rect(ax, ay, am_w, am_h, [0.04, 0.06, 0.10, 0.82]);
+        batch.rect_outline(ax, ay, am_w, am_h, 1.5 * ui, [0.30, 0.72, 0.86, 0.45]);
+        batch.rect(ax, ay, am_w, 3.0 * ui, [0.28, 0.86, 0.98, 0.85]);
+        batch.text(ax + 14.0 * ui, ay + 11.0 * ui, 1.85 * ui, [0.60, 0.88, 1.0, 0.94], st.weapon.label_en());
         let ammo_str = if st.weapon == WeaponKind::Knife {
             "MELEE  LMB/RMB".to_string()
         } else if st.reloading {
@@ -283,46 +394,51 @@ pub fn build_hud(batch: &mut HudBatch, width: u32, height: u32, st: &HudState<'_
         } else {
             format!("{:02} / {:03}", st.ammo, st.reserve)
         };
-        batch.text(ax + 14.0 * ui, ay + 32.0 * ui, 2.7 * ui, [0.98, 0.98, 1.0, 0.98], &ammo_str);
+        let low_ammo = st.weapon != WeaponKind::Knife && !st.reloading && st.ammo <= 5;
+        let ammo_col = if low_ammo { [1.0, 0.42, 0.30, 0.98] } else { [0.98, 0.98, 1.0, 0.98] };
+        batch.text(ax + 14.0 * ui, ay + 34.0 * ui, 2.65 * ui, ammo_col, &ammo_str);
     }
 
     // 7. Start / Pause Overlay Panel
     if !st.playing || st.paused {
-        batch.rect(0.0, 0.0, w, h, [0.02, 0.03, 0.05, 0.52]);
-        let cw = 640.0 * ui;
-        let ch = 430.0 * ui;
+        batch.rect(0.0, 0.0, w, h, [0.02, 0.03, 0.05, 0.56]);
+        let cw = 690.0 * ui;
+        let ch = 480.0 * ui;
         let cx = (w - cw) * 0.5;
         let cy = (h - ch) * 0.5;
-        batch.rect(cx, cy, cw, ch, [0.05, 0.07, 0.11, 0.90]);
-        batch.rect_outline(cx, cy, cw, ch, 2.0 * ui, [0.28, 0.84, 0.98, 0.72]);
+        batch.rect(cx, cy, cw, ch, [0.04, 0.06, 0.10, 0.92]);
+        batch.rect_outline(cx, cy, cw, ch, 2.0 * ui, [0.28, 0.84, 0.98, 0.76]);
+        batch.rect(cx, cy, cw, 4.0 * ui, [0.28, 0.90, 1.0, 0.95]);
 
         batch.text_centered(w * 0.5, cy + 26.0 * ui, 3.6 * ui, [0.98, 0.98, 1.0, 1.0], st.menu_title);
         batch.text_centered(
             w * 0.5,
             cy + 66.0 * ui,
-            1.9 * ui,
-            [0.45, 0.92, 0.82, 0.95],
+            1.85 * ui,
+            [0.45, 0.94, 0.84, 0.96],
             &format!("RUST ULTRA-LIGHT 2K EDITION  |  {}", st.quality_label),
         );
 
+        let mute_txt = if st.muted { "MUTED" } else { "ON" };
         let lines = [
             format!("MAP [1-6]: {} ({})", st.map_name, st.map_id.to_uppercase()),
-            format!("BOTS [+/-]: {}   DIFFICULTY [B]: {}", st.bot_count, st.bot_diff),
+            format!("BOTS [+/-]: {}   DIFFICULTY [B]: {}   QUALITY [Q]", st.bot_count, st.bot_diff),
+            format!("SENS [[/]]: {:.2}X   AUDIO [M]: {}", st.sensitivity, mute_txt),
             format!("LAN [H=HOST / J=JOIN]: {}", st.lan_status),
             format!("GPU: {}", st.adapter_label),
-            "CONTROLS: WASD MOVE | SHIFT SPRINT | C CROUCH | SPACE JUMP".to_string(),
-            "WEAPONS: [1] RIFLE/SNIPER [2] PISTOL [3] KNIFE [E] SWAP PRIMARY".to_string(),
+            "MOVE: WASD | SHIFT SPRINT | C CROUCH | SPACE JUMP | R RELOAD".to_string(),
+            "WEAPONS: [1] PRIMARY [2] PISTOL [3] KNIFE [E] RIFLE/SNIPER".to_string(),
             "PRESS [ENTER] OR CLICK TO PLAY   |   [F11] FULLSCREEN".to_string(),
         ];
         for (i, line) in lines.iter().enumerate() {
             let color = if i == lines.len() - 1 {
-                [0.25, 1.0, 0.72, 1.0]
-            } else if i <= 2 {
-                [0.95, 0.92, 0.72, 0.96]
+                [0.25, 1.0, 0.74, 1.0]
+            } else if i <= 3 {
+                [0.96, 0.92, 0.72, 0.96]
             } else {
-                [0.78, 0.84, 0.92, 0.92]
+                [0.78, 0.85, 0.94, 0.94]
             };
-            batch.text(cx + 34.0 * ui, cy + 118.0 * ui + i as f32 * 40.0 * ui, 1.85 * ui, color, line);
+            batch.text(cx + 30.0 * ui, cy + 112.0 * ui + i as f32 * 40.0 * ui, 1.78 * ui, color, line);
         }
     }
 }

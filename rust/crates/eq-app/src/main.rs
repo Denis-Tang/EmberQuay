@@ -43,6 +43,7 @@ fn main() {
                ember-quay-rs [--map=arcade|cyber|harbor|ridge|ruins|garden] [--join=ws://HOST:4174/ws]\n\
                ember-quay-rs --server [--host=0.0.0.0] [--port=4174] [--map=arcade] [--bots=6]\n\
                ember-quay-rs --smoke --out=DIR [--size=2560x1440]\n\
+               ember-quay-rs --gate [--out=DIR]\n\
                ember-quay-rs --bench [--map=harbor] [--size=2560x1440] [--frames=60]"
         );
         return;
@@ -56,6 +57,14 @@ fn main() {
     if args.iter().any(|a| a == "--smoke") {
         if let Err(e) = run_headless_smoke(&args) {
             eprintln!("SMOKE FAILED: {e}");
+            std::process::exit(1);
+        }
+        return;
+    }
+
+    if args.iter().any(|a| a == "--gate") {
+        if let Err(e) = run_headless_gates(&args) {
+            eprintln!("DETERMINISTIC GATE FAILED:\n{e}");
             std::process::exit(1);
         }
         return;
@@ -211,14 +220,18 @@ fn run_headless_smoke(args: &[String]) -> Result<(), String> {
             ammo: me.ammo,
             reserve: me.reserve,
             reloading: false,
+            reload_frac: 0.0,
             scoped: false,
             crosshair_enemy: false,
+            crosshair_spread: 0.0,
             hit_flash: 0.0,
             headshot_flash: false,
+            damage_flash: 0.0,
             remaining_s: sim.remaining_seconds(),
             kills: me.kills,
             deaths: me.deaths,
             streak: 0,
+            streak_flash: 0.0,
             kill_feed: &[],
             bounds: &map.bounds,
             blocks: &map.blocks,
@@ -233,6 +246,8 @@ fn run_headless_smoke(args: &[String]) -> Result<(), String> {
             bot_diff: "STANDARD",
             lan_status: "SMOKE",
             quality_label: RenderPreset::Native2K.label(),
+            sensitivity: 1.0,
+            muted: true,
         };
 
         let t_render = Instant::now();
@@ -313,6 +328,86 @@ fn run_headless_smoke(args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
+fn run_headless_gates(args: &[String]) -> Result<(), String> {
+    let out_dir = arg_val(args, "--out=").map(PathBuf::from);
+    let t0 = Instant::now();
+    let summary = eq_render::gates::run_all_visual_gates(out_dir.as_deref())?;
+    let elapsed_s = t0.elapsed().as_secs_f64();
+
+    println!(
+        "DETERMINISTIC VISUAL GATES on {} ({:.1}s):",
+        summary.adapter, elapsed_s
+    );
+    println!(
+        "  Comfort ({} segments): flash={:.2}% (<=1%) | fineLine={:.2}% (<=8%) | unstable={:.2}% (<=2%) | pulse={:.2}% (<=10%) | expJump={:.4} (<=0.18)",
+        summary.comfort_segments,
+        summary.worst_comfort.repeated_flash_area * 100.0,
+        summary.worst_comfort.fine_line_area * 100.0,
+        summary.worst_comfort.unstable_luma_area * 100.0,
+        summary.worst_comfort.screen_pulse_area * 100.0,
+        summary.worst_comfort.exposure_jump
+    );
+    println!(
+        "  Surface ({} views): worst P95={:.2}",
+        summary.surface_sequences, summary.worst_surface_peak
+    );
+    for st in &summary.cyber_streets {
+        if st.map == "arcade" {
+            println!(
+                "  Cyber-Art arcade/arrival: pink={:.1}% blue={:.1}% shadow={:.1}% glow={:.1}% glare={:.2}% edges={:.2}%",
+                st.pink.unwrap_or(0.0) * 100.0,
+                st.blue.unwrap_or(0.0) * 100.0,
+                st.shadow * 100.0,
+                st.glow * 100.0,
+                st.glare * 100.0,
+                st.edges * 100.0
+            );
+        } else {
+            println!(
+                "  Cyber-Art cyber/arrival : amber={:.1}% teal={:.1}% magenta={:.1}% shadow={:.1}% glow={:.1}% glare={:.2}% edges={:.2}%",
+                st.amber.unwrap_or(0.0) * 100.0,
+                st.teal.unwrap_or(0.0) * 100.0,
+                st.magenta.unwrap_or(0.0) * 100.0,
+                st.shadow * 100.0,
+                st.glow * 100.0,
+                st.glare * 100.0,
+                st.edges * 100.0
+            );
+        }
+    }
+    for ac in &summary.cyber_actors {
+        println!(
+            "  Cyber-Art {}/{} ({:.1}m): area={:.2}m2 head={:.3}m2 bodyC={:.1}% headC={:.1}%",
+            ac.map,
+            ac.view,
+            ac.distance,
+            ac.area,
+            ac.head_area,
+            ac.body_contrast * 100.0,
+            ac.head_contrast * 100.0
+        );
+    }
+    println!(
+        "  Viewmodel ({} poses): worst spike ratio={:.2}% (<=1.50%) | Scaling presets ({} checks): OK",
+        summary.viewmodel_checks,
+        summary.worst_viewmodel_spike_ratio * 100.0,
+        summary.preset_checks
+    );
+
+    if !summary.failures.is_empty() {
+        return Err(summary.failures.join("\n"));
+    }
+    println!(
+        "ALL DETERMINISTIC VISUAL GATES PASSED ({} comfort + {} surface + {} cyber-art + {} viewmodel + {} preset)",
+        summary.comfort_segments,
+        summary.surface_sequences,
+        summary.cyber_art_checks,
+        summary.viewmodel_checks,
+        summary.preset_checks
+    );
+    Ok(())
+}
+
 fn run_headless_bench(args: &[String]) -> Result<(), String> {
     let map_id = arg_val(args, "--map=").unwrap_or("harbor");
     let (width, height) = parse_size(arg_val(args, "--size="), (2560, 1440));
@@ -324,6 +419,18 @@ fn run_headless_bench(args: &[String]) -> Result<(), String> {
     let mut headless = HeadlessRenderer::new(width, height, &map)?;
     let mut sim = MatchSim::from_map(&map, MatchConfig::default());
     sim.add_human("player", "Bench", 0, WeaponKind::Rifle, true);
+
+    let bench_tex = headless.device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("bench-target"),
+        size: wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::Rgba8UnormSrgb,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+        view_formats: &[],
+    });
+    let bench_view = bench_tex.create_view(&Default::default());
 
     let mut times = Vec::with_capacity(frames);
     let mut last_dc = 0;
@@ -365,16 +472,7 @@ fn run_headless_bench(args: &[String]) -> Result<(), String> {
         let stats = headless.renderer.render_frame(
             &headless.device,
             &headless.queue,
-            &headless.device.create_texture(&wgpu::TextureDescriptor {
-                label: Some("bench-view"),
-                size: wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
-                mip_level_count: 1,
-                sample_count: 1,
-                dimension: wgpu::TextureDimension::D2,
-                format: wgpu::TextureFormat::Rgba8UnormSrgb,
-                usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
-                view_formats: &[],
-            }).create_view(&Default::default()),
+            &bench_view,
             &cam,
             &actors,
             Some("player"),
@@ -558,7 +656,16 @@ impl ApplicationHandler for DesktopApp {
             desired_maximum_frame_latency: 2,
         };
         surface.configure(&device, &config);
-        let renderer = WorldRenderer::new(&device, &queue, format, config.width, config.height, &self.session.map);
+        let msaa_samples = WorldRenderer::preferred_msaa_samples(&adapter, format);
+        let renderer = WorldRenderer::new_with_samples(
+            &device,
+            &queue,
+            format,
+            config.width,
+            config.height,
+            &self.session.map,
+            msaa_samples,
+        );
 
         self.gpu = Some(DesktopGpu {
             surface,
@@ -583,6 +690,13 @@ impl ApplicationHandler for DesktopApp {
     fn window_event(&mut self, event_loop: &ActiveEventLoop, _: WindowId, event: WindowEvent) {
         match event {
             WindowEvent::CloseRequested => event_loop.exit(),
+            WindowEvent::Focused(false) => {
+                if self.session.playing && !self.session.paused {
+                    self.session.paused = true;
+                    self.session.clear_held_keys();
+                    self.set_grab(false);
+                }
+            }
             WindowEvent::Resized(size) => {
                 if let Some(g) = &mut self.gpu {
                     g.config.width = size.width.max(1);
@@ -640,6 +754,9 @@ impl ApplicationHandler for DesktopApp {
                     KeyCode::Escape if down => {
                         if self.session.playing {
                             self.session.paused = !self.session.paused;
+                            if self.session.paused {
+                                self.session.clear_held_keys();
+                            }
                             self.set_grab(!self.session.paused);
                         }
                     }
@@ -663,6 +780,9 @@ impl ApplicationHandler for DesktopApp {
                     KeyCode::Equal | KeyCode::NumpadAdd if down && in_menu => self.session.adjust_bots(1),
                     KeyCode::Minus | KeyCode::NumpadSubtract if down && in_menu => self.session.adjust_bots(-1),
                     KeyCode::KeyB if down && in_menu => self.session.cycle_difficulty(),
+                    KeyCode::BracketLeft if down => self.session.adjust_sensitivity(-0.1),
+                    KeyCode::BracketRight if down => self.session.adjust_sensitivity(0.1),
+                    KeyCode::KeyM if down => self.session.toggle_mute(),
                     KeyCode::KeyQ if down => {
                         if in_menu { self.session.cycle_preset(); } else { let p = self.session.prev_weapon; self.session.switch_weapon(p); }
                     }
@@ -673,9 +793,9 @@ impl ApplicationHandler for DesktopApp {
                 }
             }
             WindowEvent::RedrawRequested => {
-                let now = Instant::now();
-                let dt = (now - self.last_frame).as_secs_f32().clamp(0.0005, 0.1);
-                self.last_frame = now;
+                let frame_start = Instant::now();
+                let dt = (frame_start - self.last_frame).as_secs_f32().clamp(0.0005, 0.1);
+                self.last_frame = frame_start;
 
                 if let Some(cli) = &self.lan_client {
                     for msg in cli.poll() {
@@ -720,6 +840,14 @@ impl ApplicationHandler for DesktopApp {
                             g.surface.configure(&g.device, &g.config);
                         }
                         Err(_) => {}
+                    }
+                }
+                // Power-saving 30 FPS idle throttle in menus/pause (keeps thin-and-light laptops cool & quiet!)
+                if !self.session.playing || self.session.paused {
+                    let spent = frame_start.elapsed();
+                    let target = std::time::Duration::from_micros(33_333);
+                    if spent < target {
+                        std::thread::sleep(target - spent);
                     }
                 }
                 if let Some(w) = &self.window {

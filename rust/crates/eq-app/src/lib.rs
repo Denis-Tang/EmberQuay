@@ -146,10 +146,11 @@ mod wasm_entry {
                 };
                 surface.configure(&device, &config);
 
+                let msaa_samples = WorldRenderer::preferred_msaa_samples(&adapter, format);
                 let renderer = {
                     let mut sess = session_slot.borrow_mut();
                     sess.adapter_label = adapter_label;
-                    WorldRenderer::new(&device, &queue, format, w, h, &sess.map)
+                    WorldRenderer::new_with_samples(&device, &queue, format, w, h, &sess.map, msaa_samples)
                 };
                 *gpu_slot.borrow_mut() = Some(WebGpuState {
                     surface,
@@ -224,6 +225,9 @@ mod wasm_entry {
                         KeyCode::KeyR => s.held.reload = down,
                         KeyCode::Escape if down && s.playing => {
                             s.paused = !s.paused;
+                            if s.paused {
+                                s.clear_held_keys();
+                            }
                             if let Some(w) = &self.window {
                                 let _ = w.set_cursor_grab(if s.paused { CursorGrabMode::None } else { CursorGrabMode::Locked });
                                 w.set_cursor_visible(s.paused);
@@ -245,6 +249,12 @@ mod wasm_entry {
                         KeyCode::Digit4 if down && (!s.playing || s.paused) => s.select_map_index(3),
                         KeyCode::Digit5 if down && (!s.playing || s.paused) => s.select_map_index(4),
                         KeyCode::Digit6 if down && (!s.playing || s.paused) => s.select_map_index(5),
+                        KeyCode::Equal | KeyCode::NumpadAdd if down && (!s.playing || s.paused) => s.adjust_bots(1),
+                        KeyCode::Minus | KeyCode::NumpadSubtract if down && (!s.playing || s.paused) => s.adjust_bots(-1),
+                        KeyCode::KeyB if down && (!s.playing || s.paused) => s.cycle_difficulty(),
+                        KeyCode::BracketLeft if down => s.adjust_sensitivity(-0.1),
+                        KeyCode::BracketRight if down => s.adjust_sensitivity(0.1),
+                        KeyCode::KeyM if down => s.toggle_mute(),
                         KeyCode::KeyE if down => s.swap_primary(),
                         KeyCode::KeyQ if down => {
                             if !s.playing || s.paused { s.cycle_preset(); } else { let p = s.prev_weapon; s.switch_weapon(p); }

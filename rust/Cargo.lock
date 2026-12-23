@@ -544,7 +544,7 @@ checksum = "0e9c71c2167ca323c882b99918929403426e2373ea17242ff5653e0d5e1058be"
 
 [[package]]
 name = "eq-app"
-version = "1.5.0-dev.1"
+version = "1.5.0-dev.2"
 dependencies = [
  "console_error_panic_hook",
  "eq-assets",
@@ -567,7 +567,7 @@ dependencies = [
 
 [[package]]
 name = "eq-assets"
-version = "1.5.0-dev.1"
+version = "1.5.0-dev.2"
 dependencies = [
  "bytemuck",
  "flate2",
@@ -576,7 +576,7 @@ dependencies = [
 
 [[package]]
 name = "eq-audio"
-version = "1.5.0-dev.1"
+version = "1.5.0-dev.2"
 dependencies = [
  "cpal",
  "eq-assets",
@@ -586,7 +586,7 @@ dependencies = [
 
 [[package]]
 name = "eq-core"
-version = "1.5.0-dev.1"
+version = "1.5.0-dev.2"
 dependencies = [
  "eq-assets",
  "glam",
@@ -595,7 +595,7 @@ dependencies = [
 
 [[package]]
 name = "eq-render"
-version = "1.5.0-dev.1"
+version = "1.5.0-dev.2"
 dependencies = [
  "bytemuck",
  "eq-assets",
@@ -603,12 +603,14 @@ dependencies = [
  "glam",
  "png",
  "pollster",
+ "serde",
+ "serde_json",
  "wgpu",
 ]
 
 [[package]]
 name = "eq-server"
-version = "1.5.0-dev.1"
+version = "1.5.0-dev.2"
 dependencies = [
  "eq-assets",
  "eq-core",

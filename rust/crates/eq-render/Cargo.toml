@@ -14,3 +14,5 @@ wgpu.workspace = true
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 png.workspace = true
 pollster.workspace = true
+serde.workspace = true
+serde_json.workspace = true

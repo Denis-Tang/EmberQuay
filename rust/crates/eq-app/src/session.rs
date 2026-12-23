@@ -1,6 +1,6 @@
 //! Shared game session controller used identically by both the Native Desktop App
 //! and the WASM Browser Client. Owns map loading, solo simulation, LAN state sync,
-//! visual tracers/recoil/hitmarkers, audio cues, and HUD telemetry.
+//! visual tracers/recoil/hitmarkers/damage vignette, audio cues, and HUD telemetry.
 
 use eq_assets::{load_embedded_map, BakedMap, DISTRICT_IDS};
 use eq_audio::{AudioEngine, SoundCue};
@@ -41,6 +41,8 @@ pub struct GameSession {
     pub prev_weapon: WeaponKind,
     pub yaw: f32,
     pub pitch: f32,
+    pub sensitivity: f32,
+    pub scoped_now: bool,
     pub input_seq: u64,
     pub held: HeldKeys,
     pub fire_tap: bool,
@@ -53,6 +55,10 @@ pub struct GameSession {
     pub slash_anim: f32,
     pub hit_flash: f32,
     pub headshot_flash: bool,
+    pub damage_flash: f32,
+    pub last_hp: f32,
+    pub streak: u32,
+    pub streak_flash: f32,
     pub kill_feed: Vec<String>,
     tracers: Vec<ActiveTracer>,
 
@@ -61,6 +67,7 @@ pub struct GameSession {
     pub last_stats: RenderStats,
     pub adapter_label: String,
     pub audio: AudioEngine,
+    pub muted: bool,
     pub map_dirty_gpu: bool,
 }
 
@@ -118,6 +125,8 @@ impl GameSession {
             prev_weapon: WeaponKind::Pistol,
             yaw,
             pitch: 0.0,
+            sensitivity: 1.0,
+            scoped_now: false,
             input_seq: 0,
             held: HeldKeys::default(),
             fire_tap: false,
@@ -129,6 +138,10 @@ impl GameSession {
             slash_anim: 0.0,
             hit_flash: 0.0,
             headshot_flash: false,
+            damage_flash: 0.0,
+            last_hp: 100.0,
+            streak: 0,
+            streak_flash: 0.0,
             kill_feed: Vec::new(),
             tracers: Vec::new(),
             fps_smooth: 60.0,
@@ -141,7 +154,25 @@ impl GameSession {
             },
             adapter_label: "WGPU".into(),
             audio: AudioEngine::new(muted_audio),
+            muted: muted_audio,
             map_dirty_gpu: false,
+        }
+    }
+
+    pub fn clear_held_keys(&mut self) {
+        self.held = HeldKeys::default();
+        self.fire_tap = false;
+        self.aim_tap = false;
+    }
+
+    pub fn adjust_sensitivity(&mut self, delta: f32) {
+        self.sensitivity = (self.sensitivity + delta).clamp(0.25, 3.0);
+    }
+
+    pub fn toggle_mute(&mut self) {
+        self.muted = !self.muted;
+        if let Ok(mut m) = self.audio.mixer.lock() {
+            m.muted = self.muted;
         }
     }
 
@@ -181,6 +212,10 @@ impl GameSession {
         self.yaw = self.map.default_spawn.yaw;
         self.pitch = 0.0;
         self.weapon = self.primary_weapon;
+        self.last_hp = 100.0;
+        self.damage_flash = 0.0;
+        self.streak = 0;
+        self.streak_flash = 0.0;
         self.kill_feed.clear();
         self.tracers.clear();
     }
@@ -231,18 +266,15 @@ impl GameSession {
         }
     }
 
+    /// Strict linear mouse turn: Δyaw = -dx * 0.00176 * sensitivity (zero accel, zero smoothing).
     pub fn apply_mouse_delta(&mut self, dx: f64, dy: f64) {
         if !self.playing || self.paused {
             return;
         }
-        let scale = if self.weapon == WeaponKind::Sniper && self.held.aim {
-            0.42
-        } else {
-            1.0
-        };
-        self.yaw = yaw_angle(self.yaw - (dx as f32) * MOUSE_SENSITIVITY_RAD * scale);
-        self.pitch = (self.pitch - (dy as f32) * MOUSE_SENSITIVITY_RAD * scale)
-            .clamp(-PITCH_LIMIT, PITCH_LIMIT);
+        let scope_scale = if self.scoped_now { 0.42 } else { 1.0 };
+        let k = MOUSE_SENSITIVITY_RAD * self.sensitivity * scope_scale;
+        self.yaw = yaw_angle(self.yaw - (dx as f32) * k);
+        self.pitch = (self.pitch - (dy as f32) * k).clamp(-PITCH_LIMIT, PITCH_LIMIT);
     }
 
     pub fn build_input(&mut self) -> PlayerInput {
@@ -310,36 +342,52 @@ impl GameSession {
         self.frame_ms_smooth = self.frame_ms_smooth * 0.92 + inst_ms * 0.08;
         self.fps_smooth = 1000.0 / self.frame_ms_smooth.max(0.1);
 
-        // Decay visual effects
+        // Decay visual feedback
         self.recoil_kick = (self.recoil_kick - clamped_dt * 9.0).max(0.0);
         self.muzzle_flash = (self.muzzle_flash - clamped_dt * 18.0).max(0.0);
         self.slash_anim = (self.slash_anim - clamped_dt * 5.0).max(0.0);
         self.hit_flash = (self.hit_flash - clamped_dt * 4.5).max(0.0);
+        self.damage_flash = (self.damage_flash - clamped_dt * 2.8).max(0.0);
+        self.streak_flash = (self.streak_flash - clamped_dt * 0.65).max(0.0);
         for t in &mut self.tracers {
             t.ttl -= clamped_dt;
         }
         self.tracers.retain(|t| t.ttl > 0.0);
 
         if !self.playing || self.paused {
+            self.scoped_now = false;
             return None;
         }
 
         let input = self.build_input();
         if self.lan_connected {
+            self.sync_local_actor_feedback(clamped_dt);
             return Some(input);
         }
 
         self.sim.push_input(&self.self_id, input);
         let events = self.sim.step(clamped_dt);
         self.process_events(&events);
+        self.sync_local_actor_feedback(clamped_dt);
+        None
+    }
 
-        if let Some(me) = self.current_actors().iter().find(|a| a.id == self.self_id) {
+    fn sync_local_actor_feedback(&mut self, dt: f32) {
+        let actors = self.current_actors();
+        if let Some(me) = actors.iter().find(|a| a.id == self.self_id) {
+            if me.alive && me.hp < self.last_hp - 0.5 {
+                self.damage_flash = 1.0;
+            }
+            if !me.alive {
+                self.streak = 0;
+            }
+            self.last_hp = me.hp;
+            self.scoped_now = me.alive && me.weapon == WeaponKind::Sniper && me.ads_blend > SCOPE_VISIBLE_AT;
             let spd = me.vx.hypot(me.vz);
             if me.grounded && spd > 0.4 {
-                self.bob_phase += clamped_dt * (7.5 + spd * 0.65);
+                self.bob_phase += dt * (7.5 + spd * 0.65);
             }
         }
-        None
     }
 
     fn process_events(&mut self, events: &[MatchEvent]) {
@@ -439,6 +487,10 @@ impl GameSession {
                         self.kill_feed.remove(0);
                     }
                     if killer == &self.self_id {
+                        self.streak = *streak;
+                        if *streak >= 2 {
+                            self.streak_flash = 1.6;
+                        }
                         if let Ok(mut m) = self.audio.mixer.lock() {
                             m.play_local(SoundCue::KillChime { streak: *streak }, 0.78);
                         }
@@ -549,8 +601,17 @@ impl GameSession {
 
     pub fn build_hud_state<'a>(&'a self, actors: &'a [ActorSnapshot]) -> HudState<'a> {
         let me = actors.iter().find(|a| a.id == self.self_id);
-        let (hp, shield, weapon, ammo, reserve, reloading, scoped, kills, deaths) =
+        let (hp, shield, weapon, ammo, reserve, reloading, reload_frac, scoped, kills, deaths, spread) =
             if let Some(a) = me {
+                let dur = a.weapon.spec().reload.max(0.1);
+                let rf = if a.reload_for > 0.0 {
+                    (1.0 - a.reload_for / dur).clamp(0.0, 1.0)
+                } else {
+                    0.0
+                };
+                let spd = a.vx.hypot(a.vz);
+                let air = if a.grounded { 0.0 } else { 0.45 };
+                let spread = (spd / 10.0 + self.recoil_kick * 0.65 + air) * (1.0 - a.ads_blend * 0.65);
                 (
                     a.hp,
                     a.shield,
@@ -558,12 +619,14 @@ impl GameSession {
                     a.ammo,
                     a.reserve,
                     a.reload_for > 0.0,
+                    rf,
                     a.weapon == WeaponKind::Sniper && a.ads_blend > SCOPE_VISIBLE_AT && a.alive,
                     a.kills,
                     a.deaths,
+                    spread,
                 )
             } else {
-                (100.0, 0.0, self.weapon, 30, 120, false, false, 0, 0)
+                (100.0, 0.0, self.weapon, 30, 120, false, 0.0, false, 0, 0, 0.0)
             };
         let diff_str = match self.bot_difficulty {
             BotDifficulty::Easy => "CASUAL",
@@ -582,10 +645,13 @@ impl GameSession {
             ammo,
             reserve,
             reloading,
+            reload_frac,
             scoped,
             crosshair_enemy: !self.lan_connected && self.playing && self.sim.crosshair_on_enemy(&self.self_id),
+            crosshair_spread: spread,
             hit_flash: self.hit_flash,
             headshot_flash: self.headshot_flash,
+            damage_flash: self.damage_flash,
             remaining_s: if self.lan_connected {
                 self.remote_remaining
             } else {
@@ -593,7 +659,8 @@ impl GameSession {
             },
             kills,
             deaths,
-            streak: 0,
+            streak: self.streak,
+            streak_flash: self.streak_flash,
             kill_feed: &self.kill_feed,
             bounds: &self.map.bounds,
             blocks: &self.map.blocks,
@@ -608,6 +675,8 @@ impl GameSession {
             bot_diff: diff_str,
             lan_status: &self.lan_status,
             quality_label: self.preset.label(),
+            sensitivity: self.sensitivity,
+            muted: self.muted,
         }
     }
 }

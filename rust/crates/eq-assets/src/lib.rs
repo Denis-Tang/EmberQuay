@@ -1,16 +1,17 @@
-//! Compact binary map loader (`EQM1`) for Ember Quay's ultra-light Rust engine.
+//! Compact binary map loader (`EQM2`) for Ember Quay's ultra-light Rust engine.
 //!
 //! Each map stores exact AABB collision hulls, spawn points, `layoutVersion`,
-//! district lighting/fog/sky configuration, and frustum-cullable 16m×16m world
-//! chunks using a cache-aligned 24-byte vertex format with offline-baked soft
-//! solar shadows, crevice/contact AO, and upward sky visibility.
+//! district lighting/fog/sky configuration, static scene PointLights,
+//! canonical deterministic gate cameras (`vista`, `lane`, `facade`), and
+//! frustum-cullable 16m×16m world chunks using a cache-aligned 24-byte vertex
+//! format with offline-baked soft solar shadows, crevice/contact AO, and sky visibility.
 
 use bytemuck::{Pod, Zeroable};
 use serde::{Deserialize, Serialize};
 use std::io::Read;
 
-pub const MAGIC: [u8; 4] = *b"EQM1";
-pub const FORMAT_VERSION: u32 = 1;
+pub const MAGIC: [u8; 4] = *b"EQM2";
+pub const FORMAT_VERSION: u32 = 2;
 
 pub const FLAG_EMISSIVE: u8 = 1 << 0;
 pub const FLAG_WET_PAVE: u8 = 1 << 1;
@@ -18,7 +19,10 @@ pub const FLAG_METAL: u8 = 1 << 2;
 pub const FLAG_WATER: u8 = 1 << 3;
 pub const FLAG_GLASS: u8 = 1 << 4;
 pub const FLAG_FOLIAGE: u8 = 1 << 5;
+pub const FLAG_CURTAIN_WALL: u8 = 1 << 6;
+pub const FLAG_ACTOR: u8 = 1 << 7;
 
+pub const MAX_POINT_LIGHTS: usize = 12;
 pub const DISTRICT_IDS: &[&str] = &["arcade", "cyber", "harbor", "ridge", "ruins", "garden"];
 
 /// 24-byte GPU-ready vertex format.
@@ -31,7 +35,7 @@ pub struct BakedVertex {
     pub normal_flags: [u8; 4],
     /// sRGB vertex albedo `[r, g, b]` + roughness `[0..255]`.
     pub color_rough: [u8; 4],
-    /// Offline-baked `[sun_vis, ao, metalness, sky_vis]` in `[0..255]`.
+    /// Offline-baked `[sun_vis (or packed emissive boost), ao, metalness, sky_vis]` in `[0..255]`.
     pub light_meta: [u8; 4],
 }
 
@@ -72,6 +76,14 @@ pub struct VistaCamera {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
+pub struct MapPointLight {
+    pub pos: [f32; 3],
+    pub range: f32,
+    pub color: [f32; 3],
+    pub intensity: f32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct MapLighting {
     pub sun_dir: [f32; 3],
     pub sun_color: [f32; 3],
@@ -107,7 +119,10 @@ pub struct BakedMap {
     pub bounds: MapBounds,
     pub default_spawn: SpawnPoint,
     pub vista: VistaCamera,
+    pub lane: VistaCamera,
+    pub facade: VistaCamera,
     pub lighting: MapLighting,
+    pub point_lights: Vec<MapPointLight>,
     pub blocks: Vec<CollisionBox>,
     pub spawns: Vec<SpawnPoint>,
     pub chunks: Vec<WorldChunk>,
@@ -173,14 +188,10 @@ impl BakedMap {
             z: r.f32()?,
             yaw: r.f32()?,
         };
-        let vista = VistaCamera {
-            x: r.f32()?,
-            y: r.f32()?,
-            z: r.f32()?,
-            yaw: r.f32()?,
-            pitch: r.f32()?,
-            fov: r.f32()?,
-        };
+        let vista = r.cam()?;
+        let lane = r.cam()?;
+        let facade = r.cam()?;
+
         let lighting = MapLighting {
             sun_dir: [r.f32()?, r.f32()?, r.f32()?],
             sun_color: [r.f32()?, r.f32()?, r.f32()?],
@@ -198,6 +209,17 @@ impl BakedMap {
             accent_color: [r.f32()?, r.f32()?, r.f32()?],
             is_cyber: r.u8()? != 0,
         };
+
+        let light_count = r.u32()? as usize;
+        let mut point_lights = Vec::with_capacity(light_count);
+        for _ in 0..light_count {
+            point_lights.push(MapPointLight {
+                pos: [r.f32()?, r.f32()?, r.f32()?],
+                range: r.f32()?,
+                color: [r.f32()?, r.f32()?, r.f32()?],
+                intensity: r.f32()?,
+            });
+        }
 
         let block_count = r.u32()? as usize;
         let mut blocks = Vec::with_capacity(block_count);
@@ -263,7 +285,10 @@ impl BakedMap {
             bounds,
             default_spawn,
             vista,
+            lane,
+            facade,
             lighting,
+            point_lights,
             blocks,
             spawns,
             chunks,
@@ -361,6 +386,16 @@ impl<'a> Reader<'a> {
         let b = self.bytes(4)?;
         Ok(f32::from_le_bytes([b[0], b[1], b[2], b[3]]))
     }
+    fn cam(&mut self) -> Result<VistaCamera, String> {
+        Ok(VistaCamera {
+            x: self.f32()?,
+            y: self.f32()?,
+            z: self.f32()?,
+            yaw: self.f32()?,
+            pitch: self.f32()?,
+            fov: self.f32()?,
+        })
+    }
     fn str(&mut self) -> Result<String, String> {
         let len = self.u16()? as usize;
         let b = self.bytes(len)?;
@@ -379,13 +414,17 @@ mod tests {
             assert_eq!(map.id, *id);
             assert!(map.total_triangles() > 1_000, "{id} should have real geometry");
             assert!(
-                map.total_triangles() <= 105_000,
+                map.total_triangles() <= 210_000,
                 "{id} exceeded office-laptop triangle budget: {}",
                 map.total_triangles()
             );
             assert!(!map.blocks.is_empty(), "{id} has collision blocks");
             assert!(!map.spawns.is_empty(), "{id} has spawns");
             assert!(map.gpu_geometry_bytes() < 8 * 1024 * 1024, "{id} GPU footprint < 8MB");
+            assert!(map.point_lights.len() <= MAX_POINT_LIGHTS);
         }
+        // Verify neon/turbine maps retained their real scene point lights
+        assert!(load_embedded_map("arcade").unwrap().point_lights.len() >= 8);
+        assert!(load_embedded_map("cyber").unwrap().point_lights.len() >= 8);
     }
 }

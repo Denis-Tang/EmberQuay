@@ -196,8 +196,8 @@ export const STORY = deepFreeze({
       en: 'Shen sent out a shift lead. Time your reloads around it.',
     },
     {
-      zh: '脚步沉得多，打两枪它就会换个掩体。',
-      en: 'Heavier boots. Hit it twice and it shifts to new cover.',
+      zh: '脚步沉，血也厚，别指望一梭子放倒。',
+      en: "Heavier boots, thicker plates. One mag won't drop it.",
     },
   ],
 
@@ -305,8 +305,8 @@ export const STORY = deepFreeze({
         en: 'You pushed all the way to the final breaker, an inch short. Steady your hands at the quay and finish him next run.',
       },
       {
-        zh: '沈铁的架势已经摸清了，破绽就藏在他换手那一刻。回港喘口气，下把亮起第六站。',
-        en: "You've got Shen's rhythm now—his opening comes the beat he shifts. Catch your breath at the quay and light station six.",
+        zh: '沈铁的架势已经摸清了，等他一轮齐射打空再压上去。喘口气，下把亮起第六站。',
+        en: "You've got Shen's rhythm now—push in once his volley runs dry. Catch your breath at the quay and light station six.",
       },
       {
         zh: '五座站都曾亮在你手里，只剩沈铁硬撑着最后一道门。他快守不住了，再来。',

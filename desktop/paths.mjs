@@ -161,3 +161,124 @@ export function parseConsoleMessage(event, ...rest) {
   };
 }
 
+/** Strict URL checks for desktop Armory popup and main page navigation. */
+export function isArmoryUrl(rawUrl) {
+  try {
+    const url = new URL(rawUrl);
+    return url.protocol === 'app:' && url.host === 'ember-quay' && url.pathname === '/armory.html';
+  } catch {
+    return false;
+  }
+}
+
+export function isMainIndexUrl(rawUrl) {
+  try {
+    const url = new URL(rawUrl);
+    return url.protocol === 'app:' && url.host === 'ember-quay' && (url.pathname === '/' || url.pathname === '/index.html');
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Validate persisted window bounds against active display workAreas so unplugging a secondary
+ * monitor or corrupting window.json never restores the game window off-screen.
+ */
+export function sanitizeWindowBounds(saved, displays = [], fallback = { width: 1600, height: 900 }, min = { width: 1024, height: 600 }) {
+  const defaultBounds = { width: fallback.width, height: fallback.height };
+  if (!saved || typeof saved !== 'object') return defaultBounds;
+  if (!Number.isFinite(saved.width) || !Number.isFinite(saved.height) || saved.width <= 0 || saved.height <= 0) {
+    return defaultBounds;
+  }
+  const areas = (Array.isArray(displays) ? displays : [])
+    .map(d => d?.workArea ?? d?.bounds)
+    .filter(a => a && [a.x, a.y, a.width, a.height].every(Number.isFinite) && a.width > 0 && a.height > 0);
+  let width = Math.max(min.width, Math.round(saved.width));
+  let height = Math.max(min.height, Math.round(saved.height));
+  if (areas.length === 0) return { width, height };
+
+  const minLeft = Math.min(...areas.map(a => a.x));
+  const minTop = Math.min(...areas.map(a => a.y));
+  const maxRight = Math.max(...areas.map(a => a.x + a.width));
+  const maxBottom = Math.max(...areas.map(a => a.y + a.height));
+  const totalW = Math.max(min.width, Math.round(maxRight - minLeft));
+  const totalH = Math.max(min.height, Math.round(maxBottom - minTop));
+
+  if (Number.isFinite(saved.x) && Number.isFinite(saved.y)) {
+    const x = Math.round(saved.x);
+    const y = Math.round(saved.y);
+    const clampedW = Math.min(width, totalW);
+    const clampedH = Math.min(height, totalH);
+    const visible = areas.some(area => {
+      const overlapW = Math.min(x + clampedW, area.x + area.width) - Math.max(x, area.x);
+      const overlapH = Math.min(y + clampedH, area.y + area.height) - Math.max(y, area.y);
+      const titleVisible = y >= area.y - 16 && y <= area.y + area.height - 40;
+      return overlapW >= Math.min(100, area.width) && overlapH >= Math.min(50, area.height) && titleVisible;
+    });
+    if (visible) return { width: clampedW, height: clampedH, x, y };
+  }
+
+  // Off-screen or missing coordinates: omit x/y so Electron centers on the primary display.
+  const primary = areas[0];
+  return {
+    width: Math.min(width, Math.max(min.width, Math.round(primary.width))),
+    height: Math.min(height, Math.max(min.height, Math.round(primary.height))),
+  };
+}
+
+/**
+ * Coordinate desktop exit and restart-to-update without deadlocking when LAN shutdown fails
+ * or silently swallowing synchronous update-installer launch failures.
+ */
+export function createExitCoordinator({ lan, updater, confirm, flushStorage, quit, log }) {
+  let deciding = false;
+  let quitting = false;
+
+  async function requestExit(install) {
+    if (deciding || quitting || (install && !updater.ready())) return { ok: false };
+    deciding = true;
+    try {
+      const activity = lan.activity();
+      const policy = roomPolicy(activity);
+      if (install && policy.install === 'defer') {
+        return { ok: false, reason: '对局结束后才能安装更新。' };
+      }
+      if (install ? policy.install === 'confirm' : policy.confirmExit) {
+        let confirmed = false;
+        try {
+          confirmed = Boolean(await confirm({ install, activity }));
+        } catch (err) {
+          log?.error?.('exit confirmation dialog failed', err);
+          if (install) return { ok: false, reason: '更新安装启动失败。' };
+          confirmed = true;
+        }
+        if (!confirmed) return { ok: false };
+        if (install && lan.activity().inMatch) {
+          return { ok: false, reason: '对局结束后才能安装更新。' };
+        }
+      }
+      try { flushStorage?.(); } catch (err) { log?.warn?.('flushing storage failed', err); }
+      try { await lan.close(); } catch (err) { log?.error?.('closing room failed', err); }
+      quitting = true;
+      if (install) {
+        const started = Boolean(updater.install());
+        quitting = started;
+        if (!started) {
+          return { ok: false, reason: updater.status?.()?.message || '更新安装启动失败。' };
+        }
+        return { ok: true };
+      }
+      if (!updater.installOnQuit()) quit();
+      return { ok: true };
+    } finally {
+      deciding = false;
+    }
+  }
+
+  return {
+    requestExit,
+    isQuitting: () => quitting,
+  };
+}
+
+

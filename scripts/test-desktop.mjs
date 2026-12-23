@@ -11,7 +11,7 @@ import { fileURLToPath } from 'node:url';
 import { WebSocket } from 'ws';
 import { createLanHost } from '../desktop/lan-host.mjs';
 import { createLogger } from '../desktop/log.mjs';
-import { APP_ORIGIN, isLanAddress, isPrivateLanAddress, lanCandidates, parseConsoleMessage, parseDesktopArgs, parseInvite, resolveWebPath, sanitizeAppNavigation, updateChannelForVersion } from '../desktop/paths.mjs';
+import { APP_ORIGIN, createExitCoordinator, isArmoryUrl, isLanAddress, isMainIndexUrl, isPrivateLanAddress, lanCandidates, parseConsoleMessage, parseDesktopArgs, parseInvite, resolveWebPath, sanitizeAppNavigation, sanitizeWindowBounds, updateChannelForVersion } from '../desktop/paths.mjs';
 import { isLanHost } from '../server/index.mjs';
 import { desktopServer } from '../src/lan-endpoint.js';
 import { LAN_INPUT_PROTOCOL } from '../src/lan-movement.js';
@@ -284,3 +284,89 @@ test('createLogger never throws on circular objects, BigInt values, or broken st
   assert.match(text, /42n/);
   assert.match(text, /ERROR Error: sample failure/);
 });
+
+test('isArmoryUrl and isMainIndexUrl strictly match exact app://ember-quay paths', () => {
+  assert.equal(isArmoryUrl(`${APP_ORIGIN}/armory.html`), true);
+  assert.equal(isArmoryUrl(`${APP_ORIGIN}/armory.html?category=pistol&view=orbit&pistol=shadow`), true);
+  assert.equal(isArmoryUrl(`${APP_ORIGIN}/armory.html.evil`), false);
+  assert.equal(isArmoryUrl(`${APP_ORIGIN}/armory.html/extra`), false);
+  assert.equal(isArmoryUrl('https://ember-quay/armory.html'), false);
+  assert.equal(isArmoryUrl('app://other/armory.html'), false);
+
+  assert.equal(isMainIndexUrl(`${APP_ORIGIN}/`), true);
+  assert.equal(isMainIndexUrl(`${APP_ORIGIN}/index.html?map=cyber`), true);
+  assert.equal(isMainIndexUrl(`${APP_ORIGIN}/index.html.evil`), false);
+  assert.equal(isMainIndexUrl(`${APP_ORIGIN}/armory.html`), false);
+});
+
+test('sanitizeWindowBounds drops off-screen monitor coordinates and clamps malformed dimensions', () => {
+  const primary = { workArea: { x: 0, y: 0, width: 1920, height: 1040 } };
+  const secondary = { workArea: { x: 1920, y: 0, width: 2560, height: 1400 } };
+
+  // Valid position on a connected secondary monitor is preserved.
+  assert.deepEqual(
+    sanitizeWindowBounds({ x: 2100, y: 120, width: 1600, height: 900 }, [primary, secondary]),
+    { width: 1600, height: 900, x: 2100, y: 120 },
+  );
+  // Disconnected secondary monitor drops x/y so Electron centers on the primary monitor.
+  assert.deepEqual(
+    sanitizeWindowBounds({ x: 2100, y: 120, width: 1600, height: 900 }, [primary]),
+    { width: 1600, height: 900 },
+  );
+  // Titlebar far above top of screen drops x/y.
+  assert.deepEqual(
+    sanitizeWindowBounds({ x: 100, y: -400, width: 1600, height: 900 }, [primary]),
+    { width: 1600, height: 900 },
+  );
+  // Invalid/negative or tiny dimensions fall back or clamp cleanly.
+  assert.deepEqual(sanitizeWindowBounds({ x: 10, y: 10, width: -100, height: 900 }, [primary]), { width: 1600, height: 900 });
+  assert.deepEqual(sanitizeWindowBounds({ x: 50, y: 50, width: 400, height: 300 }, [primary]), { width: 1024, height: 600, x: 50, y: 50 });
+  assert.deepEqual(sanitizeWindowBounds({ x: 5000, y: 5000, width: 5000, height: 4000 }, [primary]), { width: 1920, height: 1040 });
+});
+
+test('createExitCoordinator never deadlocks on lan.close failure and surfaces update install failures', async () => {
+  const logs = [];
+  const log = { warn: (...a) => logs.push(a), error: (...a) => logs.push(a) };
+
+  // 1) Plain exit survives lan.close() rejection and still invokes quit().
+  let quitCalls = 0;
+  const exitOnCloseErr = createExitCoordinator({
+    lan: { activity: () => ({ inMatch: false, friends: 0 }), close: async () => { throw new Error('EPIPE'); } },
+    updater: { ready: () => false, install: () => false, installOnQuit: () => false, status: () => ({}) },
+    confirm: async () => true,
+    flushStorage: () => { throw new Error('flush failed'); },
+    quit: () => { quitCalls++; },
+    log,
+  });
+  assert.deepEqual(await exitOnCloseErr.requestExit(false), { ok: true });
+  assert.equal(exitOnCloseErr.isQuitting(), true);
+  assert.equal(quitCalls, 1);
+
+  // 2) Update install surfaces failure reason when updater.install() returns false, while user cancel omits reason.
+  let installResult = false;
+  let confirmReply = false;
+  const exitUpdate = createExitCoordinator({
+    lan: { activity: () => ({ inMatch: false, friends: 1 }), close: async () => {} },
+    updater: {
+      ready: () => true,
+      install: () => installResult,
+      installOnQuit: () => false,
+      status: () => ({ state: 'error', message: 'installer spawn failed' }),
+    },
+    confirm: async () => confirmReply,
+    flushStorage: () => {},
+    quit: () => {},
+    log,
+  });
+  assert.deepEqual(await exitUpdate.requestExit(true), { ok: false });
+  assert.equal(exitUpdate.isQuitting(), false);
+
+  confirmReply = true;
+  assert.deepEqual(await exitUpdate.requestExit(true), { ok: false, reason: 'installer spawn failed' });
+  assert.equal(exitUpdate.isQuitting(), false, 'failed installer launch must not stick quitting=true');
+
+  installResult = true;
+  assert.deepEqual(await exitUpdate.requestExit(true), { ok: true });
+  assert.equal(exitUpdate.isQuitting(), true);
+});
+

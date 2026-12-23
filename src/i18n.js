@@ -219,6 +219,7 @@ const EXACT_SERVER_MESSAGES_EN = Object.freeze({
   '这块网卡已经不可用，请重新选择。': 'This network adapter is no longer available. Choose another one.',
   '仅限桌面主窗口操作。': 'Action restricted to the main desktop window.',
   '对局结束后才能安装更新。': 'Updates can only be installed after the match ends.',
+  '更新安装启动失败。': 'Failed to start the update installer.',
   '联机连接已断开。请确认房主的服务器仍在运行。': 'Disconnected from LAN server. Make sure the host is still running.',
   '重连超时，请重新加入房间。': 'Reconnect timed out. Please rejoin the room.',
   '无法发送加入请求，请重试。': 'Failed to send join request. Please retry.',

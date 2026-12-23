@@ -5,14 +5,14 @@
 // - LAN rooms are hosted in-process with the same server the browser launcher uses.
 // - Updates come from GitHub Releases and install silently on quit (or from the menu).
 // - `--smoke --out DIR` runs a hidden self-test in a throwaway profile (see smoke.mjs).
-import { app, BrowserWindow, Menu, dialog, ipcMain, net, protocol, session } from 'electron';
+import { app, BrowserWindow, Menu, dialog, ipcMain, net, protocol, screen, session } from 'electron';
 import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createLanHost } from './lan-host.mjs';
 import { createLogger } from './log.mjs';
-import { APP_ORIGIN, parseConsoleMessage, parseDesktopArgs, parseInvite, resolveWebPath, roomPolicy, sanitizeAppNavigation, updateChannelForVersion } from './paths.mjs';
+import { APP_ORIGIN, createExitCoordinator, isArmoryUrl, isMainIndexUrl, parseConsoleMessage, parseDesktopArgs, parseInvite, resolveWebPath, sanitizeAppNavigation, sanitizeWindowBounds, updateChannelForVersion } from './paths.mjs';
 import { createUpdater } from './updater.mjs';
 
 // Ask for immediate playout and drain the sender queue within three 60 Hz
@@ -58,7 +58,11 @@ async function start() {
     ? (isEn() ? 'Ember Quay Preview' : '余烬港 体验服 · Ember Quay Preview')
     : (isEn() ? 'Ember Quay' : '余烬港 · Ember Quay'));
   const previewTitle = title => (isEn() ? `[Preview ${app.getVersion()}] ${title}` : `[体验服 ${app.getVersion()}] ${title}`);
-  const broadcast = (channel, value) => { for (const w of BrowserWindow.getAllWindows()) w.webContents.send(channel, value); };
+  const broadcast = (channel, value) => {
+    for (const w of BrowserWindow.getAllWindows()) {
+      if (!w.isDestroyed() && !w.webContents.isDestroyed()) w.webContents.send(channel, value);
+    }
+  };
   const lan = createLanHost({ webRoot, log, userData: app.getPath('userData'),
     onActivity({inMatch,friends}) {
       // A minimized owner window must keep producing frames for active guests.
@@ -74,7 +78,7 @@ async function start() {
     onChange: state => broadcast('update:changed', state) });
 
   app.on('second-instance', () => {
-    if (!mainWindow || args.hidden) return;
+    if (!mainWindow || mainWindow.isDestroyed() || args.hidden) return;
     if (mainWindow.isMinimized()) mainWindow.restore();
     mainWindow.show();
     mainWindow.focus();
@@ -107,9 +111,16 @@ async function start() {
         contents.loadURL(decision.redirect).catch(err => log.warn('redirect failed', err));
       }
     });
+    contents.on('will-frame-navigate', details => {
+      if (details.isMainFrame) return;
+      if (!sanitizeAppNavigation(details.url)?.allowed) details.preventDefault();
+    });
     contents.setWindowOpenHandler(({ url }) => {
-      if (!url.startsWith(`${APP_ORIGIN}/armory.html`)) return { action: 'deny' };
+      if (!isArmoryUrl(url)) return { action: 'deny' };
       if (armoryWindow && !armoryWindow.isDestroyed()) {
+        if (armoryWindow.webContents.getURL() !== url) {
+          armoryWindow.loadURL(url).catch(err => log.warn('armory reuse navigation failed', err));
+        }
         if (!args.hidden) {
           if (armoryWindow.isMinimized()) armoryWindow.restore();
           armoryWindow.show();
@@ -125,11 +136,11 @@ async function start() {
       return { action: 'allow', overrideBrowserWindowOptions: opts };
     });
     contents.on('did-create-window', (childWin, details) => {
-      if (!details?.url?.startsWith(`${APP_ORIGIN}/armory.html`)) return;
+      if (!isArmoryUrl(details?.url)) return;
       armoryWindow = childWin;
       childWin.on('closed', () => { if (armoryWindow === childWin) armoryWindow = null; });
       childWin.webContents.on('will-navigate', (navEvent, navUrl) => {
-        if (navUrl === `${APP_ORIGIN}/` || navUrl.startsWith(`${APP_ORIGIN}/index.html`)) {
+        if (isMainIndexUrl(navUrl)) {
           navEvent.preventDefault();
           if (mainWindow && !mainWindow.isDestroyed() && !args.hidden) {
             if (mainWindow.isMinimized()) mainWindow.restore();
@@ -187,7 +198,7 @@ async function start() {
   ipcMain.handle('lan:parse-invite', (_e, text) => parseInvite(text));
   function requireMainPage(event) {
     const frame = event.senderFrame;
-    if (!frame || frame !== mainWindow?.webContents.mainFrame || !frame.url.startsWith(`${APP_ORIGIN}/`)) {
+    if (!frame || !mainWindow || mainWindow.isDestroyed() || frame !== mainWindow.webContents.mainFrame || !frame.url.startsWith(`${APP_ORIGIN}/`)) {
       throw new Error('仅限桌面主窗口操作。');
     }
   }
@@ -236,51 +247,38 @@ async function start() {
   });
   ipcMain.handle('update:install', event => {
     requireMainPage(event);
-    return requestExit(true);
+    return exitCoordinator.requestExit(true);
   });
 
   // Keep pumping the room during confirmation. Only the final quit may pass the event handlers.
-  let deciding = false, quitting = false;
-  async function requestExit(install) {
-    if (deciding || quitting || (install && !updater.ready())) return { ok: false };
-    deciding = true;
-    try {
-      const activity = lan.activity();
-      const policy = roomPolicy(activity);
-      if (install && policy.install === 'defer') return { ok: false, reason: '对局结束后才能安装更新。' };
-      if (install ? policy.install === 'confirm' : policy.confirmExit) {
-        const action = isEn()
-          ? (install ? 'Restart & Update' : 'Exit Game')
-          : (install ? '重启更新' : '退出游戏');
-        const cancelLabel = isEn() ? 'Cancel' : '取消';
-        const detail = isEn()
-          ? [activity.inMatch && 'The active match will end.', activity.friends && 'Connected friends will be disconnected.']
-            .filter(Boolean).join(' ')
-          : [activity.inMatch && '当前对局将结束。', activity.friends && '在线的朋友会断开连接。']
-            .filter(Boolean).join('');
-        const message = isEn() ? `Confirm ${action}?` : `确认${action}？`;
-        const { response } = await dialog.showMessageBox(mainWindow, { type: 'question',
-          buttons: [action, cancelLabel], defaultId: 1, cancelId: 1, message, detail });
-        if (response !== 0) return { ok: false };
-        if (install && lan.activity().inMatch) return { ok: false, reason: '对局结束后才能安装更新。' };
-      }
-      session.defaultSession.flushStorageData();
-      await lan.close();
-      quitting = true;
-      if (install) {
-        quitting = updater.install();
-        return { ok: quitting };
-      }
-      if (!updater.installOnQuit()) app.quit();
-    } finally {
-      deciding = false;
-    }
-  }
+  const exitCoordinator = createExitCoordinator({
+    lan,
+    updater,
+    log,
+    flushStorage: () => session.defaultSession.flushStorageData(),
+    quit: () => app.quit(),
+    confirm: async ({ install, activity }) => {
+      const action = isEn()
+        ? (install ? 'Restart & Update' : 'Exit Game')
+        : (install ? '重启更新' : '退出游戏');
+      const cancelLabel = isEn() ? 'Cancel' : '取消';
+      const detail = isEn()
+        ? [activity.inMatch && 'The active match will end.', activity.friends && 'Connected friends will be disconnected.']
+          .filter(Boolean).join(' ')
+        : [activity.inMatch && '当前对局将结束。', activity.friends && '在线的朋友会断开连接。']
+          .filter(Boolean).join('');
+      const message = isEn() ? `Confirm ${action}?` : `确认${action}？`;
+      const options = { type: 'question', buttons: [action, cancelLabel], defaultId: 1, cancelId: 1, message, detail };
+      const parent = mainWindow && !mainWindow.isDestroyed() ? mainWindow : null;
+      const { response } = parent ? await dialog.showMessageBox(parent, options) : await dialog.showMessageBox(options);
+      return response === 0;
+    },
+  });
 
   function beforeExit(event) {
-    if (quitting || args.hidden) return;
+    if (exitCoordinator.isQuitting() || args.hidden) return;
     event.preventDefault();
-    requestExit(false).catch(err => log.error('closing room failed', err));
+    exitCoordinator.requestExit(false).catch(err => log.error('closing room failed', err));
   }
   app.on('before-quit', beforeExit);
   app.on('window-all-closed', () => app.quit());
@@ -315,6 +313,7 @@ async function start() {
     beforeExit(event);
   });
   mainWindow.on('closed', () => {
+    mainWindow = null;
     if (armoryWindow && !armoryWindow.isDestroyed()) armoryWindow.close();
   });
   await mainWindow.loadURL(`${APP_ORIGIN}/`);
@@ -325,7 +324,7 @@ function boundsFile() { return join(app.getPath('userData'), 'window.json'); }
 function restoreBounds() {
   try {
     const saved = JSON.parse(readFileSync(boundsFile(), 'utf8'));
-    if ([saved.width, saved.height].every(Number.isFinite)) return { width: saved.width, height: saved.height, x: saved.x, y: saved.y };
+    return sanitizeWindowBounds(saved, screen.getAllDisplays());
   } catch { /* First launch or unreadable: use defaults. */ }
   return { width: 1600, height: 900 };
 }

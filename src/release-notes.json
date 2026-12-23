@@ -57,6 +57,28 @@
       "thanks": "Thanks for joining us at Ember Quay. Have fun out there!"
     }
   },
+  "1.4.1-preview.19": {
+    "zh": {
+      "title": "单机联机切换更稳，战斗和桌面更顺手",
+      "items": [
+        "单机和联机来回切换更稳定，疾跑时点射、重击和滚轮切枪响应更干脆。",
+        "阵亡等待重生期间也能在暂停或背包换好主武器，下一次重生立即生效。",
+        "手枪外观补齐对应的终结音效，多轮对局和房主开房时画面与声音更流畅。",
+        "中英文切换和暂停成员列表显示更完整，桌面端退出和多屏窗口恢复更可靠。"
+      ],
+      "thanks": "谢谢你陪我们打磨每一处手感，祝你和朋友今晚玩得畅快！"
+    },
+    "en": {
+      "title": "Steadier mode switches, combat, and desktop fixes",
+      "items": [
+        "Switching between solo and LAN is steadier, with crisper sprint attacks and wheel weapon swaps.",
+        "Swap your primary weapon in pause or backpack while waiting to respawn and spawn right in with it.",
+        "Pistol skins now play matching finisher sounds, and long matches and hosted rooms stay smoother.",
+        "Language toggles and pause bot rosters stay in sync, with steadier desktop exit and window placement."
+      ],
+      "thanks": "Thanks for helping us polish every detail. Have fun in your next match!"
+    }
+  },
   "1.4.1-preview.18": {
     "zh": {
       "title": "AK 点射更干脆了",

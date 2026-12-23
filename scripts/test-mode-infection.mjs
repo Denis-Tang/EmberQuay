@@ -87,7 +87,7 @@ function prepare(g) {
   assert.ok(infected != null && infected !== team, 'distinct teams');
   for (const id of mothers) {
     assert.ok(ids.includes(id));
-    checkInfected(start, id, infected, 1200);
+    checkInfected(start, id, infected, 800);
   }
   assert.equal(g.rules.rivalry, 'teams');
   assert.equal(g.rules.autoRespawn, false);
@@ -108,7 +108,7 @@ function opening(playerMother = false) {
 function turn(g, attacker, victim, team) {
   const list = g.send(hit(attacker, victim));
   assert.equal(of(list, 'convert').length, 1, 'one victim per hit');
-  checkInfected(list, victim, team, 400);
+  checkInfected(list, victim, team, 200);
   assert.equal(g.rules.rivalry, 'teams');
 }
 
@@ -195,7 +195,7 @@ test('body shots respawn mother and ordinary infected far away at 5s; head and k
   assert.deepEqual(of(g.log.slice(from), 'respawn'), [], 'early respawn');
   const revivals = of(g.advance(dt), 'respawn');
   assert.equal(revivals.length, 2);
-  for (const [id, hp] of [[a, 1200], [c, 400]]) {
+  for (const [id, hp] of [[a, 800], [c, 200]]) {
     const revival = revivals.find(r => r.id === id);
     assert.equal(revival?.place, 'far');
     assert.equal(revival.hp, hp);
@@ -288,8 +288,9 @@ test('last player gains damage and infinite reserve immediately and loses both o
 test('last bot gets damage instead of the infected player', () => {
   const { g, mothers: [a], humans, infected } = opening(true);
   const last = humans.at(-1);
+  for (const id of humans) checkBonus(g, id, a, 2.5); // AI survivors alone would be wiped out within seconds.
   for (const id of humans.slice(0, -1)) turn(g, a, id, infected);
-  checkBonus(g, last, a, 1.3);
+  checkBonus(g, last, a, 3.25);
   checkBonus(g, 'player', last, 1);
   dawn(g);
   assert.deepEqual(outcomes(g.log), ['infection.dawn']);
@@ -339,6 +340,13 @@ test('every undefeated survivor shares first place, with no survival points for 
     const starts = mothers.filter(id => id === row.id).length;
     assert.equal(row.score, [9, 6, 3, 0][starts], row.id);
   }
+});
+
+test('AI infected chase and strike slower than a player can react', () => {
+  const { g } = opening();
+  const { speed, cooldown } = g.rules.profiles?.infected ?? {};
+  assert.equal(speed, 4.2); // The 1.1 speed command still applies on top.
+  assert.equal(cooldown, 1.8);
 });
 
 test('last hit and expiry on the same frame resolve once in dispatch order', () => {

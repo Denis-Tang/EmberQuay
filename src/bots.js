@@ -222,6 +222,8 @@ export function createBots({ scene, map, onShot, onKill, onStep, onMeleeHit, onB
     r && r.rivalry === 'teams' && a && b && a.team !== undefined && a.team !== null && a.team === b.team
   );
   const isMeleeActor = (a) => Boolean(a && (a.melee || a.kind === 'melee' || a.kind === 'infected'));
+  // 玩法可以固定敌人的枪法，不受大厅里的 AI 难度影响。
+  const aimLevel = (r = resolveRules()) => r?.aim ?? activeDifficulty;
   const navigation = buildNavigation(map);
   if (pool) pool.ensure?.(targetCount);
   const models = pool ?? createBotPool(targetCount);
@@ -232,10 +234,11 @@ export function createBots({ scene, map, onShot, onKill, onStep, onMeleeHit, onB
     id: `bot-${index+1}`, name: NAMES[index % NAMES.length] + (index >= NAMES.length ? ` ${Math.floor(index / NAMES.length) + 1}` : ''),
   });
   const createActor = (model, index) => {
+    const style = botStyle(rand, activeDifficulty);
     return {
       ...identity(index),
       x: 0, y: 0, z: 0, hp: 0, alive: false, kills: 0, deaths: 0, model,
-      style: botStyle(rand, activeDifficulty),
+      style, ownStyle: style,
       skull: new THREE.Vector3(), fallAxis: new THREE.Vector3(),
     };
   };
@@ -418,8 +421,8 @@ export function createBots({ scene, map, onShot, onKill, onStep, onMeleeHit, onB
       x: p.x, y: 0, z: p.z, hp: 100, alive: true, shield: BOT_SPAWN_SHIELD, yaw: p.yaw + Math.PI,
       vx: 0, vz: 0, phase: random()*TAU, gait: 0, legYaw: 0, aim: 0, pitch: 0,
       recoil: 0, flash: 0, clock: random()*TAU, focus: null, memory: null, goal: null, path: [],
-      think: botInitialThink(random, activeDifficulty), aimHead: false, plan: 0, strafe: random() < .5 ? -1 : 1, switchIn: .5,
-      shotIn: botFirstShot(random, activeDifficulty), burst: 0, stuck: 0, respawnIn: 0, deadFor: 0,
+      think: botInitialThink(random, aimLevel()), aimHead: false, plan: 0, strafe: random() < .5 ? -1 : 1, switchIn: .5,
+      shotIn: botFirstShot(random, aimLevel()), burst: 0, stuck: 0, respawnIn: 0, deadFor: 0,
       fallX: 0, fallZ: 0, notice: null, stepTravel: 0, life: (a.life ?? 0) + 1,
     });
     a.model.root.visible = true;
@@ -485,6 +488,7 @@ export function createBots({ scene, map, onShot, onKill, onStep, onMeleeHit, onB
     } else {
       pos = r ? findSafeModeSpawn(player, player) : findSpawn(player);
     }
+    a.style = r?.aim ? botStyle(random, r.aim) : a.ownStyle;
     const maxHp = Number.isFinite(spec.hp) && spec.hp > 0 ? spec.hp : (a.maxHp ?? 100);
     const kind = spec.kind ?? a.kind ?? 'soldier';
     const isMelee = kind === 'melee' || kind === 'infected' || spec.weapon === 'knife';
@@ -520,9 +524,9 @@ export function createBots({ scene, map, onShot, onKill, onStep, onMeleeHit, onB
       aim: 0, pitch: 0,
       recoil: 0, flash: 0, clock: keepMotion ? prevClock : random() * TAU,
       focus: keepMotion ? a.focus : null, memory: null, goal: null, path: [],
-      think: keepMotion ? 0 : botInitialThink(random, activeDifficulty), aimHead: false, plan: 0,
+      think: keepMotion ? 0 : botInitialThink(random, aimLevel()), aimHead: false, plan: 0,
       strafe: random() < .5 ? -1 : 1, switchIn: bossPhase === 3 ? .35 : .5,
-      shotIn: keepMotion ? .25 : botFirstShot(random, activeDifficulty) * reactScale,
+      shotIn: keepMotion ? .25 : botFirstShot(random, aimLevel()) * reactScale,
       burst: 0, stuck: 0, respawnIn: 0, deadFor: 0,
       fallX: 0, fallZ: 0, notice: null, stepTravel: 0, life: (a.life ?? 0) + 1,
       kind,
@@ -658,7 +662,7 @@ export function createBots({ scene, map, onShot, onKill, onStep, onMeleeHit, onB
     for (const other of actors) consider(other);
     if (best) {
       if (a.focus !== best) {
-        const baseReact = botReaction(random, activeDifficulty);
+        const baseReact = botReaction(random, aimLevel());
         const reactScale = r && Number.isFinite(r.reactionTime) && r.reactionTime > 0 ? r.reactionTime : 1;
         a.shotIn = Math.max(a.shotIn, reactScale === 1 ? baseReact : baseReact * reactScale);
         a.burst = 0;
@@ -1016,7 +1020,7 @@ export function createBots({ scene, map, onShot, onKill, onStep, onMeleeHit, onB
     if (!canSee(a.x, a.y+1.42, a.z, from.x, from.y, from.z)) from.set(a.x,a.y+1.42,a.z);
     const planar = Math.hypot(tx-from.x,tz-from.z) || 1;
     const headLift = a.aimHead ? 0 : targetHeight(intended,true)-targetHeight(intended,false);
-    const {lateral, vertical} = botShotError(horizontal, a.style.accuracy, planar, headLift, random, activeDifficulty);
+    const {lateral, vertical} = botShotError(horizontal, a.style.accuracy, planar, headLift, random, aimLevel());
     const aimAt = new THREE.Vector3(tx + (tz-from.z)*lateral, ty + vertical, tz - (tx-from.x)*lateral);
     const dir = aimAt.sub(from).normalize();
     const world = map.raycast(from,dir,SHOT_RANGE);
@@ -1033,11 +1037,11 @@ export function createBots({ scene, map, onShot, onKill, onStep, onMeleeHit, onB
         damage = contact.head && Number.isFinite(profile.headDamage)
           ? profile.headDamage : profile.damage * headMult;
       } else {
-        damage = botDamage(contact.head, random, activeDifficulty);
+        damage = botDamage(contact.head, random, aimLevel());
       }
       if (a.damageScale != null && a.damageScale !== 1) damage *= a.damageScale;
     }
-    advanceBotBurst(a, random, activeDifficulty);
+    advanceBotBurst(a, random, aimLevel());
     a.recoil = 1;
     a.flash = .056;
     setPose(a);
@@ -1123,7 +1127,7 @@ export function createBots({ scene, map, onShot, onKill, onStep, onMeleeHit, onB
       }
       if (a.think <= 0 || (a.focus && (!a.focus.alive || isAlly(a, a.focus, r)))) {
         sense(a,player,r);
-        a.think = botThink(random, activeDifficulty);
+        a.think = botThink(random, aimLevel());
       }
       if (r && (a.sniper || a.heavy || a.elite || a.boss)) {
         updateArchetypeAI(a, dt, player, r);
@@ -1167,7 +1171,7 @@ export function createBots({ scene, map, onShot, onKill, onStep, onMeleeHit, onB
       // reset() reuses the actors and rigs; normal deathmatch spawns never set these fields.
       for (const [i, a] of actors.entries()) {
         setAimBeam(a, false);
-        Object.assign(a, identity(i));
+        Object.assign(a, identity(i), { style: a.ownStyle });
         for (const key of ['team', 'kind', 'melee', 'sniper', 'heavy', 'elite', 'boss', 'weapon',
           'maxHp', 'shieldHp', 'maxShieldHp', 'speedScale', 'baseSpeedScale', 'speedTimer', 'damageScale']) {
           delete a[key];

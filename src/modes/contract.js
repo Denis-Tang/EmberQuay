@@ -1,4 +1,5 @@
 // Single source of truth for the gameplay mode protocol, events, and commands.
+import { isBotDifficulty } from '../bot-gunner.js';
 
 export const EVENTS = Object.freeze([
   'start',
@@ -98,6 +99,9 @@ export function checkRules(rules) {
   }
   if (rules.reactionTime !== undefined && !isPositiveNumber(rules.reactionTime)) {
     throw new TypeError(`Invalid rules.reactionTime: ${String(rules.reactionTime)}`);
+  }
+  if (rules.aim !== undefined && !isBotDifficulty(rules.aim)) {
+    throw new TypeError(`Invalid rules.aim: ${String(rules.aim)}`);
   }
   if (rules.profiles !== undefined && rules.profiles !== null && !isObject(rules.profiles)) {
     throw new TypeError('rules.profiles must be an object when provided');

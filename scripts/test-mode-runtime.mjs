@@ -36,7 +36,7 @@ function squad(t, count, handlers = {}, spare = 0) {
 
 function match(t, {
   count = 1, spare = 0, query = new URLSearchParams('seed=42'), persist, storage = null,
-  commands = () => [], rules = () => ({}), damage, ...hooks
+  commands = () => [], rules = () => ({}), damage, difficulty, ...hooks
 } = {}) {
   const player = { id: 'player', alive: true, hp: 100, x: 0, y: 0, z: 0, yaw: 0, crouch: 0 };
   const gun = { weapon: 'rifle', primary: 'rifle', ammo: 0, reserve: 0, sniperCooldown: 0,
@@ -56,6 +56,7 @@ function match(t, {
     if (result.downed && !result.finished) player.alive = false;
   }
   const bots = squad(t, count, {
+    difficulty,
     onKill: event => host.reportDown(event),
     onShot({ hit, target, actor, damage, head, from, to }) {
       if (hit && target === player) incoming(actor, damage, 'rifle', head, from.distanceTo(to));
@@ -796,4 +797,16 @@ test('respawning keeps the weapon locked by the mode; a new round releases it', 
   for (let i = 0; i < 5; i++) { host.tick(dt); seen.push(gun.weapon); }
   assert.deepEqual(seen, ['pistol', 'pistol', 'knife', 'knife', 'rifle']);
   assert.ok(host.canEquip('rifle') && host.canEquip('sniper'));
+});
+
+test('rules.aim fixes enemy marksmanship regardless of the lobby difficulty', t => {
+  const list = [spawn(actor('player', 'blue'), actor('bot-1', 'red'))];
+  const styles = ['easy', 'hard'].map(difficulty => {
+    const { host, actors: [bot] } = match(t, { commands: script(list), rules: () => ({ aim: 'easy' }), difficulty });
+    const inMode = { accuracy: bot.style.accuracy, shotIn: bot.shotIn };
+    host.dispose();
+    return { inMode, own: bot.style.accuracy };
+  });
+  assert.deepEqual(styles[0].inMode, styles[1].inMode);
+  assert.ok(styles[1].own > styles[0].own, 'lobby difficulty returns after the mode ends');
 });

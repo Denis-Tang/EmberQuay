@@ -5,7 +5,7 @@ import pkg from '../package.json' with { type: 'json' };
 import preview from '../desktop/preview-builder.json' with { type: 'json' };
 
 export function checkNotes(version, entries = notes) {
-  const entry = entries[version];
+  const entry = typeof version === 'string' && Object.hasOwn(entries, version) ? entries[version] : null;
   assert.ok(entry, `缺少 ${version} 的大厅更新说明：src/release-notes.json`);
   for (const lang of ['zh', 'en']) {
     const { title, items, thanks } = entry[lang] ?? {};
@@ -37,7 +37,10 @@ export function targetVersion(mode) {
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  const version = targetVersion();
+  const modeEq = process.argv.find(a => a.startsWith('--mode='));
+  const modeIdx = process.argv.indexOf('--mode');
+  const mode = modeEq ? modeEq.slice('--mode='.length) : (modeIdx >= 0 ? process.argv[modeIdx + 1] : undefined);
+  const version = targetVersion(mode);
   checkNotes(version);
   console.log(`大厅更新说明通过：${version} (zh, en)`);
 }

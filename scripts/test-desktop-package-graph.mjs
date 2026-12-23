@@ -49,14 +49,24 @@ function copiedExplicitly(file, files) {
     (!entry.filter || entry.filter.some(pattern => pattern === '**/*' || file.endsWith(`/${pattern}`))));
 }
 
-test('every Node-side module the desktop app can import survives electron-builder packaging', () => {
+test('every Node-side module the desktop app can import survives electron-builder packaging (stable and preview)', () => {
   const graph = nodeImportGraph();
   assert.ok(graph.includes('src/world-kit.js'), 'the LAN server loads real map builders');
-  const { files } = JSON.parse(readFileSync(resolve(root, 'package.json'), 'utf8')).build;
+  const stableFiles = JSON.parse(readFileSync(resolve(root, 'package.json'), 'utf8')).build.files;
+  const previewFiles = JSON.parse(readFileSync(resolve(root, 'desktop/preview-builder.json'), 'utf8')).files;
   // A worktree resolves packages from a parent checkout; the package path is what gets packed.
   const packed = file => file.slice(Math.max(0, file.lastIndexOf('node_modules/')));
-  const missing = graph.filter(droppedByPackager).map(packed).filter(file => !copiedExplicitly(file, files));
-  assert.deepEqual(missing, [], 'add a from/to entry with a filter for each file in package.json build.files');
+  const dropped = graph.filter(droppedByPackager).map(packed);
+  assert.deepEqual(
+    dropped.filter(file => !copiedExplicitly(file, stableFiles)),
+    [],
+    'add a from/to entry with a filter for each file in package.json build.files',
+  );
+  assert.deepEqual(
+    dropped.filter(file => !copiedExplicitly(file, previewFiles)),
+    [],
+    'add a from/to entry with a filter for each file in desktop/preview-builder.json files',
+  );
 });
 
 test('the packager rule recognises dropped package directories', () => {

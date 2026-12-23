@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict';
+import { readdirSync, readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import test from 'node:test';
+import { fileURLToPath } from 'node:url';
 import { loadLanLayout } from '../src/lan-layout.js';
 import { playerFits } from '../src/player-collision.js';
 import { createMatch } from '../server/match.mjs';
@@ -147,3 +150,17 @@ test('LAN keeps measurement failures, records exceptions and continues through t
   assert.match(report.maps.ridge.errors.join(' '), /timeout/);
   assert.equal(report.passed, false);
 });
+
+test('every scripts/test-*.mjs suite is wired into test-regression.mjs or package.json test:gates', () => {
+  const repoRoot = resolve(fileURLToPath(import.meta.url), '../..');
+  const testFiles = readdirSync(resolve(repoRoot, 'scripts'))
+    .filter(name => /^test-.*\.mjs$/.test(name) && name !== 'test-regression.mjs')
+    .sort()
+    .map(name => `scripts/${name}`);
+  const regressionSrc = readFileSync(resolve(repoRoot, 'scripts/test-regression.mjs'), 'utf8');
+  const pkg = JSON.parse(readFileSync(resolve(repoRoot, 'package.json'), 'utf8'));
+  const gateScript = pkg.scripts?.['test:gates'] ?? '';
+  const orphaned = testFiles.filter(file => !regressionSrc.includes(file) && !gateScript.includes(file));
+  assert.deepEqual(orphaned, [], 'wire new test suites into scripts/test-regression.mjs or package.json test:gates');
+});
+

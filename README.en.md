@@ -28,7 +28,7 @@ The camera is steadier when you run. Switch between English and Chinese in the g
 - **New landmarks across all six arenas.** Pick your agent look right in the 3D lobby, then drop in with reworked first-person hand animations, butterfly knife inspect flourishes, and skin-matched kill-finisher VFX.
 - **Start every match with full ammo.** Switching maps or replaying resets magazines and reserves, while mid-match weapon swaps, pauses, and reconnects preserve remaining ammo. Rapid multi-kills also cut unnecessary particle draws.
 
-The stable release includes everything from `1.4.1-preview.17`. Stable and Preview install and update independently; Preview players who want to move to Stable can use the installer linked above.
+The stable release includes everything from `1.4.1-preview.18`. Stable and Preview install and update independently; Preview players who want to move to Stable can use the installer linked above.
 
 ## Play with Friends
 
@@ -50,7 +50,7 @@ Matches run for up to **5 minutes**, or end early when someone reaches **30 elim
 
 - **Great solo, too.** Want to learn the lanes first? Click **Start Match** in Solo mode to spar against 6 AI bots by default (fully playable offline).
 - **Take another angle.** In Arc Undercity, jump up to the service deck below the power stack or flank through the substations.
-- **Build your own loadout.** Open **Loadout** or launch the **3D Armory Showcase** to customize gloves, rifles, snipers, and butterfly knife finishes. Cosmetics never alter gameplay stats. Crosshair, sensitivity, and keybindings are all customizable; live **中文 / English** interface switching is available in [Preview builds](https://github.com/Denis-Tang/EmberQuay/releases).
+- **Build your own loadout.** Open **Loadout** or launch the **3D Armory Showcase** to customize gloves, rifles, snipers, pistols, and butterfly knife finishes. Cosmetics never alter gameplay stats. Crosshair, sensitivity, keybindings, and live **中文 / English** interface switching are all customizable anytime.
 
 ## Six Arenas
 
@@ -96,11 +96,11 @@ Mouse controls look once deployed. Press `Esc` to open the menu and release the 
 | Move, Sprint, Jump, Crouch | `W` `A` `S` `D`, Left `Shift`, `Space`, Hold `C` |
 | Crouch-Jump onto Crates | Jump forward from standing, hold `C` on takeoff or ascent, and release once landed. Crouching before jumping adds no extra clearance. |
 | Fire / Slash, Aim / Scope / Heavy Stab | Left Mouse Button, Right Mouse Button |
-| Primary Weapon, Balisong, Last Weapon | `1`, `3`, `Q`, or Mouse Wheel |
+| Primary Weapon, Pistol, Balisong, Last Weapon | `1`, `2`, `3`, `Q`, or Mouse Wheel |
 | Reload, Inspect | `R`, `F` |
 | Loadout & Cosmetics, Scoreboard | `B`, Hold `Tab` |
 
-Customize keybindings, sensitivity, crosshair, graphics quality, frame rate, and volume in **Settings**. In [Preview builds](https://github.com/Denis-Tang/EmberQuay/releases), you can also switch interface language anytime via the top-bar `中文 / EN` toggle, in **Settings**, or with `?lang=en` / `?lang=zh`. All preferences save automatically.
+Customize keybindings, sensitivity, crosshair, graphics quality, frame rate, and volume in **Settings**, and switch interface language anytime via the top-bar `中文 / EN` toggle, in **Settings**, or with `?lang=en` / `?lang=zh`. All preferences save automatically.
 
 </details>
 
@@ -136,7 +136,7 @@ npm ci
 npm run dev
 ```
 
-Open <http://127.0.0.1:4173/> in Chrome or Edge (on Preview builds, append `?lang=en` to boot straight into English). On Windows with Node.js installed, you can also double-click `Start-Game.cmd`. When hosting via `Start-LAN.cmd` or `npm run lan`, every player renders locally.
+Open <http://127.0.0.1:4173/> in Chrome or Edge (append `?lang=en` to boot straight into English). On Windows with Node.js installed, you can also double-click `Start-Game.cmd`. When hosting via `Start-LAN.cmd` or `npm run lan`, every player renders locally.
 
 After installing dependencies, run `npm run model:ffa` from the repository root and open the generated `index.html` to explore interactive arena heatmaps. Run `npm run gate:ffa` to validate all official maps.
 

@@ -68,7 +68,7 @@
     "desktop:smoke": "vite build && electron . --smoke --out .cache/desktop-smoke",
     "dist:win": "npm run build && electron-builder --win --publish never",
     "dist:preview": "npm run build -- --mode local-preview && electron-builder --win --x64 --publish never --config desktop/preview-builder.json",
-    "test:desktop": "node --test scripts/test-desktop.mjs scripts/test-update-policy.mjs",
+    "test:desktop": "node --test scripts/test-desktop.mjs scripts/test-update-policy.mjs scripts/test-desktop-package-graph.mjs",
     "icon": "node scripts/make-icon.mjs"
   },
   "dependencies": {

@@ -6,13 +6,13 @@
 // - Updates come from GitHub Releases and install silently on quit (or from the menu).
 // - `--smoke --out DIR` runs a hidden self-test in a throwaway profile (see smoke.mjs).
 import { app, BrowserWindow, Menu, dialog, ipcMain, net, protocol, screen, session } from 'electron';
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createLanHost } from './lan-host.mjs';
 import { createLogger } from './log.mjs';
-import { APP_ORIGIN, createExitCoordinator, isArmoryUrl, isMainIndexUrl, parseConsoleMessage, parseDesktopArgs, parseInvite, resolveWebPath, sanitizeAppNavigation, sanitizeWindowBounds, updateChannelForVersion } from './paths.mjs';
+import { APP_ORIGIN, createExitCoordinator, isArmoryUrl, isMainIndexUrl, parseConsoleMessage, parseDesktopArgs, parseInvite, resolveWebPath, sanitizeAppNavigation, sanitizeUpdateFeed, sanitizeWindowBounds, updateChannelForVersion } from './paths.mjs';
 import { createUpdater } from './updater.mjs';
 
 // Ask for immediate playout and drain the sender queue within three 60 Hz
@@ -27,8 +27,12 @@ guardSmokeAudio(app, args);
 
 // 1. Pick the profile directory first: the single-instance lock is keyed on userData, so a
 //    smoke test in its own directory never collides with (or focuses) the player's instance.
+let smokeTempDir = null;
 if (args.userData) app.setPath('userData', args.userData);
-else if (args.smoke || args.smokeUpdate) app.setPath('userData', mkdtempSync(join(tmpdir(), 'ember-quay-smoke-')));
+else if (args.smoke || args.smokeUpdate) {
+  smokeTempDir = mkdtempSync(join(tmpdir(), 'ember-quay-smoke-'));
+  app.setPath('userData', smokeTempDir);
+}
 const log = createLogger(join(app.getPath('userData'), 'logs'));
 
 protocol.registerSchemesAsPrivileged([{ scheme: 'app',
@@ -73,8 +77,12 @@ async function start() {
     onStatus: state => broadcast('lan:changed', state),
   });
   let armoryWindow = null;
-  const updater = createUpdater({ log, userData: app.getPath('userData'), feed: args.updateFeed, channel: updateChannel,
-    enabled: (app.isPackaged || Boolean(args.updateFeed)) && !args.smoke && !args.smokeSecond,
+  const updateFeed = args.smokeUpdate ? sanitizeUpdateFeed(args.updateFeed) : null;
+  if (args.updateFeed && !updateFeed) {
+    log.warn('[update] ignoring disallowed --update-feed (requires --smoke-update and loopback http:// URL)');
+  }
+  const updater = createUpdater({ log, userData: app.getPath('userData'), feed: updateFeed, channel: updateChannel,
+    enabled: (app.isPackaged || Boolean(updateFeed)) && !args.smoke && !args.smokeSecond,
     onChange: state => broadcast('update:changed', state) });
 
   app.on('second-instance', () => {
@@ -91,7 +99,7 @@ async function start() {
     const url = new URL(request.url);
     // Node's URL reports origin "null" for custom schemes, so compare protocol and host.
     const file = url.protocol === 'app:' && url.host === 'ember-quay' ? resolveWebPath(webRoot, url.pathname) : null;
-    if (!file) return new Response('Not found', { status: 404 });
+    if (!file || !statSync(file, { throwIfNoEntry: false })?.isFile()) return new Response('Not found', { status: 404 });
     return net.fetch(pathToFileURL(file).href).catch(() => new Response('Not found', { status: 404 }));
   });
 
@@ -289,6 +297,9 @@ async function start() {
       registerMain: win => { mainWindow = win; } });
     await lan.close().catch(() => {});
     session.defaultSession.flushStorageData();
+    if (smokeTempDir && args.smoke && !args.smokeUpdate && args.out && code === 0) {
+      try { rmSync(smokeTempDir, { recursive: true, force: true }); } catch { /* Best-effort temp profile cleanup. */ }
+    }
     app.exit(code);
     return;
   }

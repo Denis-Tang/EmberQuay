@@ -519,8 +519,19 @@ export async function runSmoke({ args, log, lan, updater, windowOptions, pointer
     const healthMode = healthRes.headers?.get('x-ember-room-mode') ?? null;
     check('hosted room answers /healthz with mode header', health?.ok === true && Boolean(healthMode), { health, healthMode });
     await lan.stop();
-    await Promise.race([exerciseRoom(win, options, out, lan, report, check),
-      delay(140_000).then(() => { throw Error('room smoke timed out'); })]);
+    let roomTimeoutId = null;
+    const roomRun = exerciseRoom(win, options, out, lan, report, check);
+    try {
+      await Promise.race([
+        roomRun,
+        new Promise((_resolve, reject) => {
+          roomTimeoutId = setTimeout(() => reject(Error('room smoke timed out')), 140_000);
+        }),
+      ]);
+    } finally {
+      clearTimeout(roomTimeoutId);
+      roomRun.catch(() => {});
+    }
 
     check('second launch defers to the running instance', (await secondInstanceExitCode(app.getPath('userData'))) === 3);
     check('audio output muted', app.commandLine.hasSwitch('mute-audio') && win.webContents.isAudioMuted());

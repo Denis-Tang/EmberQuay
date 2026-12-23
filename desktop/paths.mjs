@@ -18,7 +18,7 @@ export function roomPolicy({ inMatch, friends }) {
 export function resolveWebPath(webRoot, pathname) {
   let decoded;
   try { decoded = decodeURIComponent(pathname); } catch { return null; }
-  if (decoded.includes('\0') || decoded.includes('\\')) return null;
+  if (decoded.includes('\0') || decoded.includes('\\') || decoded.includes(':')) return null;
   const rel = decoded === '/' || decoded === '' ? 'index.html' : decoded.replace(/^\/+/, '');
   if (isAbsolute(rel) || /^[a-zA-Z]:/.test(rel)) return null;
   const file = normalize(join(webRoot, rel));
@@ -33,9 +33,16 @@ export function parseDesktopArgs(argv) {
   // Values may follow as `--key=value` or as the next token. Prefer `--key=value` for URLs:
   // a bare http:// token on the command line made Electron exit at once (exit -1, no output).
   for (let i = 0; i < argv.length; i++) {
-    const [arg, inline] = argv[i].startsWith('--') && argv[i].includes('=')
-      ? [argv[i].slice(0, argv[i].indexOf('=')), argv[i].slice(argv[i].indexOf('=') + 1)] : [argv[i], undefined];
-    const next = () => inline ?? argv[++i] ?? null;
+    const token = String(argv[i] ?? '');
+    const eq = token.startsWith('--') ? token.indexOf('=') : -1;
+    const [arg, inline] = eq !== -1 ? [token.slice(0, eq), token.slice(eq + 1)] : [token, undefined];
+    const next = () => {
+      if (inline !== undefined) return inline || null;
+      const candidate = argv[i + 1];
+      if (typeof candidate !== 'string' || !candidate || candidate.startsWith('--')) return null;
+      i++;
+      return candidate;
+    };
     if (arg === '--smoke') out.smoke = true;
     else if (arg === '--smoke-second') out.smokeSecond = true;
     else if (arg === '--smoke-update') out.smokeUpdate = true;
@@ -45,6 +52,20 @@ export function parseDesktopArgs(argv) {
   }
   out.hidden = out.smoke || out.smokeSecond || out.smokeUpdate;
   return out;
+}
+
+/** Only allow loopback http:// update feeds (used by local `--smoke-update` tests). */
+export function sanitizeUpdateFeed(raw) {
+  if (typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  let url;
+  try { url = new URL(trimmed); } catch { return null; }
+  if (url.protocol !== 'http:' || url.username || url.password) return null;
+  if (url.hostname !== '127.0.0.1' && url.hostname !== 'localhost' && url.hostname !== '[::1]' && url.hostname !== '::1') {
+    return null;
+  }
+  return url.href;
 }
 
 export const DEFAULT_LAN_PORT = 4174;

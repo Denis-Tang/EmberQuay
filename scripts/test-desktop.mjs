@@ -11,7 +11,7 @@ import { fileURLToPath } from 'node:url';
 import { WebSocket } from 'ws';
 import { createLanHost } from '../desktop/lan-host.mjs';
 import { createLogger } from '../desktop/log.mjs';
-import { APP_ORIGIN, createExitCoordinator, isArmoryUrl, isLanAddress, isMainIndexUrl, isPrivateLanAddress, lanCandidates, parseConsoleMessage, parseDesktopArgs, parseInvite, resolveWebPath, sanitizeAppNavigation, sanitizeWindowBounds, updateChannelForVersion } from '../desktop/paths.mjs';
+import { APP_ORIGIN, createExitCoordinator, isArmoryUrl, isLanAddress, isMainIndexUrl, isPrivateLanAddress, lanCandidates, parseConsoleMessage, parseDesktopArgs, parseInvite, resolveWebPath, sanitizeAppNavigation, sanitizeUpdateFeed, sanitizeWindowBounds, updateChannelForVersion } from '../desktop/paths.mjs';
 import { isLanHost } from '../server/index.mjs';
 import { desktopServer } from '../src/lan-endpoint.js';
 import { LAN_INPUT_PROTOCOL } from '../src/lan-movement.js';
@@ -369,4 +369,42 @@ test('createExitCoordinator never deadlocks on lan.close failure and surfaces up
   assert.deepEqual(await exitUpdate.requestExit(true), { ok: true });
   assert.equal(exitUpdate.isQuitting(), true);
 });
+
+test('security boundaries: NTFS stream colons, missing-value CLI flags, loopback-only update feeds, and LAN-only desktopServer', () => {
+  // NTFS alternate data stream paths are rejected.
+  assert.equal(resolveWebPath(root, '/index.html::$DATA'), null);
+  assert.equal(resolveWebPath(root, '/assets/file:stream.js'), null);
+
+  // Missing value after --out must never swallow --smoke (which would disarm guardSmokeAudio).
+  const missingOut = parseDesktopArgs(['EmberQuay.exe', '--out', '--smoke']);
+  assert.equal(missingOut.out, null);
+  assert.equal(missingOut.smoke, true);
+  assert.equal(missingOut.hidden, true);
+  assert.equal(parseDesktopArgs(['EmberQuay.exe', '--out=']).out, null);
+
+  // --update-feed only accepts local loopback http:// feeds with no credentials.
+  assert.equal(sanitizeUpdateFeed('http://127.0.0.1:47811/'), 'http://127.0.0.1:47811/');
+  assert.equal(sanitizeUpdateFeed('http://localhost:5000/feed/'), 'http://localhost:5000/feed/');
+  assert.equal(sanitizeUpdateFeed('http://[::1]:5000/'), 'http://[::1]:5000/');
+  for (const badFeed of [
+    'https://127.0.0.1:5000/',
+    'http://192.168.1.10:5000/',
+    'http://evil.example/updates/',
+    'http://user:pass@127.0.0.1:5000/',
+    'file:///C:/updates/',
+    '',
+    null,
+  ]) {
+    assert.equal(sanitizeUpdateFeed(badFeed), null, String(badFeed));
+  }
+
+  // desktopServer enforces app://ember-quay origin and private/loopback/link-local IPv4 only.
+  assert.equal(desktopServer(new URL('app://ember-quay/?lan=1&server=http%3A%2F%2F127.0.0.1%3A4174'))?.href, 'http://127.0.0.1:4174/');
+  assert.equal(desktopServer(new URL('app://ember-quay/?lan=1&server=http%3A%2F%2F10.0.0.5%3A4174'))?.href, 'http://10.0.0.5:4174/');
+  assert.equal(desktopServer(new URL('app://other-app/?lan=1&server=http%3A%2F%2F192.168.1.23%3A4174')), null);
+  assert.equal(desktopServer(new URL('app://ember-quay/?lan=1&server=http%3A%2F%2F8.8.8.8%3A4174')), null);
+  assert.equal(desktopServer(new URL('app://ember-quay/?lan=1&server=http%3A%2F%2Fexample.com%3A4174')), null);
+  assert.equal(desktopServer(new URL('app://ember-quay/?lan=1&server=http%3A%2F%2F192.168.1.23%3A0')), null);
+});
+
 

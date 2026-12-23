@@ -29,6 +29,7 @@ const tests = [
   'scripts/test-mode-contract.mjs', 'scripts/test-mode-deathmatch.mjs', 'scripts/test-lobby-home.mjs',
   'scripts/test-run-story.mjs', 'scripts/test-run-progress.mjs', 'scripts/test-mode-expedition.mjs',
   'scripts/test-expedition-e2e.mjs', 'scripts/test-mode-infection.mjs', 'scripts/test-mode-infection-match.mjs',
+  'scripts/test-mode-arsenal.mjs', 'scripts/test-mode-arsenal-sim.mjs',
   'scripts/test-kill-fx.mjs', 'scripts/test-combat-kill-fx.mjs', 'scripts/test-kill-feedback.mjs',
   'scripts/test-finisher-soak.mjs',
   'scripts/test-audio-levels.mjs', 'scripts/footstep-lab/test.mjs',

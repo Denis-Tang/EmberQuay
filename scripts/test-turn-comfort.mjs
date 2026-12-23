@@ -347,6 +347,23 @@ test('5 shadowDue: continuous turning updates every frame or defers to rest / 25
   }
 });
 
+test('5 without turning, every preset keeps its exact shadow cadence', () => {
+  for (const [preset, config] of Object.entries(budget.QUALITY_PRESETS)) {
+    const g = game('rifle');
+    Object.assign(g, {config, quality: preset, match: {}, sun: {shadow: {}}, seq: 0, fpsCount: 0, fpsAccum: 0,
+      inspection: null, syncCrosshair: noop});
+    const frames = [];
+    for (let i = 1; i <= config.tick*6; i++) {
+      g.sun.shadow.needsUpdate = false;
+      g.tick(1/60, 1/60);
+      if (g.sun.shadow.needsUpdate) frames.push(i);
+    }
+    const gaps = frames.slice(1).map((frame, i) => frame-frames[i]);
+    assert.ok(gaps.length >= 4 && gaps.every(gap => gap === config.tick),
+      `${preset}: updates at ${frames}, expected every ${config.tick} frames`);
+  }
+});
+
 test('6 sensitivity: degrees per mouse count on the displayed camera', () => {
   const errors = [];
   for (const lan of [false, true]) for (const sensitivity of [.1, 1, 1.5, 12]) {

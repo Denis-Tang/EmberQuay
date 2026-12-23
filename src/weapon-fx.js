@@ -1086,7 +1086,9 @@ export function disposeObject3D(root) {
   if (!root) return;
   const geos = new Set();
   const mats = new Set();
+  const instanced = new Set();
   root.traverse((obj) => {
+    if (obj.isInstancedMesh) instanced.add(obj);
     if (obj.geometry && !obj.userData?.sharedGeometry) geos.add(obj.geometry);
     if (obj.material) {
       const list = Array.isArray(obj.material) ? obj.material : [obj.material];
@@ -1097,6 +1099,7 @@ export function disposeObject3D(root) {
   });
   for (const g of geos) g.dispose();
   for (const m of mats) m.dispose();
+  for (const mesh of instanced) mesh.dispose();
 }
 
 // CF-inspired precision recessed guide-line luminous shader:

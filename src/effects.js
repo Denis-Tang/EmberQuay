@@ -582,6 +582,7 @@ export function createEffects(scene, { reference = false, killFxQuality = 'full'
     for (const p of [tracers, dust, chips, casings, decals]) {
       p.mesh.geometry.dispose();
       p.mesh.material.dispose();
+      p.mesh.dispose();
     }
   }
 

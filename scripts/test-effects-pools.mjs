@@ -169,4 +169,23 @@ run('reset');
 assert.equal(trailGroupOpt.children.filter((c) => c.visible).length, 0, 'reset must clear all sniper trails');
 assert.equal(trailGroupOpt.visible, false);
 
-console.log(`effects pools: ${checks} states + sniper trail pool verified`);
+// Disposal releases every InstancedMesh instance buffer in effects.js and weapon-fx.js disposeObject3D().
+const { disposeObject3D } = await import('../src/weapon-fx.js');
+const disposedPools = [];
+for (const mesh of optimized.meshes) {
+  const orig = mesh.dispose.bind(mesh);
+  mesh.dispose = () => { disposedPools.push(mesh); orig(); };
+}
+optimized.effects.dispose();
+assert.equal(disposedPools.length, 5, 'effects.dispose() must call dispose() on all 5 InstancedMesh pools');
+
+const holder = new THREE.Group();
+const inst = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshBasicMaterial(), 4);
+let instDisposed = 0;
+const origInst = inst.dispose.bind(inst);
+inst.dispose = () => { instDisposed++; origInst(); };
+holder.add(inst);
+disposeObject3D(holder);
+assert.equal(instDisposed, 1, 'disposeObject3D() must call dispose() on InstancedMesh children');
+
+console.log(`effects pools: ${checks} states + sniper trail pool + InstancedMesh disposal verified`);

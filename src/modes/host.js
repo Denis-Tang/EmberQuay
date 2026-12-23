@@ -205,7 +205,7 @@ export function createModeHost({
     });
   }
 
-  function applySpawnItem(item) {
+  function applySpawnItem(item, { reserveBoss = false } = {}) {
     const player = getPlayer?.();
     if (item.id === 'player' && player) {
       const pos = pickPlace(item.place, player);
@@ -255,7 +255,7 @@ export function createModeHost({
       ? bots.actors.find((a) => a.kind === 'boss')
       : null)
       ?? bots.actors.find((a) => a.id === item.id)
-      ?? bots.actors.find((a) => !a.alive);
+      ?? bots.actors.find((a) => !a.alive && !(reserveBoss && item.kind !== 'boss' && a.kind === 'boss'));
     if (!bot && typeof ensureBots === 'function') {
       bots = ensureBots(bots.actors.length + 1);
       syncBotHooks();
@@ -273,7 +273,8 @@ export function createModeHost({
 
     switch (cmd.type) {
       case 'spawn': {
-        for (const item of cmd.list) applySpawnItem(item);
+        const reserveBoss = cmd.list.some((item) => item.kind === 'boss' && item.place === 'here');
+        for (const item of cmd.list) applySpawnItem(item, { reserveBoss });
         break;
       }
 

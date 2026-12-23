@@ -692,6 +692,8 @@ export function createModeHost({
     if (isAlly(player, attacker)) {
       return { damaged: false, converted: false, downed: false, rescued: false, damage: 0 };
     }
+    // The solo gunshot callback supplies the default rifle even for other loadouts.
+    weapon = attacker?.weapon ?? weapon;
     const damage = computeDamage({
       attacker,
       victim: player,

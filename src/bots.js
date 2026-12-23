@@ -688,6 +688,7 @@ export function createBots({ scene, map, onShot, onKill, onStep, onMeleeHit, onB
     }
     if (r && a.ammo > 0) a.ammo--;
     advanceBotBurst(a, random, activeDifficulty);
+    if (r && a.ammo === 0) a.burst = 0;
     a.recoil = 1;
     a.flash = .056;
     setPose(a);

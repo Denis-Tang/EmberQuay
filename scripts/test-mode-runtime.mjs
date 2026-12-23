@@ -77,7 +77,20 @@ function match(t, {
 }
 
 test('seed reaches create: independent games by default, repeatable including zero when specified', t => {
-  const play = search => match(t, { query: new URLSearchParams(search) }).host.state;
+  function play(search) {
+    const g = {
+      createModeHost, resolveModeSeed, activeMode: deathmatch, session: null, guestMode: false,
+      player: { id: 'player', name: 'Player' }, bots: squad(t, 1), query: new URLSearchParams(search),
+      district: 'harbor', primary: 'rifle', ui: { settings: { botDifficulty: 'standard' } },
+      modeHud: null, syncModeHud() {},
+    };
+    runInNewContext(section('function createSoloModeHost(', 'function resetRound('), g);
+    const host = g.createSoloModeHost();
+    host.start();
+    t.after(() => host.dispose());
+    // Normalize the VM's Array prototype before comparing the two states.
+    return structuredClone(host.state);
+  }
   assert.notEqual(play('').seed, play('').seed);
   assert.equal(play('seed=0').seed, 0);
   assert.equal(play('seed=345').seed, 345);
@@ -102,18 +115,21 @@ function journey(event) {
 for (const fault of [null, 'options', 'save', 'settle', 'storage']) {
   test('journey: pause, resume, save each choice/map and settle once; fault=' + fault, async t => {
     const log = [], saves = [], settled = [], screen = {};
+    function record(key) {
+      log.push(key);
+      if (fault === key) throw new Error('persist.' + key);
+    }
     const storage = {
       write(key, value) {
-        log.push(key);
-        if (fault === key || fault === 'storage') throw new Error('unavailable');
+        if (fault === 'storage') throw new Error('unavailable');
         if (key === 'save') saves.push(structuredClone(value));
         if (key === 'settle') settled.push(structuredClone(value));
       },
     };
     const persist = {
-      options(store, query) { store.write('options'); return { heat: Number(query.get('heat')) }; },
-      save(store, state) { store.write('save', state); },
-      settle(store, state, result) { store.write('settle', { state, result }); },
+      options(store, query) { record('options'); store.write('options'); return { heat: Number(query.get('heat')) }; },
+      save(store, state) { record('save'); store.write('save', state); },
+      settle(store, state, result) { record('settle'); store.write('settle', { state, result }); },
     };
     const { host } = match(t, {
       commands: journey, storage, persist, query: new URLSearchParams('heat=6&seed=2'),
@@ -276,7 +292,7 @@ function attackUntilHit({ bots, player, host, actors: [attacker, target] }) {
 }
 
 for (const [from, to] of [['player', 'bot-1'], ['bot-1', 'bot-2'], ['bot-1', 'player']]) {
-  for (const weapon of ['rifle', 'knife']) {
+  for (const weapon of ['rifle', 'knife', 'sniper']) {
     for (const turn of [false, true]) {
       test(from + ' → ' + to + ' ' + weapon + (turn ? ' converts on hit' : ' hit before down'), t => {
         const kind = weapon === 'knife' ? 'melee' : 'soldier';
@@ -698,3 +714,18 @@ for (const hosted of [false, true]) {
     assert.ok(damage, 'deathmatch must include actual damage');
   });
 }
+
+test('an empty gun cannot hold the last shooter slot after its muzzle flash fades', t => {
+  const { bots, player, actors: [first, second] } = match(t, {
+    count: 2, rules: () => ({ maxShooters: 1 }),
+    commands: script([spawn(actor('player', 'blue'), actor('bot-1', 'red'), actor('bot-2', 'red'))]),
+  });
+  for (const [a, x] of [[first, -1], [second, 1]]) {
+    Object.assign(a, { x, z: -5, yaw: Math.atan2(-x, 5), shotIn: 0, focus: player, think: 1, aim: 1 });
+  }
+  Object.assign(first, { ammo: 1, reserve: 0 });
+  bots.update(dt, player);
+  assert.deepEqual([first.ammo, second.ammo], [0, 30]);
+  for (let i = 0; i < 6; i++) bots.update(dt, player);
+  assert.deepEqual([first.ammo, second.ammo], [0, 29]);
+});

@@ -564,3 +564,80 @@ for (const outcome of ['miss', 'body kill']) {
     assert.equal(g.ammo, 4);
   });
 }
+
+for (const kind of ['soldier', 'infected']) {
+  test(kind + ' detectRange changes acquisition at the scaled player distance', t => {
+    function acquired(range, distance) {
+      const { bots, player, actors: [bot] } = match(t, {
+        commands: script([spawn(actor('player', 'blue'), actor('bot-1', 'red', { kind }))]),
+        rules: () => ({ player: { detectRange: range } }),
+      });
+      Object.assign(bot, { x: -distance / 2, z: 0, yaw: Math.PI / 2, think: 0 });
+      player.x = distance / 2;
+      bots.update(dt, player);
+      return bot.focus?.id;
+    }
+    assert.equal(acquired(1, 20), 'player');
+    assert.equal(acquired(.5, 20), undefined);
+    assert.equal(acquired(.5, 18), 'player');
+  });
+}
+
+test('reactionTime scales acquisition delay and postpones the first shot', t => {
+  function engage(reactionTime) {
+    const { bots, player, actors: [bot] } = match(t, {
+      commands: script([duel]), rules: () => ({ reactionTime }),
+    });
+    const initial = bot.shotIn;
+    Object.assign(bot, { x: 0, z: -4, yaw: 0, aim: 1, think: 0, shotIn: 0 });
+    bots.update(dt, player);
+    const delay = bot.shotIn;
+    let frames = 0;
+    while (bot.ammo === 30 && frames < 180) {
+      bots.update(dt, player);
+      frames++;
+    }
+    assert.equal(bot.ammo, 29);
+    return { initial, delay, frames };
+  }
+  const normal = engage(1), slow = engage(2);
+  assert.equal(slow.initial, normal.initial * 2);
+  assert.equal(slow.delay, normal.delay * 2);
+  assert.ok(slow.frames > normal.frames);
+});
+
+test('maxShooters limits simultaneous live rounds at zero, one and full budget', t => {
+  for (const maxShooters of [0, 1, 3]) {
+    const { bots, player, actors } = match(t, { count: 3,
+      commands: script([spawn(actor('player', 'blue'), ...[1, 2, 3].map(n => actor('bot-' + n, 'red')))]),
+      rules: () => ({ maxShooters }),
+    });
+    actors.forEach((a, i) => {
+      const x = (i - 1) * 3;
+      Object.assign(a, { x, z: -5, yaw: Math.atan2(-x, 5), shotIn: 0, focus: player, think: 1, aim: 1 });
+    });
+    bots.update(dt, player);
+    assert.equal(actors.filter(a => a.ammo === 29 && a.flash > 0).length, maxShooters);
+  }
+});
+
+test('infected speed changes travel distance and profile cooldown delays the next hit', t => {
+  function chase(speed, cooldown) {
+    const game = match(t, {
+      commands: script([spawn(actor('player', 'blue'), actor('bot-1', 'red', { kind: 'infected' }))]),
+      rules: () => ({ profiles: { infected: { speed, cooldown, damage: 10 } } }),
+    });
+    const { bots, player, actors: [bot] } = game;
+    Object.assign(bot, { x: 0, z: -6 });
+    bots.update(.1, player);
+    const travel = 6 + bot.z;
+    player.z = 1;
+    attackUntilHit(game);
+    assert.equal(player.hp, 90);
+    for (let i = 0; i < 80; i++) bots.update(dt, player);
+    return { travel, hp: player.hp };
+  }
+  const fast = chase(4, .8), slow = chase(2, 1.8);
+  assert.ok(fast.travel > 0 && Math.abs(fast.travel - 2 * slow.travel) < 1e-10);
+  assert.deepEqual([fast.hp, slow.hp], [80, 90]);
+});

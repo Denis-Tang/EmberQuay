@@ -3,9 +3,8 @@
 // Run after changing the SVG and commit both files: packaging then needs no icon conversion step.
 import { existsSync } from 'node:fs';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
-import { createRequire } from 'node:module';
+import { launchSilent } from './silent-browser.mjs';
 
-const { chromium } = createRequire(import.meta.url)('playwright-core');
 const executablePath = [process.env.BROWSER_PATH, 'C:/Program Files/Google/Chrome/Application/chrome.exe',
   'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe'].find(p => p && existsSync(p));
 const ICO_SIZES = [16, 24, 32, 48, 64, 128, 256];
@@ -32,7 +31,7 @@ function ico(images) {
   return Buffer.concat([header, ...images.map(i => i.png)]);
 }
 
-const browser = await chromium.launch({ executablePath, headless: true });
+const browser = await launchSilent({ executablePath });
 try {
   const page = await browser.newPage({ deviceScaleFactor: 1 });
   await mkdir('build', { recursive: true });

@@ -12,9 +12,7 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import http from 'node:http';
 import { resolve } from 'node:path';
 import { parseArgs } from 'node:util';
-import { createRequire } from 'node:module';
-
-const { chromium } = createRequire(import.meta.url)('playwright-core');
+import { launchSilent } from '../silent-browser.mjs';
 
 const { values: opt } = parseArgs({
   options: {
@@ -59,9 +57,8 @@ let browser;
 const report = { createdAt: new Date().toISOString(), shots: [], pixelGate: [] };
 
 try {
-  browser = await chromium.launch({
+  browser = await launchSilent({
     executablePath,
-    headless: true,
     args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'],
   });
 

@@ -6,10 +6,9 @@
 import { existsSync } from 'node:fs';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { parseArgs } from 'node:util';
-import { createRequire } from 'node:module';
 import { createServer } from 'vite';
+import { launchSilent } from './silent-browser.mjs';
 
-const { chromium } = createRequire(import.meta.url)('playwright-core');
 const { values: opt } = parseArgs({ options: {
   out: { type: 'string' }, size: { type: 'string', default: '1280x720' },
   styles: { type: 'string', default: 'tactical' },
@@ -32,7 +31,7 @@ const url = new URL(server.resolvedUrls.local[0]).origin;
 let browser;
 const index = { width, height, marks, frames: [] };
 try {
-  browser = await chromium.launch({ executablePath, headless: true });
+  browser = await launchSilent({ executablePath });
   await mkdir(opt.out, { recursive: true });
   const context = await browser.newContext({ viewport: { width, height }, deviceScaleFactor: 1, reducedMotion: 'reduce' });
   await context.addInitScript(() => {

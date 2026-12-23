@@ -12,10 +12,8 @@ import { existsSync } from 'node:fs';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { parseArgs } from 'node:util';
-import { createRequire } from 'node:module';
 import { createServer } from 'vite';
-
-const { chromium } = createRequire(import.meta.url)('playwright-core');
+import { launchSilent } from './silent-browser.mjs';
 const { values: opt } = parseArgs({
   options: {
     out: { type: 'string', default: '.cache/character-showcase' },
@@ -187,7 +185,7 @@ try {
     process.platform === 'linux'
       ? ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist']
       : [];
-  browser = await chromium.launch({ executablePath, headless: true, args: launchArgs });
+  browser = await launchSilent({ executablePath, args: launchArgs });
   await mkdir(outDir, { recursive: true });
 
   // 1. Capture 3x3 showcase grid (centered framing with UI hidden, grouped by lighting row).

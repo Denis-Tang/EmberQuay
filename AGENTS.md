@@ -1,14 +1,32 @@
 # EmberQuay 开发规则
 
-- 新建或重制地图时参考 [地图环境设计：从取材到第一人称样段](docs/MAP-DESIGN.md)，其中包含调研来源、取材方法、样段与复拍交接模板。扫描材质按 [公共材质接口](docs/MATERIAL-SYSTEM.md) 接入；交接使用 [地图美术验收单](docs/MAP-ART-ACCEPTANCE.md)。
+## 1. 宿主机隔离（桌面与声音）
 
-- 宿主机自动验收必须隔离声音，不能依赖系统音量。浏览器统一用 `scripts/silent-browser.mjs`，桌面自检须在创建页面前启用 `desktop/smoke-audio.mjs`。无法验证静音即失败；未带门禁的旧版不得在宿主机运行自检。真实出声测试只在隔离环境运行。
+- **不接管用户桌面**：不控键鼠、不切窗、不用 OS 输入自动化或附着用户浏览器；不在宿主机启动会请求原生 Pointer Lock 的验收（Chromium `headless` 不算隔离；玩家自己点击开局的正常锁鼠不受限）。
+- **浏览器入口二选一**（由 `scripts/test-repo-guards.mjs` 强检）：
+  - 宿主机无窗口检查/测速/截图：一律经 `scripts/silent-browser.mjs` 启动（无窗口、无真实输入、拦截锁鼠、CDP 验证静音）；勿并跑多个 GPU 测速。
+  - 需驱动真实 UI、锁鼠或出声的验收：一律经 `scripts/isolated-browser.mjs`，**仅在隔离 CI / 虚拟机**设 `EMBER_ISOLATED_BROWSER=1` 运行；无隔离环境时标明“未验收”，不得绕过。
+- **桌面自检**：可在宿主机跑 `npm run desktop:smoke` 或 `EmberQuay.exe --smoke --out=<新目录>`（离屏、临时配置目录、拒锁鼠、`desktop/smoke-audio.mjs` 建页前静音）；无法验证静音即失败，禁对未带静音门禁的旧版自检。传给 Electron 的带值参数（尤其 URL）写 `--key=value`。
 
-- 视觉舒缓优先于美术效果。新增或修改地图须通过全图视觉舒缓门禁（`npm run gate:comfort` 的同一判定，PR 检查在 GitHub 上自动全图执行），任一机位超限或缺测均不放行；不以美术分数抵扣、不为单图放宽。规则与排查见 [视觉舒缓门禁](verification/regression-gates.md#视觉舒缓门禁)。
-- 不在用户电脑上主动运行全量画面渲染门禁（`gate:local`、`gate:comfort`、`gate:map-art`、`test:regression` 等会占满 CPU），交给 PR 检查。用户要求本地结果时用 `npm run gate:local -- --cpu <上限>`，调单张图用 `--shard`，见 [提交 PR 前的预检](docs/DEVELOPMENT.md#提交-pr-前的预检)。
+## 2. 本地验证与 CPU 保护
 
-- 不控制用户桌面的鼠标或键盘，不切换其窗口，不在宿主机启动会请求 Pointer Lock 的开发验收。Chromium 的 `headless` 不算隔离；不要使用桌面自动化、操作系统输入 API 或附着到用户正在使用的浏览器。玩家自己点击开始对局时的正常鼠标锁定不受此规则影响。
-- 本机用命令行构建、纯逻辑测试、静态检查和已有截图取证。浏览器验收及美术采集统一通过 `scripts/isolated-browser.mjs`，只可在与用户桌面隔离的 CI 或虚拟机中设 `EMBER_ISOLATED_BROWSER=1` 后运行。没有隔离环境时标注未验收，不绕开入口。
-- 例外：GPU 测速、画质截图和联机平滑度可以在宿主机通过 `npm run bench:gpu`、`npm run shots`、`npm run verify:visual`、`npm run verify:lan-smooth` 运行。它们只启动无窗口 Chromium，不弹出窗口、不抢焦点，页面不会收到真实鼠标或键盘输入；页面加载前会替换 `requestPointerLock`，只要有一次锁鼠请求，本次运行就判为失败。新增的宿主机浏览器脚本必须满足这三条，并直接复用这几个入口的启动方式。运行期间不要同时跑其他 GPU 测速。
-- 桌面版自检 `EmberQuay.exe --smoke --out=<目录>`（开发版用 `npm run desktop:smoke`）同样可以在宿主机运行：离屏渲染，不创建屏幕窗口，使用一次性配置目录，拒绝锁鼠，结束后不残留进程。带值的参数写成 `--key=value`。安装、升级测试和发布流程见 [desktop/README.md](desktop/README.md)。发布到 GitHub 属于对外操作，必须先得到用户确认。
-- 开发操作和架构应能由 Agent 从仓库定位、修改、复现和验证：规则与配置保留在版本控制内，记录入口、参数和可观察证据，不依赖个人桌面设置或只能手动点击的外部面板。可控不等于获得用户桌面、凭据或远端发布权限。
+- **不在用户电脑主动跑全量画面渲染门禁**，交给 PR CI（`.github/workflows/map-materials.yml`）。会触发全量 SwiftShader 渲染的入口：`npm run build`、`npm run test:regression`、`npm run test:art`、`npm run demo:build`、`npm run gate:local`、`npm run gate:comfort`、`npm run gate:surface`、`npm run gate:visuals`、`npm run gate:cyber-art`、`npm run gate:map-art`。
+- **本机日常改用轻量入口**：`npm run check:quick`（守卫与门禁单测 + Node 回归 + FFA）、`npm run test:desktop`、`npm run gate:notes`、`npm run gate:materials`、`npm run build:client`（不跑渲染的构建；校验产物图片另跑 `node scripts/gate-map-art.mjs --dist`）。
+- 需本地画面结果须先征得同意，用 `npm run gate:local -- --cpu <上限>`；单图调试用 `--shard <编号>`（不等于全量放行）。
+
+## 3. 质量与发布红线
+
+- **视觉舒缓优先于美术**：新增或改图须通过全图视觉舒缓与防闪烁门禁（PR CI 自动全图跑）；任一机位超限或缺测均不放行，不以美术分抵扣、不为单图放宽或删失败机位。
+- **对外操作先确认**：推发布标签、建 GitHub Release 或触发非 `dry_run` 发版须先获用户确认。体验服仅从 `main` 发布；改流程先跑 `dry_run`。
+- **仓库内自洽**：规则、配置与验收入口入库，不依赖个人桌面设置或纯手工外部面板；可控不等于获得用户桌面、凭据或远端发布权限。
+
+## 4. 按需查阅
+
+| 场景 | 文档 |
+|---|---|
+| 目录结构、预检与联机调试 | [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) |
+| 新建/重制地图（取材与样段） | [docs/MAP-DESIGN.md](docs/MAP-DESIGN.md) |
+| Ultra 扫描材质与烘焙接口 | [docs/MATERIAL-SYSTEM.md](docs/MATERIAL-SYSTEM.md) |
+| 地图复拍与分支交接单 | [docs/MAP-ART-ACCEPTANCE.md](docs/MAP-ART-ACCEPTANCE.md) |
+| 视觉舒缓、防闪烁与性能门禁 | [verification/regression-gates.md](verification/regression-gates.md) |
+| Windows 桌面版、房主渲染与发布 | [desktop/README.md](desktop/README.md) |

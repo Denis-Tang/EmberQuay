@@ -30,7 +30,7 @@
     "test:poses": "node --test scripts/test-crouch-jump.mjs scripts/test-player-collision.mjs scripts/test-knife-pose.mjs scripts/test-viewmodels.mjs scripts/test-hand-craft.mjs scripts/test-rifle-craft.mjs scripts/test-reload-kinetic.mjs scripts/test-flash-aim.mjs scripts/test-hand-motion.mjs",
     "test:replay": "node --test scripts/test-viewmodel-replay.mjs",
     "test:regression": "npm run gate:cyber-art && node scripts/test-regression.mjs",
-    "test:gates": "node --test scripts/test-gate-shards.mjs scripts/test-preview-map-gate.mjs scripts/test-surface.mjs scripts/test-comfort-camera.mjs scripts/test-comfort-metrics.mjs scripts/test-cyber-art.mjs",
+    "test:gates": "node --test scripts/test-gate-shards.mjs scripts/test-preview-map-gate.mjs scripts/test-surface.mjs scripts/test-comfort-camera.mjs scripts/test-comfort-metrics.mjs scripts/test-cyber-art.mjs scripts/test-repo-guards.mjs scripts/test-update-policy.mjs scripts/test-release-notes.mjs",
     "check:quick": "npm run test:gates && node scripts/test-regression.mjs",
     "gate:local": "node scripts/gate-local.mjs",
     "model:ffa": "node scripts/model-ffa.mjs",

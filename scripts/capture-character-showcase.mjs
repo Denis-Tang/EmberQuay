@@ -10,10 +10,9 @@ import { existsSync } from 'node:fs';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
-import { createRequire } from 'node:module';
 import { createServer } from 'vite';
+import { launchSilent } from './silent-browser.mjs';
 
-const { chromium } = createRequire(import.meta.url)('playwright-core');
 const { values: opt } = parseArgs({
   options: {
     out: { type: 'string' },
@@ -44,9 +43,8 @@ const origin = new URL(server.resolvedUrls.local[0]).origin;
 
 let browser;
 try {
-  browser = await chromium.launch({
+  browser = await launchSilent({
     executablePath,
-    headless: true,
     args: [
       '--no-sandbox',
       '--disable-dev-shm-usage',

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
-import { chromium } from 'playwright-core';
+import { launchSilent } from './silent-browser.mjs';
 import { createServer } from 'vite';
 import { GATE_MAPS } from './gate-maps.mjs';
 import { districtInfo } from '../src/districts.js';
@@ -22,7 +22,7 @@ let browser;
 try {
   await server.listen();
   const url = new URL(server.resolvedUrls.local[0]).origin;
-  browser = await chromium.launch({ executablePath, headless: true,
+  browser = await launchSilent({ executablePath,
     args: ['--disable-renderer-backgrounding', '--disable-background-timer-throttling', '--js-flags=--expose-gc'] });
   const context = await browser.newContext({ viewport: { width: 1280, height: 720 }, deviceScaleFactor: 1 });
   await context.addInitScript(() => {

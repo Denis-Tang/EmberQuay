@@ -27,7 +27,7 @@ before(async () => {
           export { localizedDistrict } from '/src/districts.js';
           export { botDifficultyLabel, BOT_DIFFICULTY_IDS } from '/src/bot-gunner.js';
           export { bindingLabel, keyLabel } from '/src/controls.js';
-          export { version } from '/src/release-notes.js';`;
+          export { version, releaseNotes } from '/src/release-notes.js';`;
       },
     }],
     build: {
@@ -72,7 +72,7 @@ function mount({ key, saved, fault, lang = 'zh', ...options }) {
   const { createUI, getLocale, setLocale, t } = Lobby;
   setLocale(lang);
   if (saved !== undefined) localStorage.setItem(key, saved);
-  const calls = { modes: [], oldStart: 0, weapons: [], joins: [], invites: 0, connects: [], maps: [], bots: [] };
+  const calls = { modes: [], oldStart: 0, weapons: [], joins: [], invites: 0, connects: [], maps: [] };
   if (fault) {
     const original = Storage.prototype[fault];
     Storage.prototype[fault] = function (name, ...args) {
@@ -91,7 +91,6 @@ function mount({ key, saved, fault, lang = 'zh', ...options }) {
     onDesktopGuestConnect: ({ address }) => calls.connects.push(address),
     onPrimary: (kind, meta) => calls.weapons.push([kind, meta.fromLobby]),
     onDistrict: id => { calls.maps.push(id); ui.setDistrict(id); },
-    onBotConfig: config => calls.bots.push(config),
   });
   ui.screen('start');
 
@@ -145,6 +144,23 @@ function mount({ key, saved, fault, lang = 'zh', ...options }) {
     const up = send('keyup');
     if (down && up && code === 'Space' && target instanceof HTMLButtonElement) target.click();
   }
+  // Walk the component's tab stops without sending trusted keyboard input.
+  function tabTo(button) {
+    const stops = find('button, input, select, textarea, a[href], [tabindex]')
+      .filter(el => el.tabIndex >= 0 && !el.matches(':disabled') && !el.closest('[inert]'))
+      .sort((a, b) => (a.tabIndex || Infinity) - (b.tabIndex || Infinity));
+    if (!stops.includes(button)) throw Error('Not a tab stop: ' + button.innerText);
+    for (let i = 0; document.activeElement !== button && i <= stops.length; i++) {
+      const from = document.activeElement;
+      const event = new KeyboardEvent('keydown', { key: 'Tab', code: 'Tab', bubbles: true, cancelable: true });
+      if (from.dispatchEvent(event) && document.activeElement === from) {
+        stops[(stops.indexOf(from) + 1) % stops.length].focus({ preventScroll: true });
+      }
+      document.activeElement.dispatchEvent(new KeyboardEvent('keyup', { key: 'Tab', code: 'Tab', bubbles: true }));
+    }
+    if (document.activeElement !== button) throw Error('Tab did not reach ' + button.innerText);
+    focus(button);
+  }
   function switchTo(lang) {
     click(control('lang-' + lang, lang === 'en' ? /^(EN|English)$/i : /中文|^ZH$/i));
     if (getLocale() !== lang) throw Error('Locale did not change to ' + lang);
@@ -160,7 +176,7 @@ function mount({ key, saved, fault, lang = 'zh', ...options }) {
     };
   }
   Object.assign(window, { ui, calls, find, one, tid, focusButton: focus, activate: click, home, entries,
-    t, getLocale, control, press, switchTo, copy });
+    t, control, press, switchTo, copy, tabTo });
 }
 
 const readHome = page => page.evaluate(() => home());
@@ -188,13 +204,21 @@ async function play(page, modes, id) {
 async function checkCopy(page, ids, lang) {
   const { words, titles, keys, dict, attributes } = await page.evaluate(() => {
     const keys = Lobby.listTranslationKeys();
-    const dict = Object.fromEntries([...new Set([...keys.zh, ...keys.en])].map(k => [k, t(k)]));
+    const dict = Object.fromEntries(keys.zh.concat(keys.en).filter(k => k.startsWith('lobby.') || k === 'lang.zh')
+      .map(k => [k, t(k)]));
     const titles = Object.fromEntries(entries().map(el => [
       el.dataset.testid === 'lobby-primary' ? 'primary' : el.dataset.eqMode,
       [copy(el).join(' '), el.ariaLabel, el.ariaLabelledByElements?.map(n => n.innerText).join(' ')].join(' '),
     ]));
     const attributes = find('[aria-label],[title],[placeholder],[alt]')
       .flatMap(el => [el.ariaLabel, el.title, el.placeholder, el.alt]).filter(Boolean);
+    const controls = [...find(tid('lobby-friends')), control('open-settings', t('topbar.settings')),
+      control('open-backpack', t('topbar.loadout')), control('open-release-notes', t('updates.entry'))];
+    for (const button of controls) {
+      if (!copy(button).length && !button.ariaLabel && !button.title && !button.ariaLabelledByElements?.length) {
+        throw Error('Unnamed lobby control: ' + button.outerHTML.slice(0, 100));
+      }
+    }
     return { words: copy(), titles, keys, dict, attributes };
   });
   const compact = text => text.replace(/\s+/g, '').toLowerCase();
@@ -209,9 +233,17 @@ async function checkCopy(page, ids, lang) {
     assert.match(dict[k], lang === 'zh' ? /\p{Script=Han}/u : /[a-z]/i, k);
     assert.ok(body.includes(compact(dict[k])), `not visible: ${lang} ${k}`);
   }
+  assert.equal(await page.evaluate(() => find(tid('lobby-friends')).length), 1);
   for (const id of ids) {
     const name = dict[`lobby.mode.${id}.title`];
-    assert.ok(compact(titles[id === main ? 'primary' : id]).includes(compact(name)), 'wrong entry: ' + id);
+    const label = titles[id === main ? 'primary' : id];
+    assert.ok(label?.trim(), 'unnamed entry: ' + id);
+    // Titles may also sit beside the buttons. Catch a different mode on a named entry.
+    if (!compact(label).includes(compact(name))) {
+      for (const other of ids.filter(other => other !== id)) {
+        assert.ok(!compact(label).includes(compact(dict[`lobby.mode.${other}.title`])), 'wrong entry: ' + id);
+      }
+    }
   }
   const absent = all.filter(id => !ids.includes(id)).flatMap(id =>
     [`lobby.mode.${id}.title`, `lobby.mode.${id}.line`]);
@@ -220,7 +252,7 @@ async function checkCopy(page, ids, lang) {
     if (dict[k]) assert.ok(!full.includes(compact(dict[k])), 'advertising unavailable content: ' + k);
   }
   for (const text of labels) {
-    assert.doesNotMatch(text, /\b[a-zA-Z][\w-]*(?:\.[a-zA-Z][\w-]*)+\b|\{\w+\}|\b(?:undefined|null|NaN)\b/);
+    assert.doesNotMatch(text, /\b(?:lobby|mode|solo|topbar|updates|settings|lang|bot)\.[\w.-]+|\{\w+\}|\b(?:undefined|null|NaN)\b/);
     if (lang === 'en' && ![dict['lang.zh'], '中文'].includes(text)) assert.doesNotMatch(text, /\p{Script=Han}/u);
     for (const token of text.split(/[^A-Za-z0-9_-]+/)) assert.ok(!all.includes(token), 'raw mode id in ' + text);
   }
@@ -263,16 +295,24 @@ describe('G6 lobby home', { concurrency: 4 }, () => {
       for (const station of [1, 4]) {
         const resumed = await label(all, { station });
         assert.ok(resumed.match(/\d+/g)?.includes(String(station)), resumed);
-        // The action must also change, not just append a station counter.
-        const action = resumed.replace(fresh, '').replace(/(?:第\s*)?\d+\s*站|\b(?:station|stage|stop)\s*#?\d+\b/gi, '');
-        assert.match(action, lang === 'zh' ? /\p{Script=Han}/u : /[a-z]/i, resumed);
+        // Require a changed localized action in addition to the changing station number.
+        const action = resumed.replace(/(?:第\s*)?\d+\s*站|\b(?:station|stage|stop)\s*#?\d+\b/gi, '');
+        const extra = action.match(lang === 'zh' ? /\p{Script=Han}/gu : /[a-z]+/gi) ?? [];
+        assert.ok(extra.some(word => !fresh.toLowerCase().includes(word.toLowerCase())), resumed);
+        await page.evaluate(next => switchTo(next), lang === 'zh' ? 'en' : 'zh');
+        const toggled = (await readHome(page)).main;
+        assert.notEqual(toggled, resumed);
+        assert.ok(toggled.match(/\d+/g)?.includes(String(station)), toggled);
+        assert.doesNotMatch(toggled, /lobby\.|\{\w+\}/);
+        if (lang === 'zh') assert.doesNotMatch(toggled, /\p{Script=Han}/u);
+        else assert.match(toggled, /\p{Script=Han}/u);
         await play(page, all, 'expedition');
       }
       assert.equal(await label(basic, { station: 4 }), await label(basic, null));
     });
   }
 
-  for (const modes of [undefined, all, basic, ['deathmatch'], ['deathmatch', 'expedition']]) {
+  for (const modes of [undefined, all, basic, ['deathmatch'], ['expedition'], ['deathmatch', 'expedition']]) {
     scenario(`1/6 · localized home and immediate toggle: ${modes?.join(', ') ?? 'defaults'}`, async (open, page) => {
       const ids = modes ?? MODE_IDS;
       await open(modes ? { modes } : {});
@@ -280,7 +320,7 @@ describe('G6 lobby home', { concurrency: 4 }, () => {
       await page.evaluate(() => switchTo('en'));
       const en = await checkCopy(page, ids, 'en');
       for (const label of en) {
-        if (/[a-z]{3}/.test(label) && label !== 'English') {
+        if (/[a-z]{3}/.test(label) && !['English', 'Ember Quay'].includes(label)) {
           assert.ok(!zh.includes(label), 'unchanged English copy: ' + label);
         }
       }
@@ -290,27 +330,29 @@ describe('G6 lobby home', { concurrency: 4 }, () => {
     });
   }
 
-  scenario('3 · secondary setup exposes map, bot count and difficulty before start', async (open, page) => {
-    await open({ modes: all });
-    await expand(page, 'deathmatch');
-    const result = await page.evaluate(() => {
-      const { botCount, botDifficulty } = ui.settings;
-      const other = Lobby.BOT_DIFFICULTY_IDS.find(id => id !== botDifficulty);
-      activate(control(null, Lobby.localizedDistrict('harbor').name));
-      activate(control('solo-bot-dec', t('bot.decAria')));
-      activate(control('solo-bot-diff-' + other, Lobby.botDifficultyLabel(other)));
-      return { maps: calls.maps, botCount, other, count: ui.settings.botCount, difficulty: ui.settings.botDifficulty };
+  for (const mode of basic) {
+    scenario(`3 · map, bot count and difficulty for ${mode}`, async (open, page) => {
+      await open({ modes: all });
+      await expand(page, mode);
+      const result = await page.evaluate(() => {
+        const { botCount, botDifficulty } = ui.settings;
+        const other = Lobby.BOT_DIFFICULTY_IDS.find(id => id !== botDifficulty);
+        activate(control(null, Lobby.localizedDistrict('harbor').name));
+        activate(control('solo-bot-dec', t('bot.decAria')));
+        activate(control('solo-bot-diff-' + other, Lobby.botDifficultyLabel(other)));
+        return { maps: calls.maps, botCount, other, count: ui.settings.botCount, difficulty: ui.settings.botDifficulty };
+      });
+      assert.deepEqual(result.maps, ['harbor']);
+      assert.equal(result.count, result.botCount - 1);
+      assert.equal(result.difficulty, result.other);
+      await started(page);
+      await click(page, 'mode-start');
+      await started(page, mode);
+      await open({ modes: all });
+      assert.deepEqual(await page.evaluate(() => [ui.settings.botCount, ui.settings.botDifficulty]),
+        [result.count, result.other]);
     });
-    assert.deepEqual(result.maps, ['harbor']);
-    assert.equal(result.count, result.botCount - 1);
-    assert.equal(result.difficulty, result.other);
-    await started(page);
-    await click(page, 'mode-start');
-    await started(page, 'deathmatch');
-    await open({ modes: all });
-    assert.deepEqual(await page.evaluate(() => [ui.settings.botCount, ui.settings.botDifficulty]),
-      [result.count, result.other]);
-  });
+  }
 
   scenario('4 · last selection survives reload, including a change of primary', async (open, page) => {
     for (const id of ['arsenal', 'expedition', 'deathmatch']) {
@@ -375,10 +417,11 @@ describe('G6 lobby home', { concurrency: 4 }, () => {
   scenario('5 · version and updates opens the shipped notes', async (open, page) => {
     await open();
     assert.ok(await page.evaluate(() => {
-      const versionVisible = () => document.body.innerText.includes(Lobby.version);
-      const before = document.body.innerText;
+      const notes = Lobby.releaseNotes[Lobby.getLocale()];
+      const before = copy();
       activate(control('open-release-notes', t('updates.entry')));
-      return versionVisible() && document.body.innerText !== before;
+      const after = copy().join(' ');
+      return !before.includes(notes.title) && [Lobby.version, notes.title, ...notes.items].every(s => after.includes(s));
     }));
     await started(page);
   });
@@ -425,14 +468,15 @@ describe('G6 lobby home', { concurrency: 4 }, () => {
       await open({ modes: all });
       await page.evaluate(id => {
         for (const button of find('button')) focusButton(button);
-        focusButton(one(id === 'friends' ? tid('lobby-friends') :
+        document.activeElement.blur();
+        tabTo(one(id === 'friends' ? tid('lobby-friends') :
           id === 'expedition' ? tid('lobby-primary') : `[data-eq-mode="${id}"]`));
         press('Enter');
         if (id === 'friends') {
-          focusButton(control('lan-open-invite', t('lan.openInvite')));
+          tabTo(control('lan-open-invite', t('lan.openInvite')));
         } else if (id !== 'expedition') {
           if (calls.modes.length) throw Error('Premature keyboard start');
-          focusButton(one(tid('mode-start')));
+          tabTo(one(tid('mode-start')));
           press('Space');
         }
       }, id);

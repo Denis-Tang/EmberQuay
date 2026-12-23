@@ -183,6 +183,50 @@ async function play(page, modes, id) {
   await started(page, id);
 }
 
+// Compare rendered copy with the dictionaries, never with the mock-up.
+// Test both directions: an English fallback to Chinese can otherwise look valid.
+async function checkCopy(page, ids, lang) {
+  const { words, titles, keys, dict, attributes } = await page.evaluate(() => {
+    const keys = Lobby.listTranslationKeys();
+    const dict = Object.fromEntries([...new Set([...keys.zh, ...keys.en])].map(k => [k, t(k)]));
+    const titles = Object.fromEntries(entries().map(el => [
+      el.dataset.testid === 'lobby-primary' ? 'primary' : el.dataset.eqMode,
+      [copy(el).join(' '), el.ariaLabel, el.ariaLabelledByElements?.map(n => n.innerText).join(' ')].join(' '),
+    ]));
+    const attributes = find('[aria-label],[title],[placeholder],[alt]')
+      .flatMap(el => [el.ariaLabel, el.title, el.placeholder, el.alt]).filter(Boolean);
+    return { words: copy(), titles, keys, dict, attributes };
+  });
+  const compact = text => text.replace(/\s+/g, '').toLowerCase();
+  const body = compact(words.join(' '));
+  const labels = [...words, ...attributes];
+  const full = compact(labels.join(' '));
+  const main = primary(ids);
+  const tagline = main === 'expedition' ? 'lobby.tagline' : 'lobby.tagline.basic';
+  const required = [tagline, ...ids.flatMap(id => ['title', 'line'].map(part => `lobby.mode.${id}.${part}`))];
+  for (const k of required) {
+    assert.ok(keys[lang].includes(k), `missing ${lang}: ${k}`);
+    assert.match(dict[k], lang === 'zh' ? /\p{Script=Han}/u : /[a-z]/i, k);
+    assert.ok(body.includes(compact(dict[k])), `not visible: ${lang} ${k}`);
+  }
+  for (const id of ids) {
+    const name = dict[`lobby.mode.${id}.title`];
+    assert.ok(compact(titles[id === main ? 'primary' : id]).includes(compact(name)), 'wrong entry: ' + id);
+  }
+  const absent = all.filter(id => !ids.includes(id)).flatMap(id =>
+    [`lobby.mode.${id}.title`, `lobby.mode.${id}.line`]);
+  if (main !== 'expedition') absent.push('lobby.tagline');
+  for (const k of absent) {
+    if (dict[k]) assert.ok(!full.includes(compact(dict[k])), 'advertising unavailable content: ' + k);
+  }
+  for (const text of labels) {
+    assert.doesNotMatch(text, /\b[a-zA-Z][\w-]*(?:\.[a-zA-Z][\w-]*)+\b|\{\w+\}|\b(?:undefined|null|NaN)\b/);
+    if (lang === 'en' && ![dict['lang.zh'], '中文'].includes(text)) assert.doesNotMatch(text, /\p{Script=Han}/u);
+    for (const token of text.split(/[^A-Za-z0-9_-]+/)) assert.ok(!all.includes(token), 'raw mode id in ' + text);
+  }
+  return labels;
+}
+
 describe('G6 lobby home', { concurrency: 4 }, () => {
   for (const modes of [undefined, ['deathmatch'], ['expedition'], basic, ['arsenal', 'deathmatch'], all]) {
     const ids = modes ?? MODE_IDS;
@@ -205,6 +249,68 @@ describe('G6 lobby home', { concurrency: 4 }, () => {
       }
     });
   }
+
+  for (const lang of ['zh', 'en']) {
+    scenario(`2 · resume and invalid stations (${lang})`, async (open, page) => {
+      async function label(modes, resume) {
+        await open({ modes, resume, lang });
+        return (await readHome(page)).main;
+      }
+      const fresh = await label(all, null);
+      for (const station of [0, -2, 1.5, NaN, '3', Infinity, undefined]) {
+        assert.equal(await label(all, { station }), fresh, 'invalid station ' + station);
+      }
+      for (const station of [1, 4]) {
+        const resumed = await label(all, { station });
+        assert.ok(resumed.match(/\d+/g)?.includes(String(station)), resumed);
+        // The action must also change, not just append a station counter.
+        const action = resumed.replace(fresh, '').replace(/(?:第\s*)?\d+\s*站|\b(?:station|stage|stop)\s*#?\d+\b/gi, '');
+        assert.match(action, lang === 'zh' ? /\p{Script=Han}/u : /[a-z]/i, resumed);
+        await play(page, all, 'expedition');
+      }
+      assert.equal(await label(basic, { station: 4 }), await label(basic, null));
+    });
+  }
+
+  for (const modes of [undefined, all, basic, ['deathmatch'], ['deathmatch', 'expedition']]) {
+    scenario(`1/6 · localized home and immediate toggle: ${modes?.join(', ') ?? 'defaults'}`, async (open, page) => {
+      const ids = modes ?? MODE_IDS;
+      await open(modes ? { modes } : {});
+      const zh = await checkCopy(page, ids, 'zh');
+      await page.evaluate(() => switchTo('en'));
+      const en = await checkCopy(page, ids, 'en');
+      for (const label of en) {
+        if (/[a-z]{3}/.test(label) && label !== 'English') {
+          assert.ok(!zh.includes(label), 'unchanged English copy: ' + label);
+        }
+      }
+      await page.evaluate(() => switchTo('zh'));
+      assert.deepEqual((await checkCopy(page, ids, 'zh')).sort(), zh.sort());
+      await play(page, ids, primary(ids));
+    });
+  }
+
+  scenario('3 · secondary setup exposes map, bot count and difficulty before start', async (open, page) => {
+    await open({ modes: all });
+    await expand(page, 'deathmatch');
+    const result = await page.evaluate(() => {
+      const { botCount, botDifficulty } = ui.settings;
+      const other = Lobby.BOT_DIFFICULTY_IDS.find(id => id !== botDifficulty);
+      activate(control(null, Lobby.localizedDistrict('harbor').name));
+      activate(control('solo-bot-dec', t('bot.decAria')));
+      activate(control('solo-bot-diff-' + other, Lobby.botDifficultyLabel(other)));
+      return { maps: calls.maps, botCount, other, count: ui.settings.botCount, difficulty: ui.settings.botDifficulty };
+    });
+    assert.deepEqual(result.maps, ['harbor']);
+    assert.equal(result.count, result.botCount - 1);
+    assert.equal(result.difficulty, result.other);
+    await started(page);
+    await click(page, 'mode-start');
+    await started(page, 'deathmatch');
+    await open({ modes: all });
+    assert.deepEqual(await page.evaluate(() => [ui.settings.botCount, ui.settings.botDifficulty]),
+      [result.count, result.other]);
+  });
 
   scenario('4 · last selection survives reload, including a change of primary', async (open, page) => {
     for (const id of ['arsenal', 'expedition', 'deathmatch']) {

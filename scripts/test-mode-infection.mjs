@@ -206,6 +206,17 @@ test('body shots respawn mother and ordinary infected far away at 5s; head and k
   prepare(g); // Both permanently downed actors must be back in the next roster.
 });
 
+test('survivors win at once when no infected can return, but not while one waits to respawn', () => {
+  const { g, mothers: [a, b] } = opening();
+  g.send(down('player', a));
+  assert.deepEqual(outcomes(g.send(down('player', b, 'knife'))), [], 'a still respawns');
+  assert.ok(of(g.advance(5), 'respawn').some(c => c.id === a));
+  assert.deepEqual(outcomes(g.log), []);
+  assert.deepEqual(outcomes(g.send(down('player', a, 'rifle', true))), ['infection.dawn']);
+  assert.deepEqual(of(g.log, 'finish'), []);
+  prepare(g); // The next round starts from a full roster.
+});
+
 test('survivors alone receive reserve ammo at 30-second intervals', () => {
   const { g, mothers: [a], humans, infected } = opening();
   const target = humans.find(id => id !== 'player');

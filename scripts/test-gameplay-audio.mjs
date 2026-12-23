@@ -872,7 +872,7 @@ for (const id of GATE_MAPS) test(`${id}: nearby Bot steps during movement outsid
   const player = {id:'player', ...defaultSpawn, y:0, alive:true, hp:100};
   const game = {player, audio, map, impactSpatial, shotSpatial, stepSpatial, stepSurface, mode:'playing', lanSelf:null,
     camera:{position:{y:1.6}}, RESPAWN_SECONDS:2, inputsOff(){}, view(){}, onKill(){}, syncHud(){},
-    seq:0, fx:{tracer(){}}, ui:{hurt(){}}, clamp:MathUtils.clamp, aimWobble:0};
+    seq:0, fx:{tracer(){}}, ui:{hurt(){}}, clamp:MathUtils.clamp, aimWobble:0, modeHost:null};
   movement.runInNewContext(game);
   const near = a => Math.hypot(a.x-player.x,a.z-player.z) <= 18;
   let updating = false, shooting = false, travel = 0, steps = 0, shots = 0;

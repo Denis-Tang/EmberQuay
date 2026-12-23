@@ -247,18 +247,12 @@ export function translateServerMessage(raw, locale = currentLocale) {
   if ((m = text.match(/^地图 (\S+) 缺少布局版本。$/))) {
     return `Map ${m[1]} is missing a layout version.`;
   }
-  if ((m = text.match(/^(\S+) 读取失败，本次使用临时数据。$/))) {
-    return `Failed to read ${m[1]}; using temporary data for this session.`;
-  }
-  if ((m = text.match(/^(\S+) 已损坏，已备份并重置。$/))) {
-    return `${m[1]} was corrupted and has been backed up and reset.`;
-  }
-  if ((m = text.match(/^(\S+) 已损坏，备份失败，本次使用临时数据。$/))) {
-    return `${m[1]} was corrupted and backup failed; using temporary data for this session.`;
-  }
-  if (text.includes('无法恢复邀请，请重新选择网卡并检查端口。')) {
-    return text.replace('无法恢复邀请，请重新选择网卡并检查端口。', 'Could not restore the invite. Choose a network adapter and check the port.');
-  }
+  let out = text
+    .replace(/(\S+) 读取失败，本次使用临时数据。/g, 'Failed to read $1; using temporary data for this session.')
+    .replace(/(\S+) 已损坏，已备份并重置。/g, '$1 was corrupted and has been backed up and reset.')
+    .replace(/(\S+) 已损坏，备份失败，本次使用临时数据。/g, '$1 was corrupted and backup failed; using temporary data for this session.')
+    .replace(/无法恢复邀请，请重新选择网卡并检查端口。/g, 'Could not restore the invite. Choose a network adapter and check the port.');
+  if (out !== text) return out.trim();
   return text;
 }
 

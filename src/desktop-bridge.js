@@ -49,6 +49,8 @@ export function hostControls(lan, inviteRow, send) {
     kick.textContent = t('desktop.disconnectAll');
     password.placeholder = t('desktop.newPwdPlaceholder');
     password.setAttribute('aria-label', t('desktop.newPwdPlaceholder'));
+    const setPwd = controls.querySelector('[data-testid=room-set-password]');
+    if (setPwd) setPwd.textContent = t('desktop.setPwd');
     clear.textContent = t('desktop.clearPwd');
     invite.setAttribute('aria-label', t('desktop.inviteAria'));
   });

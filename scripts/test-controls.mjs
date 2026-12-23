@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { BINDING_LABELS, DEFAULT_BINDINGS, cycleWeapon, isBindingCode, loadSettings, saveSettings } from '../src/controls.js';
+import { BINDING_LABELS, DEFAULT_BINDINGS, cycleWeapon, isBindingCode, loadSettings, resolveBindingEdit, saveSettings } from '../src/controls.js';
 
 function settingsStorage(t, initial) {
   const stored = new Map([['ember-quay.settings', JSON.stringify(initial)]]);
@@ -54,4 +54,19 @@ test('the wheel wraps through the selected primary, pistol and knife in both dir
       assert.equal(cycleWeapon(slot, primary, 0), slot);
     }
   }
+});
+
+test('resolveBindingEdit blocks binding backpack to Digit1/Digit2 directly or via conflict swap', () => {
+  const b = { ...DEFAULT_BINDINGS };
+  // Direct binding of backpack to reserved loadout keys 1/2 is rejected.
+  assert.deepEqual(resolveBindingEdit(b, 'backpack', 'Digit1'), { ok: false, reason: 'invalid' });
+  assert.deepEqual(resolveBindingEdit(b, 'backpack', 'Digit2'), { ok: false, reason: 'invalid' });
+  assert.deepEqual(resolveBindingEdit(b, 'backpack', 'Escape'), { ok: false, reason: 'invalid' });
+  // Editing rifle (Digit1) or pistol (Digit2) to KeyB reports conflict with canSwap:false so backpack never receives Digit1/Digit2.
+  assert.deepEqual(resolveBindingEdit(b, 'rifle', 'KeyB'), { ok: false, reason: 'conflict', other: 'backpack', canSwap: false });
+  assert.deepEqual(resolveBindingEdit(b, 'pistol', 'KeyB'), { ok: false, reason: 'conflict', other: 'backpack', canSwap: false });
+  // Editing knife (Digit3) to KeyB allows swapping because Digit3 is valid for backpack.
+  assert.deepEqual(resolveBindingEdit(b, 'knife', 'KeyB'), { ok: false, reason: 'conflict', other: 'backpack', canSwap: true });
+  // Unused valid key succeeds.
+  assert.deepEqual(resolveBindingEdit(b, 'backpack', 'KeyV'), { ok: true });
 });

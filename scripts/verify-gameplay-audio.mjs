@@ -231,7 +231,8 @@ async function match(page, origin,map,dir) {
   const layout = await page.evaluate(() => { __ember.freeze(true); return __ember.layout(); });
   await page.getByTestId('quality').selectOption('fast');
   assert.equal(await page.getByTestId('volume').inputValue(),'0.65','fresh profile volume');
-  await page.getByTestId('start').click();
+  await page.locator('[data-eq-mode="deathmatch"]').click();
+  await page.getByTestId('mode-start').click();
   await page.waitForFunction(() => __ember.snapshot().mode === 'playing' && document.pointerLockElement?.className === 'game-canvas');
   await page.waitForFunction(() => __audioProbe.ready(),null,{timeout:5000});
   const start = await page.evaluate(async () => {

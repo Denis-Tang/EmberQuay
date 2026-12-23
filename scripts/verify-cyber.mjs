@@ -51,11 +51,21 @@ async function run(pass){
       const {mode,district,seq}=__ember.snapshot();
       return {mode,district,seq,map:new URL(location.href).searchParams.get('map'),title:document.title,locked:!!document.pointerLockElement};
     });
+    const openDeathmatchSetup=async()=>{
+      const modeStart=page.getByTestId('mode-start');
+      if(!(await modeStart.isVisible()))await page.locator('[data-eq-mode="deathmatch"]').click();
+    };
     const checkMenu=async(kind,id,action,expectedMap=id)=>{
       await ready();const state=await matchState();
       assert.equal(state.mode,kind);assert.equal(state.district,id);assert.equal(state.map,expectedMap);assert.equal(state.locked,false);
       assert.ok(state.title.startsWith(names[id]));
-      if(kind==='start')assert.equal(await page.locator('[data-eq="district-name"]').innerText(),names[id]);
+      if(kind==='start'){
+        if(!(await page.getByTestId('mode-start').isVisible())){
+          assert.ok(await page.getByTestId('lobby-friends').isVisible());
+        }
+        assert.equal(await page.locator('a[href*="/?lan=1"]').count(),0);
+        await openDeathmatchSetup();
+      }
       assert.ok(await maps(kind).locator('> strong').isVisible());
       assert.ok(await panel(kind).getByRole('button',{name:kind==='start'?'开始对局':'再来一局',exact:true}).isVisible());
       assert.equal(await maps(kind).getByRole('button').count(),DISTRICT_IDS.length);
@@ -63,10 +73,6 @@ async function run(pass){
         const button=option(kind,key);
         assert.ok(await button.isVisible());assert.equal(await button.getAttribute('aria-pressed'),String(key===id));
         if(key===id)assert.match(await button.innerText(),/当前/);
-      }
-      if(kind==='start'){
-        assert.ok(await page.getByTestId('web-lan-info').isVisible());
-        assert.equal(await page.locator('a[href*="/?lan=1"]').count(),0);
       }
       menuTrace.push({action,...state});
     };
@@ -76,7 +82,7 @@ async function run(pass){
         await page.setViewportSize({width,height});
         const clear=await panel(kind).evaluate(el=>{
           const clip=el.closest('.eq-menu-scroll').getBoundingClientRect();
-          const controls=[...el.querySelectorAll('[data-map], [data-testid="start"], [data-testid="replay"]')];
+          const controls=[...el.querySelectorAll('[data-map], [data-testid="mode-start"], [data-testid="replay"]')];
           const rects=controls.map(control=>control.getBoundingClientRect());
           return rects.every((r,i)=>r.width>0&&r.height>0&&r.left>=clip.left&&r.right<=clip.right&&r.top>=clip.top&&r.bottom<=clip.bottom
             &&controls[i].contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2))
@@ -114,7 +120,8 @@ async function run(pass){
       await checkMenu(kind,id,`${kind}: click current ${id} (no navigation)`,new URL(previousURL).searchParams.get('map'));
     };
     const startMap=async(id)=>{
-      await page.getByTestId('start').click();
+      await openDeathmatchSetup();
+      await page.getByTestId('mode-start').click();
       await page.waitForFunction(()=>__ember.snapshot().mode==='playing'&&!!document.pointerLockElement);
       const state=await matchState();assert.equal(state.district,id);assert.equal(state.map,id);
       menuTrace.push({action:`click start ${id}`,...state});
@@ -139,6 +146,7 @@ async function run(pass){
     const counts={};
     const checkPaths=async id=>{counts[id]=paths(await page.evaluate(()=>__ember.layout()),id);};
     const bindCrouch=async()=>{
+      await page.getByTestId('open-settings').click();
       await page.getByTestId('edit-bindings').click();
       await page.locator('[data-bind-action="crouch"]').click();await page.keyboard.press('KeyX');
       await page.locator('[data-eq="close-bindings"]').click();

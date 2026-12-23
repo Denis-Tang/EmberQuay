@@ -71,7 +71,8 @@ async function sample(origin, map, reference, trial) {
     await page.goto(url, { waitUntil: 'domcontentloaded' });
     await page.waitForFunction(() => window.__ember?.snapshot().ready, undefined, { timeout: 60000 });
     const gpu = requireHardwareRenderer(await page.evaluate(readUnmaskedRenderer), map);
-    await page.getByTestId('start').click();
+    await page.locator('[data-eq-mode="deathmatch"]').click();
+    await page.getByTestId('mode-start').click();
     await page.waitForFunction(() => __ember.snapshot().mode === 'playing' && document.pointerLockElement?.matches('.game-canvas'));
     const pointerX = size.width / 2, pointerY = size.height / 2;
     await page.mouse.move(pointerX, pointerY);

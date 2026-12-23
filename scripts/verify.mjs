@@ -54,7 +54,8 @@ async function runMap(map){
     await mkdir(dir,{recursive:true});
     const pic=(name)=>page.screenshot({path:`${dir}/${name}.jpg`,quality:94,animations:'disabled'});
     await pic('00-menu');
-    await page.getByTestId('start').click();
+    await page.locator('[data-eq-mode="deathmatch"]').click();
+    await page.getByTestId('mode-start').click();
     await wait(()=>__ember.snapshot().mode==='playing'&&document.pointerLockElement?.className==='game-canvas');
     await act(()=>{document.querySelector('.eq-hud').style.visibility='hidden';__ember.freeze(true);});
     const view=async(name,weapon)=>{
@@ -92,20 +93,25 @@ async function runMap(map){
     const place=async(...values)=>assert.equal(await act(args=>__ember.place(...args),values),true);
     const target=async(x,z)=>assert.equal(await act(([x,z])=>__ember.target(x,z),[x,z]),true);
     const lock=()=>wait(()=>__ember.snapshot().mode==='playing'&&!!document.pointerLockElement);
-    const editKeys=page.getByTestId('edit-bindings');
+    const openEditKeys=async()=>{
+      await page.getByTestId('open-settings').click();
+      await page.getByTestId('edit-bindings').click();
+    };
     const knifeKey=page.locator('[data-bind-action="knife"]');
-    await editKeys.click();await knifeKey.click();await page.keyboard.press('KeyW');
+    await openEditKeys();await knifeKey.click();await page.keyboard.press('KeyW');
     await page.locator('[data-eq="swap-binding"]').waitFor({state:'visible'});
     await page.keyboard.press('Escape');assert.equal(await knifeKey.innerText(),'3');
     await knifeKey.click();await page.keyboard.press('KeyV');
     await page.locator('[data-eq="close-bindings"]').click();
+    await page.getByTestId('open-settings').click();
     await page.getByTestId('sensitivity').focus();await page.keyboard.press('ArrowRight');
     await page.reload();await wait(()=>window.__ember?.snapshot().ready,undefined,40000);
     assert.equal(await page.getByTestId('sensitivity').inputValue(),'1.05');
-    await editKeys.click();assert.equal(await knifeKey.innerText(),'V');
+    await openEditKeys();assert.equal(await knifeKey.innerText(),'V');
     await page.locator('[data-eq="close-bindings"]').click();
     check('key conflict/cancel, remap and sensitivity persist across a page reload');
-    await page.getByTestId('start').click();await lock();
+    await page.locator('[data-eq-mode="deathmatch"]').click();
+    await page.getByTestId('mode-start').click();await lock();
     check('trusted menu click acquires real browser mouse lock');
     const s0=await read();
     await page.mouse.move(size.width*.47,size.height*.51,{steps:5});

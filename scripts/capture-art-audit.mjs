@@ -206,8 +206,9 @@ async function runMap(district) {
       frames.push(frame);return frame;
     }
     const site=await artSite(district),p=site.pose;
-    await mark('playwright-click',{target:'[data-testid=start]'});
-    await page.getByTestId('start').click();
+    await mark('playwright-click',{target:'[data-testid=mode-start]'});
+    await page.locator('[data-eq-mode="deathmatch"]').click();
+    await page.getByTestId('mode-start').click();
     await page.waitForFunction(()=>__ember.snapshot().mode==='playing'&&Boolean(document.pointerLockElement));
     await command('freeze',true);
     const placed=await command('place',p.x,p.z,p.yaw,p.pitch);

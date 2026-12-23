@@ -166,7 +166,8 @@ async function runMap(browser, origin, map) {
     assert.deepEqual(errors,[]);
     assert.ok(await page.evaluate(()=>window.__ember?.snapshot().ready),`${map} initialization failed`);
     await page.getByTestId('quality').selectOption('fast');
-    await page.getByTestId('start').click();
+    await page.locator('[data-eq-mode="deathmatch"]').click();
+    await page.getByTestId('mode-start').click();
     await page.waitForFunction(()=>__ember.snapshot().mode==='playing'&&document.pointerLockElement?.className==='game-canvas');
     const {layout,gpu}=await page.evaluate(()=>({layout:__ember.layout(),gpu:__ember.gpu()}));
     const samples=[];

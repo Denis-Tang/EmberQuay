@@ -32,7 +32,8 @@ try{
     const pack=async()=>{await page.keyboard.press('KeyB');await page.waitForFunction(()=>__ember.snapshot().mode==='backpack'&&!document.pointerLockElement);};
     const select=async key=>{await page.keyboard.press(key);await waitPlay();return snap(75);};
     const tap=async()=>{await page.mouse.down();const s=await snap(1);await page.mouse.up();return s;};
-    await page.getByTestId('start').click();await waitPlay();await page.evaluate(()=>__ember.freeze(true));const results=[];
+    await page.locator('[data-eq-mode="deathmatch"]').click();
+    await page.getByTestId('mode-start').click();await waitPlay();await page.evaluate(()=>__ember.freeze(true));const results=[];
     let s=await snap(80);assert.equal(s.weapon,'rifle');await photo('loadout-rifle');
     await page.mouse.down({button:'right'});assert.ok((await snap(72)).fov<49);
     await page.mouse.up({button:'right'});assert.ok((await snap(72)).fov>64);

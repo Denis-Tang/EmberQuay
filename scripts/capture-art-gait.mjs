@@ -102,7 +102,8 @@ async function runMap(map,site,origin){
       throw new Error(`Game startup failed on ${map}: ${JSON.stringify(status)} ${errors.join('; ')}`,{cause:error});
     }
     assert.deepEqual(errors,[]);
-    await p.getByTestId('start').click();
+    await p.locator('[data-eq-mode="deathmatch"]').click();
+    await p.getByTestId('mode-start').click();
     await p.waitForFunction(()=>__ember.snapshot().mode==='playing'&&Boolean(document.pointerLockElement));
     const initial=await p.evaluate(({camera,target,id})=>{
       const [x,z]=camera,[tx,tz]=target;

@@ -255,7 +255,8 @@ async function runMap(district) {
     const {candidates,route} = makeGrid(world);
     report.candidates = candidates;
     act('start-click');
-    await page.getByTestId('start').click();
+    await page.locator('[data-eq-mode="deathmatch"]').click();
+    await page.getByTestId('mode-start').click();
     await page.waitForFunction(() => __ember.snapshot().mode === 'playing' && document.pointerLockElement === document.querySelector('.game-canvas'),null,{timeout:15_000});
     const begun = await page.evaluate(() => ({state:__ember.snapshot(), click:window.__crouchInput.find(e => e.type === 'click' && e.trusted)}));
     state = begun.state;

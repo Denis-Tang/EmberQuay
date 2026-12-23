@@ -429,6 +429,32 @@ test('infected bot model uses matte non-emissive body color, hides rifle, hunche
   }
 });
 
+test('solo bot model creates knife and offhand glove on demand for melee bots and restores rifle cleanly', (t) => {
+  const kit = createBotModelKit();
+  t.after(() => kit.dispose());
+
+  for (let i = 0; i < 3; i++) {
+    const model = kit.create(i, { remote: false });
+    const gun = model.root.getObjectByName('Original field carbine and articulated grip contacts');
+    assert.equal(gun.visible, true, `${model.archetype}: gun visible by default`);
+    assert.equal(model.root.getObjectByName('Remote field knife and grip'), undefined, `${model.archetype}: knife lazy before use`);
+    assert.equal(model.root.getObjectByName('Relaxed free glove'), undefined, `${model.archetype}: free glove lazy before use`);
+
+    model.pose({ weapon: 'knife', gait: 0.6, stride: 0.4, slash: 0.5 });
+    const knife = model.root.getObjectByName('Remote field knife and grip');
+    const offhand = model.root.getObjectByName('Relaxed free glove');
+    assert.ok(knife && offhand, `${model.archetype}: knife and offhand created on demand`);
+    assert.equal(gun.visible, false, `${model.archetype}: gun hidden while wielding knife`);
+    assert.equal(knife.visible, true, `${model.archetype}: knife visible while wielding knife`);
+    assert.equal(offhand.visible, true, `${model.archetype}: offhand glove visible while wielding knife`);
+
+    model.pose({ weapon: 'rifle', gait: 0.2, stride: 0 });
+    assert.equal(gun.visible, true, `${model.archetype}: gun restored on rifle swap`);
+    assert.equal(knife.visible, false, `${model.archetype}: knife hidden on rifle swap`);
+    assert.equal(offhand.visible, false, `${model.archetype}: offhand glove hidden on rifle swap`);
+  }
+});
+
 test('headless full match (idle player): real createModeHost + createBots finishes cleanly across 3 rounds', async (t) => {
   const world = await loadLanWorld('harbor');
   const run = runHeadlessMatch(world, { seed: 42, mode: 'idle', dt: 1 / 20 });

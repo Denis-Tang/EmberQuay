@@ -36,6 +36,7 @@ import {DEFAULT_MODE_ID,MODE_IDS,getLoadedMode,hasMode,loadMode,preloadModes} fr
 import {createModeHost,resolveModeSeed} from './modes/host.js';
 import {buildModeResultView,createModeHud} from './modes/hud.js';
 import {modeText} from './modes/strings.js';
+import {loadRun} from './run/progress.js';
 import './style.css';
 
 const ROUND_SECONDS=300, WIN_SCORE=30, RESPAWN_SECONDS=2.18, DEATH_FALL_SECONDS=1;
@@ -102,6 +103,19 @@ async function boot({
   let startInput=()=>{};
   let lanReturning=false;
   let applyStyles=()=>{};
+  let expeditionSelection=null;
+  let pendingRunOptions=null;
+  const reduceMotionQuery=window.matchMedia?.('(prefers-reduced-motion: reduce)')??null;
+
+  function readExpeditionResume(){
+    try{
+      const saved=loadRun(globalThis.localStorage??null);
+      if(saved&&!saved.finished&&Number.isInteger(saved.station)&&saved.station>=1){
+        return {station:saved.station};
+      }
+    }catch{/* Storage unavailable or corrupted */}
+    return null;
+  }
 
   let lobbyMode=hostParity?'lan':'solo';
   let lanTab='host';
@@ -126,9 +140,11 @@ async function boot({
     desktopUpdate:desktop?.update,
     initialPrimary:primary,
     modes:MODE_IDS,
+    resume:!session&&!guestMode?readExpeditionResume():null,
     onDistrict:handleDistrictSelect,
     onModeChange:handleModeChange,
     onModeSelect:handleModeSelect,
+    onRunSelection:selection=>{expeditionSelection=selection;},
     onLanTabChange:handleLanTabChange,
     onLanOpenInvite:handleLanOpenInvite,
     onLanCloseInvite:handleLanCloseInvite,
@@ -477,12 +493,13 @@ async function boot({
     hudApi.setVisible(false);
     startInput('new');
   }
-  function handleModeSelect(id) {
+  function handleModeSelect(id,extraOptions=null) {
     if(session||guestMode||!ready||!match||modeSelecting||pending||mode==='playing')return false;
     if(!hasMode(id)){
       ui.screen('start',{message:modeText('mode.loadModeFailed')});
       return false;
     }
+    pendingRunOptions=id==='expedition'?(extraOptions??expeditionSelection):null;
     const cached=getLoadedMode(id);
     if(cached){
       activateSelectedMode(cached);
@@ -555,17 +572,28 @@ async function boot({
       {id:player.id,name:player.name},
       ...(bots?.actors??[]).map(a=>({id:a.id,name:a.name})),
     ];
-    const seed=resolveModeSeed(query);
+    const runSel=activeMode.id==='expedition'?pendingRunOptions:null;
+    const seed=runSel?.daily&&Number.isFinite(runSel.seed)?runSel.seed:resolveModeSeed(query);
+    const modeDifficulty=runSel?.difficulty??ui.settings.botDifficulty;
+    const modeQuery=runSel?{
+      get(k){
+        if(k==='resume'&&runSel.resume)return '1';
+        if(k==='fresh'&&runSel.fresh)return '1';
+        if(k==='daily'&&runSel.daily)return '1';
+        if(k==='heat'&&Number.isInteger(runSel.heat))return String(runSel.heat);
+        return query.get(k);
+      },
+    }:query;
     const host=createModeHost({
       mode:activeMode,
       options:{
         seed,
         district,
         primary,
-        difficulty:ui.settings.botDifficulty,
+        difficulty:modeDifficulty,
         actors,
       },
-      query,
+      query:modeQuery,
       getPlayer:()=>player,
       getBots:()=>bots,
       getDefaultSpawn:()=>match?.defaultSpawn??{x:0,z:0,yaw:0},
@@ -680,6 +708,7 @@ async function boot({
     mode='start';
     resetRound();
     if(sun)sun.shadow.needsUpdate=true;
+    ui.setResume?.(readExpeditionResume());
     ui.screen('start');
   }
 
@@ -1061,6 +1090,7 @@ async function boot({
       lanError:'',
       joinError:'',
     });
+    ui.setResume?.(readExpeditionResume());
     ui.screen('start');
 
     if(showUndo){
@@ -2714,9 +2744,10 @@ async function boot({
 
   function placed(p,isMenu=false) {
     if(!p||!camera)return;
-    const drift=warmTime*.27;
-    camera.position.set(p.x+(isMenu?Math.sin(drift)*.52:0),p.y+(isMenu?Math.sin(drift*.67)*.035:0),p.z);
-    camera.rotation.set(p.pitch,p.yaw+(isMenu?Math.sin(drift*.81)*.026:0),0);
+    const still=isMenu&&Boolean(reduceMotionQuery?.matches);
+    const drift=still?0:warmTime*.08;
+    camera.position.set(p.x+(isMenu&&!still?Math.sin(drift)*.12:0),p.y+(isMenu&&!still?Math.sin(drift*.67)*.012:0),p.z);
+    camera.rotation.set(p.pitch,p.yaw+(isMenu&&!still?Math.sin(drift*.81)*.008:0),0);
     const fov=p.fov??(isMenu?60:65);
     if(camera.fov!==fov){camera.fov=fov;camera.updateProjectionMatrix();}
   }
@@ -2753,7 +2784,7 @@ async function boot({
     probe?.end();
     if(config.composite)match.highComposite.render(renderer,probe,fx.killFinisherGroup);
     else{probe?.begin('world');renderer.render(scene,camera);probe?.end();}
-    if(((mode==='playing'||ramp)&&!lanSelf?.staged&&!inspection&&!scoped())||inspection?.weapon){
+    if((((mode==='playing'||mode==='start'||ramp)&&!lanSelf?.staged&&!inspection&&!scoped())||inspection?.weapon)&&view()){
       probe?.begin('viewmodel');
       renderer.autoClear=false;renderer.clearDepth();renderer.render(view().scene,view().camera);
       probe?.end();
@@ -2785,15 +2816,23 @@ async function boot({
     if(fpsAccum>=.64){fps=fpsCount/fpsAccum;fpsCount=fpsAccum=0;}
     if(session&&session.room?.phase==='playing'&&lanFrame){
       if(!session.single||!session.room.paused)lanSimulation(dt,rawDt);
-      if(!stream&&(mode==='start'||mode==='results')){warmTime+=dt;placed(mode==='start'?shots?.vista:shots?.quay,true);}
+      if(!stream&&(mode==='start'||mode==='results')){
+        const still=Boolean(reduceMotionQuery?.matches);
+        if(!still)warmTime+=dt;
+        placed(mode==='start'?shots?.vista:shots?.quay,true);
+      }
     }else if(inspection){
       placed(inspection);if(inspection.weapon&&!inspection.hold)view().update(dt,{});
     }else if(mode==='playing'&&!session){
       simulation(dt,rawDt);
       if(seq%config.tick===0)sun.shadow.needsUpdate=true;
     }else if((mode==='start'||mode==='results')&&!stream&&shots){
-      warmTime+=dt;
+      const still=Boolean(reduceMotionQuery?.matches);
+      if(!still)warmTime+=dt;
       placed(mode==='start'?(district==='harbor'?{x:.1,z:21.14,y:2.18,yaw:-.157,pitch:.095}:shots.vista):shots.quay,true);
+      if(mode==='start'&&equipment){
+        equipment.update(still?0:dt*.25,{moving:0,sprinting:false,grounded:true,aim:false,lookX:0,lookY:0,lookDt:dt,raise:1,reload:0});
+      }
     }
     if(mode==='playing')syncCrosshair();
     match.landscape?.update(elapsed);
@@ -3050,6 +3089,7 @@ async function boot({
       window.__ember.art=createArtProbe({scene,camera,renderer,map,getView:()=>view(),getActors:()=>bots.actors,render});
     }
     placed(shots.vista,true);
+    equipment?.update(0,{moving:0,sprinting:false,grounded:true,aim:false,lookX:0,lookY:0,lookDt:0,raise:1,reload:0});
     render();
     if(measureFrames)menuMs=performance.now()-loadingStarted;
     if(initial)audio.prepare();

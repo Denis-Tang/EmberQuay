@@ -648,7 +648,10 @@ async function boot({
     sessionUnsubStatus?.();sessionUnsubStatus=null;
   }
 
+  let hostSessionPending=null, hostSessionToken=0;
   function disposeActiveSession(){
+    hostSessionToken++;
+    hostSessionPending=null;
     detachSessionListeners();
     clearKillFinishers();
     if(stream){stream.dispose();stream=null;}
@@ -675,21 +678,33 @@ async function boot({
   async function ensureHostSession(){
     if(!desktop?.lan)return null;
     if(session&&session.view?.host&&session.connected)return session;
+    if(hostSessionPending)return hostSessionPending;
     disposeActiveSession();
-    try{
-      const next=await openDesktopRoomSession({
-        owner:desktop.lan,
-        map:district,
-        primary,
-        botCount:ui.settings.botCount,
-        botDifficulty:ui.settings.botDifficulty,
-      });
-      attachUnifiedSession(next);
-      return next;
-    }catch(err){
-      ui.setLobbyState({lanError:cleanDesktopError(err)});
-      return null;
-    }
+    const token=++hostSessionToken;
+    const pendingSession=(async()=>{
+      try{
+        const next=await openDesktopRoomSession({
+          owner:desktop.lan,
+          map:district,
+          primary,
+          botCount:ui.settings.botCount,
+          botDifficulty:ui.settings.botDifficulty,
+        });
+        if(token!==hostSessionToken){
+          next.dispose();
+          return null;
+        }
+        attachUnifiedSession(next);
+        return next;
+      }catch(err){
+        if(token===hostSessionToken)ui.setLobbyState({lanError:cleanDesktopError(err)});
+        return null;
+      }finally{
+        if(hostSessionPending===pendingSession)hostSessionPending=null;
+      }
+    })();
+    hostSessionPending=pendingSession;
+    return pendingSession;
   }
 
   function handleBotConfig({botCount,botDifficulty}){
@@ -785,6 +800,11 @@ async function boot({
     lanNames.clear();lanCorrection.set(0,0,0);
     lanView=lanSampleMode=undefined;lanPoseStep=lanStepTime=0;
     lanWeapon=primary;lanEquipFromScope=false;
+    prewarmedDistrict=null;
+    lanActorsWarmed=null;
+    lanActorsWarmedCount=0;
+    prewarmedLayout=null;
+    ++prewarmToken;
     remote?.detach();remote=null;
     lobbyMode='solo';
     lanTab='host';
@@ -1272,8 +1292,10 @@ async function boot({
       if(fastReuse){
         const keepLock=pending==='lan-start';
         stopRoomMatch({keepLock,showLoadingPanel:!keepLock});
+        if(bots){match.detachBots();bots=null;}
         roomActors??=createLanActors(scene);
         remote=roomActors;
+        remote.attach(scene);
         cache.predictor=createLanPredictor(prewarmedLayout);
         predictor=cache.predictor;
         lanShots=createShots();
@@ -1381,7 +1403,15 @@ async function boot({
     const next=savePrimary(kind);
     // The pause modal is also outside the HUD, but it is still the current match.
     if(mode==='backpack'||mode==='pause'){
-      equip(next,mode==='backpack'?packFromScope:undefined);
+      if(!player?.alive){
+        primary=next;
+        if(session){
+          lanWeapon=next;
+          sendLanInput(false);
+        }
+      }else{
+        equip(next,mode==='backpack'?packFromScope:undefined);
+      }
       if(mode==='backpack')closePack();
     }else if(fromLobby){
       primary=lanWeapon=next;
@@ -1667,6 +1697,7 @@ async function boot({
     confirmedUntil=0;
     aim=rezoom=aimTap=aimMouse=trigger=fireTap=heavyTap=emptyHeld=false;
     if(session){
+      if(weaponSlot(next)==='primary')primary=next;
       lanWeapon=next;lanEquipFromScope=wasScoped;lanReload=false;
       if(mode!=='playing'||(!lanProbe?.active&&document.pointerLockElement!==surface))sendLanInput(false);
       return;
@@ -1684,8 +1715,10 @@ async function boot({
     if(mode!=='playing'||(!lanProbe?.active&&document.pointerLockElement!==surface)||!event.deltaY)return;
     event.preventDefault();
     const now=performance.now();
-    if(now-lastWheel>170)equip(cycleWeapon(session?lanWeapon:weapon,primary,event.deltaY));
-    lastWheel=now;
+    if(now-lastWheel>170){
+      lastWheel=now;
+      equip(cycleWeapon(session?lanWeapon:weapon,primary,event.deltaY));
+    }
   },{passive:false});
   window.addEventListener('keydown',event=>{
     if(mode!=='playing')return;
@@ -1757,7 +1790,7 @@ async function boot({
       audio.step(pace,stepSurface(map,origin),contact);
     }
   }
-  function botShot({x,z,target,hit,damage,from,to,actor,wall}) {
+  function botShot({x,z,target,hit,head=false,damage,from,to,actor,wall}) {
     const path=shotSpatial(player,from,to,map,target===player);
     if(path.routes?.length!==0)audio.enemyShot(path.distance,path.pan,'rifle',{...path,id:actor.id});
     if(wall)audio.impact(impactSpatial(player,to,map),'rifle');
@@ -1770,7 +1803,7 @@ async function boot({
       deathEyeY=camera.position.y;
       player.alive=false;respawnFor=RESPAWN_SECONDS;reloadFor=slashContact=0;
       aim=rezoom=sprint=false;view()?.cancelInspect?.();audio.stopReload();inputsOff();
-      onKill({victim:player,killer:actor,head:false});syncHud();
+      onKill({victim:player,killer:actor,head:Boolean(head)});syncHud();
     }else{
       ui.hurt(Math.atan2(x-player.x,-(z-player.z))+player.yaw);
       aimWobble=clamp(aimWobble+.013,0,.034);
@@ -1814,7 +1847,7 @@ async function boot({
     const n=Math.hypot(ahead,across);if(n>1){ahead/=n;across/=n;}
     const wantCrouch=held('crouch'), low=wantCrouch||player.crouch>0;
     const wasSprinting=sprint;
-    sprint=ahead>0&&held('sprint')&&!low&&!aim&&reloadFor===0&&!trigger;
+    sprint=ahead>0&&held('sprint')&&!low&&!aim&&reloadFor===0&&!trigger&&!fireTap&&!(weapon==='knife'&&(aimMouse||heavyTap));
     const s=Math.sin(player.yaw), c=Math.cos(player.yaw);
     const speed=(low?(aim?1.76:2.32):sprint?7.05:aim?3.0:5.35)*(weapon==='knife'?1.12:1);
     const response=grounded?(wantCrouch?22:17):4.4;

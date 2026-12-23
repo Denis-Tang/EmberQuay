@@ -219,6 +219,7 @@ const EXACT_SERVER_MESSAGES_EN = Object.freeze({
   '这块网卡已经不可用，请重新选择。': 'This network adapter is no longer available. Choose another one.',
   '仅限桌面主窗口操作。': 'Action restricted to the main desktop window.',
   '对局结束后才能安装更新。': 'Updates can only be installed after the match ends.',
+  '更新安装启动失败。': 'Failed to start the update installer.',
   '联机连接已断开。请确认房主的服务器仍在运行。': 'Disconnected from LAN server. Make sure the host is still running.',
   '重连超时，请重新加入房间。': 'Reconnect timed out. Please rejoin the room.',
   '无法发送加入请求，请重试。': 'Failed to send join request. Please retry.',
@@ -247,18 +248,12 @@ export function translateServerMessage(raw, locale = currentLocale) {
   if ((m = text.match(/^地图 (\S+) 缺少布局版本。$/))) {
     return `Map ${m[1]} is missing a layout version.`;
   }
-  if ((m = text.match(/^(\S+) 读取失败，本次使用临时数据。$/))) {
-    return `Failed to read ${m[1]}; using temporary data for this session.`;
-  }
-  if ((m = text.match(/^(\S+) 已损坏，已备份并重置。$/))) {
-    return `${m[1]} was corrupted and has been backed up and reset.`;
-  }
-  if ((m = text.match(/^(\S+) 已损坏，备份失败，本次使用临时数据。$/))) {
-    return `${m[1]} was corrupted and backup failed; using temporary data for this session.`;
-  }
-  if (text.includes('无法恢复邀请，请重新选择网卡并检查端口。')) {
-    return text.replace('无法恢复邀请，请重新选择网卡并检查端口。', 'Could not restore the invite. Choose a network adapter and check the port.');
-  }
+  let out = text
+    .replace(/(\S+) 读取失败，本次使用临时数据。/g, 'Failed to read $1; using temporary data for this session.')
+    .replace(/(\S+) 已损坏，已备份并重置。/g, '$1 was corrupted and has been backed up and reset.')
+    .replace(/(\S+) 已损坏，备份失败，本次使用临时数据。/g, '$1 was corrupted and backup failed; using temporary data for this session.')
+    .replace(/无法恢复邀请，请重新选择网卡并检查端口。/g, 'Could not restore the invite. Choose a network adapter and check the port.');
+  if (out !== text) return out.trim();
   return text;
 }
 

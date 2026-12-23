@@ -31,7 +31,11 @@ class ClockedAudioContext {
 
   async resume() { this.state = 'running'; }
   node(kind) {
-    const node = {kind, events: {}, next: null, connect(next) { this.next = next; return next; }};
+    const node = {
+      kind, events: {}, next: null, outgoing: new Set(), disconnected: false,
+      connect(next) { this.next = next; this.outgoing.add(next); return next; },
+      disconnect() { this.disconnected = true; this.outgoing.clear(); },
+    };
     for (const key of ['gain', 'frequency', 'Q', 'pan', 'threshold', 'knee', 'ratio', 'attack', 'release', 'delayTime']) {
       const events = node.events[key] = [];
       const param = node[key] = {value: 0};
@@ -924,4 +928,34 @@ for (const id of GATE_MAPS) test(`${id}: nearby Bot steps during movement outsid
     assert.ok(travel >= 3 && shots >= 2);
     assert.ok(steps >= 2, `expected >=2 nearby steps, got ${steps}`);
   } finally { bots.dispose(); }
+}));
+
+test('routed spatialOutput subgraphs disconnect every temporary AudioNode after voices finish', (t) => withAudio(async ({audio, context}) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  assert.equal(await audio.unlock(), true);
+  const baselineNodes = new Set(context.nodes);
+
+  // Zero-delay single route (enemyStep) and delayed multi-route (enemyShot rifle + sniper + pistol).
+  context.currentTime = 1;
+  audio.enemyStep(6, -0.4, 5.35, { id: 'b1', routes: [{ gain: 0.7, cutoff: 4200, delay: 0, pan: -0.4 }] });
+  context.currentTime = 2;
+  audio.enemyShot(10, 0.5, 'rifle', { id: 'b2', routes: [
+    { gain: 0.8, cutoff: 6500, delay: 0, pan: 0.5 },
+    { gain: 0.25, cutoff: 1450, delay: 0.025, pan: -0.3 },
+  ] });
+  context.currentTime = 3;
+  audio.enemyShot(15, 0.2, 'sniper', { id: 'b3', routes: [{ gain: 0.6, cutoff: 3200, delay: 0.015, pan: 0.2 }] });
+  context.currentTime = 4;
+  audio.enemyShot(8, -0.2, 'pistol', { id: 'b4', routes: [{ gain: 0.9, cutoff: 20000, delay: 0, pan: -0.2 }] });
+
+  const created = context.nodes.filter(n => !baselineNodes.has(n));
+  assert.ok(created.length > 20, 'routed cues must create temporary voice and spatial nodes');
+  assert.ok(created.some(n => n.kind === 'delay'), 'multi-path routes include delay nodes');
+
+  // Fire onended for every scheduled source and advance timers past max delay tail.
+  for (const { node } of context.started) node.onended?.();
+  t.mock.timers.tick(200);
+
+  const lingering = created.filter(n => !n.disconnected);
+  assert.equal(lingering.length, 0, `expected all temporary voice & spatial nodes disconnected, got ${lingering.map(n => n.kind).join(', ')}`);
 }));

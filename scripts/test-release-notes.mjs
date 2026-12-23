@@ -26,3 +26,8 @@ for (const [name, change] of [
 test('a new version cannot just reuse the previous changes', () => {
   assert.throws(() => checkNotes(version, { ...entries, previous: entries[version] }), /原样复用/);
 });
+test('prototype property names cannot bypass missing-version check', () => {
+  for (const key of ['toString', 'constructor', '__proto__', 'valueOf']) {
+    assert.throws(() => checkNotes(key), /缺少/);
+  }
+});

@@ -167,3 +167,70 @@ test('LAN pause selection does not replace server ammo; leaving the match discar
   game.beginEntry('new');
   assert.deepEqual(entry, [[2, 15], 'playing'], 'the first visible HUD must already reflect the current frame');
 });
+
+test('returnToSoloInPlace invalidates LAN prewarm state so returning to LAN never reuses detached roomActors', async () => {
+  const fnStart = main.indexOf('  async function returnToSoloInPlace(');
+  const fnSrc = block(fnStart);
+  let detached = false;
+  const ctx = {
+    clearLanStartTimer: noop, cancelEntry: noop, clearKillFinishers: noop,
+    document: { pointerLockElement: null, documentElement: { dataset: {} } },
+    surface: {}, stopVideo: noop, disposeActiveSession: noop,
+    desktop: null, activeCache: { tag: 1 }, lanShotTimeline: { reset: noop },
+    lanShots: {}, predictor: {}, lanFrame: {}, lanSelf: {},
+    lanPeers: [1], lanRenderedPeers: [1], lanPendingShots: [1],
+    lanNames: new Map([['a', 'b']]), lanCorrection: { set: noop },
+    lanView: {}, lanSampleMode: 'interp', lanPoseStep: 1, lanStepTime: 1,
+    primary: 'rifle', lanWeapon: 'sniper', lanEquipFromScope: true,
+    prewarmedDistrict: 'cyber', lanActorsWarmed: 'cyber', lanActorsWarmedCount: 6,
+    prewarmedLayout: { layoutVersion: 'v1' }, prewarmToken: 4,
+    remote: { detach() { detached = true; } },
+    lobbyMode: 'lan', lanTab: 'host', mode: 'playing',
+    match: { attachBots: () => ({ actors: [] }) }, bots: null, renderer: {}, desktopGuestPending: null,
+    ensureBotPool: () => ({}), ui: { settings: { botCount: 6, botDifficulty: 'standard' }, clearOnboarding: noop, clearUndoBanner: noop, setLobbyState: noop, screen: noop },
+    botShot: noop, onKill: noop, enemyStep: noop, fx: { reset: noop },
+    resetRound: noop, sun: { shadow: {} }, ready: false,
+    lanStatus: { hosting: false }, nics: [],
+  };
+  runInNewContext('"use strict";\n' + fnSrc, ctx);
+  await ctx.returnToSoloInPlace({ closeLan: false });
+  assert.equal(detached, true);
+  assert.equal(ctx.remote, null);
+  assert.equal(ctx.prewarmedDistrict, null);
+  assert.equal(ctx.lanActorsWarmed, null);
+  assert.equal(ctx.lanActorsWarmedCount, 0);
+  assert.equal(ctx.prewarmedLayout, null);
+  assert.equal(ctx.prewarmToken, 5);
+});
+
+test('changing primary in pause while dead applies on respawn, and LAN equip updates primary immediately', () => {
+  // 1. Solo dead in pause: selecting sniper updates primary so respawn spawns with sniper.
+  const solo = weaponFixture({ mode: 'pause', player: { alive: false } });
+  solo.handlePrimaryChange('sniper', { fromLobby: true });
+  assert.equal(solo.primary, 'sniper');
+  solo.spawn({ x: 0, z: 0, yaw: 0 });
+  assert.equal(solo.weapon, 'sniper');
+  assert.deepEqual([solo.ammo, solo.reserve], [5, 20]);
+
+  // 2. LAN alive in pause: switching primary updates both lanWeapon and primary immediately.
+  const sent = [];
+  const lan = weaponFixture({
+    mode: 'pause',
+    player: { alive: true },
+    session: { room: { phase: 'playing', paused: true } },
+    sendLanInput: active => sent.push({ active, lanWeapon: lan.lanWeapon, primary: lan.primary }),
+    lanEquipFromScope: false, lanReload: false,
+    document: { pointerLockElement: null }, surface: {}, lanProbe: null,
+  });
+  lan.handlePrimaryChange('sniper', { fromLobby: true });
+  assert.equal(lan.lanWeapon, 'sniper');
+  assert.equal(lan.primary, 'sniper');
+  assert.deepEqual(sent, [{ active: false, lanWeapon: 'sniper', primary: 'sniper' }]);
+
+  // 3. LAN dead in pause: switching primary records the new primary and notifies server.
+  lan.player.alive = false;
+  lan.handlePrimaryChange('rifle', { fromLobby: true });
+  assert.equal(lan.primary, 'rifle');
+  assert.equal(lan.lanWeapon, 'rifle');
+  assert.deepEqual(sent.at(-1), { active: false, lanWeapon: 'rifle', primary: 'rifle' });
+});

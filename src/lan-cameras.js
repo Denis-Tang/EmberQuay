@@ -184,7 +184,8 @@ export function createGuestCameras(session, refreshMs) {
     if(seat)seat.fired=event;
   }, dispose() {
     session.onVideo(null);
-    for (const id of seats.keys()) remove(id);
+    for (const id of [...seats.keys()]) remove(id);
+    host.dispose();
     body.removeFromParent();
     disposeObject3D(body);
   }};

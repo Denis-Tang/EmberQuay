@@ -57,6 +57,15 @@ export function isBindingCode(code, action) {
     && (specialKeys.has(code) || /^(Key[A-Z]|Digit[0-9]|Numpad[0-9])$/.test(code));
 }
 
+export function resolveBindingEdit(bindings, action, code) {
+  if (!isBindingCode(code, action)) return { ok: false, reason: 'invalid' };
+  const other = Object.keys(BINDING_LABELS).find((name) => name !== action && bindings[name] === code);
+  if (other) {
+    return { ok: false, reason: 'conflict', other, canSwap: isBindingCode(bindings[action], other) };
+  }
+  return { ok: true };
+}
+
 export function keyLabel(code, locale) {
   const en = isEnglish(locale);
   if (en && specialKeysEn.has(code)) return specialKeysEn.get(code);

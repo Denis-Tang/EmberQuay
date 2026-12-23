@@ -1,9 +1,26 @@
 // Where the LAN lobby connects. Kept DOM-free so Node tests can import it.
-/** `?server=` is honoured only on the desktop app's own origin, and only for plain http hosts. */
+
+function isLanIpv4(host) {
+  if (typeof host !== 'string') return false;
+  const parts = host.split('.');
+  if (parts.length !== 4) return false;
+  const nums = [];
+  for (const part of parts) {
+    if (!/^(?:0|[1-9]\d{0,2})$/.test(part)) return false;
+    const n = Number(part);
+    if (n > 255) return false;
+    nums.push(n);
+  }
+  const [a, b] = nums;
+  return a === 10 || a === 127 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || (a === 169 && b === 254);
+}
+
+/** `?server=` is honoured only on `app://ember-quay`, and only for plain http LAN IPv4 hosts. */
 export function desktopServer(page) {
-  if (page.protocol !== 'app:') return null;
+  if (page.protocol !== 'app:' || page.host !== 'ember-quay') return null;
   try {
     const url = new URL(page.searchParams.get('server') ?? '');
-    return url.protocol === 'http:' && url.hostname && !url.username && !url.password ? new URL(url.origin) : null;
+    if (url.protocol !== 'http:' || url.username || url.password || url.port === '0') return null;
+    return isLanIpv4(url.hostname) ? new URL(url.origin) : null;
   } catch { return null; }
 }

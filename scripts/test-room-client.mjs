@@ -391,3 +391,30 @@ test('openDesktopRoomSession and programmatic session methods drive host lifecyc
   session.leave();
   assert.equal(h.sent.at(-1).type, 'leave');
 });
+
+test('openDesktopRoomSession rejects cleanly on early close, fatal handshake error, or sync connect failure', async () => {
+  // 1. Fatal host token rejection before room arrives must reject instead of hanging.
+  const h1 = createHarness();
+  const owner1 = { session: async () => ({ url: 'http://127.0.0.1:54321', hostToken: 'bad-token' }) };
+  const p1 = openDesktopRoomSession(h1.options({ owner: owner1, map: 'harbor' }));
+  await Promise.resolve();
+  h1.sockets[0].open();
+  h1.sockets[0].receive({ type: 'error', code: 'host', message: '房主会话无效，请从桌面重新连接。' });
+  await assert.rejects(p1, /房主会话无效/);
+
+  // 2. Socket closing before initial room state arrives must also reject cleanly.
+  const h2 = createHarness();
+  const owner2 = { session: async () => ({ url: 'http://127.0.0.1:54321', hostToken: 'tok-2' }) };
+  const p2 = openDesktopRoomSession(h2.options({ owner: owner2, map: 'cyber' }));
+  await Promise.resolve();
+  h2.sockets[0].drop(1006, '');
+  await assert.rejects(p2, /联机连接已断开/);
+
+  // 3. Synchronous WebSocket constructor failure must reject cleanly without TDZ errors.
+  const h3 = createHarness();
+  const ThrowingWS = class { constructor() { throw new Error('boom-sync'); } };
+  await assert.rejects(
+    openDesktopRoomSession({ ...h3.options({}), WebSocketImpl: ThrowingWS }),
+    /boom-sync/
+  );
+});

@@ -10,7 +10,8 @@ import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { WebSocket } from 'ws';
 import { createLanHost } from '../desktop/lan-host.mjs';
-import { APP_ORIGIN, isLanAddress, isPrivateLanAddress, lanCandidates, parseDesktopArgs, parseInvite, resolveWebPath, sanitizeAppNavigation, updateChannelForVersion } from '../desktop/paths.mjs';
+import { createLogger } from '../desktop/log.mjs';
+import { APP_ORIGIN, createExitCoordinator, isArmoryUrl, isLanAddress, isMainIndexUrl, isPrivateLanAddress, lanCandidates, parseConsoleMessage, parseDesktopArgs, parseInvite, resolveWebPath, sanitizeAppNavigation, sanitizeUpdateFeed, sanitizeWindowBounds, updateChannelForVersion } from '../desktop/paths.mjs';
 import { isLanHost } from '../server/index.mjs';
 import { desktopServer } from '../src/lan-endpoint.js';
 import { LAN_INPUT_PROTOCOL } from '../src/lan-movement.js';
@@ -250,3 +251,160 @@ test('preview builder config stays isolated from stable installs and seals updat
   assert.equal(preview.publish?.[0]?.channel, 'preview');
   assert.equal(preview.electronVersion, pkg.devDependencies.electron, 'preview Electron version matches package.json');
 });
+
+test('parseConsoleMessage handles Electron 35+/45 single-object events, legacy positional args, and malformed inputs', () => {
+  assert.deepEqual(
+    parseConsoleMessage({ level: 'error', message: 'WebGL failed', lineNumber: 42, sourceId: 'app://ember-quay/main.js' }),
+    { level: 'error', message: 'WebGL failed', line: 42, source: 'app://ember-quay/main.js' },
+  );
+  assert.deepEqual(
+    parseConsoleMessage({}, 3, 'legacy error', 17, 'app://ember-quay/old.js'),
+    { level: 3, message: 'legacy error', line: 17, source: 'app://ember-quay/old.js' },
+  );
+  assert.deepEqual(
+    parseConsoleMessage({}, { level: 'warning', message: 'sw warn', lineNumber: 8, sourceId: 'sw.js' }),
+    { level: 'warning', message: 'sw warn', line: 8, source: 'sw.js' },
+  );
+  assert.deepEqual(parseConsoleMessage(null, null), { level: null, message: '', line: 0, source: '' });
+});
+
+test('createLogger never throws on circular objects, BigInt values, or broken stdio pipes', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'ember-desktop-log-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const broken = { writable: true, destroyed: false, write() { throw Object.assign(new Error('EPIPE'), { code: 'EPIPE' }); } };
+  const logger = createLogger(dir, { stdout: broken, stderr: broken });
+  const cyclic = { name: 'cycle' };
+  cyclic.self = cyclic;
+  assert.doesNotThrow(() => {
+    logger.info('ok', cyclic, 42n);
+    logger.error(new Error('sample failure'));
+  });
+  const text = readFileSync(logger.file, 'utf8');
+  assert.match(text, /INFO ok/);
+  assert.match(text, /42n/);
+  assert.match(text, /ERROR Error: sample failure/);
+});
+
+test('isArmoryUrl and isMainIndexUrl strictly match exact app://ember-quay paths', () => {
+  assert.equal(isArmoryUrl(`${APP_ORIGIN}/armory.html`), true);
+  assert.equal(isArmoryUrl(`${APP_ORIGIN}/armory.html?category=pistol&view=orbit&pistol=shadow`), true);
+  assert.equal(isArmoryUrl(`${APP_ORIGIN}/armory.html.evil`), false);
+  assert.equal(isArmoryUrl(`${APP_ORIGIN}/armory.html/extra`), false);
+  assert.equal(isArmoryUrl('https://ember-quay/armory.html'), false);
+  assert.equal(isArmoryUrl('app://other/armory.html'), false);
+
+  assert.equal(isMainIndexUrl(`${APP_ORIGIN}/`), true);
+  assert.equal(isMainIndexUrl(`${APP_ORIGIN}/index.html?map=cyber`), true);
+  assert.equal(isMainIndexUrl(`${APP_ORIGIN}/index.html.evil`), false);
+  assert.equal(isMainIndexUrl(`${APP_ORIGIN}/armory.html`), false);
+});
+
+test('sanitizeWindowBounds drops off-screen monitor coordinates and clamps malformed dimensions', () => {
+  const primary = { workArea: { x: 0, y: 0, width: 1920, height: 1040 } };
+  const secondary = { workArea: { x: 1920, y: 0, width: 2560, height: 1400 } };
+
+  // Valid position on a connected secondary monitor is preserved.
+  assert.deepEqual(
+    sanitizeWindowBounds({ x: 2100, y: 120, width: 1600, height: 900 }, [primary, secondary]),
+    { width: 1600, height: 900, x: 2100, y: 120 },
+  );
+  // Disconnected secondary monitor drops x/y so Electron centers on the primary monitor.
+  assert.deepEqual(
+    sanitizeWindowBounds({ x: 2100, y: 120, width: 1600, height: 900 }, [primary]),
+    { width: 1600, height: 900 },
+  );
+  // Titlebar far above top of screen drops x/y.
+  assert.deepEqual(
+    sanitizeWindowBounds({ x: 100, y: -400, width: 1600, height: 900 }, [primary]),
+    { width: 1600, height: 900 },
+  );
+  // Invalid/negative or tiny dimensions fall back or clamp cleanly.
+  assert.deepEqual(sanitizeWindowBounds({ x: 10, y: 10, width: -100, height: 900 }, [primary]), { width: 1600, height: 900 });
+  assert.deepEqual(sanitizeWindowBounds({ x: 50, y: 50, width: 400, height: 300 }, [primary]), { width: 1024, height: 600, x: 50, y: 50 });
+  assert.deepEqual(sanitizeWindowBounds({ x: 5000, y: 5000, width: 5000, height: 4000 }, [primary]), { width: 1920, height: 1040 });
+});
+
+test('createExitCoordinator never deadlocks on lan.close failure and surfaces update install failures', async () => {
+  const logs = [];
+  const log = { warn: (...a) => logs.push(a), error: (...a) => logs.push(a) };
+
+  // 1) Plain exit survives lan.close() rejection and still invokes quit().
+  let quitCalls = 0;
+  const exitOnCloseErr = createExitCoordinator({
+    lan: { activity: () => ({ inMatch: false, friends: 0 }), close: async () => { throw new Error('EPIPE'); } },
+    updater: { ready: () => false, install: () => false, installOnQuit: () => false, status: () => ({}) },
+    confirm: async () => true,
+    flushStorage: () => { throw new Error('flush failed'); },
+    quit: () => { quitCalls++; },
+    log,
+  });
+  assert.deepEqual(await exitOnCloseErr.requestExit(false), { ok: true });
+  assert.equal(exitOnCloseErr.isQuitting(), true);
+  assert.equal(quitCalls, 1);
+
+  // 2) Update install surfaces failure reason when updater.install() returns false, while user cancel omits reason.
+  let installResult = false;
+  let confirmReply = false;
+  const exitUpdate = createExitCoordinator({
+    lan: { activity: () => ({ inMatch: false, friends: 1 }), close: async () => {} },
+    updater: {
+      ready: () => true,
+      install: () => installResult,
+      installOnQuit: () => false,
+      status: () => ({ state: 'error', message: 'installer spawn failed' }),
+    },
+    confirm: async () => confirmReply,
+    flushStorage: () => {},
+    quit: () => {},
+    log,
+  });
+  assert.deepEqual(await exitUpdate.requestExit(true), { ok: false });
+  assert.equal(exitUpdate.isQuitting(), false);
+
+  confirmReply = true;
+  assert.deepEqual(await exitUpdate.requestExit(true), { ok: false, reason: 'installer spawn failed' });
+  assert.equal(exitUpdate.isQuitting(), false, 'failed installer launch must not stick quitting=true');
+
+  installResult = true;
+  assert.deepEqual(await exitUpdate.requestExit(true), { ok: true });
+  assert.equal(exitUpdate.isQuitting(), true);
+});
+
+test('security boundaries: NTFS stream colons, missing-value CLI flags, loopback-only update feeds, and LAN-only desktopServer', () => {
+  // NTFS alternate data stream paths are rejected.
+  assert.equal(resolveWebPath(root, '/index.html::$DATA'), null);
+  assert.equal(resolveWebPath(root, '/assets/file:stream.js'), null);
+
+  // Missing value after --out must never swallow --smoke (which would disarm guardSmokeAudio).
+  const missingOut = parseDesktopArgs(['EmberQuay.exe', '--out', '--smoke']);
+  assert.equal(missingOut.out, null);
+  assert.equal(missingOut.smoke, true);
+  assert.equal(missingOut.hidden, true);
+  assert.equal(parseDesktopArgs(['EmberQuay.exe', '--out=']).out, null);
+
+  // --update-feed only accepts local loopback http:// feeds with no credentials.
+  assert.equal(sanitizeUpdateFeed('http://127.0.0.1:47811/'), 'http://127.0.0.1:47811/');
+  assert.equal(sanitizeUpdateFeed('http://localhost:5000/feed/'), 'http://localhost:5000/feed/');
+  assert.equal(sanitizeUpdateFeed('http://[::1]:5000/'), 'http://[::1]:5000/');
+  for (const badFeed of [
+    'https://127.0.0.1:5000/',
+    'http://192.168.1.10:5000/',
+    'http://evil.example/updates/',
+    'http://user:pass@127.0.0.1:5000/',
+    'file:///C:/updates/',
+    '',
+    null,
+  ]) {
+    assert.equal(sanitizeUpdateFeed(badFeed), null, String(badFeed));
+  }
+
+  // desktopServer enforces app://ember-quay origin and private/loopback/link-local IPv4 only.
+  assert.equal(desktopServer(new URL('app://ember-quay/?lan=1&server=http%3A%2F%2F127.0.0.1%3A4174'))?.href, 'http://127.0.0.1:4174/');
+  assert.equal(desktopServer(new URL('app://ember-quay/?lan=1&server=http%3A%2F%2F10.0.0.5%3A4174'))?.href, 'http://10.0.0.5:4174/');
+  assert.equal(desktopServer(new URL('app://other-app/?lan=1&server=http%3A%2F%2F192.168.1.23%3A4174')), null);
+  assert.equal(desktopServer(new URL('app://ember-quay/?lan=1&server=http%3A%2F%2F8.8.8.8%3A4174')), null);
+  assert.equal(desktopServer(new URL('app://ember-quay/?lan=1&server=http%3A%2F%2Fexample.com%3A4174')), null);
+  assert.equal(desktopServer(new URL('app://ember-quay/?lan=1&server=http%3A%2F%2F192.168.1.23%3A0')), null);
+});
+
+

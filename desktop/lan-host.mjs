@@ -62,7 +62,12 @@ export function createLanHost({ webRoot, log, userData, onActivity, onStatus, ge
       const { listenRoom, deliver } = await import('../server/index.mjs');
       store = openRoomStore(userData, log);
       const roomCore = await createRoomCore({ desktop: true, store, unicast: deliver });
-      local = await listenRoom(roomCore, { port: 0, staticRoot: webRoot, consumeHostToken });
+      try {
+        local = await listenRoom(roomCore, { port: 0, staticRoot: webRoot, consumeHostToken });
+      } catch (err) {
+        roomCore.close();
+        throw err;
+      }
       core = roomCore;
       room = core.rooms.get('1');
       room.setAccepting(false);

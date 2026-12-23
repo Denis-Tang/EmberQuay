@@ -40,7 +40,9 @@ function dyeUniform(root,dye) {
   });
 }
 
-export function createLanActors(scene, kit = createBotModelKit()) {
+export function createLanActors(scene, kit) {
+  const ownsKit = !kit;
+  kit ??= createBotModelKit();
   const byId = new Map(), models = new Map(), hiddenDeaths = new Map();
   const pool = new Group();
   pool.visible = false;
@@ -65,12 +67,22 @@ export function createLanActors(scene, kit = createBotModelKit()) {
   }
 
   // Desktop rooms warm before the first snapshot. Reuse parked rigs across maps.
+  function attach(world) {
+    scene = world;
+  }
   function detach() {
     for (const [id, actor] of byId) remove(id, actor);
     hiddenDeaths.clear();
     actors = [];
     pool.removeFromParent();
     scene = null;
+  }
+  function dispose() {
+    detach();
+    for (const list of models.values()) list.length = 0;
+    models.clear();
+    pool.clear();
+    if (ownsKit) kit.dispose?.();
   }
   function prime(peers,self,world = scene) {
     scene = world;
@@ -176,7 +188,7 @@ export function createLanActors(scene, kit = createBotModelKit()) {
     actors=next;
   }
 
-  return { prime, detach, update, hideCorpse, flashMeshes:kit.flashMeshes, get actors(){return actors;}, muzzle(id,out){
+  return { prime, attach, detach, dispose, update, hideCorpse, flashMeshes:kit.flashMeshes, get actors(){return actors;}, muzzle(id,out){
     const actor=byId.get(id);
     if(actor?.alive && actor.weapon!=='knife' && actor.model.root.visible) return actor.model.visualMuzzle.getWorldPosition(out);
   } };

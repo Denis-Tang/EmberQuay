@@ -6,7 +6,7 @@ import { spawn } from 'node:child_process';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { LAN_INPUT_PROTOCOL } from '../src/lan-movement.js';
-import { APP_ORIGIN } from './paths.mjs';
+import { APP_ORIGIN, parseConsoleMessage } from './paths.mjs';
 import { DISTRICT_IDS, districtInfo } from '../src/districts.js';
 
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
@@ -240,8 +240,8 @@ async function exerciseRoom(win, options, out, lan, report, check) {
     guest.webContents.on('paint', event => event.texture?.release());
     guests.push(guest);
     guest.webContents.setFrameRate(60);
-    guest.webContents.on('console-message', (_e, ...rest) => {
-      const d = typeof rest[0] === 'object' ? rest[0] : { level: rest[0], message: rest[1] };
+    guest.webContents.on('console-message', (event, ...rest) => {
+      const d = parseConsoleMessage(event, ...rest);
       if (d.level === 'error' || d.level === 3) report.pageErrors.push('[friend] ' + d.message);
     });
     await guest.loadURL('about:blank');
@@ -372,8 +372,8 @@ export async function runSmoke({ args, log, lan, updater, windowOptions, pointer
   win.webContents.on('paint',event=>event.texture?.release());
   registerMain(win);
   win.webContents.setFrameRate(30);
-  win.webContents.on('console-message', (_e, ...rest) => {
-    const detail = typeof rest[0] === 'object' ? rest[0] : { level: rest[0], message: rest[1] };
+  win.webContents.on('console-message', (event, ...rest) => {
+    const detail = parseConsoleMessage(event, ...rest);
     if (detail.level === 'error' || detail.level === 3) report.pageErrors.push(detail.message);
   });
 
@@ -452,8 +452,8 @@ export async function runSmoke({ args, log, lan, updater, windowOptions, pointer
     if (!armoryWin) {
       check('3D armory popup opens and renders', false, { reason: 'child window did not open' });
     } else {
-      armoryWin.webContents.on('console-message', (_e, ...rest) => {
-        const detail = typeof rest[0] === 'object' ? rest[0] : { level: rest[0], message: rest[1] };
+      armoryWin.webContents.on('console-message', (event, ...rest) => {
+        const detail = parseConsoleMessage(event, ...rest);
         if (detail.level === 'error' || detail.level === 3) report.pageErrors.push(`[armory] ${detail.message}`);
       });
       // A hidden window.open child can start with a zero-size viewport.
@@ -519,8 +519,19 @@ export async function runSmoke({ args, log, lan, updater, windowOptions, pointer
     const healthMode = healthRes.headers?.get('x-ember-room-mode') ?? null;
     check('hosted room answers /healthz with mode header', health?.ok === true && Boolean(healthMode), { health, healthMode });
     await lan.stop();
-    await Promise.race([exerciseRoom(win, options, out, lan, report, check),
-      delay(140_000).then(() => { throw Error('room smoke timed out'); })]);
+    let roomTimeoutId = null;
+    const roomRun = exerciseRoom(win, options, out, lan, report, check);
+    try {
+      await Promise.race([
+        roomRun,
+        new Promise((_resolve, reject) => {
+          roomTimeoutId = setTimeout(() => reject(Error('room smoke timed out')), 140_000);
+        }),
+      ]);
+    } finally {
+      clearTimeout(roomTimeoutId);
+      roomRun.catch(() => {});
+    }
 
     check('second launch defers to the running instance', (await secondInstanceExitCode(app.getPath('userData'))) === 3);
     check('audio output muted', app.commandLine.hasSwitch('mute-audio') && win.webContents.isAudioMuted());

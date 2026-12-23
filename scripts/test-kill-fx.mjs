@@ -514,3 +514,17 @@ test('createKillFinisherAudio builds compressor->waveshaper->master->analyser gr
     else globalThis.AudioContext = prevAudioCtx;
   }
 });
+
+test('kill-fx-audio resolves identical finisher archetypes as kill-fx for all weapons and skins including pistol', () => {
+  const ctx = new MockAudioContext();
+  ctx.state = 'running';
+  const noiseBuf = ctx.createBuffer(1, 48000, 48000);
+  for (const weapon of ['rifle', 'sniper', 'knife', 'pistol']) {
+    for (const style of ['tactical', 'luminous', 'shadow']) {
+      const expected = resolveKillFinisherId(weapon, style);
+      const res = scheduleKillFinisherOnContext(ctx, ctx.destination, noiseBuf, { weapon, style, streak: 1, quality: 'full', startTime: 1.0 });
+      assert.equal(res.archetypeId, expected, `${weapon}:${style} audio archetype must match visual archetype`);
+      assert.ok(res.voiceCount > 0, `${weapon}:${style} must schedule finisher voices`);
+    }
+  }
+});

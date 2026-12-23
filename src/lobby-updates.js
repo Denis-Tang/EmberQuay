@@ -88,7 +88,10 @@ export function createLobbyUpdates(shell, api) {
 
   function renderLocale() {
     const notes = releaseNotes[getLocale()];
-    entry.querySelector('span').textContent = t('updates.entry');
+    for (const button of shell.querySelectorAll('[data-open-lobby-updates]')) {
+      const label = button.querySelector('span');
+      if (label) label.textContent = t('updates.entry');
+    }
     field('version').textContent = t('updates.version', { version });
     dialog.querySelector('h2').textContent = notes.title;
     field('items').replaceChildren(...notes.items.map(item => {

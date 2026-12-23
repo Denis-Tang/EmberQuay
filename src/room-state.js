@@ -686,18 +686,33 @@ export function connectLanSession({
 export function openDesktopRoomSession(options = {}) {
   return new Promise((resolve, reject) => {
     let settled = false;
-    const session = connectLanSession({
+    let session;
+    const fail = message => {
+      if (settled) return;
+      settled = true;
+      session?.dispose();
+      reject(new Error(message || '无法连接桌面房间。'));
+    };
+    session = connectLanSession({
       ...options,
       single: true,
       onError(err) {
         options.onError?.(err);
-        if (!settled && err?.code === 'connect') {
-          settled = true;
-          session.dispose();
-          reject(new Error(err.message || '无法连接桌面房间。'));
+        if (!settled && (err?.code === 'connect' || err?.code === 'host' || err?.code === 'protocol')) {
+          fail(err.message);
+        }
+      },
+      onStatus(st) {
+        options.onStatus?.(st);
+        if (!settled && st.connection === 'closed' && !st.reconnecting) {
+          fail(st.problem);
         }
       },
     });
+    if (settled) {
+      session.dispose();
+      return;
+    }
     session.ready.then(readySession => {
       if (settled) return;
       settled = true;

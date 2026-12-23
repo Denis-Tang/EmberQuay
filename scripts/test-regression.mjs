@@ -33,6 +33,7 @@ const tests = [
   'scripts/test-effects-pools.mjs', 'scripts/test-reflection-pass.mjs', 'scripts/test-2k-load.mjs', 'scripts/test-match-scene.mjs',
   // desktop shell
   'scripts/test-desktop.mjs', 'scripts/test-desktop-package-graph.mjs',
+  'scripts/test-update-policy.mjs', 'scripts/test-release-notes.mjs',
 ];
 const stages = [
   ['node --test', ['--test', ...tests]],

@@ -1,5 +1,5 @@
 import { districtSvg } from './district-cards.js';
-import { BINDING_LABELS, DEFAULT_BINDINGS, bindingLabel, isBindingCode, keyLabel, loadSettings, saveSettings } from './controls.js';
+import { BINDING_LABELS, DEFAULT_BINDINGS, bindingLabel, isBindingCode, keyLabel, loadSettings, resolveBindingEdit, saveSettings } from './controls.js';
 import { createScopeOverlay } from './scope-designs.js';
 import { shouldTriggerScopeFire } from './sniper-scope.js';
 import { DISTRICT_IDS, localizedDistrict } from './districts.js';
@@ -1535,6 +1535,8 @@ export function createUI(root, {
           hostLabel: t('lan.hostYou'),
           selfEntry: null,
           friends,
+          botCount: lobby.room?.botCount ?? settings.botCount,
+          botDifficulty: lobby.room?.botDifficulty ?? settings.botDifficulty,
           passwordRequired: false,
           allowKick: true,
         })}</div>` : ''}
@@ -2143,7 +2145,7 @@ export function createUI(root, {
       button.classList.toggle('is-editing', button.dataset.bindAction === editing);
     }
     cancelBinding.hidden = !editing;
-    swapBinding.hidden = !conflict;
+    swapBinding.hidden = !conflict?.canSwap;
     bindingStatus.classList.toggle('is-warning', Boolean(conflict));
     if (conflict) {
       setText(bindingStatus, t('bind.conflict', { key: keyLabel(conflict.code), action: bindingLabel(conflict.other) }));
@@ -2182,7 +2184,7 @@ export function createUI(root, {
   }
   cancelBinding.addEventListener('click', stopBinding);
   swapBinding.addEventListener('click', () => {
-    if (!conflict) return;
+    if (!conflict?.canSwap) return;
     const { action, other, code } = conflict;
     settings.bindings[other] = settings.bindings[action];
     settings.bindings[action] = code;
@@ -2200,16 +2202,16 @@ export function createUI(root, {
     event.stopImmediatePropagation();
     if (event.repeat) return;
     if (event.code === 'Escape') { stopBinding(); return; }
-    if (!isBindingCode(event.code)) {
+    const result = resolveBindingEdit(settings.bindings, editing, event.code);
+    if (!result.ok && result.reason === 'invalid') {
       conflict = null;
       paintBindings();
       bindingStatus.classList.add('is-warning');
       setText(bindingStatus, t('bind.invalid'));
       return;
     }
-    const other = Object.keys(BINDING_LABELS).find((action) => action !== editing && settings.bindings[action] === event.code);
-    if (other) {
-      conflict = { action: editing, other, code: event.code };
+    if (!result.ok && result.reason === 'conflict') {
+      conflict = { action: editing, other: result.other, code: event.code, canSwap: result.canSwap };
       paintBindings();
       return;
     }

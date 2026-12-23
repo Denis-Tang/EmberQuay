@@ -111,6 +111,7 @@ test('actor names, roles, default nicknames, and server messages translate bidir
     '无法开始对局：只能在大厅开始对局。',
     '地图 cyber 缺少布局版本。',
     'friends.json 已损坏，已备份并重置。',
+    'room-settings.json 已损坏，已备份并重置。 friends.json 读取失败，本次使用临时数据。 无法恢复邀请，请重新选择网卡并检查端口。',
   ];
   for (const msg of samples) {
     assert.equal(translateServerMessage(msg, 'zh'), msg);

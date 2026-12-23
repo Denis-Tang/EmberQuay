@@ -208,4 +208,32 @@ test('LAN models use the selected archetype, keep the seat dye and reuse warmed 
   assert.equal(remote.prime([self,a,b],self.id,next),pool);
   pool.removeFromParent();
   update(picked,['luminous','luminous']);
+  remote.detach();
+  remote.attach(next);
+  update(picked,['luminous','luminous']);
+  assert.ok(remote.actors.every(actor => actor.model.root.parent === next));
+});
+
+test('createLanActors.dispose() frees privately owned kit while preserving externally supplied kit', () => {
+  const scene = new Scene();
+  const extKit = createBotModelKit();
+  let extDisposed = 0;
+  const origExtDispose = extKit.dispose;
+  extKit.dispose = () => { extDisposed++; origExtDispose(); };
+  const borrowed = createLanActors(scene, extKit);
+  borrowed.update([peer('a', 'bot', 0)], 'me', 1 / 60);
+  borrowed.dispose();
+  assert.equal(extDisposed, 0, 'dispose() must not dispose a caller-owned kit');
+  assert.equal(borrowed.actors.length, 0);
+  extKit.dispose();
+
+  // Privately owned kit path (used by createGuestCameras) clears scene & disposes cleanly.
+  const owned = createLanActors(scene);
+  owned.update([peer('h', 'human', 0)], null, 1 / 60);
+  assert.equal(owned.actors.length, 1);
+  const root = owned.actors[0].model.root;
+  assert.equal(root.parent, scene);
+  owned.dispose();
+  assert.equal(owned.actors.length, 0);
+  assert.equal(root.parent, null);
 });

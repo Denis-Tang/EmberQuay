@@ -2,6 +2,7 @@ import { checkMode } from './contract.js';
 
 const LOADERS = {
   deathmatch: () => import('./deathmatch.js'),
+  expedition: () => import('./expedition.js'),
 };
 
 export const MODE_IDS = Object.freeze(Object.keys(LOADERS));

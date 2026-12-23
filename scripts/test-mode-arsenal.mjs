@@ -139,7 +139,7 @@ test('a knife costs one stage and all progress, even at the rifle floor', () => 
 for (const extraKill of [false, true]) {
   test(`a player knife sends an AI from pistol +1 to sniper +0 (next kill: ${extraKill})`, () => {
     const g = match();
-    for (let i = 0; i < 6; i++) g.frag(bot, target);
+    for (let i = 0; i < 12; i++) g.frag(bot, target);
     g.shot('rifle');
     g.shot('rifle');
     assert.deepEqual(weapons(g.frag(player, bot, 'knife')), []);
@@ -149,29 +149,33 @@ for (const extraKill of [false, true]) {
   });
 }
 
+// Every AI kill counts as half a step, so an AI needs twice the player's kills.
 test('AI progresses with its rifle, needs headshots and can win only by knife', () => {
   const g = match();
-  for (let i = 0; i < 7; i++) g.frag(bot, target);
-  g.frag(bot, target, 'rifle', true); // Eighth kill completes pistol, not the first required headshot.
-  g.frag(bot, target, 'rifle', true);
+  for (let i = 0; i < 15; i++) g.frag(bot, target);
+  g.frag(bot, target, 'rifle', true); // Sixteenth kill completes pistol, not the first required headshot.
+  for (let i = 0; i < 3; i++) g.frag(bot, target, 'rifle', true);
   g.frag(bot, target);
   g.frag(bot, target, 'knife');
   g.frag(bot, target, 'knife', true);
   g.frag(bot, target, 'rifle', true);
   g.frag(bot, target);
+  g.frag(bot, target, 'knife');
   g.down(bot, target, 'knife', false, bot);
 });
 
 test('an AI hunts with a knife only while it stands on the last stage', () => {
   const kinds = commands => commands.filter(c => c.type === 'convert').map(c => [c.id, c.kind]);
   const g = match([player, bot, target, rival]);
-  for (let i = 0; i < 8; i++) assert.deepEqual(kinds(g.frag(bot, target)), []);
-  assert.deepEqual(kinds(g.frag(bot, target, 'rifle', true)), []);
+  const heads = () => { for (let i = 0; i < 3; i++) assert.deepEqual(kinds(g.frag(bot, target, 'rifle', true)), []); };
+  for (let i = 0; i < 16; i++) assert.deepEqual(kinds(g.frag(bot, target)), []);
+  heads();
   assert.deepEqual(kinds(g.frag(bot, target, 'rifle', true)), [[bot, 'melee']]);
   assert.deepEqual(kinds([...g.down(rival, bot, 'rifle'), ...g.advance(2)]), [], 'a gun kill keeps the knife');
   assert.deepEqual(kinds([...g.down(rival, bot, 'knife'), ...g.advance(2)]), [[bot, 'soldier']]);
-  assert.deepEqual(kinds(g.frag(bot, target, 'rifle', true)), []);
+  heads();
   assert.deepEqual(kinds(g.frag(bot, target, 'rifle', true)), [[bot, 'melee']]);
+  g.frag(bot, target, 'knife');
   g.down(bot, target, 'knife', false, bot);
 });
 
@@ -186,11 +190,10 @@ test('the player is never converted on the last stage', () => {
 });
 
 for (const first of [player, bot]) {
-  test(`same-tick trade counts both third kills with ${first} downing the other first`, () => {
+  test(`same-tick trade counts both promoting kills with ${first} downing the other first`, () => {
     const g = match([player, bot, target, rival]);
-    for (const id of [player, bot, rival]) {
-      g.frag(id, target);
-      g.frag(id, target);
+    for (const [id, kills] of [[player, 2], [bot, 5], [rival, 4]]) {
+      for (let i = 0; i < kills; i++) g.frag(id, target);
     }
     g.frag(target, player); // Break the tie between the two promoted actors.
     const second = first === player ? bot : player;
@@ -203,13 +206,11 @@ for (const first of [player, bot]) {
 
 test('five-minute standings prioritize stage, then progress, then fewer deaths', () => {
   const g = match([player, bot, target, rival]);
-  for (let i = 0; i < 3; i++) g.frag(bot, target);
-  g.frag(rival, bot);
-  g.frag(rival, bot);
+  for (let i = 0; i < 6; i++) g.frag(bot, target);
+  for (let i = 0; i < 4; i++) g.frag(rival, bot);
   g.shot('rifle');
-  g.frag(target, player);
-  g.frag(target, player);
-  // Sniper +0 (2 deaths) beats rifle +2 (0 then 4 deaths), then rifle +1 (2 deaths).
+  for (let i = 0; i < 4; i++) g.frag(target, player);
+  // Sniper +0 (4 deaths) beats rifle +2 (0 then 7 deaths), then rifle +1 (4 deaths).
   g.timeout([bot, rival, target, player]);
 });
 
@@ -218,11 +219,10 @@ for (const cause of ['self', null, undefined]) {
     const g = match([player, bot, target, rival]);
     // Rival at sniper +0 overtakes bot on deaths if bot loses even one kill.
     g.frag(rival, bot);
-    g.frag(rival, target);
-    g.frag(rival, target);
+    for (let i = 0; i < 5; i++) g.frag(rival, target);
     g.frag(target, player);
     g.frag(target, player);
-    for (let i = 0; i < 4; i++) g.frag(bot, target);
+    for (let i = 0; i < 7; i++) g.frag(bot, target);
     reachSniper(g);
     g.shot('sniper');
     for (const id of [player, bot]) {

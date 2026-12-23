@@ -5,6 +5,8 @@ export const RESPAWN_SECONDS = 2;
 const DEFAULT_HP = 100;
 const DT_CAP = 0.25;
 const EPS = 1e-9;
+// With nine equally paced AI, someone always races through in about two minutes.
+const AI_KILL_STEP = 0.5;
 
 export const STAGES = Object.freeze([
   Object.freeze({ weapon: 'rifle', required: 3, headOnly: false, label: { zh: '步枪', en: 'Rifle' } }),
@@ -25,7 +27,7 @@ const TOTAL_KILLS_TO_WIN = STAGE_BASE_SCORE[LAST_STAGE] + STAGES[LAST_STAGE].req
 
 function stageScore(stage, progress) {
   if (stage >= STAGES.length) return TOTAL_KILLS_TO_WIN;
-  return STAGE_BASE_SCORE[stage] + progress;
+  return STAGE_BASE_SCORE[stage] + Math.floor(progress);
 }
 
 function normalizeActors(actors) {
@@ -225,7 +227,7 @@ export default {
           if (index === killerIndex) {
             if (!matchesStageKill(actor, weapon, head)) return actor;
             const def = STAGES[actor.stage];
-            const nextProgress = actor.progress + 1;
+            const nextProgress = actor.progress + (actor.isPlayer ? 1 : AI_KILL_STEP);
             if (nextProgress < def.required) {
               return { ...actor, progress: nextProgress };
             }
@@ -297,7 +299,7 @@ export default {
     const stageDef = STAGES[stageIdx];
     const progress = player && player.stage >= STAGES.length ? stageDef.required : (player?.progress ?? 0);
     return {
-      title: { zh: '军备竞赛', en: 'Arsenal' },
+      title: { zh: '军备竞赛', en: 'Arms Race' },
       clock: state.remaining,
       lines: [
         { label: { zh: '台阶', en: 'Stage' }, value: `${stageIdx + 1}/${STAGES.length}` },

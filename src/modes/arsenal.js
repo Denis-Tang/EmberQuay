@@ -139,6 +139,13 @@ export default {
         if (player) {
           commands.push({ type: 'loadout', id: player.id, weapon: STAGES[0].weapon, lock: true });
         }
+        const rivals = state.actors.filter((actor) => !actor.isPlayer);
+        if (rivals.length) {
+          commands.push({
+            type: 'spawn',
+            list: rivals.map(({ id }) => ({ id, kind: 'soldier', team: null, hp: DEFAULT_HP, place: 'start' })),
+          });
+        }
         return { state: { ...state, started: true }, commands };
       }
 

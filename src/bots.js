@@ -228,14 +228,18 @@ export function createBots({ scene, map, onShot, onKill, onStep, onMeleeHit, onB
   scene.add(models.group);
   for (let i = targetCount; i < models.rigs.length; i++) models.rigs[i].root.visible = false;
   const rand = makeRandom(seed);
-  const actors = models.rigs.slice(0, targetCount).map((model, index) => {
+  const identity = index => ({
+    id: `bot-${index+1}`, name: NAMES[index % NAMES.length] + (index >= NAMES.length ? ` ${Math.floor(index / NAMES.length) + 1}` : ''),
+  });
+  const createActor = (model, index) => {
     return {
-      id: `bot-${index+1}`, name: NAMES[index % NAMES.length] + (index >= NAMES.length ? ` ${Math.floor(index / NAMES.length) + 1}` : ''),
+      ...identity(index),
       x: 0, y: 0, z: 0, hp: 0, alive: false, kills: 0, deaths: 0, model,
       style: botStyle(rand, activeDifficulty),
       skull: new THREE.Vector3(), fallAxis: new THREE.Vector3(),
     };
-  });
+  };
+  const actors = models.rigs.slice(0, targetCount).map(createActor);
   const owned = new Set(actors);
   const spawns = map.spawnPoints.filter(p => !map.blocked(p.x, p.z, RADIUS + .07));
   const fallbackSpawns = navigation.main.filter((_, i) => i % Math.max(1, Math.floor(navigation.main.length / 44)) === 0);
@@ -320,7 +324,9 @@ export function createBots({ scene, map, onShot, onKill, onStep, onMeleeHit, onB
   function findSpawn(avoid) {
     if (!startPoints.length) throw new Error('Ember Quay: no wall-safe bot spawn found');
     const avoidance = Array.isArray(avoid) ? avoid : avoid ? [avoid] : [];
-    const others = actors.filter(p => p.alive && !avoidance.some(a => p.id === a.id)).concat(avoidance);
+    // A list is the mode's explicit set of enemies for a far spawn.
+    const others = Array.isArray(avoid) ? avoidance
+      : actors.filter(p => p.alive && !avoidance.some(a => p.id === a.id)).concat(avoidance);
     let best = null, score = -Infinity;
     function consider(p) {
       let nearest = Infinity, second = Infinity, threat;
@@ -430,8 +436,36 @@ export function createBots({ scene, map, onShot, onKill, onStep, onMeleeHit, onB
     for (const a of actors) spawn(a, player);
   }
 
+  // 玩法中途需要更多 AI 时只追加，已在场的角色保持原样。
+  function grow(total) {
+    if (disposed) return;
+    const wanted = normalizeBotCount(total);
+    models.ensure?.(wanted);
+    for (let i = actors.length; i < Math.min(wanted, models.rigs.length); i++) {
+      const a = createActor(models.rigs[i], i);
+      a.model.root.visible = false;
+      actors.push(a);
+      owned.add(a);
+    }
+  }
+
+  // 玩法自己安排出场时，先撤下所有 AI。
+  function clearField() {
+    if (disposed) return;
+    for (const a of actors) {
+      a.alive = false;
+      a.model.root.visible = false;
+      setAimBeam(a, false);
+    }
+  }
+
   function hideCorpse(a, life) {
     if (!disposed && owned.has(a) && !a.alive && a.life === life) a.model.root.visible = false;
+  }
+
+  function equipActor(a, weapon, config) {
+    a.weapon = weapon;
+    a.melee = weapon === 'knife' ? createMeleeState(config) : null;
   }
 
   function spawnActor(a, spec = {}, player = null) {
@@ -443,9 +477,9 @@ export function createBots({ scene, map, onShot, onKill, onStep, onMeleeHit, onB
       pos = { x: a.x, z: a.z, yaw: a.yaw ?? 0 };
     } else if (place === 'far') {
       const avoid = [];
-      if (player?.alive) avoid.push(player);
+      if (player?.alive && !isAlly(spec, player, r)) avoid.push(player);
       for (const other of actors) {
-        if (other !== a && other.alive && (spec.team == null || other.team !== spec.team)) avoid.push(other);
+        if (other !== a && other.alive && !isAlly(spec, other, r)) avoid.push(other);
       }
       pos = r ? findSafeModeSpawn(avoid.length ? avoid : player, player) : findSpawn(avoid.length ? avoid : player);
     } else {
@@ -491,8 +525,6 @@ export function createBots({ scene, map, onShot, onKill, onStep, onMeleeHit, onB
       burst: 0, stuck: 0, respawnIn: 0, deadFor: 0,
       fallX: 0, fallZ: 0, notice: null, stepTravel: 0, life: (a.life ?? 0) + 1,
       kind,
-      weapon: spec.weapon ?? (isMelee ? 'knife' : 'rifle'),
-      melee: isMelee ? createMeleeState(meleeDefaults) : null,
       sniper: kind === 'sniper' ? { aimFor: 0, lockSounded: false } : null,
       heavy: kind === 'heavy' ? { phase: 'fire', timer: profile?.suppressTime ?? 2.5 } : null,
       elite: kind === 'elite' ? { repositionIn: profile?.repositionInterval ?? 8, movingFor: 0 } : null,
@@ -506,6 +538,7 @@ export function createBots({ scene, map, onShot, onKill, onStep, onMeleeHit, onB
         telegraphed: false,
       } : null,
     });
+    equipActor(a, isMelee ? 'knife' : (spec.weapon ?? 'rifle'), meleeDefaults ?? undefined);
     setAimBeam(a, false);
     if ('team' in spec) a.team = spec.team;
     if (Number.isFinite(spec.speedScale)) {
@@ -540,14 +573,10 @@ export function createBots({ scene, map, onShot, onKill, onStep, onMeleeHit, onB
 
   function setActorMelee(a, enabled, config = {}) {
     if (!owned.has(a)) return;
+    equipActor(a, enabled ? 'knife' : (config.weapon ?? 'rifle'), config);
     if (enabled) {
-      a.melee = createMeleeState(config);
       a.burst = 0;
       a.flash = 0;
-      a.weapon = 'knife';
-    } else {
-      a.melee = null;
-      a.weapon = 'rifle';
     }
   }
 
@@ -557,7 +586,7 @@ export function createBots({ scene, map, onShot, onKill, onStep, onMeleeHit, onB
     if (isAlly(a, source, r)) return false;
     if (beforeDamageHandler) {
       const prevTeam = a.team;
-      beforeDamageHandler({ victim: a, attacker: source, weapon, head: Boolean(head), amount, hitPoint });
+      if (beforeDamageHandler({ victim: a, attacker: source, weapon, head: Boolean(head), amount, hitPoint }) === false) return false;
       const rAfter = resolveRules();
       if (!a.alive || a.team !== prevTeam || isAlly(a, source, rAfter)) {
         return true;
@@ -1014,7 +1043,7 @@ export function createBots({ scene, map, onShot, onKill, onStep, onMeleeHit, onB
     const to = from.clone().addScaledVector(dir,contact?.distance ?? limit);
     onShot?.({ x: from.x, y: from.y, z: from.z, target, hit, head: Boolean(contact?.head), damage, from, to, actor: a,
       wall: !contact && world<SHOT_RANGE });
-    if (hit && owned.has(target)) hurt(target,damage,a,contact.head,to,'rifle');
+    if (hit && owned.has(target)) hurt(target,damage,a,contact.head,to,a.weapon ?? 'rifle');
   }
 
   function handleMeleeHit(event) {
@@ -1133,6 +1162,19 @@ export function createBots({ scene, map, onShot, onKill, onStep, onMeleeHit, onB
   }
 
   function setRules(next) {
+    if (activeRules && !next) {
+      // reset() reuses the actors and rigs; normal deathmatch spawns never set these fields.
+      for (const [i, a] of actors.entries()) {
+        setAimBeam(a, false);
+        Object.assign(a, identity(i));
+        for (const key of ['team', 'kind', 'melee', 'sniper', 'heavy', 'elite', 'boss', 'weapon',
+          'maxHp', 'shieldHp', 'maxShieldHp', 'speedScale', 'baseSpeedScale', 'speedTimer', 'damageScale']) {
+          delete a[key];
+        }
+        a.model.root.scale.setScalar(1);
+        a.model.setInfected?.(false);
+      }
+    }
     activeRules = next ?? null;
   }
 
@@ -1150,8 +1192,8 @@ export function createBots({ scene, map, onShot, onKill, onStep, onMeleeHit, onB
 
   reset();
   return {
-    actors, count: targetCount, difficulty: activeDifficulty,
-    update, trace, traceAll, hurt, hideCorpse, reset, findSpawn, dispose,
+    actors, get count() { return actors.length; }, difficulty: activeDifficulty,
+    grow, clearField, update, trace, traceAll, hurt, hideCorpse, reset, findSpawn, dispose,
     spawnActor, setActorSpeed, setActorMelee, setRules, setMeleeHit, setBeforeDamage, setTelegraph, getRules: resolveRules,
     navigation, canSee, flashMeshes: models.flashMeshes,
   };

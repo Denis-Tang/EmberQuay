@@ -620,15 +620,7 @@ async function boot({
         }
         syncHud();
       },
-      ensureBots:needed=>{
-        if(!match)return bots;
-        bots=match.attachBots(ensureBotPool(needed),{
-          onShot:botShot,onKill,onStep:enemyStep,
-          count:needed,difficulty:ui.settings.botDifficulty,
-        });
-        bots?.setMeleeHit?.(botMeleeHit);
-        return bots;
-      },
+      ensureBots:needed=>match?.growBots(needed)??bots,
       onPlayerSpawn:(pos,{fresh,keepWeapon,hp,shield:shieldHp,respawnHere}={})=>{
         if(respawnHere||keepWeapon){
           Object.assign(player,{x:pos.x,y:player.y??0,z:pos.z,yaw:pos.yaw??player.yaw,alive:true,hp:hp??player.hp,invulnerable:false});
@@ -676,6 +668,13 @@ async function boot({
     modeHost?.dispose?.();
     modeHost=null;
     duration=ROUND_SECONDS;player.kills=player.deaths=0;
+    // 上一局的玩法可能加过 AI，回到设置里的人数。
+    if(bots&&!session&&bots.count!==ui.settings.botCount){
+      bots=match.attachBots(ensureBotPool(ui.settings.botCount),{
+        onShot:botShot,onKill,onStep:enemyStep,
+        count:ui.settings.botCount,difficulty:ui.settings.botDifficulty,
+      });
+    }
     if(bots){
       for(const a of bots.actors)a.kills=a.deaths=0;
       fx?.reset();
@@ -2112,12 +2111,13 @@ async function boot({
   }
   function botShot({x,z,target,hit,head=false,damage,from,to,actor,wall}) {
     const path=shotSpatial(player,from,to,map,target===player);
-    if(path.routes?.length!==0)audio.enemyShot(path.distance,path.pan,'rifle',{...path,id:actor.id});
-    if(wall)audio.impact(impactSpatial(player,to,map),'rifle');
+    const gun=modeHost?actor.weapon??'rifle':'rifle';
+    if(path.routes?.length!==0)audio.enemyShot(path.distance,path.pan,gun,{...path,id:actor.id});
+    if(wall)audio.impact(impactSpatial(player,to,map),gun);
     if(path.distance<61&&(path.distance<24||seq%3===0))fx.tracer(from,to,false);
     if(!hit||target!==player||!player.alive||player.invulnerable)return;
     if(modeHost){
-      const result=modeHost.applyPlayerDamage({amount:damage,attacker:actor,weapon:'rifle',head:Boolean(head),distance:path.distance,playerSpeed:Math.hypot(moveX,moveZ)});
+      const result=modeHost.applyPlayerDamage({amount:damage,attacker:actor,weapon:gun,head:Boolean(head),distance:path.distance,playerSpeed:Math.hypot(moveX,moveZ)});
       if(!result.damaged)return;
       audio.hurt(path.pan);
       if(result.rescued||result.converted){syncHud();return;}

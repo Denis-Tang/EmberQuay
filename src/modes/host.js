@@ -66,6 +66,7 @@ export function createModeHost({
   let playerRescuedInDown = false;
   let lastResult = null;
   let storyCounter = 0;
+  let previousPrimary = null;
 
   let prevNoCooldown = false;
   let freeSniperShotReady = false;
@@ -74,7 +75,7 @@ export function createModeHost({
   let primaryEmptied = false;
   let relayShot = null;
 
-  const resolveRules = () => (runtime ? runtime.rules() : null);
+  const resolveRules = () => (runtime && !disposed ? runtime.rules() : null);
   const playerRules = () => resolveRules()?.player ?? null;
 
   function isAlly(a, b) {
@@ -183,15 +184,13 @@ export function createModeHost({
 
   function fillWeapon(stored, kind, what, rounds) {
     const def = LAN_WEAPONS[kind];
-    if (!def || !stored?.[kind]) return;
+    const slot = stored?.[kind];
+    if (!def || !slot) return;
     const cap = effectiveCapacity(kind);
-    const slot = stored[kind];
-    if (what === 'mag') {
+    if (what === 'mag' || what === 'all') {
       slot.ammo = rounds == null ? cap : Math.min(cap, slot.ammo + rounds);
-    } else if (what === 'reserve') {
-      slot.reserve = rounds == null ? def.spare : slot.reserve + rounds;
-    } else if (what === 'all') {
-      slot.ammo = rounds == null ? cap : Math.min(cap, slot.ammo + rounds);
+    }
+    if (what === 'reserve' || what === 'all') {
       slot.reserve = rounds == null ? def.spare : slot.reserve + rounds;
     }
   }
@@ -208,9 +207,9 @@ export function createModeHost({
   function applySpawnItem(item, { reserveBoss = false } = {}) {
     const player = getPlayer?.();
     if (item.id === 'player' && player) {
-      const pos = pickPlace(item.place, player);
       player.kind = item.kind;
       player.team = item.team ?? null;
+      const pos = pickPlace(item.place, player);
       player.maxHp = item.hp;
       player.hp = item.hp;
       player.baseShieldMax = item.shield ?? 0;
@@ -233,6 +232,7 @@ export function createModeHost({
       const targetWeapon = item.weapon ?? (meleeOnly ? 'knife' : null);
       if (targetWeapon) {
         const ws = getWeaponState();
+        previousPrimary ??= ws.primary;
         if (ws.stored && targetWeapon !== 'knife') {
           fillWeapon(ws.stored, targetWeapon, 'all', undefined);
         }
@@ -354,6 +354,7 @@ export function createModeHost({
       case 'loadout': {
         if (cmd.id === 'player' && player) {
           const ws = getWeaponState();
+          previousPrimary ??= ws.primary;
           player.lockedPrimary = cmd.lock;
           player.lockedGun = cmd.lock ? cmd.weapon : null;
           player.meleeOnly = cmd.lock && cmd.weapon === 'knife';
@@ -376,14 +377,13 @@ export function createModeHost({
         }
         const bot = findActor(cmd.id);
         if (bot) {
-          bot.weapon = cmd.weapon;
-          bots?.setActorMelee?.(bot, cmd.weapon === 'knife');
+          bots?.setActorMelee?.(bot, cmd.weapon === 'knife', { weapon: cmd.weapon });
         }
         break;
       }
 
       case 'refill': {
-        if (cmd.id !== 'player') break;
+        if (cmd.id !== 'player') break; // AI 弹药无限
         const ws = getWeaponState();
         const stored = ws.stored;
         if (!stored) break;
@@ -480,6 +480,7 @@ export function createModeHost({
               loadingMap = false;
               syncBotHooks();
               if (runtime && !runtime.finished) {
+                clearField();
                 dispatchWithSync({ type: 'mapReady' });
               }
             },
@@ -509,6 +510,7 @@ export function createModeHost({
       }
 
       case 'finish': {
+        loadToken++;
         lastResult = cmd.result;
         offerPending = null;
         loadingMap = false;
@@ -544,9 +546,9 @@ export function createModeHost({
   });
 
   function dispatchWithSync(event, { rearmNoCooldown = false } = {}) {
-    if (disposed) return [];
+    if (disposed || runtime.finished) return [];
     const emitted = runtime.dispatch(event);
-    syncNoCooldown({ rearm: rearmNoCooldown });
+    if (!runtime.finished) syncNoCooldown({ rearm: rearmNoCooldown });
     return emitted;
   }
 
@@ -556,14 +558,14 @@ export function createModeHost({
     bots.setRules?.(() => runtime.rules());
     bots.setBeforeDamage?.(({ victim, attacker, weapon }) => {
       reportHit({ victim, attacker, weapon });
+      return !runtime.finished;
     });
     if (typeof onTelegraph === 'function') {
       bots.setTelegraph?.(onTelegraph);
     }
   }
 
-  function start() {
-    if (disposed) return;
+  function resetPlayerRules() {
     const player = getPlayer?.();
     if (player) {
       player.team = null;
@@ -582,10 +584,21 @@ export function createModeHost({
       player.meleeOnly = false;
     }
     resetCombatTracking();
+  }
+
+  // 复活由玩法安排时，出场也由玩法安排：引擎预先放好的 AI 要先撤下。
+  function clearField() {
+    if (runtime.rules()?.autoRespawn === false) getBots?.()?.clearField?.();
+  }
+
+  function start() {
+    if (disposed || runtime.finished) return;
+    resetPlayerRules();
     lastResult = null;
     offerPending = null;
     loadingMap = false;
     syncBotHooks();
+    clearField();
     dispatchWithSync({ type: 'start' });
     syncBotHooks();
   }
@@ -676,7 +689,8 @@ export function createModeHost({
       braced: Boolean((victim?.crouch ?? 0) > 0 && victimSpeed < 0.15),
     };
     const modeScale = runtime.damage(shot);
-    const atkScale = attacker?.damageScale ?? 1;
+    // Bot shots and melee contacts already include the attacker's multiplier.
+    const atkScale = attackerIsPlayer ? (attacker.damageScale ?? 1) : 1;
     const takenScale = victimIsPlayer ? (playerRules()?.damageTaken ?? 1) : 1;
     return Math.max(0, baseDamage * atkScale * modeScale * takenScale);
   }
@@ -695,7 +709,7 @@ export function createModeHost({
     playerSpeed = 0,
   }) {
     const player = getPlayer?.();
-    if (disposed || !player || !player.alive || player.invulnerable) {
+    if (disposed || runtime.finished || !player || !player.alive || player.invulnerable) {
       return { damaged: false, converted: false, downed: false, rescued: false, damage: 0 };
     }
     if (isAlly(player, attacker)) {
@@ -722,7 +736,7 @@ export function createModeHost({
       weapon,
     });
 
-    if (!player.alive || player.team !== prevTeam || isAlly(player, attacker)) {
+    if (runtime.finished || !player.alive || player.team !== prevTeam || isAlly(player, attacker)) {
       return {
         damaged: true,
         converted: player.team !== prevTeam,
@@ -789,11 +803,11 @@ export function createModeHost({
       killer: killerId,
       weapon,
       head: Boolean(head),
-    }, { rearmNoCooldown: killerId === 'player' && weapon === 'sniper' });
+    }, { rearmNoCooldown: killerId === 'player' && weapon === 'sniper' && head });
   }
 
   function choose(event) {
-    if (disposed) return [];
+    if (disposed || runtime.finished) return [];
     offerPending = null;
     onClearOffer();
     return dispatchWithSync(event);
@@ -831,6 +845,10 @@ export function createModeHost({
   function dispose() {
     if (disposed) return;
     disposed = true;
+    resetPlayerRules();
+    if (previousPrimary && getWeaponState().primary !== previousPrimary) {
+      applyWeaponState({ primary: previousPrimary });
+    }
     loadToken++;
     offerPending = null;
     loadingMap = false;

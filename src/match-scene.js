@@ -226,6 +226,12 @@ export async function createMatchScene(district, {renderReference, effectsRoot, 
     rows=[player,...bots.actors].map(a=>({name:a.name,isPlayer:a===player,kills:0,deaths:0}));
     return bots;
   }
+  function growBots(count){
+    if(!bots)return null;
+    bots.grow(count);
+    for(let i=rows.length-1;i<bots.actors.length;i++)rows.push({name:bots.actors[i].name,isPlayer:false,kills:0,deaths:0});
+    return bots;
+  }
   function detachBots(){
     if(!bots)return;
     bots.dispose();
@@ -246,6 +252,6 @@ export async function createMatchScene(district, {renderReference, effectsRoot, 
     scene,camera,sun,landscape,map,defaultSpawn,shots,streetMirror,ao,highComposite,player,radar,
     get bots(){return bots;},
     get rows(){return rows;},
-    attachBots,detachBots,dispose,
+    attachBots,growBots,detachBots,dispose,
   };
 }

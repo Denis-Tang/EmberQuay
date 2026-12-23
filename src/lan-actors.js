@@ -65,6 +65,9 @@ export function createLanActors(scene, kit = createBotModelKit()) {
   }
 
   // Desktop rooms warm before the first snapshot. Reuse parked rigs across maps.
+  function attach(world) {
+    scene = world;
+  }
   function detach() {
     for (const [id, actor] of byId) remove(id, actor);
     hiddenDeaths.clear();
@@ -176,7 +179,7 @@ export function createLanActors(scene, kit = createBotModelKit()) {
     actors=next;
   }
 
-  return { prime, detach, update, hideCorpse, flashMeshes:kit.flashMeshes, get actors(){return actors;}, muzzle(id,out){
+  return { prime, attach, detach, update, hideCorpse, flashMeshes:kit.flashMeshes, get actors(){return actors;}, muzzle(id,out){
     const actor=byId.get(id);
     if(actor?.alive && actor.weapon!=='knife' && actor.model.root.visible) return actor.model.visualMuzzle.getWorldPosition(out);
   } };

@@ -167,3 +167,38 @@ test('LAN pause selection does not replace server ammo; leaving the match discar
   game.beginEntry('new');
   assert.deepEqual(entry, [[2, 15], 'playing'], 'the first visible HUD must already reflect the current frame');
 });
+
+test('returnToSoloInPlace invalidates LAN prewarm state so returning to LAN never reuses detached roomActors', async () => {
+  const fnStart = main.indexOf('  async function returnToSoloInPlace(');
+  const fnSrc = block(fnStart);
+  let detached = false;
+  const ctx = {
+    clearLanStartTimer: noop, cancelEntry: noop, clearKillFinishers: noop,
+    document: { pointerLockElement: null, documentElement: { dataset: {} } },
+    surface: {}, stopVideo: noop, disposeActiveSession: noop,
+    desktop: null, activeCache: { tag: 1 }, lanShotTimeline: { reset: noop },
+    lanShots: {}, predictor: {}, lanFrame: {}, lanSelf: {},
+    lanPeers: [1], lanRenderedPeers: [1], lanPendingShots: [1],
+    lanNames: new Map([['a', 'b']]), lanCorrection: { set: noop },
+    lanView: {}, lanSampleMode: 'interp', lanPoseStep: 1, lanStepTime: 1,
+    primary: 'rifle', lanWeapon: 'sniper', lanEquipFromScope: true,
+    prewarmedDistrict: 'cyber', lanActorsWarmed: 'cyber', lanActorsWarmedCount: 6,
+    prewarmedLayout: { layoutVersion: 'v1' }, prewarmToken: 4,
+    remote: { detach() { detached = true; } },
+    lobbyMode: 'lan', lanTab: 'host', mode: 'playing',
+    match: { attachBots: () => ({ actors: [] }) }, bots: null, renderer: {}, desktopGuestPending: null,
+    ensureBotPool: () => ({}), ui: { settings: { botCount: 6, botDifficulty: 'standard' }, clearOnboarding: noop, clearUndoBanner: noop, setLobbyState: noop, screen: noop },
+    botShot: noop, onKill: noop, enemyStep: noop, fx: { reset: noop },
+    resetRound: noop, sun: { shadow: {} }, ready: false,
+    lanStatus: { hosting: false }, nics: [],
+  };
+  runInNewContext('"use strict";\n' + fnSrc, ctx);
+  await ctx.returnToSoloInPlace({ closeLan: false });
+  assert.equal(detached, true);
+  assert.equal(ctx.remote, null);
+  assert.equal(ctx.prewarmedDistrict, null);
+  assert.equal(ctx.lanActorsWarmed, null);
+  assert.equal(ctx.lanActorsWarmedCount, 0);
+  assert.equal(ctx.prewarmedLayout, null);
+  assert.equal(ctx.prewarmToken, 5);
+});

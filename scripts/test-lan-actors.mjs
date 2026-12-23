@@ -208,4 +208,8 @@ test('LAN models use the selected archetype, keep the seat dye and reuse warmed 
   assert.equal(remote.prime([self,a,b],self.id,next),pool);
   pool.removeFromParent();
   update(picked,['luminous','luminous']);
+  remote.detach();
+  remote.attach(next);
+  update(picked,['luminous','luminous']);
+  assert.ok(remote.actors.every(actor => actor.model.root.parent === next));
 });

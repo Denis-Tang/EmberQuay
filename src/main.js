@@ -648,7 +648,10 @@ async function boot({
     sessionUnsubStatus?.();sessionUnsubStatus=null;
   }
 
+  let hostSessionPending=null, hostSessionToken=0;
   function disposeActiveSession(){
+    hostSessionToken++;
+    hostSessionPending=null;
     detachSessionListeners();
     clearKillFinishers();
     if(stream){stream.dispose();stream=null;}
@@ -675,21 +678,33 @@ async function boot({
   async function ensureHostSession(){
     if(!desktop?.lan)return null;
     if(session&&session.view?.host&&session.connected)return session;
+    if(hostSessionPending)return hostSessionPending;
     disposeActiveSession();
-    try{
-      const next=await openDesktopRoomSession({
-        owner:desktop.lan,
-        map:district,
-        primary,
-        botCount:ui.settings.botCount,
-        botDifficulty:ui.settings.botDifficulty,
-      });
-      attachUnifiedSession(next);
-      return next;
-    }catch(err){
-      ui.setLobbyState({lanError:cleanDesktopError(err)});
-      return null;
-    }
+    const token=++hostSessionToken;
+    const pendingSession=(async()=>{
+      try{
+        const next=await openDesktopRoomSession({
+          owner:desktop.lan,
+          map:district,
+          primary,
+          botCount:ui.settings.botCount,
+          botDifficulty:ui.settings.botDifficulty,
+        });
+        if(token!==hostSessionToken){
+          next.dispose();
+          return null;
+        }
+        attachUnifiedSession(next);
+        return next;
+      }catch(err){
+        if(token===hostSessionToken)ui.setLobbyState({lanError:cleanDesktopError(err)});
+        return null;
+      }finally{
+        if(hostSessionPending===pendingSession)hostSessionPending=null;
+      }
+    })();
+    hostSessionPending=pendingSession;
+    return pendingSession;
   }
 
   function handleBotConfig({botCount,botDifficulty}){
@@ -785,6 +800,11 @@ async function boot({
     lanNames.clear();lanCorrection.set(0,0,0);
     lanView=lanSampleMode=undefined;lanPoseStep=lanStepTime=0;
     lanWeapon=primary;lanEquipFromScope=false;
+    prewarmedDistrict=null;
+    lanActorsWarmed=null;
+    lanActorsWarmedCount=0;
+    prewarmedLayout=null;
+    ++prewarmToken;
     remote?.detach();remote=null;
     lobbyMode='solo';
     lanTab='host';
@@ -1272,8 +1292,10 @@ async function boot({
       if(fastReuse){
         const keepLock=pending==='lan-start';
         stopRoomMatch({keepLock,showLoadingPanel:!keepLock});
+        if(bots){match.detachBots();bots=null;}
         roomActors??=createLanActors(scene);
         remote=roomActors;
+        remote.attach(scene);
         cache.predictor=createLanPredictor(prewarmedLayout);
         predictor=cache.predictor;
         lanShots=createShots();

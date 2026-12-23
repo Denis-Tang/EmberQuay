@@ -15,43 +15,26 @@ function safeStorage(storage) {
   }
 }
 
-export function modeSaveKey(modeId) {
-  return `ember-quay.mode-save.${modeId}`;
-}
-
-export function loadModeSave(modeId, storage) {
-  const store = safeStorage(storage);
-  if (!store || !modeId) return null;
-  try {
-    const raw = store.getItem(modeSaveKey(modeId));
-    return raw ? JSON.parse(raw) : null;
-  } catch {
-    return null;
+export function resolveModeSeed(query = null, random = Math.random) {
+  let raw = null;
+  if (query && typeof query.get === 'function') raw = query.get('seed');
+  else if (query && typeof query === 'object' && 'seed' in query) raw = query.seed;
+  if (raw !== null && raw !== undefined && String(raw).trim() !== '') {
+    const parsed = Number(raw);
+    if (Number.isFinite(parsed)) return Math.trunc(parsed);
   }
-}
-
-export function writeModeSave(modeId, state, storage) {
-  const store = safeStorage(storage);
-  if (!store || !modeId) return false;
-  try {
-    store.setItem(modeSaveKey(modeId), JSON.stringify(state));
-    return true;
-  } catch {
-    return false;
+  if (typeof globalThis.crypto?.getRandomValues === 'function') {
+    const buf = new Uint32Array(1);
+    globalThis.crypto.getRandomValues(buf);
+    return (buf[0] & 0x7fffffff) || 1;
   }
-}
-
-export function clearModeSave(modeId, storage) {
-  const store = safeStorage(storage);
-  if (!store || !modeId) return;
-  try {
-    store.removeItem(modeSaveKey(modeId));
-  } catch { /* Ignore storage errors. */ }
+  return Math.floor(random() * 0x7fffffff) + 1;
 }
 
 export function createModeHost({
   mode,
   options = {},
+  query = null,
   getPlayer,
   getBots,
   getDefaultSpawn = () => ({ x: 0, z: 0, yaw: 0 }),
@@ -64,15 +47,24 @@ export function createModeHost({
   onOffer = () => {},
   onClearOffer = () => {},
   onLoadMap = async () => {},
+  onLoadMapError = () => {},
   onFinish = () => {},
   storage,
 } = {}) {
+  const store = safeStorage(storage);
+  const persist = mode?.persist && typeof mode.persist === 'object' ? mode.persist : null;
+
   let runtime = null;
+  let disposed = false;
+  let loadToken = 0;
   let offerPending = null;
   let loadingMap = false;
   let handlingPlayerDown = false;
   let playerRescuedInDown = false;
   let lastResult = null;
+
+  let prevNoCooldown = false;
+  let freeSniperShotReady = false;
 
   const hitStreak = { rifle: 0, sniper: 0, pistol: 0, knife: 0 };
   let primaryEmptied = false;
@@ -133,6 +125,17 @@ export function createModeHost({
     return Number.isFinite(value) && value > 0 ? Math.floor(value) : 0;
   }
 
+  function syncNoCooldown({ rearm = false } = {}) {
+    const cur = Boolean(playerRules()?.noCooldown);
+    if ((!prevNoCooldown && cur) || (rearm && cur)) {
+      freeSniperShotReady = true;
+      applyWeaponState({ sniperCooldown: 0 });
+    } else if (!cur) {
+      freeSniperShotReady = false;
+    }
+    prevNoCooldown = cur;
+  }
+
   function resetCombatTracking() {
     hitStreak.rifle = 0;
     hitStreak.sniper = 0;
@@ -140,6 +143,8 @@ export function createModeHost({
     hitStreak.knife = 0;
     primaryEmptied = false;
     relayShot = null;
+    prevNoCooldown = false;
+    freeSniperShotReady = false;
   }
 
   function findActor(id) {
@@ -240,6 +245,7 @@ export function createModeHost({
     let bot = bots.actors.find((a) => a.id === item.id) ?? bots.actors.find((a) => !a.alive);
     if (!bot && typeof ensureBots === 'function') {
       bots = ensureBots(bots.actors.length + 1);
+      syncBotHooks();
       bot = bots?.actors?.find((a) => a.id === item.id) ?? bots?.actors?.find((a) => !a.alive);
     }
     if (!bot) return;
@@ -248,6 +254,7 @@ export function createModeHost({
   }
 
   function handleCommand(cmd) {
+    if (disposed) return;
     const player = getPlayer?.();
     const bots = getBots?.();
 
@@ -450,12 +457,26 @@ export function createModeHost({
 
       case 'loadMap': {
         loadingMap = true;
-        Promise.resolve(onLoadMap(cmd.district)).then(() => {
-          loadingMap = false;
-          if (runtime && !runtime.finished) {
-            runtime.dispatch({ type: 'mapReady' });
-          }
-        });
+        const token = ++loadToken;
+        Promise.resolve()
+          .then(() => onLoadMap(cmd.district))
+          .then(
+            () => {
+              if (disposed || token !== loadToken) return;
+              loadingMap = false;
+              syncBotHooks();
+              if (runtime && !runtime.finished) {
+                dispatchWithSync({ type: 'mapReady' });
+              }
+            },
+            (error) => {
+              if (disposed || token !== loadToken) return;
+              loadingMap = false;
+              offerPending = null;
+              onClearOffer();
+              onLoadMapError?.(error, cmd.district);
+            },
+          );
         break;
       }
 
@@ -469,29 +490,54 @@ export function createModeHost({
         offerPending = null;
         loadingMap = false;
         onClearOffer();
-        clearModeSave(mode.id, storage);
         onFinish(cmd.result);
         break;
       }
     }
   }
 
+  const createOptions = { ...options };
+  if (persist && typeof persist.options === 'function') {
+    try {
+      const runOptions = persist.options(store, query);
+      if (runOptions !== undefined) createOptions.run = runOptions;
+    } catch { /* Storage failures must not prevent starting a match. */ }
+  }
+
   runtime = createRuntime({
     mode,
-    options,
+    options: createOptions,
     host: handleCommand,
-    onSave: (state) => {
-      writeModeSave(mode.id, state, storage);
-    },
+    onSave: persist && typeof persist.save === 'function'
+      ? (state) => {
+          try { persist.save(store, state); } catch { /* Ignore storage errors. */ }
+        }
+      : null,
+    onSettle: persist && typeof persist.settle === 'function'
+      ? (state, result) => {
+          try { persist.settle(store, state, result); } catch { /* Ignore storage errors. */ }
+        }
+      : null,
   });
 
-  function syncBotRules() {
+  function dispatchWithSync(event, { rearmNoCooldown = false } = {}) {
+    if (disposed) return [];
+    const emitted = runtime.dispatch(event);
+    syncNoCooldown({ rearm: rearmNoCooldown });
+    return emitted;
+  }
+
+  function syncBotHooks() {
     const bots = getBots?.();
-    if (!bots?.setRules) return;
-    bots.setRules(() => runtime.rules());
+    if (!bots) return;
+    bots.setRules?.(() => runtime.rules());
+    bots.setBeforeDamage?.(({ victim, attacker, weapon }) => {
+      reportHit({ victim, attacker, weapon });
+    });
   }
 
   function start() {
+    if (disposed) return;
     const player = getPlayer?.();
     if (player) {
       player.team = null;
@@ -513,9 +559,9 @@ export function createModeHost({
     lastResult = null;
     offerPending = null;
     loadingMap = false;
-    syncBotRules();
-    runtime.dispatch({ type: 'start' });
-    syncBotRules();
+    syncBotHooks();
+    dispatchWithSync({ type: 'start' });
+    syncBotHooks();
   }
 
   function canEquip(nextWeapon) {
@@ -554,6 +600,9 @@ export function createModeHost({
     const round = weapon === 'knife' ? 0 : Math.max(1, cap - ammoBefore + 1);
     const freeAmmo = Boolean(playerRules()?.freeAmmo);
     const left = weapon === 'knife' ? 0 : (freeAmmo ? ammoBefore : Math.max(0, ammoBefore - 1));
+    if (weapon === 'sniper' && freeSniperShotReady) {
+      freeSniperShotReady = false;
+    }
     if (weapon === 'pistol' && relayShot !== null) {
       relayShot += 1;
     }
@@ -620,11 +669,11 @@ export function createModeHost({
     playerSpeed = 0,
   }) {
     const player = getPlayer?.();
-    if (!player || !player.alive || player.invulnerable) {
-      return { damaged: false, downed: false, rescued: false, damage: 0 };
+    if (disposed || !player || !player.alive || player.invulnerable) {
+      return { damaged: false, converted: false, downed: false, rescued: false, damage: 0 };
     }
     if (isAlly(player, attacker)) {
-      return { damaged: false, downed: false, rescued: false, damage: 0 };
+      return { damaged: false, converted: false, downed: false, rescued: false, damage: 0 };
     }
     const damage = computeDamage({
       attacker,
@@ -636,7 +685,25 @@ export function createModeHost({
       victimSpeed: playerSpeed,
     });
     if (!(damage > 0)) {
-      return { damaged: false, downed: false, rescued: false, damage: 0 };
+      return { damaged: false, converted: false, downed: false, rescued: false, damage: 0 };
+    }
+
+    const prevTeam = player.team;
+    dispatchWithSync({
+      type: 'hit',
+      victim: 'player',
+      attacker: attacker?.id ?? null,
+      weapon,
+    });
+
+    if (!player.alive || player.team !== prevTeam || isAlly(player, attacker)) {
+      return {
+        damaged: true,
+        converted: player.team !== prevTeam,
+        downed: false,
+        rescued: false,
+        damage: 0,
+      };
     }
 
     let remaining = damage;
@@ -653,21 +720,14 @@ export function createModeHost({
     player.shieldDelayLeft = playerShieldDelay();
     player.hp = Math.max(0, player.hp - remaining);
 
-    runtime.dispatch({
-      type: 'hit',
-      victim: 'player',
-      attacker: attacker?.id ?? null,
-      weapon,
-    });
-
     if (player.hp > 0) {
-      return { damaged: true, downed: false, rescued: false, damage };
+      return { damaged: true, converted: false, downed: false, rescued: false, damage };
     }
 
     handlingPlayerDown = true;
     playerRescuedInDown = false;
     try {
-      runtime.dispatch({
+      dispatchWithSync({
         type: 'down',
         victim: 'player',
         killer: attacker?.id ?? null,
@@ -679,14 +739,14 @@ export function createModeHost({
     }
 
     if (playerRescuedInDown || (player.alive && player.hp > 0)) {
-      return { damaged: true, downed: false, rescued: true, damage };
+      return { damaged: true, converted: false, downed: false, rescued: true, damage };
     }
-    return { damaged: true, downed: true, rescued: false, damage, finished: runtime.finished };
+    return { damaged: true, converted: false, downed: true, rescued: false, damage, finished: runtime.finished };
   }
 
   function reportHit({ victim, attacker, weapon }) {
-    if (!victim) return;
-    runtime.dispatch({
+    if (disposed || !victim) return;
+    dispatchWithSync({
       type: 'hit',
       victim: typeof victim === 'string' ? victim : victim.id,
       attacker: typeof attacker === 'string' ? attacker : (attacker?.id ?? null),
@@ -695,24 +755,26 @@ export function createModeHost({
   }
 
   function reportDown({ victim, killer, weapon, head = false }) {
-    if (!victim) return;
-    runtime.dispatch({
+    if (disposed || !victim) return;
+    const killerId = typeof killer === 'string' ? killer : (killer?.id ?? null);
+    dispatchWithSync({
       type: 'down',
       victim: typeof victim === 'string' ? victim : victim.id,
-      killer: typeof killer === 'string' ? killer : (killer?.id ?? null),
+      killer: killerId,
       weapon,
       head: Boolean(head),
-    });
+    }, { rearmNoCooldown: killerId === 'player' && weapon === 'sniper' });
   }
 
   function choose(event) {
+    if (disposed) return [];
     offerPending = null;
     onClearOffer();
-    return runtime.dispatch(event);
+    return dispatchWithSync(event);
   }
 
   function tick(dt) {
-    if (offerPending || loadingMap || runtime.finished) return;
+    if (disposed || offerPending || loadingMap || runtime.finished) return;
     const player = getPlayer?.();
     if (player && dt > 0) {
       if (player.speedTimer > 0) {
@@ -737,23 +799,39 @@ export function createModeHost({
         }
       }
     }
-    runtime.dispatch({ type: 'tick', dt });
+    dispatchWithSync({ type: 'tick', dt });
+  }
+
+  function dispose() {
+    if (disposed) return;
+    disposed = true;
+    loadToken++;
+    offerPending = null;
+    loadingMap = false;
+    onClearOffer();
+    const bots = getBots?.();
+    bots?.setBeforeDamage?.(null);
+    bots?.setRules?.(null);
   }
 
   return {
     get runtime() { return runtime; },
     get state() { return runtime.state; },
     get finished() { return runtime.finished; },
+    get disposed() { return disposed; },
     get pausedByMode() { return Boolean(offerPending || loadingMap); },
     get offerPending() { return offerPending; },
     get loadingMap() { return loadingMap; },
     get result() { return lastResult; },
+    get freeSniperShotReady() { return freeSniperShotReady; },
     rules: resolveRules,
     hud: () => runtime.hud(),
     playerRules,
     start,
     tick,
     choose,
+    dispose,
+    syncBotHooks,
     reportHit,
     reportDown,
     applyPlayerDamage,
@@ -773,8 +851,8 @@ export function createModeHost({
     pierceCount,
     isFreeAmmo: () => Boolean(playerRules()?.freeAmmo),
     isInfiniteReserve: () => Boolean(playerRules()?.infiniteReserve),
-    isNoCooldown: () => Boolean(playerRules()?.noCooldown),
+    isNoCooldown: () => Boolean(freeSniperShotReady),
     isAlly,
-    dispatch: (event) => runtime.dispatch(event),
+    dispatch: (event) => dispatchWithSync(event),
   };
 }

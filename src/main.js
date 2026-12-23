@@ -32,9 +32,10 @@ import {CROSSHAIR_HIT_SECONDS,crosshairMode,crosshairTone,hasVisibleEnemy} from 
 import {connectLanSession,openDesktopRoomSession} from './room-state.js';
 import {cleanDesktopError} from './desktop-bridge.js';
 import {displayActorName,isEnglish,onLocaleChange,syncDesktopLocale,t} from './i18n.js';
-import {DEFAULT_MODE_ID,hasMode,loadMode} from './modes/registry.js';
-import {createModeHost,loadModeSave} from './modes/host.js';
-import {createModeHud} from './modes/hud.js';
+import {DEFAULT_MODE_ID,MODE_IDS,getLoadedMode,hasMode,loadMode,preloadModes} from './modes/registry.js';
+import {createModeHost,resolveModeSeed} from './modes/host.js';
+import {buildModeResultView,createModeHud} from './modes/hud.js';
+import {modeText} from './modes/strings.js';
 import './style.css';
 
 const ROUND_SECONDS=300, WIN_SCORE=30, RESPAWN_SECONDS=2.18, DEATH_FALL_SECONDS=1;
@@ -81,8 +82,8 @@ async function boot({
 }={}) {
   const desktop=window.emberDesktop??null;
   const bootRoom=session?.room;
-  const activeMode=!session&&!guestMode?await loadMode(selectedModeId):null;
-  let modeHost=null, modeHud=null, usedPointerLock=false;
+  let activeMode=!session&&!guestMode?await loadMode(selectedModeId):null;
+  let modeHost=null, modeHud=null, usedPointerLock=false, allowPointerLock=!directModeLaunch, modeLoadToken=0, modeSelecting=false;
   let guestCameras, videoUnavailable=false;
   const verifyMode=!session&&!guestMode&&import.meta.env.DEV&&query.has('verify');
   const renderReference=verifyMode&&query.has('render-reference');
@@ -124,8 +125,10 @@ async function boot({
     capabilities,
     desktopUpdate:desktop?.update,
     initialPrimary:primary,
+    modes:MODE_IDS,
     onDistrict:handleDistrictSelect,
     onModeChange:handleModeChange,
+    onModeSelect:handleModeSelect,
     onLanTabChange:handleLanTabChange,
     onLanOpenInvite:handleLanOpenInvite,
     onLanCloseInvite:handleLanCloseInvite,
@@ -156,7 +159,7 @@ async function boot({
     onScopeFire:lanProbeMode?()=>lanProbe.scopeFired():undefined,
     onQuality:value=>changeQuality(value),
     onVolume:value=>audio.setVolume(value),
-    onResult:won=>audio.round(won?'win':'end'),
+    onResult:won=>audio.round((modeHost&&activeMode&&!activeMode.useLegacyHud&&modeHost.result?modeHost.result.winner==='player':won)?'win':'end'),
     onReady:()=>audio.ui('confirm'),
     onStyles:next=>applyStyles(next),
   });
@@ -164,17 +167,22 @@ async function boot({
   if(hostParity)ui.setLobbyState({mode:'lan',lanTab:'host',hostParity:true});
   if(bootNotice)ui.toast(bootNotice,{tone:'w',ms:4800});
   if(desktop)syncDesktopLocale();
+  function ensureModeHud() {
+    if(!modeHud){
+      modeHud=createModeHud(root.querySelector('.eq-ui')??root,{
+        onChoose:event=>{
+          modeHost?.choose(event);
+          syncModeHud();
+          if(mode==='playing'&&usedPointerLock&&allowPointerLock&&!modeHost?.pausedByMode&&surface.requestPointerLock){
+            requestGameLock();
+          }
+        },
+      });
+    }
+    return modeHud;
+  }
   if(activeMode){
-    modeHud=createModeHud(root.querySelector('.eq-ui')??root,{
-      onChoose:event=>{
-        modeHost?.choose(event);
-        syncModeHud();
-        if(mode==='playing'&&usedPointerLock&&!modeHost?.pausedByMode&&!directModeLaunch&&surface.requestPointerLock){
-          requestGameLock();
-        }
-      },
-    });
-    modeHud.setEnabled(!activeMode.useLegacyHud);
+    ensureModeHud().setEnabled(!activeMode.useLegacyHud);
   }
 
   let stream=session?.video ? receiveView(session,localFallback,ui.styles) : null;
@@ -457,6 +465,51 @@ async function boot({
     xKick=yKick=aimWobble=0;
     shield=fresh?1.25:1.55;grounded=true;killStreak=0;ui.resetKillBadge?.();
   }
+  function activateSelectedMode(nextMode) {
+    activeMode=nextMode;
+    allowPointerLock=true;
+    modeLoadToken++;
+    modeHost?.dispose?.();
+    modeHost=null;
+    const hudApi=ensureModeHud();
+    hudApi.clearOffer();
+    hudApi.setEnabled(!activeMode.useLegacyHud);
+    hudApi.setVisible(false);
+    startInput('new');
+  }
+  function handleModeSelect(id) {
+    if(session||guestMode||!ready||!match||modeSelecting||pending||mode==='playing')return false;
+    if(!hasMode(id)){
+      ui.screen('start',{message:modeText('mode.loadModeFailed')});
+      return false;
+    }
+    const cached=getLoadedMode(id);
+    if(cached){
+      activateSelectedMode(cached);
+      return true;
+    }
+    modeSelecting=true;
+    const token=++modeLoadToken;
+    return loadMode(id).then(next=>{
+      modeSelecting=false;
+      if(token!==modeLoadToken||session||guestMode||pending||mode==='playing')return false;
+      activateSelectedMode(next);
+      return true;
+    },error=>{
+      console.error(error);
+      modeSelecting=false;
+      if(token!==modeLoadToken)return false;
+      modeHost?.dispose?.();
+      modeHost=null;
+      modeHud?.clearOffer?.();
+      modeHud?.setVisible?.(false);
+      mode='start';
+      inputsOff();
+      if(document.pointerLockElement===surface)document.exitPointerLock();
+      ui.screen('start',{message:modeText('mode.loadModeFailed')});
+      return false;
+    });
+  }
   function syncModeHud() {
     if(!modeHud)return;
     const active=!session&&Boolean(activeMode&&!activeMode.useLegacyHud&&modeHost);
@@ -468,7 +521,8 @@ async function boot({
     modeHud.render(modeHost.hud());
   }
   async function loadModeDistrict(nextDistrict) {
-    if(!isDistrict(nextDistrict))return;
+    if(!isDistrict(nextDistrict))throw new Error(`Invalid district: ${nextDistrict}`);
+    const token=++modeLoadToken;
     if(nextDistrict===district&&match){
       bots?.reset?.(player);
       bots?.setMeleeHit?.(botMeleeHit);
@@ -477,13 +531,17 @@ async function boot({
     const prevMode=mode;
     inputsOff();
     await unmountMatch();
+    if(token!==modeLoadToken)return;
     district=nextDistrict;
     ui.setDistrict(district);
     updateDocumentTitle();
     await mountMatch({withBots:true});
+    if(token!==modeLoadToken)return;
     changeQuality(ui.quality);
     if(materialReady)await materialReady;
+    if(token!==modeLoadToken)return;
     await warmScene?.request();
+    if(token!==modeLoadToken)return;
     spawn(match.defaultSpawn,false);
     bots?.setMeleeHit?.(botMeleeHit);
     mode=prevMode;
@@ -491,15 +549,13 @@ async function boot({
     document.documentElement.dataset.emberReady='1';
     then=performance.now();
   }
-  function createSoloModeHost({useSaved=false}={}) {
+  function createSoloModeHost() {
     if(!activeMode||session||guestMode)return null;
-    const saved=useSaved?loadModeSave(activeMode.id):null;
     const actors=[
       {id:player.id,name:player.name},
       ...(bots?.actors??[]).map(a=>({id:a.id,name:a.name})),
     ];
-    const seedParam=Number(query.get('seed'));
-    const seed=Number.isFinite(seedParam)?seedParam:42;
+    const seed=resolveModeSeed(query);
     const host=createModeHost({
       mode:activeMode,
       options:{
@@ -508,8 +564,8 @@ async function boot({
         primary,
         difficulty:ui.settings.botDifficulty,
         actors,
-        run:{heat:0,unlocked:[],first:false,saved},
       },
+      query,
       getPlayer:()=>player,
       getBots:()=>bots,
       getDefaultSpawn:()=>match?.defaultSpawn??{x:0,z:0,yaw:0},
@@ -529,6 +585,7 @@ async function boot({
         if(patch.reserve!==undefined)reserve=patch.reserve;
         if(patch.reloadFor!==undefined)reloadFor=patch.reloadFor;
         if(patch.equipFor!==undefined)equipFor=patch.equipFor;
+        if(patch.sniperCooldown!==undefined)sniperCooldown=patch.sniperCooldown;
         if(patch.weapon&&stored?.[patch.weapon]&&patch.weapon!=='knife'){
           stored[patch.weapon].ammo=ammo;
           stored[patch.weapon].reserve=reserve;
@@ -570,11 +627,25 @@ async function boot({
         syncModeHud();
       },
       onLoadMap:nextDistrict=>loadModeDistrict(nextDistrict),
+      onLoadMapError:()=>{
+        modeLoadToken++;
+        modeHost?.dispose?.();
+        modeHost=null;
+        modeHud?.clearOffer?.();
+        modeHud?.setVisible?.(false);
+        mode='start';
+        inputsOff();
+        if(document.pointerLockElement===surface)document.exitPointerLock();
+        ui.screen('start',{message:modeText('mode.loadMapFailed')});
+      },
       onFinish:()=>finish(),
     });
     return host;
   }
-  function resetRound(roundOptions={}) {
+  function resetRound() {
+    modeLoadToken++;
+    modeHost?.dispose?.();
+    modeHost=null;
     duration=ROUND_SECONDS;player.kills=player.deaths=0;
     if(bots){
       for(const a of bots.actors)a.kills=a.deaths=0;
@@ -587,20 +658,25 @@ async function boot({
       fx?.reset();
       spawn(match.defaultSpawn,true);
     }
-    if(!session&&typeof createSoloModeHost==='function'){
-      modeHost=createSoloModeHost(roundOptions);
+    if(!session){
+      modeHost=createSoloModeHost();
       if(modeHost){
         modeHost.start();
         const hudData=modeHost.hud();
         if(typeof hudData?.clock==='number'&&Number.isFinite(hudData.clock))duration=hudData.clock;
       }
-      if(typeof syncModeHud==='function')syncModeHud();
+      syncModeHud();
     }
     syncHud();
   }
   function returnToMenu(){
     if(session||(mode!=='pause'&&mode!=='results')||pending)return;
     ui.clearOnboarding();
+    modeLoadToken++;
+    modeHost?.dispose?.();
+    modeHost=null;
+    modeHud?.clearOffer?.();
+    modeHud?.setVisible?.(false);
     mode='start';
     resetRound();
     if(sun)sun.shadow.needsUpdate=true;
@@ -1020,6 +1096,11 @@ async function boot({
       }
       if(!desktop)return;
       ui.clearUndoBanner();
+      modeLoadToken++;
+      modeHost?.dispose?.();
+      modeHost=null;
+      modeHud?.clearOffer?.();
+      modeHud?.setEnabled?.(false);
       lobbyMode='lan';
       lanTab='host';
       // Keep live 3D scene mounted! Detach Solo bots only.
@@ -1516,7 +1597,7 @@ async function boot({
   function rankRows(){
     if(session)return lanPeers.map(({id,name,kills,deaths,kind,connected})=>({name,kills,deaths,connected,isPlayer:id===session.id,
       role:kind==='bot'?'BOT':id===session.room.hostId?'房主':'玩家'}));
-    if(typeof activeMode!=='undefined'&&activeMode&&!activeMode.useLegacyHud&&typeof modeHost!=='undefined'&&modeHost){
+    if(activeMode&&!activeMode.useLegacyHud&&modeHost){
       const ranks=modeHost.hud()?.ranks??[];
       if(ranks.length){
         return ranks.map(r=>({
@@ -1535,13 +1616,28 @@ async function boot({
   function finish() {
     if(session?(mode==='results'||mode==='error'):mode!=='playing')return;
     ui.clearOnboarding();
-    if(typeof modeHud!=='undefined'&&modeHud){modeHud.clearOffer();modeHud.setVisible(false);}
+    modeHud?.clearOffer();
+    modeHud?.setVisible(false);
     lanShotTimeline?.reset();
     clearKillFinishers();
     audio.stopActions();
     mode='results';inputsOff();cancelEntry();
     warmScene?.resume();
-    ui.screen('results',{rows:rankRows(),kills:player.kills,deaths:player.deaths});
+    if(!session&&activeMode&&!activeMode.useLegacyHud&&modeHost?.result){
+      const view=buildModeResultView(modeHost.result,{
+        actors:[player,...(bots?.actors??[])],
+        hudRanks:modeHost.hud()?.ranks??[],
+      });
+      ui.screen('results',{
+        rows:view.ranks.map(r=>({name:r.name,isPlayer:r.isPlayer,kills:r.score,deaths:r.deaths})),
+        rank:view.rankText,
+        kills:view.playerScore,
+        deaths:view.playerDeaths,
+      });
+      modeHud?.applyResultsPanel(root,view);
+    }else{
+      ui.screen('results',{rows:rankRows(),kills:player.kills,deaths:player.deaths});
+    }
     if(document.pointerLockElement===surface)document.exitPointerLock();
   }
   function pause() {
@@ -1549,7 +1645,7 @@ async function boot({
     audio.stopActions();
     audio.ui('close');
     mode='pause';inputsOff();ui.screen('pause');
-    if(typeof modeHud!=='undefined'&&modeHud)modeHud.setVisible(false);
+    modeHud?.setVisible(false);
     if(session?.view?.canPause)session.pause();
     syncArmory();
     warmScene?.resume();
@@ -1690,11 +1786,11 @@ async function boot({
     syncHud();
     if(kind==='new'){
       audio.spawn();
-      const legacyHud=session||!(typeof activeMode!=='undefined'&&activeMode&&!activeMode.useLegacyHud);
+      const legacyHud=session||!(activeMode&&!activeMode.useLegacyHud);
       if(legacyHud)ui.notice(typeof t==='function'?t(session?'main.noticeLanFfa':'main.noticeSoloFfa'):(session?'联机死斗 · 击倒任意对手得分':'个人死斗 · 击倒任意对手得分'));
       if(legacyHud&&!verifyMode&&!benchMode&&!lanProbeMode&&!parity)ui.startOnboarding();
     }
-    if(typeof syncModeHud==='function')syncModeHud();
+    syncModeHud();
   }
 
   const lanProbe=lanProbeMode?(()=>{
@@ -1787,11 +1883,11 @@ async function boot({
       const wasFast=pending==='lan-start';
       cancelEntry();
       if(wasFast&&lanFrame)showRoomEntry();
-      else if(!lanProbe?.active&&!(typeof modeHost!=='undefined'&&modeHost?.pausedByMode))pause();
+      else if(!lanProbe?.active&&!modeHost?.pausedByMode)pause();
     }else if(pending==='lan-start'){
       maybeCompleteFastLanStart();
     }else if(pending){
-      if(typeof usedPointerLock!=='undefined')usedPointerLock=true;
+      usedPointerLock=true;
       await warmScene?.resume();
       if(pending&&mode!=='error'&&document.pointerLockElement===surface)beginEntry(pending);
     }else if(mode==='error'||session)document.exitPointerLock();
@@ -1857,7 +1953,7 @@ async function boot({
   function equip(next,wasScoped=scoped()) {
     const current=session?lanWeapon:weapon;
     if(!player?.alive||next===current)return;
-    if(!session&&typeof modeHost!=='undefined'&&modeHost&&!modeHost.canEquip(next))return;
+    if(!session&&modeHost&&!modeHost.canEquip(next))return;
     // Remember the slot, never a primary that the backpack has since replaced.
     if(weaponSlot(current)!==weaponSlot(next))previousSlot=weaponSlot(current);
     ui.completeOnboardingStep('swap');
@@ -1870,12 +1966,12 @@ async function boot({
       if(mode!=='playing'||(!lanProbe?.active&&document.pointerLockElement!==surface))sendLanInput(false);
       return;
     }
-    if(typeof modeHost!=='undefined'&&modeHost)modeHost.onWeaponChanged(weapon,next,ammo);
+    if(modeHost)modeHost.onWeaponChanged(weapon,next,ammo);
     Object.assign(stored[weapon],{ammo,reserve});
     ({ammo,reserve}=stored[next]);
     if(weaponSlot(next)==='primary')primary=next;
     equipment.select(next,wasScoped);
-    weapon=next;equipFor=typeof modeHost!=='undefined'&&modeHost?modeHost.effectiveDrawTime(next):DRAW_TIME[next];reloadFor=shotCool=slashContact=burst=0;
+    weapon=next;equipFor=modeHost?modeHost.effectiveDrawTime(next):DRAW_TIME[next];reloadFor=shotCool=slashContact=burst=0;
     audio.stopReload();
     audio.equip(next);syncHud();
   }
@@ -1934,13 +2030,13 @@ async function boot({
   function playKillFinisher(options){
     if(fx&&camera)fx.spawnKillFinisher({...options,cameraPosition:camera.position});
   }
-  function onKill({victim,killer,head,hitPoint,skipRuntimeDown=false}) {
+  function onKill({victim,killer,head,hitPoint,weapon:killWeapon,skipRuntimeDown=false}) {
     victim.deaths++;
     if(killer&&killer!==victim)killer.kills++;
     const own=killer===player;
     ui.killfeed({killer:killer?.name??localizedDistrict(district).name,victim:victim.name,head,weapon:own?lastHitWeapon:undefined,local:own||victim===player});
-    if(!session&&!skipRuntimeDown&&typeof modeHost!=='undefined'&&modeHost){
-      modeHost.reportDown({victim,killer,weapon:own?lastHitWeapon:(killer?.melee?'knife':'rifle'),head:Boolean(head)});
+    if(!session&&!skipRuntimeDown&&modeHost){
+      modeHost.reportDown({victim,killer,weapon:killWeapon??(own?lastHitWeapon:(killer?.melee?'knife':'rifle')),head:Boolean(head)});
     }
     if(victim===player){killStreak=0;ui.resetKillBadge?.();return;}
     const kind=own?lastHitWeapon:'rifle';
@@ -1968,15 +2064,12 @@ async function boot({
     if(path.routes?.length!==0)audio.enemyShot(path.distance,path.pan,'rifle',{...path,id:actor.id});
     if(wall)audio.impact(impactSpatial(player,to,map),'rifle');
     if(path.distance<61&&(path.distance<24||seq%3===0))fx.tracer(from,to,false);
-    if(hit&&target&&target!==player&&typeof modeHost!=='undefined'&&modeHost){
-      modeHost.reportHit({victim:target,attacker:actor,weapon:'rifle'});
-    }
     if(!hit||target!==player||!player.alive||player.invulnerable)return;
-    if(typeof modeHost!=='undefined'&&modeHost){
+    if(modeHost){
       const result=modeHost.applyPlayerDamage({amount:damage,attacker:actor,weapon:'rifle',head:Boolean(head),distance:path.distance,playerSpeed:Math.hypot(moveX,moveZ)});
       if(!result.damaged)return;
       audio.hurt(path.pan);
-      if(result.rescued){syncHud();return;}
+      if(result.rescued||result.converted){syncHud();return;}
       if(result.downed){
         if(result.finished)return;
         audio.death();
@@ -2004,10 +2097,10 @@ async function boot({
     }
   }
   function beginReload(){
-    const cap=typeof modeHost!=='undefined'&&modeHost?modeHost.effectiveCapacity(weapon):LAN_WEAPONS[weapon].capacity;
-    const hasReserve=reserve>0||(typeof modeHost!=='undefined'&&modeHost&&modeHost.isInfiniteReserve());
+    const cap=modeHost?modeHost.effectiveCapacity(weapon):LAN_WEAPONS[weapon].capacity;
+    const hasReserve=reserve>0||Boolean(modeHost&&modeHost.isInfiniteReserve());
     if(!player.alive||weapon==='knife'||equipFor>0||reloadFor>0||ammo>=cap||!hasReserve)return false;
-    reloadFor=typeof modeHost!=='undefined'&&modeHost?modeHost.effectiveReload(weapon):LAN_WEAPONS[weapon].reload;burst=0;audio.reload(reloadFor);return true;
+    reloadFor=modeHost?modeHost.effectiveReload(weapon):LAN_WEAPONS[weapon].reload;burst=0;audio.reload(reloadFor);return true;
   }
   function currentCrosshair() {
     return crosshairMode(weapon,aim,scoped(),mode!=='playing'||!player.alive||sprint||held('scores'));
@@ -2023,27 +2116,21 @@ async function boot({
     ui.setCrosshair(display,crosshairTone(display,onTarget,elapsed,confirmedUntil),scoped()&&!held('scores'));
   }
   function botMeleeHit({attacker,victim,weapon:hitWeapon='knife',damage=25,distance=0}){
-    if(!victim||!attacker)return;
-    if(victim!==player){
-      modeHost?.reportHit({victim,attacker,weapon:hitWeapon});
-      return;
-    }
+    if(!victim||!attacker||victim!==player)return;
     if(!player.alive||player.invulnerable)return;
-    const prevKind=player.kind;
     if(modeHost){
       const result=modeHost.applyPlayerDamage({amount:damage,attacker,weapon:hitWeapon,head:false,distance,playerSpeed:Math.hypot(moveX,moveZ)});
       if(!result.damaged)return;
-      const converted=player.kind!==prevKind;
       audio.hurt(0);
-      if(result.rescued){syncHud();return;}
+      if(result.rescued||result.converted){syncHud();return;}
       if(result.downed){
         if(result.finished)return;
         audio.death();
         deathEyeY=camera.position.y;
         player.alive=false;respawnFor=RESPAWN_SECONDS;reloadFor=slashContact=0;
         aim=rezoom=sprint=false;view()?.cancelInspect?.();audio.stopReload();inputsOff();
-        onKill({victim:player,killer:attacker,head:false,skipRuntimeDown:true});syncHud();
-      }else if(!converted){
+        onKill({victim:player,killer:attacker,head:false,weapon:hitWeapon,skipRuntimeDown:true});syncHud();
+      }else{
         ui.hurt(Math.atan2(attacker.x-player.x,-(attacker.z-player.z))+player.yaw);
       }
       return;
@@ -2053,7 +2140,7 @@ async function boot({
       audio.death();
       deathEyeY=camera.position.y;
       player.alive=false;respawnFor=RESPAWN_SECONDS;
-      onKill({victim:player,killer:attacker,head:false});syncHud();
+      onKill({victim:player,killer:attacker,head:false,weapon:hitWeapon});syncHud();
     }
   }
   function syncHud() {
@@ -2066,7 +2153,7 @@ async function boot({
       crouched:player.crouch>0,videoHeight:stream?.video.videoHeight,
       sniperCharge:clamp(1-sniperCooldown/SNIPER_CADENCE,0,1),sniperShots,rezoom,elapsed,
       rows,scores:held('scores'),player,enemies:stream?lanRenderedPeers.filter(p=>p.id!==session.id&&!p.staged&&p.connected!==false):remote?.actors??bots?.actors??[],map:match.radar});
-    if(typeof syncModeHud==='function')syncModeHud();
+    syncModeHud();
   }
   function tickHud(dt){
     hudClock+=dt;
@@ -2168,25 +2255,24 @@ async function boot({
   }
   function discharge(scope) {
     const precision=weapon==='sniper', wasScoped=scoped(),shotAim=aim;
-    const hasHost=typeof modeHost!=='undefined'&&modeHost;
     if(scope)aim=scope.aim;
     if(ammo<=0){
       if(precision||!emptyHeld){emptyHeld=true;audio.empty();}
-      if((reserve||(hasHost&&modeHost.isInfiniteReserve()))&&reloadFor<=0)beginReload();return;
+      if((reserve||(modeHost&&modeHost.isInfiniteReserve()))&&reloadFor<=0)beginReload();return;
     }
     const ammoBefore=ammo;
-    if(!hasHost||!modeHost.isFreeAmmo())ammo--;
+    if(!modeHost||!modeHost.isFreeAmmo())ammo--;
     burst=Math.min(burst+1,18);shield=0;player.invulnerable=false;
     lastHitWeapon=weapon;
-    if(precision)sniperCooldown=hasHost?(modeHost.isNoCooldown()?0:modeHost.effectiveFireInterval(SNIPER_CADENCE)):SNIPER_CADENCE;
+    const shotMeta=modeHost?modeHost.beginPlayerShot(weapon,ammoBefore,burst):null;
+    if(precision)sniperCooldown=modeHost?modeHost.effectiveFireInterval(SNIPER_CADENCE):SNIPER_CADENCE;
     fireModel(weapon);
     const rawBloom=shotBloom({precision,scoped:wasScoped,aim:shotAim,moving:Math.hypot(moveX,moveZ),burst,grounded});
-    const bloom=hasHost?modeHost.effectiveSpread(rawBloom):rawBloom;
+    const bloom=modeHost?modeHost.effectiveSpread(rawBloom):rawBloom;
     dir.set((Math.random()+Math.random()-1)*bloom,(Math.random()+Math.random()-1)*bloom,-1).normalize().applyQuaternion(camera.quaternion);
     const wall=map.impact(camera.position,dir,98);
     const maxDist=wall?.distance??98;
-    const shotMeta=hasHost?modeHost.beginPlayerShot(weapon,ammoBefore,burst):null;
-    const pierce=hasHost?modeHost.pierceCount():0;
+    const pierce=modeHost?modeHost.pierceCount():0;
     let firstHit=null, anyHit=false;
     if(pierce>0&&typeof bots.traceAll==='function'){
       const targets=bots.traceAll(camera.position,dir,maxDist).slice(0,pierce+1);
@@ -2196,11 +2282,10 @@ async function boot({
         const base=gunDamage(weapon,h.head,h.distance);
         const damage=modeHost.computeDamage({attacker:player,victim:h.actor,weapon,head:h.head,distance:h.distance,baseDamage:base,shotMeta,pierced:idx,victimSpeed:Math.hypot(h.actor.vx??0,h.actor.vz??0)});
         impactPoint.copy(camera.position).addScaledVector(dir,h.distance);
-        if(bots.hurt(h.actor,damage,player,h.head,impactPoint)){
+        if(bots.hurt(h.actor,damage,player,h.head,impactPoint,weapon)){
           anyHit=true;
           confirmCrosshairHit(weapon);
           ui.impact(h.head);audio.hit(h.head);fx.impact(impactPoint,side.copy(dir).negate(),true);
-          modeHost.reportHit({victim:h.actor,attacker:player,weapon});
         }
       }
       if(!targets.length){
@@ -2216,13 +2301,12 @@ async function boot({
       if(lanProbe?.mark)lanProbe.mark('contact');
       if(hit){
         const base=gunDamage(weapon,hit.head,hit.distance);
-        const damage=hasHost?modeHost.computeDamage({attacker:player,victim:hit.actor,weapon,head:hit.head,distance:hit.distance,baseDamage:base,shotMeta,pierced:0,victimSpeed:Math.hypot(hit.actor.vx??0,hit.actor.vz??0)}):base;
+        const damage=modeHost?modeHost.computeDamage({attacker:player,victim:hit.actor,weapon,head:hit.head,distance:hit.distance,baseDamage:base,shotMeta,pierced:0,victimSpeed:Math.hypot(hit.actor.vx??0,hit.actor.vz??0)}):base;
         impactPoint.copy(camera.position).addScaledVector(dir,hit.distance);
-        if(bots.hurt(hit.actor,damage,player,hit.head,impactPoint)){
+        if(bots.hurt(hit.actor,damage,player,hit.head,impactPoint,weapon)){
           anyHit=true;
           confirmCrosshairHit(weapon);
           ui.impact(hit.head);audio.hit(hit.head);fx.impact(impactPoint,side.copy(dir).negate(),true);
-          if(hasHost)modeHost.reportHit({victim:hit.actor,attacker:player,weapon});
         }
       }else{
         impactPoint.copy(camera.position).addScaledVector(dir,wall?.distance??63);
@@ -2232,7 +2316,7 @@ async function boot({
         }
       }
     }
-    if(hasHost)modeHost.finishPlayerShot(weapon,anyHit);
+    if(modeHost)modeHost.finishPlayerShot(weapon,anyHit);
     localGunEffects(weapon,wasScoped,firstHit?.distance??wall?.distance??63);
     kickCamera(precision,aim,burst);
     if(frameOnFire){
@@ -2243,8 +2327,7 @@ async function boot({
   }
   function meleeContact() {
     if(lanProbe?.mark)lanProbe.mark('contact');
-    const hasHost=typeof modeHost!=='undefined'&&modeHost;
-    const shotMeta=hasHost?modeHost.beginPlayerShot('knife',0,0):null;
+    const shotMeta=modeHost?modeHost.beginPlayerShot('knife',0,0):null;
     let wall=false;
     for(const x of [0,-.18,.18,-.34,.34]){
       dir.set(x,-.12,-1).normalize().applyQuaternion(camera.quaternion);
@@ -2259,25 +2342,24 @@ async function boot({
       }
       lastHitWeapon='knife';
       impactPoint.copy(camera.position).addScaledVector(dir,hit.distance);
-      const damage=hasHost?modeHost.computeDamage({attacker:player,victim:hit.actor,weapon:'knife',head:false,distance:hit.distance,baseDamage:slashDamage,shotMeta,pierced:0,victimSpeed:Math.hypot(hit.actor.vx??0,hit.actor.vz??0)}):slashDamage;
-      if(bots.hurt(hit.actor,damage,player,false,impactPoint)){
+      const damage=modeHost?modeHost.computeDamage({attacker:player,victim:hit.actor,weapon:'knife',head:false,distance:hit.distance,baseDamage:slashDamage,shotMeta,pierced:0,victimSpeed:Math.hypot(hit.actor.vx??0,hit.actor.vz??0)}):slashDamage;
+      if(bots.hurt(hit.actor,damage,player,false,impactPoint,'knife')){
         fx.impact(impactPoint,side.copy(dir).negate(),true);ui.impact();audio.hit(false,'knife');
-        if(hasHost){modeHost.reportHit({victim:hit.actor,attacker:player,weapon:'knife'});modeHost.finishPlayerShot('knife',true);}
+        if(modeHost)modeHost.finishPlayerShot('knife',true);
       }
       return;
     }
-    if(hasHost)modeHost.finishPlayerShot('knife',false);
+    if(modeHost)modeHost.finishPlayerShot('knife',false);
     if(wall)audio.impact(impactSpatial(player,impactPoint,map),'knife');
   }
   function simulation(dt,rawDt) {
-    const hasHost=typeof modeHost!=='undefined'&&modeHost;
-    if(hasHost&&modeHost.pausedByMode){
+    if(modeHost&&modeHost.pausedByMode){
       mouseX=mouseY=0;fireTap=aimTap=heavyTap=false;
       tickHud(dt);
       return;
     }
     const stepDt=Math.min(.25,rawDt);
-    if(!hasHost)duration=Math.max(0,duration-stepDt);
+    if(!modeHost)duration=Math.max(0,duration-stepDt);
     let lookX=0,lookY=0;
     if(player.alive){
       const lockedAtPress=aimTap&&scopeLocked(equipFor,reloadFor,sniperCooldown);
@@ -2290,15 +2372,15 @@ async function boot({
       if(reloadFor>0){
         reloadFor-=dt;
         if(reloadFor<=0){
-          const cap=hasHost?modeHost.effectiveCapacity(weapon):LAN_WEAPONS[weapon].capacity;
-          if(hasHost&&modeHost.isInfiniteReserve()){ammo=cap;}
+          const cap=modeHost?modeHost.effectiveCapacity(weapon):LAN_WEAPONS[weapon].capacity;
+          if(modeHost&&modeHost.isInfiniteReserve()){ammo=cap;}
           else{const n=Math.min(cap-ammo,reserve);ammo+=n;reserve-=n;}
           reloadFor=0;
-          if(hasHost)modeHost.onPlayerReloaded(weapon);
+          if(modeHost)modeHost.onPlayerReloaded(weapon);
         }
       }
       sniperCooldown=Math.max(0,sniperCooldown-dt);
-      const scope=weapon==='sniper'?stepSniperScope({aim,rezoom},{aimTap,lockedAtPress,fireTap,ammo,reserve:hasHost&&modeHost.isInfiniteReserve()?Math.max(reserve,1):reserve,
+      const scope=weapon==='sniper'?stepSniperScope({aim,rezoom},{aimTap,lockedAtPress,fireTap,ammo,reserve:modeHost&&modeHost.isInfiniteReserve()?Math.max(reserve,1):reserve,
         equipFor,reloadFor,cooldown:sniperCooldown,autoRezoom:ui.settings.autoRezoom}):null;
       aim=scope?scope.aiming:rifleAim();
       move(Math.min(rawDt,.12),yawDelta);
@@ -2321,14 +2403,14 @@ async function boot({
         }else{
           discharge();
           const baseCool=weapon==='pistol'?LAN_WEAPONS.pistol.cadence:rifleCooldown(shotCool,dt,trigger);
-          shotCool=hasHost?modeHost.effectiveFireInterval(baseCool):baseCool;
+          shotCool=modeHost?modeHost.effectiveFireInterval(baseCool):baseCool;
         }
       }else if(weapon==='knife'&&heavyTap&&!sprint&&!equipFor&&shotCool<=0){
         slash(true);
       }
     }else{
       aim=sprint=false;
-      const autoRespawn=!hasHost||modeHost.rules()?.autoRespawn!==false;
+      const autoRespawn=!modeHost||modeHost.rules()?.autoRespawn!==false;
       if(autoRespawn){
         respawnFor=Math.max(0,respawnFor-dt);
         if(respawnFor===0){spawn(bots.findSpawn());if(parity)lanProbe.resumeHold();audio.spawn();ui.notice(typeof t==='function'?t('main.respawned'):'已重生');syncHud();}
@@ -2336,17 +2418,17 @@ async function boot({
       poseCamera(dt);
     }
     equipment.update(dt,{moving:clamp(Math.hypot(moveX,moveZ)/5.35,0,1),sprinting:sprint,grounded,aim,
-      lookX,lookY,lookDt:rawDt,raise:player.alive?1:0,reload:reloadFor>0?1-reloadFor/(hasHost?modeHost.effectiveReload(weapon):LAN_WEAPONS[weapon].reload):0});
+      lookX,lookY,lookDt:rawDt,raise:player.alive?1:0,reload:reloadFor>0?1-reloadFor/(modeHost?modeHost.effectiveReload(weapon):LAN_WEAPONS[weapon].reload):0});
     mouseX=mouseY=0;fireTap=aimTap=heavyTap=false;
     if(!freezeBots)bots.update(dt,player);
     fx.update(dt,camera.position);
-    if(hasHost){
+    if(modeHost){
       modeHost.tick(stepDt);
       const hudClockVal=modeHost.hud()?.clock;
       if(typeof hudClockVal==='number'&&Number.isFinite(hudClockVal))duration=hudClockVal;
     }
     tickHud(dt);
-    if(!hasHost&&(duration<=0||player.kills>=WIN_SCORE||bots.actors.some(a=>a.kills>=WIN_SCORE)))finish();
+    if(!modeHost&&(duration<=0||player.kills>=WIN_SCORE||bots.actors.some(a=>a.kills>=WIN_SCORE)))finish();
   }
   function animateSlash(wantsHeavy){
     const heavy=wantsHeavy&&typeof knifeVM?.heavySlash==='function';
@@ -3028,10 +3110,14 @@ async function boot({
       if(match){match.detachBots();bots=null;fx?.reset();}
       ui.setLobbyState({mode:'lan',lanTab:'join',dgInvite:initialDesktopGuestUrl});
     }else if(directModeLaunch&&activeMode&&!benchMode&&!parity){
-      resetRound({useSaved:true});
+      resetRound();
       poseCamera(0);
       mode='playing';
       showPlay('new');
+    }else{
+      const idlePreload=()=>preloadModes();
+      if(typeof requestIdleCallback==='function')requestIdleCallback(idlePreload);
+      else setTimeout(idlePreload,0);
     }
   }
 

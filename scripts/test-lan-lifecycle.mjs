@@ -45,6 +45,7 @@ function fixture() {
     fx: { update: noop, clearKillFinishers: noop }, camera: { position: {} },
     remote: { update: noop }, warmScene: { resume: noop }, syncLanWeapon: noop, inputsOff: noop, tickHud: noop, poseCamera: noop,
     rankRows: () => [], returnToLan: noop, performance, clamp: MathUtils.clamp, seq: 1, config: { tick: 2 },
+    modeHost: null, modeHud: null, activeMode: null,
   });
   simulate(1 / 60, 1 / 60); // Queues tick 9 behind the rendered tick 8.
   return { session, timeline, simulate, self, startRamp };
@@ -105,7 +106,9 @@ function weaponFixture(options = {}) {
     equipment: { select: noop, reset: noop }, audio: { stopReload: noop, stopActions: noop, equip: noop }, scoped: () => false,
     view: noop, confirmedUntil: 0, aimTap: false, aimMouse: false, trigger: false, fireTap: false, heavyTap: false,
     emptyHeld: false, DRAW_TIME: { rifle: .12, sniper: .3, knife: .1 }, savePrimary: kind => kind,
-    startInput: noop, inputsOff: noop, syncHud: noop, poseCamera: noop, ...options,
+    startInput: noop, inputsOff: noop, syncHud: noop, poseCamera: noop,
+    modeHost: null, modeHud: null, activeMode: null, modeLoadToken: 0,
+    createSoloModeHost: () => null, syncModeHud: noop, ...options,
   };
   const names = ['resetWeapon', 'spawn', 'resetRound', 'returnToMenu', 'handlePrimaryChange', 'closePack', 'beginEntry', 'weaponSlot', 'equip', 'stopRoomMatch', 'syncLanWeapon'];
   runInNewContext('"use strict";\n' + names.map(name => block(main.indexOf(`  function ${name}(`))).join('\n'), state);

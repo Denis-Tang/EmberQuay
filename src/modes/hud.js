@@ -1,5 +1,11 @@
 import { onLocaleChange } from '../i18n.js';
-import { formatClock, modeActorName, modeText, resolveOfferCard, resolveOfferTitle } from './strings.js';
+import {
+  formatClock,
+  modeActorName,
+  modeText,
+  resolveOfferCard,
+  resolveOfferTitle,
+} from './strings.js';
 
 if (typeof document !== 'undefined') {
   import('./hud.css').catch(() => {});
@@ -44,6 +50,62 @@ export function formatHudView(data, locale) {
     : [];
 
   return { title, clock, lines, ranks };
+}
+
+export function buildModeResultView(result, { actors = [], hudRanks = [], locale } = {}) {
+  const safeResult = result && typeof result === 'object' ? result : { winner: null, ranks: [] };
+  const nameMap = new Map();
+  const deathMap = new Map();
+  for (const actor of actors) {
+    if (!actor?.id) continue;
+    if (actor.name) nameMap.set(actor.id, actor.name);
+    if (Number.isFinite(actor.deaths)) deathMap.set(actor.id, actor.deaths);
+  }
+  for (const row of hudRanks) {
+    if (!row?.id) continue;
+    if (row.name && !nameMap.has(row.id)) nameMap.set(row.id, row.name);
+    if (Number.isFinite(row.deaths) && !deathMap.has(row.id)) deathMap.set(row.id, row.deaths);
+  }
+
+  const rawRanks = Array.isArray(safeResult.ranks) && safeResult.ranks.length > 0
+    ? safeResult.ranks
+    : hudRanks;
+  const ranks = rawRanks.map((row, index) => {
+    const id = row?.id ?? String(index);
+    const rawName = row?.name ?? nameMap.get(id) ?? (id === 'player' ? '你' : id);
+    const score = Number.isFinite(row?.score) ? row.score : (Number.isFinite(row?.kills) ? row.kills : 0);
+    return {
+      pos: index + 1,
+      id,
+      name: modeActorName(rawName, locale),
+      score,
+      deaths: deathMap.get(id) ?? (Number.isFinite(row?.deaths) ? row.deaths : 0),
+      isPlayer: id === 'player',
+    };
+  });
+
+  const playerIndex = ranks.findIndex((r) => r.isPlayer);
+  const playerRow = playerIndex >= 0 ? ranks[playerIndex] : null;
+  const winner = safeResult.winner ?? null;
+  const won = winner === 'player';
+  const outcomeTitle = won
+    ? modeText('result.win', null, locale)
+    : (winner === null && ranks.length > 1
+      ? modeText('result.draw', null, locale)
+      : modeText('result.loss', null, locale));
+  const rankText = playerIndex >= 0 ? `${playerIndex + 1} / ${ranks.length}` : '—';
+  const marks = Number.isFinite(safeResult.marks) ? safeResult.marks : null;
+
+  return {
+    winner,
+    won,
+    outcomeTitle,
+    rankText,
+    playerScore: playerRow?.score ?? 0,
+    playerDeaths: playerRow?.deaths ?? (deathMap.get('player') ?? 0),
+    marks,
+    ranks,
+  };
 }
 
 export function keyToChoiceIndex(event) {
@@ -226,7 +288,9 @@ export function createModeHud(container, { onChoose = () => {}, doc = globalThis
     const rawItems = Array.isArray(activeOffer.options) && activeOffer.options.length > 0
       ? activeOffer.options
       : activeOffer.ids;
-    offerCards = (rawItems ?? []).slice(0, 3).map((item, i) => resolveOfferCard(item, i, activeOffer.slot));
+    offerCards = (rawItems ?? [])
+      .slice(0, 3)
+      .map((item, i) => resolveOfferCard(item, i, activeOffer.slot, undefined, activeOffer.rewards));
 
     const heading = doc.createElement('div');
     heading.className = 'eq-mh-offer-title';
@@ -277,6 +341,59 @@ export function createModeHud(container, { onChoose = () => {}, doc = globalThis
 
     offerEl.append(heading, grid);
     syncVisibility();
+  }
+
+  function applyResultsPanel(shellRoot, view) {
+    if (!shellRoot || !view) return;
+    const panel = shellRoot.querySelector?.('[data-eq-panel="results"]');
+    if (!panel) return;
+    panel.dataset.modeWon = view.won ? 'true' : 'false';
+    const titleNode = panel.querySelector?.('[data-eq="results-title"]');
+    if (titleNode) titleNode.textContent = view.outcomeTitle;
+    const rankNode = panel.querySelector?.('[data-eq="rank"]');
+    if (rankNode) rankNode.textContent = view.rankText;
+    const scoreLbl = panel.querySelector?.('[data-eq="res-kills-lbl"]');
+    if (scoreLbl) scoreLbl.textContent = modeText('hud.score');
+    const scoreNode = panel.querySelector?.('[data-eq="result-kills"]');
+    if (scoreNode) scoreNode.textContent = String(view.playerScore);
+    const deathLbl = panel.querySelector?.('[data-eq="res-deaths-lbl"]');
+    const deathNode = panel.querySelector?.('[data-eq="result-deaths"]');
+    if (view.marks !== null) {
+      if (deathLbl) deathLbl.textContent = modeText('result.marks');
+      if (deathNode) deathNode.textContent = String(view.marks);
+    } else if (deathNode) {
+      deathNode.textContent = String(view.playerDeaths);
+    }
+
+    const boardHost = panel.querySelector?.('[data-eq="results-board"]');
+    if (boardHost) {
+      boardHost.replaceChildren();
+      if (view.ranks.length > 0) {
+        const table = doc.createElement('table');
+        table.className = 'eq-res-table';
+        const thead = doc.createElement('thead');
+        const headRow = doc.createElement('tr');
+        for (const key of ['hud.rank', 'hud.player', 'hud.score']) {
+          const th = doc.createElement('th');
+          th.textContent = modeText(key);
+          headRow.append(th);
+        }
+        thead.append(headRow);
+        const tbody = doc.createElement('tbody');
+        for (const row of view.ranks) {
+          const tr = doc.createElement('tr');
+          if (row.isPlayer) tr.className = 'eq-player-row';
+          for (const text of [String(row.pos).padStart(2, '0'), row.name, String(row.score)]) {
+            const td = doc.createElement('td');
+            td.textContent = text;
+            tr.append(td);
+          }
+          tbody.append(tr);
+        }
+        table.append(thead, tbody);
+        boardHost.append(table);
+      }
+    }
   }
 
   function handleKeydown(event) {
@@ -343,6 +460,7 @@ export function createModeHud(container, { onChoose = () => {}, doc = globalThis
     render,
     showOffer,
     clearOffer,
+    applyResultsPanel,
     hasOffer: () => Boolean(activeOffer),
     setEnabled,
     setVisible,

@@ -69,6 +69,16 @@ export function checkMode(mode) {
   if (mode.damage !== undefined && typeof mode.damage !== 'function') {
     throw new TypeError(`Mode "${mode.id}" field "damage" must be a function when provided`);
   }
+  if (mode.persist !== undefined) {
+    if (!isObject(mode.persist)) {
+      throw new TypeError(`Mode "${mode.id}" field "persist" must be an object when provided`);
+    }
+    for (const hook of ['options', 'save', 'settle']) {
+      if (mode.persist[hook] !== undefined && typeof mode.persist[hook] !== 'function') {
+        throw new TypeError(`Mode "${mode.id}" persist.${hook} must be a function when provided`);
+      }
+    }
+  }
   return true;
 }
 
@@ -85,6 +95,12 @@ export function checkRules(rules) {
   }
   if (rules.player !== undefined && rules.player !== null && !isObject(rules.player)) {
     throw new TypeError('rules.player must be an object when provided');
+  }
+  if (rules.reactionTime !== undefined && !isPositiveNumber(rules.reactionTime)) {
+    throw new TypeError(`Invalid rules.reactionTime: ${String(rules.reactionTime)}`);
+  }
+  if (rules.profiles !== undefined && rules.profiles !== null && !isObject(rules.profiles)) {
+    throw new TypeError('rules.profiles must be an object when provided');
   }
   return true;
 }
@@ -134,7 +150,7 @@ export function checkCommand(command) {
     }
     case 'convert': {
       assertField(isNonEmptyString(command.id), type, 'requires a non-empty string id');
-      assertField(isValidTeam(command.team), type, `invalid team "${String(command.team)}"`);
+      assertField(command.team === null || isValidTeam(command.team), type, `invalid team "${String(command.team)}"`);
       assertField(SPAWN_KIND_SET.has(command.kind), type, `invalid kind "${String(command.kind)}"`);
       assertField(isPositiveNumber(command.hp), type, 'requires positive hp');
       if (command.shield !== undefined) {
@@ -185,6 +201,12 @@ export function checkCommand(command) {
         type,
         'ids must be a non-empty array of non-empty strings',
       );
+      if (command.rewards !== undefined) {
+        assertField(isObject(command.rewards), type, 'rewards must be an object');
+        for (const value of Object.values(command.rewards)) {
+          assertField(isNonEmptyString(value), type, 'each reward value must be a non-empty string');
+        }
+      }
       break;
     }
     case 'loadMap': {
@@ -203,6 +225,9 @@ export function checkCommand(command) {
         type,
         'result.winner must be null or a non-empty string',
       );
+      if (command.result.marks !== undefined) {
+        assertField(isNonNegativeNumber(command.result.marks), type, 'result.marks must be a non-negative number');
+      }
       if (command.result.ranks !== undefined) {
         assertField(Array.isArray(command.result.ranks), type, 'result.ranks must be an array');
         for (const row of command.result.ranks) {

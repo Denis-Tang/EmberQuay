@@ -204,6 +204,22 @@ export function createModeHost({
     });
   }
 
+  function armPlayer(weapon) {
+    const ws = getWeaponState();
+    previousPrimary ??= ws.primary;
+    const knife = weapon === 'knife';
+    if (!knife) fillWeapon(ws.stored, weapon, 'all', undefined);
+    applyWeaponState({
+      weapon,
+      primary: weapon === 'rifle' || weapon === 'sniper' ? weapon : ws.primary,
+      ammo: knife ? 0 : (ws.stored?.[weapon]?.ammo ?? effectiveCapacity(weapon)),
+      reserve: knife ? 0 : (ws.stored?.[weapon]?.reserve ?? LAN_WEAPONS[weapon]?.spare ?? 0),
+      reloadFor: 0,
+      equipFor: 0,
+      forceEquip: true,
+    });
+  }
+
   function applySpawnItem(item, { reserveBoss = false } = {}) {
     const player = getPlayer?.();
     if (item.id === 'player' && player) {
@@ -219,10 +235,9 @@ export function createModeHost({
       player.alive = true;
       const meleeOnly = item.kind === 'infected' || item.kind === 'melee';
       player.meleeOnly = meleeOnly;
-      if (meleeOnly) {
-        player.lockedPrimary = true;
-        player.lockedGun = 'knife';
-      }
+      // 上一回合的锁定不带进这一回合。
+      player.lockedPrimary = meleeOnly;
+      player.lockedGun = meleeOnly ? 'knife' : null;
       onPlayerSpawn(pos, {
         fresh: item.place === 'start',
         keepWeapon: item.place === 'here',
@@ -231,20 +246,7 @@ export function createModeHost({
       });
       const targetWeapon = item.weapon ?? (meleeOnly ? 'knife' : null);
       if (targetWeapon) {
-        const ws = getWeaponState();
-        previousPrimary ??= ws.primary;
-        if (ws.stored && targetWeapon !== 'knife') {
-          fillWeapon(ws.stored, targetWeapon, 'all', undefined);
-        }
-        applyWeaponState({
-          weapon: targetWeapon,
-          primary: targetWeapon === 'rifle' || targetWeapon === 'sniper' ? targetWeapon : ws.primary,
-          ammo: targetWeapon === 'knife' ? 0 : (ws.stored?.[targetWeapon]?.ammo ?? effectiveCapacity(targetWeapon)),
-          reserve: targetWeapon === 'knife' ? 0 : (ws.stored?.[targetWeapon]?.reserve ?? LAN_WEAPONS[targetWeapon]?.spare ?? 0),
-          reloadFor: 0,
-          equipFor: 0,
-          forceEquip: true,
-        });
+        armPlayer(targetWeapon);
       }
       return;
     }
@@ -299,6 +301,8 @@ export function createModeHost({
             hp: player.hp,
             shield: player.shieldHp ?? 0,
           });
+          // 出生会换回自选主武器，玩法锁定的武器要重新拿上。
+          if (cmd.place !== 'here' && player.lockedGun) armPlayer(player.lockedGun);
           break;
         }
         const bot = findActor(cmd.id);
@@ -353,26 +357,10 @@ export function createModeHost({
 
       case 'loadout': {
         if (cmd.id === 'player' && player) {
-          const ws = getWeaponState();
-          previousPrimary ??= ws.primary;
           player.lockedPrimary = cmd.lock;
           player.lockedGun = cmd.lock ? cmd.weapon : null;
           player.meleeOnly = cmd.lock && cmd.weapon === 'knife';
-          const nextPrimary = cmd.weapon === 'rifle' || cmd.weapon === 'sniper' ? cmd.weapon : ws.primary;
-          if (ws.stored && cmd.weapon !== 'knife') {
-            fillWeapon(ws.stored, cmd.weapon, 'all', undefined);
-          }
-          const ammo = cmd.weapon === 'knife' ? 0 : (ws.stored?.[cmd.weapon]?.ammo ?? effectiveCapacity(cmd.weapon));
-          const reserve = cmd.weapon === 'knife' ? 0 : (ws.stored?.[cmd.weapon]?.reserve ?? LAN_WEAPONS[cmd.weapon]?.spare ?? 0);
-          applyWeaponState({
-            weapon: cmd.weapon,
-            primary: nextPrimary,
-            ammo,
-            reserve,
-            reloadFor: 0,
-            equipFor: 0,
-            forceEquip: true,
-          });
+          armPlayer(cmd.weapon);
           break;
         }
         const bot = findActor(cmd.id);

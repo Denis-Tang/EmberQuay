@@ -11,7 +11,7 @@
   z-index: 3;
   pointer-events: none;
   --mh-edge: clamp(14px, 2.6vw, 44px);
-  --mh-bg: linear-gradient(135deg, rgba(28, 21, 17, 0.88), rgba(16, 13, 11, 0.88));
+  --mh-bg: linear-gradient(135deg, var(--eq-menu-option, #1c1511e0), var(--eq-ink, #100d0be0));
   --mh-border: var(--eq-stroke, rgba(247, 215, 180, 0.22));
   --mh-accent: var(--eq-amber, #f4ad68);
   --mh-text: var(--eq-paper, #fff4e4);
@@ -128,7 +128,7 @@
   align-items: center;
   gap: 6px;
   padding: 2px 3px;
-  border-top: 1px solid rgba(247, 215, 180, 0.08);
+  border-top: 1px solid var(--mh-border);
 }
 
 .eq-mh-rank-row:first-child {
@@ -136,7 +136,7 @@
 }
 
 .eq-mh-rank-row.is-self {
-  background: rgba(244, 173, 104, 0.14);
+  background: color-mix(in srgb, var(--mh-accent) 14%, transparent);
   color: var(--mh-accent);
   font-weight: 700;
 }
@@ -172,7 +172,7 @@
   padding: 14px 16px;
   border: 1px solid var(--mh-border);
   border-top: 2px solid var(--mh-accent);
-  background: rgba(18, 14, 11, 0.94);
+  background: var(--mh-bg);
   color: var(--mh-text);
   font-variant-numeric: tabular-nums;
 }
@@ -197,7 +197,7 @@
 .eq-mh-board th,
 .eq-mh-board td {
   padding: 5px 8px;
-  border-top: 1px solid rgba(247, 215, 180, 0.12);
+  border-top: 1px solid var(--mh-border);
   text-align: left;
 }
 
@@ -215,7 +215,7 @@
 
 .eq-mh-board tr.is-self td {
   color: var(--mh-accent);
-  background: rgba(244, 173, 104, 0.14);
+  background: color-mix(in srgb, var(--mh-accent) 14%, transparent);
   font-weight: 700;
 }
 
@@ -230,7 +230,7 @@
   justify-content: center;
   gap: 16px;
   padding: 24px;
-  background: rgba(12, 10, 8, 0.72);
+  background: color-mix(in srgb, var(--eq-ink, #0c0a08) 74%, transparent);
   pointer-events: auto;
 }
 
@@ -262,7 +262,7 @@
   padding: 14px 16px;
   border: 1px solid var(--mh-border);
   border-top: 2px solid var(--mh-accent);
-  background: rgba(24, 19, 15, 0.94);
+  background: var(--mh-bg);
   color: var(--mh-text);
   text-align: left;
   cursor: pointer;
@@ -271,7 +271,7 @@
 .eq-mh-card:hover,
 .eq-mh-card:focus-visible {
   border-color: var(--mh-accent);
-  background: rgba(38, 29, 22, 0.96);
+  background: var(--eq-menu-option, #261d16f5);
   outline: none;
 }
 

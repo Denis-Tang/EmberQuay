@@ -777,3 +777,23 @@ test('dispose restores names and drops every special enemy trait', t => {
   }
   assert.deepEqual(infected, Array(5).fill(false));
 });
+
+test('respawning keeps the weapon locked by the mode; a new round releases it', t => {
+  // 与主程序一致：正常出生会换回自选主武器。
+  let game;
+  game = match(t, {
+    onPlayerSpawn: (pos, { keepWeapon } = {}) => {
+      if (!keepWeapon && game) Object.assign(game.gun, { weapon: 'rifle' });
+    },
+    commands: script([duel], [{ type: 'loadout', id: 'player', weapon: 'pistol', lock: true }],
+      [{ type: 'respawn', id: 'player', hp: 100, place: 'far' }],
+      [{ type: 'convert', id: 'player', team: 'red', kind: 'infected', hp: 200 }],
+      [{ type: 'respawn', id: 'player', hp: 200, place: 'far' }],
+      [spawn(actor('player', 'blue'))]),
+  });
+  const { host, gun } = game;
+  const seen = [];
+  for (let i = 0; i < 5; i++) { host.tick(dt); seen.push(gun.weapon); }
+  assert.deepEqual(seen, ['pistol', 'pistol', 'knife', 'knife', 'rifle']);
+  assert.ok(host.canEquip('rifle') && host.canEquip('sniper'));
+});

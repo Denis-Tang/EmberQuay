@@ -14,6 +14,8 @@ export const INFECTED_SLOW_SPEED = INFECTED_SPEED * SLOW_FACTOR;
 export const SURVIVOR_HP = 100;
 export const MOTHER_HP = 800;
 export const INFECTED_HP = 200;
+// AI 幸存者的伤害按 AI 感染者调过，玩家当感染者时按这个比例承受，才有机会近身。
+export const PLAYER_INFECTED_DAMAGE_TAKEN = 0.35;
 export const AI_SURVIVOR_DAMAGE_SCALE = 2.5;
 export const LAST_SURVIVOR_DAMAGE_SCALE = 1.3;
 export const INFECTED_PROFILE_SPEED = 4.2;
@@ -637,6 +639,8 @@ export default {
     };
     if (playerIsLast) {
       base.player = { infiniteReserve: true };
+    } else if (state.actors.some((actor) => actor.id === 'player' && actor.role === 'infected')) {
+      base.player = { damageTaken: PLAYER_INFECTED_DAMAGE_TAKEN };
     }
     return base;
   },

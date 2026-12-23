@@ -78,7 +78,20 @@ function match(t, {
 }
 
 test('seed reaches create: independent games by default, repeatable including zero when specified', t => {
-  const play = search => match(t, { query: new URLSearchParams(search) }).host.state;
+  function play(search) {
+    const g = {
+      createModeHost, resolveModeSeed, activeMode: deathmatch, session: null, guestMode: false,
+      player: { id: 'player', name: 'Player' }, bots: squad(t, 1), query: new URLSearchParams(search),
+      district: 'harbor', primary: 'rifle', ui: { settings: { botDifficulty: 'standard' } },
+      modeHud: null, syncModeHud() {}, cueTelegraph() {},
+    };
+    runInNewContext(section('function createSoloModeHost(', 'function resetRound('), g);
+    const host = g.createSoloModeHost();
+    host.start();
+    t.after(() => host.dispose());
+    // Normalize the VM's Array prototype before comparing the two states.
+    return structuredClone(host.state);
+  }
   assert.notEqual(play('').seed, play('').seed);
   assert.equal(play('seed=0').seed, 0);
   assert.equal(play('seed=345').seed, 345);
@@ -103,18 +116,21 @@ function journey(event) {
 for (const fault of [null, 'options', 'save', 'settle', 'storage']) {
   test('journey: pause, resume, save each choice/map and settle once; fault=' + fault, async t => {
     const log = [], saves = [], settled = [], screen = {};
+    function record(key) {
+      log.push(key);
+      if (fault === key) throw new Error('persist.' + key);
+    }
     const storage = {
       write(key, value) {
-        log.push(key);
-        if (fault === key || fault === 'storage') throw new Error('unavailable');
+        if (fault === 'storage') throw new Error('unavailable');
         if (key === 'save') saves.push(structuredClone(value));
         if (key === 'settle') settled.push(structuredClone(value));
       },
     };
     const persist = {
-      options(store, query) { store.write('options'); return { heat: Number(query.get('heat')) }; },
-      save(store, state) { store.write('save', state); },
-      settle(store, state, result) { store.write('settle', { state, result }); },
+      options(store, query) { record('options'); store.write('options'); return { heat: Number(query.get('heat')) }; },
+      save(store, state) { record('save'); store.write('save', state); },
+      settle(store, state, result) { record('settle'); store.write('settle', { state, result }); },
     };
     const { host } = match(t, {
       commands: journey, storage, persist, query: new URLSearchParams('heat=6&seed=2'),
@@ -154,6 +170,33 @@ for (const fault of [null, 'options', 'save', 'settle', 'storage']) {
 }
 
 const loadFirst = e => e.type === 'start' ? [load] : [];
+
+test('exiting before the queued load starts leaves the current district intact', async t => {
+  let district = 'home';
+  const { host } = match(t, { commands: loadFirst, onLoadMap: next => { district = next; } });
+  host.dispose();
+  await setImmediate();
+  assert.equal(district, 'home');
+  assert.deepEqual(host.hud().lines, ['start']);
+});
+
+test('a superseded load in the same host cannot signal readiness for its replacement', async t => {
+  const west = Promise.withResolvers(), east = Promise.withResolvers();
+  const { host } = match(t, {
+    commands: script([load], [{ type: 'loadMap', district: 'east' }]),
+    onLoadMap: district => district === 'west' ? west.promise : east.promise,
+  });
+  await setImmediate();
+  host.dispatch({ type: 'down', victim: 'bot-1', killer: 'player', weapon: 'rifle', head: false });
+  west.resolve();
+  await setImmediate();
+  assert.equal(host.loadingMap, true);
+  assert.deepEqual(host.hud().lines, ['start', 'down']);
+  east.resolve();
+  await setImmediate();
+  assert.equal(host.pausedByMode, false);
+  assert.deepEqual(host.hud().lines, ['start', 'down', 'mapReady']);
+});
 
 test('loadMap rejection ends pause, exposes failed district and never emits mapReady', async t => {
   const failure = new Error('map unavailable');
@@ -277,7 +320,7 @@ function attackUntilHit({ bots, player, host, actors: [attacker, target] }) {
 }
 
 for (const [from, to] of [['player', 'bot-1'], ['bot-1', 'bot-2'], ['bot-1', 'player']]) {
-  for (const weapon of ['rifle', 'knife']) {
+  for (const weapon of ['rifle', 'knife', 'sniper']) {
     for (const turn of [false, true]) {
       test(from + ' → ' + to + ' ' + weapon + (turn ? ' converts on hit' : ' hit before down'), t => {
         const kind = weapon === 'knife' ? 'melee' : 'soldier';

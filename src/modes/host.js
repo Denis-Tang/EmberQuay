@@ -473,7 +473,9 @@ export function createModeHost({
         loadingMap = true;
         const token = ++loadToken;
         Promise.resolve()
-          .then(() => onLoadMap(cmd.district))
+          .then(() => {
+            if (!disposed && token === loadToken) return onLoadMap(cmd.district);
+          })
           .then(
             () => {
               if (disposed || token !== loadToken) return;
@@ -715,6 +717,8 @@ export function createModeHost({
     if (isAlly(player, attacker)) {
       return { damaged: false, converted: false, downed: false, rescued: false, damage: 0 };
     }
+    // The solo gunshot callback supplies the default rifle even for other loadouts.
+    weapon = attacker?.weapon ?? weapon;
     const damage = computeDamage({
       attacker,
       victim: player,

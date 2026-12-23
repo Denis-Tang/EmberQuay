@@ -350,7 +350,7 @@ test('5 shadowDue: continuous turning updates every frame or defers to rest / 25
 test('5 without turning, every preset keeps its exact shadow cadence', () => {
   for (const [preset, config] of Object.entries(budget.QUALITY_PRESETS)) {
     const g = game('rifle');
-    Object.assign(g, {config, quality: preset, match: {}, sun: {shadow: {}}, seq: 0, fpsCount: 0, fpsAccum: 0,
+    Object.assign(g, {config, quality: preset, match: {}, sun: {shadow: {}}, seq: 0, fpsCount: 0, fpsAccum: 0, fps: 0,
       inspection: null, syncCrosshair: noop});
     const frames = [];
     for (let i = 1; i <= config.tick*6; i++) {

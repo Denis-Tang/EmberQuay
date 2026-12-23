@@ -9,6 +9,7 @@ import { LAN_WEAPONS } from '../src/lan-movement.js';
 import { gunDamage, rifleCooldown, shotBloom } from '../src/lan-weapon.js';
 import { stepSniperScope } from '../src/sniper-scope.js';
 import { createModeHost, resolveModeSeed } from '../src/modes/host.js';
+import deathmatch from '../src/modes/deathmatch.js';
 import { collisionWorld } from '../src/world-kit.js';
 
 const bounds = { minX: -22, maxX: 22, minZ: -12, maxZ: 12 };
@@ -641,3 +642,59 @@ test('infected speed changes travel distance and profile cooldown delays the nex
   assert.ok(fast.travel > 0 && Math.abs(fast.travel - 2 * slow.travel) < 1e-10);
   assert.deepEqual([fast.hp, slow.hp], [80, 90]);
 });
+
+function previousRound(t) {
+  const game = match(t, {
+    count: 3, rules: () => ({ maxShooters: 0, player: { magazine: 3, noCooldown: true } }),
+    commands: script([
+      spawn(actor('player', 'red', { shield: 60 }), actor('bot-1', 'red', { kind: 'heavy', shield: 80 }),
+        actor('bot-2', 'blue', { kind: 'infected', weapon: 'knife' }), actor('bot-3', 'blue')),
+      ...both({ type: 'speed', scale: .2 }), ...both({ type: 'damageScale', scale: 4 }),
+      { type: 'loadout', id: 'player', weapon: 'sniper', lock: true },
+    ]),
+  });
+  game.bots.update(dt, game.player);
+  game.host.dispose();
+  return game;
+}
+
+test('dispose releases player rules, lock, primary and modifiers before the next round', t => {
+  const { player, host, gun, bots } = previousRound(t);
+  assert.equal(bots.getRules(), null);
+  assert.deepEqual([player.speedScale, player.damageScale, player.shieldHp, player.team], [1, 1, 0, null]);
+  assert.equal(host.canEquip('rifle'), true);
+  assert.equal(gun.primary, 'rifle');
+  assert.equal(host.effectiveCapacity('rifle'), 30);
+  assert.equal(host.isNoCooldown(), false);
+});
+
+function frameState(bots) {
+  return bots.actors.map(a => ({
+    id: a.id, x: a.x, z: a.z, vx: a.vx, vz: a.vz, yaw: a.yaw, hp: a.hp, alive: a.alive,
+    focus: a.focus?.id, shield: a.shield, shieldHp: a.shieldHp, weapon: a.weapon, scale: a.model.root.scale.x,
+    shotIn: a.shotIn, flash: a.flash, burst: a.burst, respawnIn: a.respawnIn,
+  }));
+}
+
+for (const hosted of [false, true]) {
+  test('dispose → deathmatch matches a clean squad every frame, hosted=' + hosted, t => {
+    const reused = previousRound(t).bots, clean = squad(t, 3);
+    for (const bots of [reused, clean]) {
+      bots.reset();
+      if (hosted) {
+        const host = createModeHost({ mode: deathmatch, storage: null, getBots: () => bots,
+          options: { seed: 42, actors: bots.actors.map(({ id, name }) => ({ id, name })) } });
+        host.start();
+        t.after(() => host.dispose());
+      }
+    }
+    let damage = false;
+    for (let i = 0; i < 1800; i++) {
+      reused.update(dt);
+      clean.update(dt);
+      assert.deepEqual(frameState(reused), frameState(clean), 'frame ' + i);
+      if (clean.actors.some(a => a.hp < 100)) damage = true;
+    }
+    assert.ok(damage, 'deathmatch must include actual damage');
+  });
+}

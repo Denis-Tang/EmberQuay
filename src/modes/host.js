@@ -62,6 +62,7 @@ export function createModeHost({
   let handlingPlayerDown = false;
   let playerRescuedInDown = false;
   let lastResult = null;
+  let previousPrimary = null;
 
   let prevNoCooldown = false;
   let freeSniperShotReady = false;
@@ -70,7 +71,7 @@ export function createModeHost({
   let primaryEmptied = false;
   let relayShot = null;
 
-  const resolveRules = () => (runtime ? runtime.rules() : null);
+  const resolveRules = () => (runtime && !disposed ? runtime.rules() : null);
   const playerRules = () => resolveRules()?.player ?? null;
 
   function isAlly(a, b) {
@@ -224,6 +225,7 @@ export function createModeHost({
       const targetWeapon = item.weapon ?? (meleeOnly ? 'knife' : null);
       if (targetWeapon) {
         const ws = getWeaponState();
+        previousPrimary ??= ws.primary;
         if (ws.stored && targetWeapon !== 'knife') {
           fillWeapon(ws.stored, targetWeapon, 'all', undefined);
         }
@@ -340,6 +342,7 @@ export function createModeHost({
       case 'loadout': {
         if (cmd.id === 'player' && player) {
           const ws = getWeaponState();
+          previousPrimary ??= ws.primary;
           player.lockedPrimary = cmd.lock;
           player.lockedGun = cmd.lock ? cmd.weapon : null;
           player.meleeOnly = cmd.lock && cmd.weapon === 'knife';
@@ -545,8 +548,7 @@ export function createModeHost({
     });
   }
 
-  function start() {
-    if (disposed || runtime.finished) return;
+  function resetPlayerRules() {
     const player = getPlayer?.();
     if (player) {
       player.team = null;
@@ -565,6 +567,11 @@ export function createModeHost({
       player.meleeOnly = false;
     }
     resetCombatTracking();
+  }
+
+  function start() {
+    if (disposed || runtime.finished) return;
+    resetPlayerRules();
     lastResult = null;
     offerPending = null;
     loadingMap = false;
@@ -815,6 +822,10 @@ export function createModeHost({
   function dispose() {
     if (disposed) return;
     disposed = true;
+    resetPlayerRules();
+    if (previousPrimary && getWeaponState().primary !== previousPrimary) {
+      applyWeaponState({ primary: previousPrimary });
+    }
     loadToken++;
     offerPending = null;
     loadingMap = false;

@@ -811,6 +811,16 @@ export function createBots({ scene, map, onShot, onKill, onStep, onMeleeHit, onB
   }
 
   function setRules(next) {
+    if (activeRules && !next) {
+      // reset() reuses the actors and rigs; normal deathmatch spawns never set these fields.
+      for (const a of actors) {
+        for (const key of ['team', 'kind', 'melee', 'weapon', 'ammo', 'reserve', 'reloadFor',
+          'maxHp', 'shieldHp', 'maxShieldHp', 'speedScale', 'baseSpeedScale', 'speedTimer', 'damageScale']) {
+          delete a[key];
+        }
+        a.model.root.scale.setScalar(1);
+      }
+    }
     activeRules = next ?? null;
   }
 

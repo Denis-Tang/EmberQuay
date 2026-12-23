@@ -10,7 +10,8 @@ import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { WebSocket } from 'ws';
 import { createLanHost } from '../desktop/lan-host.mjs';
-import { APP_ORIGIN, isLanAddress, isPrivateLanAddress, lanCandidates, parseDesktopArgs, parseInvite, resolveWebPath, sanitizeAppNavigation, updateChannelForVersion } from '../desktop/paths.mjs';
+import { createLogger } from '../desktop/log.mjs';
+import { APP_ORIGIN, isLanAddress, isPrivateLanAddress, lanCandidates, parseConsoleMessage, parseDesktopArgs, parseInvite, resolveWebPath, sanitizeAppNavigation, updateChannelForVersion } from '../desktop/paths.mjs';
 import { isLanHost } from '../server/index.mjs';
 import { desktopServer } from '../src/lan-endpoint.js';
 import { LAN_INPUT_PROTOCOL } from '../src/lan-movement.js';
@@ -249,4 +250,37 @@ test('preview builder config stays isolated from stable installs and seals updat
   assert.equal(preview.publish?.[0]?.releaseType, 'prerelease');
   assert.equal(preview.publish?.[0]?.channel, 'preview');
   assert.equal(preview.electronVersion, pkg.devDependencies.electron, 'preview Electron version matches package.json');
+});
+
+test('parseConsoleMessage handles Electron 35+/45 single-object events, legacy positional args, and malformed inputs', () => {
+  assert.deepEqual(
+    parseConsoleMessage({ level: 'error', message: 'WebGL failed', lineNumber: 42, sourceId: 'app://ember-quay/main.js' }),
+    { level: 'error', message: 'WebGL failed', line: 42, source: 'app://ember-quay/main.js' },
+  );
+  assert.deepEqual(
+    parseConsoleMessage({}, 3, 'legacy error', 17, 'app://ember-quay/old.js'),
+    { level: 3, message: 'legacy error', line: 17, source: 'app://ember-quay/old.js' },
+  );
+  assert.deepEqual(
+    parseConsoleMessage({}, { level: 'warning', message: 'sw warn', lineNumber: 8, sourceId: 'sw.js' }),
+    { level: 'warning', message: 'sw warn', line: 8, source: 'sw.js' },
+  );
+  assert.deepEqual(parseConsoleMessage(null, null), { level: null, message: '', line: 0, source: '' });
+});
+
+test('createLogger never throws on circular objects, BigInt values, or broken stdio pipes', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'ember-desktop-log-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const broken = { writable: true, destroyed: false, write() { throw Object.assign(new Error('EPIPE'), { code: 'EPIPE' }); } };
+  const logger = createLogger(dir, { stdout: broken, stderr: broken });
+  const cyclic = { name: 'cycle' };
+  cyclic.self = cyclic;
+  assert.doesNotThrow(() => {
+    logger.info('ok', cyclic, 42n);
+    logger.error(new Error('sample failure'));
+  });
+  const text = readFileSync(logger.file, 'utf8');
+  assert.match(text, /INFO ok/);
+  assert.match(text, /42n/);
+  assert.match(text, /ERROR Error: sample failure/);
 });

@@ -12,7 +12,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createLanHost } from './lan-host.mjs';
 import { createLogger } from './log.mjs';
-import { APP_ORIGIN, parseDesktopArgs, parseInvite, resolveWebPath, roomPolicy, sanitizeAppNavigation, updateChannelForVersion } from './paths.mjs';
+import { APP_ORIGIN, parseConsoleMessage, parseDesktopArgs, parseInvite, resolveWebPath, roomPolicy, sanitizeAppNavigation, updateChannelForVersion } from './paths.mjs';
 import { createUpdater } from './updater.mjs';
 
 // Ask for immediate playout and drain the sender queue within three 60 Hz
@@ -156,8 +156,8 @@ async function start() {
     });
     contents.on('render-process-gone', (_e, details) => log.error('renderer gone', details));
     contents.on('unresponsive', () => log.warn('renderer unresponsive'));
-    contents.on('console-message', (_e, ...rest) => {
-      const [level, message, line, source] = typeof rest[0] === 'object' ? [rest[0].level, rest[0].message, rest[0].lineNumber, rest[0].sourceId] : rest;
+    contents.on('console-message', (event, ...rest) => {
+      const { level, message, line, source } = parseConsoleMessage(event, ...rest);
       if (level === 'error' || level === 'warning' || level >= 2) log.warn(`[page] ${message} (${source}:${line})`);
     });
   });

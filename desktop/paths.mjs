@@ -131,3 +131,33 @@ export function updateChannelForVersion(version) {
   return /^\d+\.\d+\.\d+-preview(?:\.[0-9A-Za-z-]+)*$/.test(String(version ?? '').trim()) ? 'preview' : null;
 }
 
+/**
+ * Parse Electron WebContents `console-message` arguments cleanly across Electron 35+/45
+ * (where argument 0 is `Event<WebContentsConsoleMessageEventParams>`) and legacy positional args.
+ */
+export function parseConsoleMessage(event, ...rest) {
+  if (event && typeof event === 'object' && ('level' in event || 'message' in event)) {
+    return {
+      level: event.level,
+      message: event.message ?? '',
+      line: event.lineNumber ?? event.line ?? 0,
+      source: event.sourceId ?? event.source ?? '',
+    };
+  }
+  const first = rest[0];
+  if (first && typeof first === 'object') {
+    return {
+      level: first.level,
+      message: first.message ?? '',
+      line: first.lineNumber ?? first.line ?? 0,
+      source: first.sourceId ?? first.source ?? '',
+    };
+  }
+  return {
+    level: first,
+    message: rest[1] ?? '',
+    line: rest[2] ?? 0,
+    source: rest[3] ?? '',
+  };
+}
+

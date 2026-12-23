@@ -61,6 +61,7 @@ function game(session) {
     resetRound() { context.resets++; }, resets: 0, poseCamera: noop, syncHud: noop,
     document, window: { addEventListener(type, fn) { this[type] = fn; } }, renderer, session, ready: true, pending: null,
     lanProbe: null, inputsOff: noop, surface: renderer.domElement, stream: null, guestCameras: null,
+    modeHost: null, modeHud: null, usedPointerLock: false,
     ui: { styles, screen: noop, backpack: noop }, primary: 'rifle', audio: { unlock: noop, stopActions: noop, ui: noop },
     models, modelList, vm: models.rifle, sniperVM: models.sniper, knifeVM: models.knife,
     config: QUALITY_PRESETS.fast, applyAnisotropy, maxAnisotropy: 16, mode: 'start', scene: new Scene(),

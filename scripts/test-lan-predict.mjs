@@ -242,7 +242,8 @@ function lanGame(server, predictor) {
     aiming: 0, stepDist: 0, sniperCooldown: 0, rezoom: false, aimTap: false, lanEquipFromScope: false,
     trigger: false, fireTap: false, aimMouse: false, heavyTap: false, jumpTap: false, emptyHeld: false, lanReload: false,
     mouseX: 0, mouseY: 0, lastVideoLook: -Infinity, lanProbe: null,
-    verifyMode: false, benchMode: false, lanProbeMode: false, parity: false};
+    verifyMode: false, benchMode: false, lanProbeMode: false, parity: false,
+    activeMode: null, syncModeHud: noop};
   lanLoop.runInNewContext(game);
   game.lanFootsteps = createLanFootsteps(game.enemyStep);
   return game;

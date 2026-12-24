@@ -13,6 +13,7 @@
 | `Start-LAN.cmd` 大厅两场同时运行、每场最多 4 真人 + 6 Bot；房主先打、好友中途加入不替换 Bot、保留计时/战绩、重连与角色标记 | `test:lan`（已纳入 `test:regression`） | 构建后 `npm run verify:lan -- --out "$evidence/lan"`；另一台设备打开真实邀请地址并加入、交火 |
 | 联机本地开火、刀挥、弹匣、切枪和换弹预测，服务器确认命中 | `scripts/test-lan-weapon.mjs`（纳入 `test:regression`）逐子步比较真人武器状态与弹道，验证和解、曳光和重复确认 | 构建后 `npm run verify:lan-smooth -- --out "$evidence/lan-smooth" --seconds 30`。宿主机入口检查步枪按下当帧起枪、枪口落在右下区域，并检查两端平滑度与输入确认延迟 |
 | 超采样档保留原 2K 画面；极清按原生分辨率渲染，同样包含抗锯齿、贴图、阴影、环境遮蔽、镜面反射、滤镜、视模和 HUD；自动、均衡、流畅可切换；菜单和暂停时降到 30 FPS | `test:regression` 里的 `test-render-budget.mjs`：每帧遍历场景的次数、AO 和倒影目标的大小、非超采样档不超过设备像素、空闲时的渲染节奏、自动选档规则 | 宿主机 `npm run bench:gpu` + `npm run bench:compare`（真实 GPU 分段计时），`npm run shots` + `compare-shots.py`；2K 实机时序见下文 |
+| 安卓手游硬性能力：陀螺仪（四向屏转映射、零滚转、漂移校准与原生桥接）、多设备屏幕拉伸自适应（9 档视口比例无畸变/无裁切/无重叠/安全区）、多指触控与 APK 打包完整性 | `npm run test:mobile`（已纳入 `test:gates` 与 `test:regression`）、`npm run gate:gyro`、`npm run gate:viewport`、`npm run gate:android`、`npm run gate:mobile-layout`；规范见[安卓手游门禁](android-mobile-gates.md) | 实体安卓真机手握陀螺仪转向、多比例全面屏/刘海屏/折叠屏触控与 APK 安装实测 |
 
 `npm run test:regression` 是宿主命令行门禁；退出非零不可放行。浏览器命令按 [隔离规则](../AGENTS.md) 执行，`verify:lan-smooth` 等列明的入口可在宿主机无窗口运行。其余浏览器入口在隔离 CI/VM 中运行，环境本身必须隔离。命令行和图形门禁分别记录实测结果。
 

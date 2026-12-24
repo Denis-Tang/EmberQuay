@@ -34,6 +34,10 @@ const tests = [
   // desktop shell
   'scripts/test-desktop.mjs', 'scripts/test-desktop-package-graph.mjs',
   'scripts/test-update-policy.mjs', 'scripts/test-release-notes.mjs',
+  // android & mobile deterministic gates
+  'scripts/test-gyro-aim.mjs', 'scripts/test-adaptive-viewport.mjs',
+  'scripts/test-touch-controls.mjs', 'scripts/test-android-packaging.mjs',
+  'scripts/test-mobile-perf.mjs', 'scripts/test-mobile-innovations.mjs',
 ];
 const stages = [
   ['node --test', ['--test', ...tests]],

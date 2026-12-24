@@ -2,7 +2,7 @@
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { dirname, posix, relative, resolve, sep } from 'node:path';
 
-const SKIP_DIRS = new Set(['.git', 'node_modules', '.cache', 'dist', 'release']);
+const SKIP_DIRS = new Set(['.git', 'node_modules', '.cache', 'dist', 'release', '.gradle']);
 
 export const BROWSER_ENTRYPOINT_EXEMPTIONS = new Set([
   'scripts/silent-browser.mjs',
@@ -23,10 +23,11 @@ export function walkFiles(rootDir, predicate, startDir = rootDir, out = []) {
   for (const entry of readdirSync(startDir, { withFileTypes: true })) {
     if (SKIP_DIRS.has(entry.name)) continue;
     const abs = resolve(startDir, entry.name);
+    const rel = toPosix(relative(rootDir, abs));
     if (entry.isDirectory()) {
+      if (entry.name === 'build' && rel.startsWith('android/')) continue;
       walkFiles(rootDir, predicate, abs, out);
     } else {
-      const rel = toPosix(relative(rootDir, abs));
       if (predicate(rel, abs)) out.push(rel);
     }
   }

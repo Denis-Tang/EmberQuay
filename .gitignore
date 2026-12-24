@@ -19,3 +19,10 @@ room-settings.json.corrupt-*
 # Capture results may include device, network and input metadata.
 /verification/*
 !/verification/*.md
+
+# Android build outputs and synced Vite web bundle.
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+android/app/src/main/assets/web/

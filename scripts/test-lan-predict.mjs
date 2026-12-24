@@ -279,6 +279,7 @@ function stagedGame() {
   game.eyeHeight = () => 1.6;
   game.ui.screen = game.ui.notice = game.audio.spawn = game.syncHud = () => {};
   game.mode = 'start';
+  game.modeMapWork = game.modeHost = null;
   game.applyLanState(game.session.latest);
   return {match, snapshot, predictor, game, sent, resets, corrections};
 }

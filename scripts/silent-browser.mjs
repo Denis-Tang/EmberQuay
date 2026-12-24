@@ -26,7 +26,33 @@ export function pointerLockInitScript() {
   });
 }
 
-export async function installSilentContextGuards(context, onPointerLockAttempt) {
+// Opt-in page simulation of the lock for checks that must pass through the real entry path.
+// The browser's own requestPointerLock stays unreachable: nothing here can capture the mouse.
+export function virtualPointerLockInitScript() {
+  if (window.__emberSilentLockInstalled) return;
+  window.__emberSilentLockInstalled = true;
+  let locked = null;
+  const change = next => {
+    locked = next;
+    setTimeout(() => document.dispatchEvent(new Event('pointerlockchange')), 0);
+  };
+  Object.defineProperty(Document.prototype, 'pointerLockElement', { configurable: true, get: () => locked });
+  Document.prototype.exitPointerLock = () => { if (locked) change(null); };
+  Object.defineProperty(Element.prototype, 'requestPointerLock', {
+    configurable: false,
+    writable: false,
+    value: function () {
+      if (locked !== this) change(this);
+      return Promise.resolve();
+    },
+  });
+}
+
+export async function installSilentContextGuards(context, onPointerLockAttempt, { virtualPointerLock = false } = {}) {
+  if (virtualPointerLock) {
+    await context.addInitScript(virtualPointerLockInitScript);
+    return context;
+  }
   if (typeof context.exposeFunction === 'function') {
     await context.exposeFunction('__emberSilentPointerLock', onPointerLockAttempt);
   }
@@ -52,7 +78,7 @@ export async function launchSilent(
   options = {},
   { launch = opts => chromium.launch(opts), log = console.log } = {},
 ) {
-  const { executablePath, args = [], headless, ignoreDefaultArgs } = options ?? {};
+  const { executablePath, args = [], headless, ignoreDefaultArgs, virtualPointerLock = false } = options ?? {};
   if (headless === false) throw new Error('Silent host browser forbids headless: false');
   if (ignoreDefaultArgs !== undefined) throw new Error('Silent host browser forbids ignoreDefaultArgs');
   const finalArgs = buildSilentLaunchArgs(args);
@@ -80,7 +106,7 @@ export async function launchSilent(
       if (prop === 'newContext') {
         return async (...ctxArgs) => {
           const context = await target.newContext(...ctxArgs);
-          await installSilentContextGuards(context, onPointerLockAttempt);
+          await installSilentContextGuards(context, onPointerLockAttempt, { virtualPointerLock });
           return context;
         };
       }
@@ -88,8 +114,8 @@ export async function launchSilent(
         return async (...pageArgs) => {
           const page = await target.newPage(...pageArgs);
           const ctx = typeof page.context === 'function' ? page.context() : page;
-          await installSilentContextGuards(ctx, onPointerLockAttempt);
-          if (typeof page.evaluate === 'function') await page.evaluate(pointerLockInitScript);
+          await installSilentContextGuards(ctx, onPointerLockAttempt, { virtualPointerLock });
+          if (typeof page.evaluate === 'function') await page.evaluate(virtualPointerLock ? virtualPointerLockInitScript : pointerLockInitScript);
           return page;
         };
       }

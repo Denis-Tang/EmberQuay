@@ -57,6 +57,18 @@
       "thanks": "Thanks for joining us at Ember Quay. Have fun out there!"
     }
   },
+  "1.4.1-preview.21": {
+    "zh": {
+      "title": "远征能一路打到底了",
+      "items": ["点进远征后视角不会再卡住，选完强化和路线也能马上接着打。", "换地图时护盾会跟着你，退回大厅后还能从原来那一站继续。", "载入新地图时会显示进度画面，进场转身也更顺。"],
+      "thanks": "谢谢你第一时间告诉我们卡在哪里，祝你这次打赢沈铁！"
+    },
+    "en": {
+      "title": "Expedition now plays to the end",
+      "items": ["Your view no longer freezes when an expedition starts or after you pick an upgrade or route.", "Your shield follows you to the next map, and leaving to the lobby keeps your stop.", "New maps show a loading screen, and your first look around is smoother."],
+      "thanks": "Thanks for telling us right away where you got stuck. Go beat the boss this time!"
+    }
+  },
   "1.4.1-preview.20": {
     "zh": {
       "title": "三种新玩法来了，今晚换个打法",

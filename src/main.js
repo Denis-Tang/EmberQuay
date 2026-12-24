@@ -85,6 +85,7 @@ async function boot({
   const bootRoom=session?.room;
   let activeMode=!session&&!guestMode?await loadMode(selectedModeId):null;
   let modeHost=null, modeHud=null, usedPointerLock=false, allowPointerLock=!directModeLaunch, modeLoadToken=0, modeSelecting=false;
+  let relocking=false, modeMapWork=null;
   let guestCameras, videoUnavailable=false;
   const verifyMode=!session&&!guestMode&&import.meta.env.DEV&&query.has('verify');
   const renderReference=verifyMode&&query.has('render-reference');
@@ -189,7 +190,9 @@ async function boot({
         onChoose:event=>{
           modeHost?.choose(event);
           syncModeHud();
-          if(mode==='playing'&&usedPointerLock&&allowPointerLock&&!modeHost?.pausedByMode&&surface.requestPointerLock){
+          // 选完就把鼠标交还给视角；接着要换图也一样，等载入完再要就过了点击时机。
+          if(mode==='playing'&&usedPointerLock&&allowPointerLock&&!modeHost?.offerPending&&surface.requestPointerLock){
+            relocking=true;
             requestGameLock();
           }
         },
@@ -537,34 +540,38 @@ async function boot({
     modeHud.setShowAllRanks(held('scores'));
     modeHud.render(modeHost.hud());
   }
-  async function loadModeDistrict(nextDistrict) {
-    if(!isDistrict(nextDistrict))throw new Error(`Invalid district: ${nextDistrict}`);
-    const token=++modeLoadToken;
+  function showModeMapLoading() {
+    ui.screen('loading',{title:t('loading.titleMap',{map:localizedDistrict(district).name})});
+  }
+  // 换图期间玩家可能还在入场过渡，也可能按了暂停，所以这里只换场景，不改 mode。
+  function loadModeDistrict(nextDistrict) {
+    if(!isDistrict(nextDistrict))return Promise.reject(new Error(`Invalid district: ${nextDistrict}`));
     if(nextDistrict===district&&match){
       bots?.reset?.(player);
       bots?.setMeleeHit?.(botMeleeHit);
-      return;
+      return Promise.resolve();
     }
-    const prevMode=mode;
-    inputsOff();
-    await unmountMatch();
-    if(token!==modeLoadToken)return;
-    district=nextDistrict;
-    ui.setDistrict(district);
-    updateDocumentTitle();
-    await mountMatch({withBots:true});
-    if(token!==modeLoadToken)return;
-    changeQuality(ui.quality);
-    if(materialReady)await materialReady;
-    if(token!==modeLoadToken)return;
-    await warmScene?.request();
-    if(token!==modeLoadToken)return;
-    spawn(match.defaultSpawn,false);
-    bots?.setMeleeHit?.(botMeleeHit);
-    mode=prevMode;
-    ready=true;
-    document.documentElement.dataset.emberReady='1';
-    then=performance.now();
+    const work=(async()=>{
+      inputsOff();
+      ready=false;
+      delete document.documentElement.dataset.emberReady;
+      await unmountMatch();
+      district=nextDistrict;
+      ui.setDistrict(district);
+      updateDocumentTitle();
+      if(mode==='playing')showModeMapLoading();
+      await mountMatch({withBots:true});
+      changeQuality(ui.quality);
+      spawn(match.defaultSpawn,false);
+      await prepareMatch(false,undefined,{inMatch:true});
+      if(mode==='error')throw new Error('Map warmup failed');
+      // 载入时鼠标可能一直在动，攒下的位移不能在开场一次甩出去。
+      mouseX=mouseY=0;fireTap=aimTap=heavyTap=jumpTap=false;
+      if(mode==='playing')ui.screen('playing');
+    })();
+    const settled=work.finally(()=>{if(modeMapWork===settled)modeMapWork=null;});
+    modeMapWork=settled;
+    return settled;
   }
   function createSoloModeHost() {
     if(!activeMode||session||guestMode)return null;
@@ -642,7 +649,8 @@ async function boot({
       onOffer:cmd=>{
         inputsOff();
         modeHud?.showOffer(cmd);
-        if(document.pointerLockElement===surface)document.exitPointerLock();
+        // 续局时选项在入场过渡里就出现，此刻放开鼠标会把入场取消；enterPlay 会放。
+        if(!ramp&&!pending&&document.pointerLockElement===surface)document.exitPointerLock();
         syncModeHud();
       },
       onClearOffer:()=>{
@@ -650,7 +658,15 @@ async function boot({
         syncModeHud();
       },
       onLoadMap:nextDistrict=>loadModeDistrict(nextDistrict),
-      onLoadMapError:()=>{
+      onLoadMapError:error=>{
+        // 旧场景已经拆掉，回大厅也没有画面可用，只能走出错页。
+        if(!match||mode==='error'){
+          if(document.pointerLockElement===surface)document.exitPointerLock();
+          cancelEntry();
+          if(mode!=='error')loadFailed(error);
+          return;
+        }
+        console.error(error);
         modeLoadToken++;
         modeHost?.dispose?.();
         modeHost=null;
@@ -665,7 +681,8 @@ async function boot({
     });
     return host;
   }
-  function resetRound() {
+  // 只有真正开局才创建玩法。大厅里重置若也创建，远征会在后台新开一局并覆盖存档。
+  function resetRound({startMode=true}={}) {
     modeLoadToken++;
     modeHost?.dispose?.();
     modeHost=null;
@@ -689,7 +706,7 @@ async function boot({
       spawn(match.defaultSpawn,true);
     }
     if(!session){
-      modeHost=createSoloModeHost();
+      modeHost=startMode?createSoloModeHost():null;
       if(modeHost){
         modeHost.start();
         const hudData=modeHost.hud();
@@ -701,6 +718,12 @@ async function boot({
   }
   function returnToMenu(){
     if(session||(mode!=='pause'&&mode!=='results')||pending)return;
+    if(modeMapWork){
+      // 场景正拆到一半，等它装好再退。
+      showModeMapLoading();
+      modeMapWork.catch(()=>{}).then(()=>{if(mode==='pause')returnToMenu();});
+      return;
+    }
     ui.clearOnboarding();
     modeLoadToken++;
     modeHost?.dispose?.();
@@ -708,7 +731,7 @@ async function boot({
     modeHud?.clearOffer?.();
     modeHud?.setVisible?.(false);
     mode='start';
-    resetRound();
+    resetRound({startMode:false});
     if(sun)sun.shadow.needsUpdate=true;
     ui.setResume?.(readExpeditionResume());
     ui.screen('start');
@@ -973,7 +996,7 @@ async function boot({
         count:botCount,difficulty:botDifficulty,
       });
       bots?.setMeleeHit?.(botMeleeHit);
-      resetRound();
+      resetRound({startMode:false});
       if(sun)sun.shadow.needsUpdate=true;
     }
   }
@@ -1073,7 +1096,7 @@ async function boot({
       });
       bots?.setMeleeHit?.(botMeleeHit);
       fx?.reset();
-      resetRound();
+      resetRound({startMode:false});
       if(sun)sun.shadow.needsUpdate=true;
       ready=true;
       document.documentElement.dataset.emberReady='1';
@@ -1683,6 +1706,7 @@ async function boot({
   }
   function pause() {
     if(mode!=='playing')return;
+    relocking=false;
     audio.stopActions();
     audio.ui('close');
     mode='pause';inputsOff();ui.screen('pause');
@@ -1734,7 +1758,7 @@ async function boot({
   let legacyLock=false;
   function requestGameLock(raw=true) {
     const failed=error=>{
-      if(!pending)return;
+      if(!pending&&!relocking)return;
       if(raw&&error?.name==='NotSupportedError'&&!document.hidden)requestGameLock(false);
       else lockFailed();
     };
@@ -1746,13 +1770,20 @@ async function boot({
     }catch(error){failed(error);}
   }
   function lockFailed() {
+    if(relocking){
+      // 局中没要回鼠标：停在暂停页，点「继续」会重新锁定，而不是留一个转不动的画面。
+      relocking=false;
+      pause();
+      ui.screen(mode,{message:t('main.lockFailed')});
+      return;
+    }
     if(!pending)return;
     if(typeof clearLanStartTimer==='function')clearLanStartTimer();
     cancelEntry();
     ui.screen(mode,{message:typeof t==='function'?t('main.lockFailed'):'无法锁定鼠标。请将此标签页切到前台，再点击进入；若仍失败，请用 Chrome 或 Edge。'});
   }
   startInput=(kind)=>{
-    if(!ready||pending||mode==='playing'||(session&&session.room?.phase!=='playing'))return;
+    if((!ready&&!(modeMapWork&&kind==='resume'))||pending||mode==='playing'||(session&&session.room?.phase!=='playing'))return;
     if(session?.single){
       if(!lanSelf)return;
       if(lanProbe?.active){beginEntry(kind);return;}
@@ -1761,6 +1792,7 @@ async function boot({
       ui.screen(mode,{message:typeof t==='function'?t('main.noPointerLock'):'此浏览器不支持鼠标锁定。请用电脑上的 Chrome 或 Edge 打开。'});return;
     }
     syncArmory();
+    relocking=false;
     pending=kind;
     audio.unlock();
     requestGameLock();
@@ -1770,7 +1802,7 @@ async function boot({
     const menu=root.querySelector('.eq-menu');
     if(kind==='new'&&!session)resetRound();
     if(!lanSelf?.staged){
-      poseCamera(0);
+      if(match)poseCamera(0);
       if(session)syncHud(); // Publish the current frame's ammo before making the HUD visible.
       ui.screen('playing');
     }
@@ -1814,9 +1846,11 @@ async function boot({
     inputsOff();
     mode='playing';
     showPlay(kind);
+    if(modeHost?.offerPending&&document.pointerLockElement===surface)document.exitPointerLock();
   }
   function showPlay(kind) {
-    ui.screen(mode);
+    if(modeMapWork)showModeMapLoading();
+    else ui.screen(mode);
     if(session){
       camera.position.set(player.x,player.y+eyeHeight(player.crouch),player.z);
       camera.rotation.set(player.pitch,player.yaw,0);
@@ -1924,7 +1958,8 @@ async function boot({
       const wasFast=pending==='lan-start';
       cancelEntry();
       if(wasFast&&lanFrame)showRoomEntry();
-      else if(!lanProbe?.active&&!modeHost?.pausedByMode)pause();
+      // 只有等玩家挑选项时才是玩法自己放开的鼠标；载入地图时松开就是玩家想停。
+      else if(!lanProbe?.active&&!modeHost?.offerPending&&!relocking)pause();
     }else if(pending==='lan-start'){
       maybeCompleteFastLanStart();
     }else if(pending){
@@ -1932,6 +1967,7 @@ async function boot({
       await warmScene?.resume();
       if(pending&&mode!=='error'&&document.pointerLockElement===surface)beginEntry(pending);
     }else if(mode==='error'||session)document.exitPointerLock();
+    if(document.pointerLockElement===surface)relocking=false;
   });
   document.addEventListener('pointerlockerror',()=>{if(legacyLock)lockFailed();});
   document.addEventListener('visibilitychange',()=>{
@@ -3116,6 +3152,14 @@ async function boot({
         }
         duration=s;
       },
+      // 走与真实命中相同的伤害入口，让验收能在一分钟内打通整局。
+      downFoe:()=>{
+        const foe=bots?.actors.find(a=>a.alive&&!(modeHost?.isAlly(player,a)));
+        if(foe)bots.hurt(foe,1e5,player,false,undefined,weapon);
+        return Boolean(foe);
+      },
+      modeState:()=>modeHost&&{station:modeHost.state.station,offer:modeHost.offerPending?.slot??null,loading:modeHost.loadingMap,
+        finished:modeHost.finished,shield:player?.shieldHp,shieldMax:modeHost.playerMaxShield(),kills:player?.kills},
       unlock:()=>document.exitPointerLock(),
       gpu:()=>gpuName(),
     };
@@ -3169,7 +3213,7 @@ async function boot({
   }
 
   let countPrograms;
-  async function prepareMatch(initial=false,cache){
+  async function prepareMatch(initial=false,cache,{inMatch=false}={}){
     const {shots,ao}=match;
     if(materialReady)await materialReady;
     if(cache&&cache!==activeCache)return;
@@ -3177,7 +3221,8 @@ async function boot({
       const {createArtProbe}=await import('./art-probe.js');
       window.__ember.art=createArtProbe({scene,camera,renderer,map,getView:()=>view(),getActors:()=>bots.actors,render});
     }
-    placed(shots.vista,true);
+    if(inMatch)poseCamera(0);
+    else placed(shots.vista,true);
     equipment?.update(0,{moving:0,sprinting:false,grounded:true,aim:false,lookX:0,lookY:0,lookDt:0,raise:1,reload:0});
     render();
     if(measureFrames)menuMs=performance.now()-loadingStarted;
@@ -3187,7 +3232,7 @@ async function boot({
     const peers=session?.single ? [...(session.room?.players??[]),
       ...Array.from({length:session.room?.botCount??0},(_,i)=>({kind:'bot',appearance:i%6}))] : session?.latest?.players;
     const remotePool=remote?.prime(peers??[],session?.id,scene);
-    warmScene=createSceneWarmup(()=>mode,()=>config,async({worldDisplay,offscreen},allowed)=>{
+    warmScene=createSceneWarmup(()=>mode==='playing'&&!ready?'loading':mode,()=>config,async({worldDisplay,offscreen},allowed)=>{
       const normalMaterial=worldDisplay?null:ao.normalMaterial;
       if(remotePool&&!remotePool.parent)scene.add(remotePool);
       try{
@@ -3210,7 +3255,7 @@ async function boot({
     countPrograms=measureFrames?createProgramCounter(renderer.info.programs):null;
     ready=true;
     document.documentElement.dataset.emberReady='1';
-    if(session?.single){then=performance.now();return;}
+    if(inMatch||session?.single){then=performance.now();return;}
     if(session?.latest?.over){lanEvents();finish();}
     else ui.screen('start',session?{message:t('main.syncedInProgress')}:{});
     then=performance.now();

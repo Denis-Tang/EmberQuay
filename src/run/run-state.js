@@ -202,6 +202,18 @@ function beginStationClear(state, commands) {
   return advanceAfterPerkDraft(baseState, commands);
 }
 
+function playerSpawn(state) {
+  return {
+    id: 'player',
+    kind: 'soldier',
+    team: 'player',
+    hp: BASE_PLAYER_HP,
+    shield: BASE_PLAYER_SHIELD,
+    weapon: state.primary,
+    place: 'start',
+  };
+}
+
 export function reduceRunState(state, event) {
   if (!event || typeof event !== 'object' || !isKnownEvent(event.type)) {
     return { state, commands: [] };
@@ -215,9 +227,12 @@ export function reduceRunState(state, event) {
       if (state.needsReplay) {
         const next = { ...state };
         delete next.needsReplay;
+        // 第一站由 mapReady 安排玩家出场；其他进度续局时要先把人和护盾摆好。
+        const opening = next.pending?.type === 'loadMap' && next.station === 1;
+        const spawn = opening ? [] : [{ type: 'spawn', list: [playerSpawn(next)] }];
         return {
           state: next,
-          commands: next.pending ? [next.pending] : [],
+          commands: next.pending ? [...spawn, next.pending] : [],
         };
       }
       if (state.started) return { state, commands: [] };
@@ -238,15 +253,7 @@ export function reduceRunState(state, event) {
         if (state.first) commands.push({ type: 'notice', key: 'intro' });
         commands.push({
           type: 'spawn',
-          list: [{
-            id: 'player',
-            kind: 'soldier',
-            team: 'player',
-            hp: BASE_PLAYER_HP,
-            shield: BASE_PLAYER_SHIELD,
-            weapon: state.primary,
-            place: 'start',
-          }],
+          list: [playerSpawn(state)],
         });
       }
 

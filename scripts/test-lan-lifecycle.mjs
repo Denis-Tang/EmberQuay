@@ -111,7 +111,7 @@ function weaponFixture(options = {}) {
     view: noop, confirmedUntil: 0, aimTap: false, aimMouse: false, trigger: false, fireTap: false, heavyTap: false,
     emptyHeld: false, DRAW_TIME: { rifle: .12, sniper: .3, knife: .1 }, savePrimary: kind => kind,
     startInput: noop, inputsOff: noop, syncHud: noop, poseCamera: noop,
-    modeHost: null, modeHud: null, activeMode: null, modeLoadToken: 0,
+    modeHost: null, modeHud: null, activeMode: null, modeLoadToken: 0, modeMapWork: null,
     createSoloModeHost: () => null, syncModeHud: noop, ...options,
   };
   const names = ['resetWeapon', 'spawn', 'resetRound', 'returnToMenu', 'handlePrimaryChange', 'closePack', 'beginEntry', 'weaponSlot', 'equip', 'stopRoomMatch', 'syncLanWeapon'];

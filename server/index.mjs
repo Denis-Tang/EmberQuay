@@ -11,6 +11,7 @@ export { createLanPump } from './room-core.mjs';
 // The Windows desktop build serves its pages from this origin and connects to a host's /ws
 // directly, so its settings stay in one place. Ordinary browsers cannot send this origin.
 export const DESKTOP_ORIGIN = 'app://ember-quay';
+export const ANDROID_ORIGIN = 'https://appassets.androidplatform.net';
 const HEARTBEAT_MS = 5_000;
 // A browser stops reading while it builds the match scene (or while a tab is stalled), but the
 // room keeps publishing 60 Hz snapshots of ~5 KB. Each live snapshot supersedes the previous one,
@@ -165,9 +166,10 @@ export async function listenRoom(core, {
     const authority = req.headers.host;
     let rejection;
     const app = req.headers.origin === DESKTOP_ORIGIN;
+    const androidApp = req.headers.origin === ANDROID_ORIGIN;
     if (req.url !== '/ws') rejection = '404 Not Found';
     else if (!isLanHost(socket.remoteAddress) || !authorities.has(authority) ||
-      (!app && (privateEntry || req.headers.origin !== `http://${authority}`))) rejection = '403 Forbidden';
+      (!app && (privateEntry || (!androidApp && req.headers.origin !== `http://${authority}`)))) rejection = '403 Forbidden';
     else if (peers.size >= 16) rejection = '503 Service Unavailable';
     if (rejection) return socket.end(`HTTP/1.1 ${rejection}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`);
     const local = app && socket.remoteAddress === socket.localAddress;

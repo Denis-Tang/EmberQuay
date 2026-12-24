@@ -2,7 +2,7 @@ import * as T from 'three';
 import {createMatchScene} from './match-scene.js';
 import {districtInfo,isDistrict,localizedDistrict} from './districts.js';
 import {createBotPool} from './bots.js';
-import {QUALITY_PRESETS,applyAnisotropy,createSceneWarmup,drawingScale,estimateRefreshMs,pickAutoQuality,renderDue} from './render-budget.js';
+import {QUALITY_PRESETS,applyAnisotropy,createSceneWarmup,drawingScale,estimateRefreshMs,pickAutoQuality,renderDue,HRR_MIN_HZ,HRR_MAX_HZ,targetFpsForSetting,resolveRefreshRateTarget,effectiveShadowTick,pickHardwareAutoQuality,createDrsController,usesScannedMaterials} from './render-budget.js';
 import {createBenchTrigger,createBenchTurn,createGpuProbe,createProgramCounter,startBenchMatch} from './perf-probe.js';
 import {eyeHeight,playerFits,stepPlayer, JUMP_SPEED} from './player-collision.js';
 import {createEquipMotion,createViewmodel} from './viewmodel.js';
@@ -15,7 +15,7 @@ import {createEffects} from './effects.js';
 import {STYLE_IDS} from './viewmodel-styles.js';
 import {precompileScene,warmCombatRendering} from './render-warmup.js';
 import {createUI,GUEST_DYES,loadPrimary,savePrimary} from './ui.js';
-import {cycleWeapon} from './controls.js';
+import {cycleWeapon,saveSettings} from './controls.js';
 import {createLanActors} from './lan-actors.js';
 import {createGuestCameras} from './lan-cameras.js';
 import {receiveView} from './lan-video.js';
@@ -32,6 +32,22 @@ import {CROSSHAIR_HIT_SECONDS,crosshairMode,crosshairTone,hasVisibleEnemy} from 
 import {connectLanSession,openDesktopRoomSession} from './room-state.js';
 import {cleanDesktopError} from './desktop-bridge.js';
 import {displayActorName,isEnglish,onLocaleChange,syncDesktopLocale,t} from './i18n.js';
+import {createGyroController,normalizeScreenAngle,remapGyroAxes} from './gyro-aim.js';
+import {classifyViewportLayout,computeViewportMetrics} from './adaptive-viewport.js';
+import {createTouchController,isMobileTouchEnvironment,mountTouchControls} from './touch-controls.js';
+import {androidServer} from './lan-endpoint.js';
+import {
+  createGyroStabilizer,
+  createKineticGestureRecognizer,
+  createGyroPeekController,
+  createTacticalSlideController,
+  createQuickScopeController,
+  createBarrelHeatTracker,
+  createTacticalPingTracker,
+} from './mobile-innovations.js';
+import {createAcousticCompass} from './acoustic-compass.js';
+import {loadHudLayout,saveHudLayout,sanitizeHudLayout,HUD_LAYOUT_PRESETS} from './hud-customizer.js';
+import {createPerfPassport} from './perf-passport.js';
 import './style.css';
 
 const ROUND_SECONDS=300, WIN_SCORE=30, RESPAWN_SECONDS=2.18, DEATH_FALL_SECONDS=1;
@@ -64,12 +80,278 @@ async function probeBackendMode() {
   }
 }
 
+let nativeSafeInsets={top:0,right:0,bottom:0,left:0};
+
+function cleanInset(value) {
+  const n=typeof value==='string'?Number.parseFloat(value):Number(value);
+  return Number.isFinite(n)&&n>0?n:0;
+}
+
+function readCssNativeInsets() {
+  const style=document.documentElement?.style;
+  const computed=typeof getComputedStyle==='function'?getComputedStyle(document.documentElement):null;
+  const read=prop=>{
+    const inlineVal=style?.getPropertyValue(prop);
+    if(inlineVal)return cleanInset(inlineVal);
+    return computed?cleanInset(computed.getPropertyValue(prop)):0;
+  };
+  return {
+    top:read('--eq-native-safe-top'),
+    right:read('--eq-native-safe-right'),
+    bottom:read('--eq-native-safe-bottom'),
+    left:read('--eq-native-safe-left'),
+  };
+}
+
+function readInitialNativeInsets() {
+  const fromCss=readCssNativeInsets();
+  let fromBridge=null;
+  try{
+    const raw=window.emberAndroid?.getSafeInsets?.();
+    if(typeof raw==='string'&&raw)fromBridge=JSON.parse(raw);
+    else if(raw&&typeof raw==='object')fromBridge=raw;
+  }catch{/* Ignore malformed bridge insets. */}
+  return {
+    top:Math.max(fromCss.top,cleanInset(fromBridge?.top)),
+    right:Math.max(fromCss.right,cleanInset(fromBridge?.right)),
+    bottom:Math.max(fromCss.bottom,cleanInset(fromBridge?.bottom)),
+    left:Math.max(fromCss.left,cleanInset(fromBridge?.left)),
+  };
+}
+
+function parseInsetArgs(topOrObj,right,bottom,left) {
+  if(topOrObj&&typeof topOrObj==='object'){
+    return {
+      top:cleanInset(topOrObj.top),
+      right:cleanInset(topOrObj.right),
+      bottom:cleanInset(topOrObj.bottom),
+      left:cleanInset(topOrObj.left),
+    };
+  }
+  return {
+    top:cleanInset(topOrObj),
+    right:cleanInset(right),
+    bottom:cleanInset(bottom),
+    left:cleanInset(left),
+  };
+}
+
+function writeNativeSafeCss(insets) {
+  const s=document.documentElement?.style;
+  if(!s)return;
+  s.setProperty('--eq-native-safe-top',`${insets.top}px`);
+  s.setProperty('--eq-native-safe-right',`${insets.right}px`);
+  s.setProperty('--eq-native-safe-bottom',`${insets.bottom}px`);
+  s.setProperty('--eq-native-safe-left',`${insets.left}px`);
+}
+
+function applyViewportLayout({width,height,dpr=window.devicePixelRatio||1,preset='high',touch=false}={}) {
+  const cssInsets=readCssNativeInsets();
+  const safeInsets={
+    top:Math.max(nativeSafeInsets.top,cssInsets.top),
+    right:Math.max(nativeSafeInsets.right,cssInsets.right),
+    bottom:Math.max(nativeSafeInsets.bottom,cssInsets.bottom),
+    left:Math.max(nativeSafeInsets.left,cssInsets.left),
+  };
+  const metrics=computeViewportMetrics({width,height,dpr,safeInsets,preset,touch});
+  const layout=metrics.layout??classifyViewportLayout({width,height,touch,safeInsets});
+  root.dataset.layoutClass=layout.layoutClass;
+  root.dataset.compactHud=layout.compactHud?'1':'0';
+  root.dataset.portrait=layout.portrait?'1':'0';
+  root.dataset.ultrawide=layout.ultrawide?'1':'0';
+  root.style.setProperty('--eq-hud-scale',layout.hudScale.toFixed(3));
+  root.style.setProperty('--eq-touch-scale',layout.touchScale.toFixed(3));
+  return {metrics,layout};
+}
+
+function currentScreenAngle() {
+  try{
+    const nativeAngle=window.emberAndroid?.getScreenAngle?.();
+    if(typeof nativeAngle==='number'&&Number.isFinite(nativeAngle)){
+      return normalizeScreenAngle(nativeAngle);
+    }
+  }catch{/* Fall back to browser orientation APIs. */}
+  const raw=window.screen?.orientation?.angle??window.orientation;
+  if(typeof raw==='number'&&Number.isFinite(raw))return normalizeScreenAngle(raw);
+  return 90;
+}
+
+function detectTouchMode() {
+  return isMobileTouchEnvironment({
+    emberAndroid:window.emberAndroid,
+    touchQuery:query.get('touch')==='1'||query.get('touch')==='true',
+    coarsePointer:Boolean(window.matchMedia?.('(pointer: coarse)')?.matches),
+    maxTouchPoints:Number(navigator.maxTouchPoints||0),
+    mobileUa:/Android|iPhone|iPad|iPod|Mobile|HarmonyOS|Tablet/i.test(navigator.userAgent||''),
+  });
+}
+
+async function bootLayoutAudit({district=defaultDistrict}={}) {
+  bootDistrict=district;
+  nativeSafeInsets=readInitialNativeInsets();
+  writeNativeSafeCss(nativeSafeInsets);
+  const touchMode=detectTouchMode();
+
+  const surface=document.createElement('canvas');
+  surface.className='game-canvas';
+  surface.setAttribute('aria-label',t('main.surfaceAria',{map:localizedDistrict(district).name}));
+  root.replaceChildren(surface);
+
+  let gyro, touch, touchOverlay=null;
+  const ui=createUI(root,{
+    district,
+    lan:false,
+    guestMode:false,
+    capabilities:{mode:'web-only',hasDesktop:false},
+    initialPrimary:'rifle',
+    onSettingsChange:next=>{
+      gyro?.setConfig({mode:next.gyroMode,sensitivity:next.gyroSensitivity,invertY:next.gyroInvertY});
+      touch?.setConfig({
+        touchSensitivity:next.touchSensitivity,
+        crouchToggle:next.crouchToggle,
+        adsToggle:next.adsToggle,
+        invertY:Boolean(next.invertY),
+        fireDragAim:next.fireDragAim!==false,
+        floatingStick:next.floatingStick!==false,
+      });
+      ui.setGyroStatus?.({...gyro.getStatus(),progress:gyro.getCalibration().progress});
+    },
+    onGyroCalibrate:()=>{
+      gyro?.startCalibration();
+      ui.setGyroStatus?.({...gyro.getStatus(),progress:gyro.getCalibration().progress});
+    },
+  });
+  gyro=createGyroController({
+    mode:ui.settings.gyroMode,
+    sensitivity:ui.settings.gyroSensitivity,
+    invertY:ui.settings.gyroInvertY,
+    screenAngle:currentScreenAngle(),
+  });
+  touch=createTouchController({
+    touchSensitivity:ui.settings.touchSensitivity,
+    crouchToggle:ui.settings.crouchToggle,
+    adsToggle:ui.settings.adsToggle,
+    invertY:Boolean(ui.settings.invertY),
+    fireDragAim:ui.settings.fireDragAim!==false,
+    floatingStick:ui.settings.floatingStick!==false,
+  });
+  if(touchMode)touchOverlay=mountTouchControls(root,touch,{t});
+  ui.setTouchMode?.(touchMode);
+  ui.setDisplayCapabilities?.({maxHz:165,supportedHz:[60,90,120,144,165]});
+  ui.setGyroStatus?.({...gyro.getStatus(),progress:gyro.getCalibration().progress});
+
+  function auditResize() {
+    const w=Math.max(1,root.clientWidth||window.innerWidth);
+    const h=Math.max(1,root.clientHeight||window.innerHeight);
+    const {metrics}=applyViewportLayout({width:w,height:h,dpr:window.devicePixelRatio||1,preset:'high',touch:touchMode});
+    surface.width=metrics.backingWidth;
+    surface.height=metrics.backingHeight;
+  }
+  auditResize();
+  window.addEventListener('resize',auditResize);
+  if(typeof ResizeObserver==='function'){
+    const observer=new ResizeObserver(()=>auditResize());
+    observer.observe(root);
+  }
+  window.visualViewport?.addEventListener('resize',auditResize);
+  window.addEventListener('orientationchange',()=>{auditResize();requestAnimationFrame(auditResize);});
+  document.addEventListener('fullscreenchange',auditResize);
+  window.__emberAndroidInsets=(topOrObj,right,bottom,left)=>{
+    nativeSafeInsets=parseInsetArgs(topOrObj,right,bottom,left);
+    writeNativeSafeCss(nativeSafeInsets);
+    auditResize();
+  };
+
+  const samplePlayer={x:0,z:0,yaw:0,alive:true,hp:84};
+  const sampleEnemies=[
+    {x:12,z:-9,alive:true},
+    {x:-14,z:7,alive:true},
+    {x:6,z:15,alive:true},
+  ];
+  const sampleMap={minX:-40,maxX:40,minZ:-40,maxZ:40,blocks:[]};
+  const sampleRows=[
+    {name:'你',kills:5,deaths:2,isPlayer:true},
+    {name:'岬鸦',kills:4,deaths:3,isPlayer:false},
+    {name:'白鹭',kills:3,deaths:4,isPlayer:false},
+  ];
+
+  function populateFeed() {
+    const feedEl=root.querySelector('.eq-feed');
+    if(feedEl)feedEl.replaceChildren();
+    ui.killfeed({killer:'白鹭',victim:'潮汐',head:false,weapon:'rifle',local:false});
+    ui.killfeed({killer:'你',victim:'岬鸦',head:true,weapon:'rifle',local:true});
+  }
+
+  function setState(state) {
+    if(state==='lobby'){
+      touchOverlay?.syncState({visible:false});
+      ui.openSettings?.(false);
+      ui.setCrosshair('hidden','neutral',false);
+      ui.screen('start');
+      auditResize();
+      return;
+    }
+    if(state==='settings'){
+      touchOverlay?.syncState({visible:false});
+      ui.setCrosshair('hidden','neutral',false);
+      ui.screen('start');
+      ui.openSettings?.(true);
+      auditResize();
+      return;
+    }
+    if(state==='hud'){
+      ui.openSettings?.(false);
+      ui.screen('playing');
+      ui.setCrosshair('hip','neutral',false);
+      ui.update({
+        hp:84,weapon:'rifle',primary:'rifle',scoped:false,equipping:false,
+        ammo:24,reserve:90,kills:5,deaths:2,time:252,fps:144,reloading:false,
+        dead:false,respawn:0,spread:5,crouched:false,
+        sniperCharge:1,sniperShots:0,rezoom:false,elapsed:12,
+        rows:sampleRows,scores:false,player:samplePlayer,enemies:sampleEnemies,map:sampleMap,
+      });
+      ui.setPerfTelemetry?.({fps:144,targetHz:165,drsScale:1,quality:'ultra3k',thermalStatus:0},{force:true});
+      populateFeed();
+      ui.resetKillBadge?.();
+      ui.showKillBadge({head:true,weapon:'rifle',skin:ui.styles.rifle,streak:3,victim:'岬鸦'});
+      ui.notice(t('main.noticeSoloFfa'));
+      touchOverlay?.syncState({visible:touchMode,weapon:'rifle',primary:'rifle',alive:true,aiming:false,crouch:false,gyroActive:true,showScores:false});
+      auditResize();
+      return;
+    }
+    if(state==='scoped'){
+      ui.openSettings?.(false);
+      ui.screen('playing');
+      ui.setCrosshair('hidden','neutral',true);
+      ui.update({
+        hp:84,weapon:'sniper',primary:'sniper',scoped:true,equipping:false,
+        ammo:4,reserve:20,kills:6,deaths:2,time:246,fps:144,reloading:false,
+        dead:false,respawn:0,spread:2,crouched:false,
+        sniperCharge:1,sniperShots:1,rezoom:false,elapsed:18,
+        rows:sampleRows,scores:false,player:samplePlayer,enemies:sampleEnemies,map:sampleMap,
+      });
+      ui.setPerfTelemetry?.({fps:144,targetHz:165,drsScale:1,quality:'ultra3k',thermalStatus:0},{force:true});
+      populateFeed();
+      ui.resetKillBadge?.();
+      ui.showKillBadge({head:true,weapon:'sniper',skin:ui.styles.sniper,streak:4,victim:'白鹭'});
+      ui.notice(t('main.noticeSoloFfa'));
+      touchOverlay?.syncState({visible:touchMode,weapon:'sniper',primary:'sniper',alive:true,aiming:true,crouch:false,gyroActive:true,showScores:false});
+      auditResize();
+    }
+  }
+
+  setState('lobby');
+  window.__emberLayoutAudit={setState};
+  document.documentElement.dataset.emberReady='1';
+}
+
 async function boot({
   district=defaultDistrict,
   session=null,
   guestMode=false,
   capabilities={mode:'web-only',hasDesktop:false},
   initialDesktopGuestUrl=null,
+  initialAndroidServerUrl=null,
   hostParity=false,
   bootNotice='',
 }={}) {
@@ -78,6 +360,7 @@ async function boot({
   let guestCameras, videoUnavailable=false;
   const verifyMode=!session&&!guestMode&&import.meta.env.DEV&&query.has('verify');
   const renderReference=verifyMode&&query.has('render-reference');
+  const stepped=verifyMode&&query.has('stepped');
   // Headless GPU benchmark: scripted input, never requests pointer lock or reads OS input.
   const benchMode=!session&&!guestMode&&import.meta.env.DEV&&query.has('bench');
   const lanProbeMode=(session||desktop||guestMode||parity)&&navigator.webdriver===true&&query.has('lanprobe');
@@ -94,6 +377,9 @@ async function boot({
   let lanReturning=false;
   let applyStyles=()=>{};
 
+  let stream=null, renderer, match, scene, camera, sun, map, player, bots;
+  let mode='start', pending=null, quality='high', config=QUALITY_PRESETS.high, fps=0;
+
   let lobbyMode=hostParity?'lan':'solo';
   let lanTab='host';
   let lanStatus={hosting:false,invite:null,address:null,listenerActive:false,friends:0,inMatch:false};
@@ -108,6 +394,12 @@ async function boot({
   let lanStartTimer=null;
   let sessionUnsubStatus=null;
   let sessionUnsubRoom=null;
+
+  let syncInputSettings=()=>{};
+  let handleGyroCalibrate=()=>{};
+  let handleHudLayoutChange=()=>{};
+  let handleApplyPerfAdvice=()=>{};
+  let handleBatterySaver=()=>{};
 
   const ui=createUI(root,{
     district,
@@ -148,17 +440,501 @@ async function boot({
     onScopeFire:lanProbeMode?()=>lanProbe.scopeFired():undefined,
     onQuality:value=>changeQuality(value),
     onVolume:value=>audio.setVolume(value),
+    onSettingsChange:next=>syncInputSettings(next),
+    onGyroCalibrate:()=>handleGyroCalibrate(),
+    onHudLayoutChange:next=>handleHudLayoutChange(next),
+    onApplyPerfAdvice:key=>handleApplyPerfAdvice(key),
+    onBatterySaver:()=>handleBatterySaver(),
     onResult:won=>audio.round(won?'win':'end'),
     onReady:()=>audio.ui('confirm'),
     onStyles:next=>applyStyles(next),
   });
 
+  nativeSafeInsets=readInitialNativeInsets();
+  writeNativeSafeCss(nativeSafeInsets);
+  let touchMode=detectTouchMode();
+  let touchSessionActive=false;
+  let touchFireHeld=false;
+  let lastTouchSprint=false;
+  let touchOverlay=null;
+  let nativeGyroActive=false;
+  let lastDeviceMotionMs=null;
+  let motionPermissionRequested=false;
+  let lastGyroUiSync=0;
+  let lastGyroStatusKey='';
+  let lastGyroAvail=false;
+  let lastGyroCal=false;
+
+  let displayMaxHz=0;
+  let displaySupportedHz=[];
+  let currentThermalStatus=0;
+  let thermalRecommendedMaxHz=null;
+  let currentDrsScale=1;
+  let currentShedHeavyPasses=false;
+  let cachedRefreshMs=1000/60;
+  let hasMeasuredRefresh=false;
+  let activeTargetFps=60;
+  let lastNativeTargetHz=-1;
+  let viewportCssW=1;
+  let viewportCssH=1;
+  let viewportBaseScale=1;
+
+  const drsAllowed=()=>Boolean(ui.settings.dynamicResolution!==false&&!verifyMode&&!stepped&&!benchMode&&!lanProbeMode);
+  const drs=createDrsController({
+    targetFps:activeTargetFps,
+    enabled:drsAllowed(),
+  });
+
+  function readDisplayCapabilities(){
+    let info=null;
+    try{
+      const raw=window.emberAndroid?.getDisplayInfo?.();
+      if(typeof raw==='string'&&raw)info=JSON.parse(raw);
+      else if(raw&&typeof raw==='object')info=raw;
+    }catch{/* Ignore malformed bridge display info. */}
+    if(!info)return;
+    const supported=Array.isArray(info.supportedHz)
+      ?info.supportedHz.map(Number).filter(hz=>Number.isFinite(hz)&&hz>=30&&hz<=360)
+      :[];
+    const maxRaw=Number(info.maxHz);
+    const prefRaw=Number(info.preferredHz);
+    const curRaw=Number(info.currentHz);
+    displaySupportedHz=supported;
+    displayMaxHz=Number.isFinite(maxRaw)&&maxRaw>=30
+      ?maxRaw
+      :(supported.length?Math.max(...supported):(Number.isFinite(prefRaw)&&prefRaw>=30?prefRaw:(Number.isFinite(curRaw)&&curRaw>=30?curRaw:0)));
+    ui.setDisplayCapabilities?.({maxHz:displayMaxHz||undefined,supportedHz:displaySupportedHz});
+  }
+
+  function telemetryTargetHz(){
+    const measuredHz=1000/Math.max(4,cachedRefreshMs);
+    if(displayMaxHz>0)return Math.round(activeTargetFps||Math.min(HRR_MAX_HZ,displayMaxHz));
+    if(hasMeasuredRefresh&&Number.isFinite(activeTargetFps)&&activeTargetFps>0){
+      return Math.round(Math.min(activeTargetFps,measuredHz));
+    }
+    return Math.round(Number.isFinite(activeTargetFps)&&activeTargetFps>0?activeTargetFps:measuredHz);
+  }
+
+  function applyRenderScale(nextScale){
+    const clamped=Number.isFinite(nextScale)&&nextScale>0?clamp(nextScale,0.4,1):1;
+    currentDrsScale=clamped;
+    if(!match||stream||!renderer)return;
+    const w=viewportCssW>0?viewportCssW:Math.max(1,root.clientWidth||window.innerWidth);
+    const h=viewportCssH>0?viewportCssH:Math.max(1,root.clientHeight||window.innerHeight);
+    const baseScale=viewportBaseScale>0?viewportBaseScale:drawingScale({dpr:window.devicePixelRatio||1,width:w,height:h,preset:quality});
+    renderer.setPixelRatio(baseScale*clamped);
+    renderer.setSize(w,h,false);
+    if(config.composite&&match.highComposite){
+      const bw=Math.max(1,surface.width), bh=Math.max(1,surface.height);
+      match.highComposite.setSize(bw,bh,config.ao.scale);
+    }
+  }
+
+  function syncDisplayRefreshTarget(){
+    const isAndroidShell=Boolean(window.emberAndroid?.isAndroid?.());
+    const setting=ui.settings.frameRate;
+    let panelHz;
+    if(displaySupportedHz.length>0){
+      panelHz=resolveRefreshRateTarget({
+        supportedHz:displaySupportedHz,
+        requestedHz:0,
+        minHrrHz:HRR_MIN_HZ,
+        maxHrrHz:HRR_MAX_HZ,
+      });
+    }else if(displayMaxHz>0){
+      panelHz=Math.min(HRR_MAX_HZ,displayMaxHz);
+    }else{
+      panelHz=1000/Math.max(4,cachedRefreshMs);
+    }
+    let desired=targetFpsForSetting(setting,panelHz);
+    if(Number.isFinite(thermalRecommendedMaxHz)&&thermalRecommendedMaxHz>0){
+      desired=Math.min(desired,thermalRecommendedMaxHz);
+    }
+    if(displayMaxHz>0){
+      desired=Math.min(desired,Math.min(HRR_MAX_HZ,displayMaxHz));
+    }
+    activeTargetFps=Number.isFinite(desired)&&desired>0?desired:60;
+    const drsTarget=hasMeasuredRefresh
+      ?Math.min(activeTargetFps,1000/Math.max(4,cachedRefreshMs))
+      :activeTargetFps;
+    drs.setTargetFps(drsTarget);
+    if(isAndroidShell&&typeof window.emberAndroid?.setTargetRefreshRate==='function'){
+      const requestedNative=(setting==='full'&&!thermalRecommendedMaxHz)?0:activeTargetFps;
+      const nativeHz=displaySupportedHz.length>0
+        ?resolveRefreshRateTarget({
+          supportedHz:displaySupportedHz,
+          requestedHz:requestedNative,
+          minHrrHz:HRR_MIN_HZ,
+          maxHrrHz:HRR_MAX_HZ,
+        })
+        :Math.max(30,Math.min(HRR_MAX_HZ,requestedNative>0?requestedNative:panelHz));
+      if(Math.abs(nativeHz-lastNativeTargetHz)>0.1){
+        lastNativeTargetHz=nativeHz;
+        try{window.emberAndroid.setTargetRefreshRate(nativeHz);}catch{/* Ignore bridge error. */}
+      }
+    }
+  }
+
+  function applyDrsPressureState(){
+    const st=drs.getState();
+    currentShedHeavyPasses=Boolean(st.shedHeavyPasses);
+    const nextMaxHz=Number.isFinite(st.recommendedMaxHz)&&st.recommendedMaxHz>0?st.recommendedMaxHz:null;
+    const hzChanged=nextMaxHz!==thermalRecommendedMaxHz;
+    thermalRecommendedMaxHz=nextMaxHz;
+    if(Math.abs(st.scale-currentDrsScale)>1e-6){
+      applyRenderScale(st.scale);
+    }
+    if(hzChanged){
+      syncDisplayRefreshTarget();
+    }
+    if(!stream?.video?.videoHeight){
+      ui.setPerfTelemetry?.({
+        fps:stream?.fps??fps,
+        targetHz:telemetryTargetHz(),
+        drsScale:currentDrsScale,
+        quality,
+        thermalStatus:currentThermalStatus,
+      },{force:true});
+    }
+  }
+
+  function shadowStride(){
+    if(!sun||!config||config.shadow<=0||!(config.tick>0))return 0;
+    if(stepped||verifyMode)return config.tick;
+    return effectiveShadowTick(config.tick,cachedRefreshMs);
+  }
+
+  function readHardwareInfo(){
+    let nativeInfo=null;
+    try{
+      const raw=window.emberAndroid?.getDeviceTierInfo?.();
+      if(typeof raw==='string'&&raw)nativeInfo=JSON.parse(raw);
+      else if(raw&&typeof raw==='object')nativeInfo=raw;
+    }catch{/* Ignore malformed bridge device tier info. */}
+    let rendererStr='';
+    let maxTexSize=0;
+    if(renderer){
+      try{
+        const gl=renderer.getContext();
+        const dbg=gl?.getExtension('WEBGL_debug_renderer_info');
+        rendererStr=String((dbg?gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL):gl?.getParameter(gl.RENDERER))||'');
+        maxTexSize=Number(gl?.getParameter(gl.MAX_TEXTURE_SIZE))||0;
+      }catch{/* Ignore WebGL capability probe errors. */}
+    }
+    const nativeRamMb=Number(nativeInfo?.totalRamMb);
+    const navMemGb=Number(navigator.deviceMemory);
+    const nativeCores=Number(nativeInfo?.cpuCores);
+    const navCores=Number(navigator.hardwareConcurrency);
+    const nativeMaxHz=Number(nativeInfo?.maxRefreshHz);
+    const maxRefreshHz=displayMaxHz||(Number.isFinite(nativeMaxHz)&&nativeMaxHz>0?nativeMaxHz:Math.round(1000/cachedRefreshMs));
+    return {
+      totalRamMb:Number.isFinite(nativeRamMb)&&nativeRamMb>0?nativeRamMb:undefined,
+      deviceMemoryGb:Number.isFinite(navMemGb)&&navMemGb>0?navMemGb:undefined,
+      cpuCores:Number.isFinite(nativeCores)&&nativeCores>0?nativeCores:(Number.isFinite(navCores)&&navCores>0?navCores:undefined),
+      renderer:rendererStr,
+      maxTextureSize:maxTexSize,
+      socModel:typeof nativeInfo?.socModel==='string'?nativeInfo.socModel:'',
+      isLowRam:Boolean(nativeInfo?.isLowRam)||(maxTexSize>0&&maxTexSize<=4096&&Boolean(touchMode||window.emberAndroid?.isAndroid?.())),
+      powerSave:Boolean(nativeInfo?.powerSave),
+      maxRefreshHz,
+      supportedHz:displaySupportedHz.length?displaySupportedHz:undefined,
+      thermalStatus:Number.isFinite(Number(nativeInfo?.thermalStatus))?Math.max(0,Math.floor(Number(nativeInfo.thermalStatus))):0,
+    };
+  }
+
+  const HAPTIC_POLICY=Object.freeze({
+    kill:{priority:5,cooldownMs:40},
+    headshot:{priority:4,cooldownMs:35},
+    hurt:{priority:4,cooldownMs:90},
+    hit:{priority:3,cooldownMs:45},
+    sniper:{priority:3,cooldownMs:80},
+    knife_heavy:{priority:3,cooldownMs:100},
+    reloadDone:{priority:2,cooldownMs:60},
+    reload:{priority:2,cooldownMs:80},
+    swap:{priority:2,cooldownMs:70},
+    slide:{priority:2,cooldownMs:180},
+    pistol:{priority:2,cooldownMs:70},
+    knife_light:{priority:2,cooldownMs:80},
+    fire:{priority:1,cooldownMs:80},
+    heartbeat:{priority:1,cooldownMs:260},
+    tick:{priority:0,cooldownMs:120},
+  });
+  let lastHapticAt=-Infinity;
+  let lastHapticPriority=-1;
+  const lastHapticKindAt=Object.create(null);
+  function triggerHaptic(kind){
+    if(ui.settings.haptics===false||verifyMode||benchMode||lanProbeMode)return;
+    if(!window.emberAndroid?.hapticTap)return;
+    const policy=HAPTIC_POLICY[kind];
+    if(!policy)return;
+    const now=performance.now();
+    const prevKindAt=lastHapticKindAt[kind]??-Infinity;
+    if(now-prevKindAt<policy.cooldownMs)return;
+    if(policy.priority<lastHapticPriority&&now-lastHapticAt<55)return;
+    lastHapticAt=now;
+    lastHapticPriority=policy.priority;
+    lastHapticKindAt[kind]=now;
+    try{window.emberAndroid?.hapticTap?.(kind);}catch{/* Ignore bridge error. */}
+  }
+
+  const gyro=createGyroController({
+    mode:ui.settings.gyroMode,
+    sensitivity:ui.settings.gyroSensitivity,
+    invertY:ui.settings.gyroInvertY,
+    screenAngle:currentScreenAngle(),
+  });
+  const touch=createTouchController({
+    touchSensitivity:ui.settings.touchSensitivity,
+    crouchToggle:ui.settings.crouchToggle,
+    adsToggle:ui.settings.adsToggle,
+    invertY:Boolean(ui.settings.invertY),
+    fireDragAim:ui.settings.fireDragAim!==false,
+    floatingStick:ui.settings.floatingStick!==false,
+  });
+
+  // Phase 3 Mobile FPS Innovations (#1-#12)
+  const gyroStabilizer=createGyroStabilizer();
+  const kineticGestures=createKineticGestureRecognizer();
+  const gyroPeek=createGyroPeekController();
+  const tacticalSlide=createTacticalSlideController();
+  const quickScope=createQuickScopeController();
+  const barrelHeat=createBarrelHeatTracker();
+  const tacticalPings=createTacticalPingTracker();
+  const acousticCompass=createAcousticCompass();
+  const perfPassport=createPerfPassport();
+  const lanPeerReloading=new Map();
+  const DEG_TO_RAD=Math.PI/180;
+  let lastNativePushNs=null;
+  let lastGyroYawRate=0;
+  let lastGyroPitchRate=0;
+  let lastGyroRollRate=0;
+  let gyroRollAngle=0;
+  let lastGyroSampleAt=0;
+  let lastGyroRateHz=0;
+  let lastGyroVisSync=0;
+  let lastBreathFocus=0;
+  let prevBreathFocused=false;
+  let prevCrouchHeld=false;
+  let quickScopeActive=false;
+  let quickScopePointerId=null;
+  let quickScopeSuppressEdge=false;
+  let quickScopePendingAimTap=false;
+  let quickScopePendingFireTap=false;
+  let quickScopePendingUnscopeTap=false;
+  let lastHardwareTier='unknown';
+
+  let hudLayout=loadHudLayout();
+  let lastAppliedHudPreset=hudLayout.preset;
+  if(Object.hasOwn(HUD_LAYOUT_PRESETS,ui.settings.hudPreset)&&ui.settings.hudPreset!==hudLayout.preset){
+    let hasStoredLayout=false;
+    try{hasStoredLayout=Boolean(localStorage.getItem('ember-quay.hud-layout'));}catch{}
+    if(!hasStoredLayout){
+      hudLayout=sanitizeHudLayout(HUD_LAYOUT_PRESETS[ui.settings.hudPreset]);
+      saveHudLayout(hudLayout);
+      lastAppliedHudPreset=hudLayout.preset;
+    }else{
+      ui.settings.hudPreset=hudLayout.preset;
+      saveSettings(ui.settings);
+    }
+  }
+  ui.setHudLayout?.(hudLayout);
+
+  function syncSettingsControlsToDom(){
+    const qEl=root.querySelector('[data-testid="quality"]');
+    if(qEl&&qEl.value!==ui.settings.quality)qEl.value=ui.settings.quality;
+    const fEl=root.querySelector('[data-testid="frame-rate"]');
+    if(fEl&&fEl.value!==ui.settings.frameRate)fEl.value=ui.settings.frameRate;
+    const drsEl=root.querySelector('[data-testid="dynamic-resolution"]');
+    if(drsEl&&drsEl.checked!==Boolean(ui.settings.dynamicResolution))drsEl.checked=Boolean(ui.settings.dynamicResolution);
+    ui.syncSettings?.();
+  }
+
+  function pushGyroVisualizerToUi(force=false){
+    if(!ui.isSettingsOpen?.()||typeof ui.updateGyroVisualizer!=='function')return;
+    const now=performance.now();
+    if(!force&&now-lastGyroVisSync<16)return;
+    lastGyroVisSync=now;
+    const cal=gyro.getCalibration();
+    ui.updateGyroVisualizer({
+      yawRate:lastGyroYawRate,
+      pitchRate:lastGyroPitchRate,
+      rollRate:lastGyroRollRate,
+      breathFocus:lastBreathFocus,
+      bias:{x:cal.bias.wx,y:cal.bias.wy,z:cal.bias.wz,wx:cal.bias.wx,wy:cal.bias.wy,wz:cal.bias.wz},
+      calibrating:Boolean(cal.active),
+      sensitivity:ui.settings.gyroSensitivity,
+    });
+  }
+
+  function recordGyroRates(wx,wy,wz,dtSec,angle,sampleCount=1){
+    if(!Number.isFinite(wx)||!Number.isFinite(wy)||!Number.isFinite(wz))return;
+    const cal=gyro.getCalibration();
+    const b=cal.bias;
+    const effAngle=angle!==undefined&&angle!==null?normalizeScreenAngle(angle):currentScreenAngle();
+    const mapped=remapGyroAxes(wx-b.wx,wy-b.wy,wz-b.wz,effAngle);
+    lastGyroYawRate=mapped.yawRate;
+    lastGyroPitchRate=mapped.pitchRate;
+    lastGyroRollRate=mapped.rollRate;
+    lastGyroSampleAt=performance.now();
+    if(Number.isFinite(dtSec)&&dtSec>1e-4){
+      const safeDt=Math.min(dtSec,0.05);
+      if(Math.abs(mapped.rollRate)>0.025){
+        gyroRollAngle=clamp(gyroRollAngle+mapped.rollRate*safeDt,-0.9,0.9);
+      }
+      const instHz=clamp((Number.isFinite(sampleCount)&&sampleCount>0?sampleCount:1)/dtSec,1,1000);
+      lastGyroRateHz=lastGyroRateHz>0?lastGyroRateHz*0.85+instHz*0.15:instHz;
+    }
+    if(ui.isSettingsOpen?.())pushGyroVisualizerToUi();
+  }
+
+  function readInitialBatteryState(){
+    try{
+      const raw=window.emberAndroid?.getDeviceTierInfo?.();
+      let info=null;
+      if(typeof raw==='string'&&raw)info=JSON.parse(raw);
+      else if(raw&&typeof raw==='object')info=raw;
+      if(info&&Number.isFinite(Number(info.batteryPct))){
+        ui.setBatteryState?.({batteryPct:Number(info.batteryPct),charging:Boolean(info.charging)});
+      }
+    }catch{/* Ignore malformed bridge battery state. */}
+  }
+
+  handleHudLayoutChange=nextLayout=>{
+    hudLayout=sanitizeHudLayout(nextLayout);
+    lastAppliedHudPreset=hudLayout.preset;
+    saveHudLayout(hudLayout);
+    touchOverlay?.applyCustomLayout?.(hudLayout);
+    if(ui.settings.hudPreset!==hudLayout.preset){
+      ui.settings.hudPreset=hudLayout.preset;
+      saveSettings(ui.settings);
+    }
+  };
+
+  const QUALITY_STEP_DOWN=Object.freeze({
+    ultra3k:'ultra',
+    ultra:'high',
+    high:'balanced',
+    auto:'balanced',
+    balanced:'fast',
+    fast:'lite',
+    lite:'lite',
+  });
+  handleApplyPerfAdvice=adviceKey=>{
+    if(adviceKey==='passport.advice.thermalSevere'){
+      ui.settings.quality='lite';
+      ui.settings.frameRate='60';
+      ui.settings.dynamicResolution=true;
+    }else if(adviceKey==='passport.advice.thermalModerate'){
+      ui.settings.quality=QUALITY_STEP_DOWN[quality]??'balanced';
+      if(ui.settings.frameRate==='full'||ui.settings.frameRate==='165'||ui.settings.frameRate==='144'){
+        ui.settings.frameRate='120';
+      }
+      ui.settings.dynamicResolution=true;
+    }else if(adviceKey==='passport.advice.lowerQuality'){
+      ui.settings.quality=QUALITY_STEP_DOWN[quality]??'balanced';
+      ui.settings.dynamicResolution=true;
+    }else if(adviceKey==='passport.advice.enableDrsBalance'){
+      ui.settings.dynamicResolution=true;
+      if(quality==='ultra3k'||quality==='ultra'||quality==='high')ui.settings.quality='balanced';
+    }else{
+      return;
+    }
+    saveSettings(ui.settings);
+    changeQuality(ui.settings.quality);
+    syncInputSettings(ui.settings);
+    syncSettingsControlsToDom();
+  };
+
+  handleBatterySaver=()=>{
+    ui.settings.quality='lite';
+    ui.settings.frameRate='60';
+    ui.settings.dynamicResolution=true;
+    saveSettings(ui.settings);
+    changeQuality('lite');
+    syncInputSettings(ui.settings);
+    syncDisplayRefreshTarget();
+    syncSettingsControlsToDom();
+  };
+
+  function pushGyroStatusToUi(force=false){
+    const status=gyro.getStatus();
+    const cal=gyro.getCalibration();
+    const payload={...status,progress:cal.progress};
+    const key=`${payload.available}|${payload.source}|${payload.active}|${payload.calibrating}|${payload.mode}|${Math.round((payload.progress||0)*100)}`;
+    lastGyroAvail=Boolean(payload.available);
+    lastGyroCal=Boolean(payload.calibrating);
+    if(!force&&key===lastGyroStatusKey)return;
+    lastGyroStatusKey=key;
+    ui.setGyroStatus?.(payload);
+  }
+  syncInputSettings=(nextSettings=ui.settings)=>{
+    gyro.setConfig({
+      mode:nextSettings.gyroMode,
+      sensitivity:nextSettings.gyroSensitivity,
+      invertY:nextSettings.gyroInvertY,
+    });
+    touch.setConfig({
+      touchSensitivity:nextSettings.touchSensitivity,
+      crouchToggle:nextSettings.crouchToggle,
+      adsToggle:nextSettings.adsToggle,
+      invertY:Boolean(nextSettings.invertY),
+      fireDragAim:nextSettings.fireDragAim!==false,
+      floatingStick:nextSettings.floatingStick!==false,
+    });
+    audio.setProfile?.(nextSettings.audioProfile);
+    if(nextSettings.hudPreset&&nextSettings.hudPreset!==lastAppliedHudPreset&&Object.hasOwn(HUD_LAYOUT_PRESETS,nextSettings.hudPreset)){
+      hudLayout=sanitizeHudLayout(HUD_LAYOUT_PRESETS[nextSettings.hudPreset]);
+      lastAppliedHudPreset=hudLayout.preset;
+      saveHudLayout(hudLayout);
+      touchOverlay?.applyCustomLayout?.(hudLayout);
+      ui.setHudLayout?.(hudLayout);
+    }
+    drs.setEnabled(drsAllowed());
+    const drsState=drs.getState();
+    currentShedHeavyPasses=Boolean(drsState.shedHeavyPasses);
+    if(Math.abs(drsState.scale-currentDrsScale)>1e-6){
+      applyRenderScale(drsState.scale);
+    }
+    syncDisplayRefreshTarget();
+    try{window.emberAndroid?.setGyroEnabled?.(nextSettings.gyroMode!=='off');}catch{/* Ignore bridge error. */}
+    pushGyroStatusToUi(true);
+    pushGyroVisualizerToUi(true);
+  };
+  handleGyroCalibrate=()=>{
+    gyro.startCalibration();
+    gyroRollAngle=0;
+    gyroPeek.reset();
+    gyroStabilizer.reset();
+    try{window.emberAndroid?.recenterGyro?.();}catch{/* Ignore bridge error. */}
+    pushGyroStatusToUi(true);
+    pushGyroVisualizerToUi(true);
+  };
+  function ensureTouchOverlay(){
+    if(touchOverlay)return touchOverlay;
+    touchOverlay=mountTouchControls(root,touch,{
+      t,
+      onModeQuery:()=>mode==='playing'&&touchSessionActive,
+      onTriggerInput:payload=>{
+        audio.unlock();
+        if(typeof handleTouchTriggerInput==='function')handleTouchTriggerInput(payload);
+      },
+    });
+    touchOverlay.applyCustomLayout?.(hudLayout);
+    return touchOverlay;
+  }
+  readDisplayCapabilities();
+  readInitialBatteryState();
+  if(touchMode)ensureTouchOverlay();
+  ui.setTouchMode?.(touchMode);
+  syncInputSettings(ui.settings);
+
   if(hostParity)ui.setLobbyState({mode:'lan',lanTab:'host',hostParity:true});
   if(bootNotice)ui.toast(bootNotice,{tone:'w',ms:4800});
   if(desktop)syncDesktopLocale();
 
-  let stream=session?.video ? receiveView(session,localFallback,ui.styles) : null;
+  stream=session?.video ? receiveView(session,localFallback,ui.styles) : null;
   audio.setVolume(ui.settings.volume);
+  audio.setProfile?.(ui.settings.audioProfile);
   bindMenuAudio(root,audio);
 
   let surface;
@@ -174,6 +950,8 @@ async function boot({
   onLocaleChange(()=>{
     updateDocumentTitle();
     if(surface)surface.setAttribute('aria-label',t('main.surfaceAria',{map:localizedDistrict(district).name}));
+    touchOverlay?.updateLocale?.(t);
+    pushGyroStatusToUi(true);
   });
   function showLoading(){
     updateDocumentTitle();
@@ -201,7 +979,7 @@ async function boot({
   if(stream)attachStreamVideo(stream);
 
   const effectsRoot=new T.Group();
-  let renderer,maxAnisotropy,fx,models,vm,sniperVM,knifeVM,modelList,equipment;
+  let maxAnisotropy,fx,models,vm,sniperVM,knifeVM,modelList,equipment;
   function initRenderer(){
     if(renderer)return true;
     try{
@@ -246,7 +1024,6 @@ async function boot({
   const legacy=Boolean(session&&!session.single);
 
   // Only these bindings are shared by the input handlers, simulation and frame loop.
-  let match,scene,camera,sun,map,player,bots;
   function bindMatch(next){
     match=next;
     scene=match?.scene;
@@ -294,17 +1071,16 @@ async function boot({
   let sniperCooldown=0,sniperShots=0,rezoom=false,aimTap=false;
   let stored,previousSlot='knife'; // Solo magazines are reset together on each spawn, never used for LAN ammo.
   const scoped=()=>weapon==='sniper'&&aim&&aiming>SCOPE_VISIBLE_AT&&player?.alive;
-  let mode='start', pending=null, quality='high', config=QUALITY_PRESETS.high;
   let warmScene, ramp=null, entryPrograms=0;
-  let duration=ROUND_SECONDS, seq=0, fps=0, fpsAccum=0,fpsCount=0,elapsed=0, hudClock=0,warmTime=0;
+  let duration=ROUND_SECONDS, seq=0, fpsAccum=0,fpsCount=0,elapsed=0, hudClock=0,warmTime=0;
   let displayedKills=0;
   let ammo=LAN_WEAPONS[primary].capacity, reserve=LAN_WEAPONS[primary].spare, reloadFor=0, shotCool=0, respawnFor=0, shield=0;
   let aim=false, sprint=false, aiming=0, zoomWeapon=primary, packFromScope=false, moveX=0, moveZ=0, dy=0, grounded=true, xKick=0, yKick=0;
   let aimWobble=0, stepDist=0, trigger=false, fireTap=false, aimMouse=false, heavyTap=false, emptyHeld=false;
   let jumpTap=false, mouseX=0,mouseY=0, burst=0, deathEyeY=0;
-  const rifleAim=()=>(weapon==='rifle'||weapon==='pistol')&&aimMouse&&!equipFor&&!reloadFor;
+  const rifleAim=()=>(weapon==='rifle'||weapon==='pistol')&&(aimMouse||(typeof readTouchHold==='function'&&readTouchHold('aim')))&&!equipFor&&!reloadFor;
   const keys=new Set();
-  const held=action=>keys.has(ui.settings.bindings[action]);
+  const held=action=>keys.has(ui.settings.bindings[action])||readTouchHold(action);
   const lanFootsteps=createLanFootsteps(enemyStep);
   let roomActors,remote=legacy?createLanActors(scene):null;
   let lanSampleMode, lanPoseStep=0;
@@ -317,7 +1093,10 @@ async function boot({
     predicted:presentLanShot,fallback:presentLanFallback,
     hit:e=>{
       fx?.impact(lanTo,side.subVectors(lanFrom,lanTo).normalize(),true);
-      if(mode==='playing'){confirmCrosshairHit(e.weapon);ui.impact(e.head);audio.hit(e.head,e.weapon);}
+      if(mode==='playing'){
+        confirmCrosshairHit(e.weapon);ui.impact(e.head);audio.hit(e.head,e.weapon);
+        if(e.head)triggerHaptic('headshot');else triggerHaptic('hit');
+      }
     },
     wall:e=>{
       fx?.impact(lanTo,side.fromArray(e.wall),false);
@@ -332,36 +1111,50 @@ async function boot({
   let confirmedUntil=0;
   const dir=new T.Vector3(), side=new T.Vector3(), upper=new T.Vector3(), impactPoint=new T.Vector3(), start=new T.Vector3();
   const ejection=new T.Vector3(), velocity=new T.Vector3();
-  const stepped=verifyMode&&query.has('stepped');
   let inspection=null, freezeBots=false, frameOnFire=false;
   let stats={calls:0,triangles:0};
 
   function resize() {
-    if(!match||stream||!renderer)return;
     const w=Math.max(1,root.clientWidth||window.innerWidth), h=Math.max(1,root.clientHeight||window.innerHeight);
-    const targetScale=drawingScale({dpr:window.devicePixelRatio||1,width:w,height:h,preset:quality});
-    renderer.setPixelRatio(targetScale);
-    renderer.setSize(w,h,false);
-    camera.aspect=w/h;camera.updateProjectionMatrix();
+    viewportCssW=w;
+    viewportCssH=h;
+    applyViewportLayout({width:w,height:h,dpr:window.devicePixelRatio||1,preset:quality,touch:touchMode});
+    if(!match||stream||!renderer)return;
+    viewportBaseScale=drawingScale({dpr:window.devicePixelRatio||1,width:w,height:h,preset:quality});
+    applyRenderScale(currentDrsScale);
+    camera.aspect=w/h;
+    camera.fov=gameplayFov(zoomWeapon,aiming,camera.aspect);
+    camera.updateProjectionMatrix();
     for(const model of Object.values(models))model.resize(w/h);
-    if(config.composite){
-      const bw=Math.max(1,surface.width), bh=Math.max(1,surface.height);
-      match.highComposite.setSize(bw,bh,config.ao.scale);
-    }
   }
   let autoTune=null, materialReady=null;
   function applyQuality(value){
     if(!QUALITY_PRESETS[value]||!renderer||!match)return;
     quality=value;config=QUALITY_PRESETS[quality];
-    if(sun&&sun.shadow.mapSize.x!==config.shadow){
-      sun.shadow.map?.dispose();sun.shadow.map=null;
-      sun.shadow.mapSize.set(config.shadow,config.shadow);sun.shadow.needsUpdate=true;
+    drs.reset();
+    currentDrsScale=drs.getScale();
+    if(config.shadow<=0){
+      renderer.shadowMap.enabled=false;
+      if(sun){
+        sun.castShadow=false;
+        sun.shadow.map?.dispose();sun.shadow.map=null;
+        sun.shadow.needsUpdate=false;
+      }
+    }else{
+      renderer.shadowMap.enabled=true;
+      if(sun){
+        sun.castShadow=true;
+        if(sun.shadow.mapSize.x!==config.shadow||!sun.shadow.map){
+          sun.shadow.map?.dispose();sun.shadow.map=null;
+          sun.shadow.mapSize.set(config.shadow,config.shadow);sun.shadow.needsUpdate=true;
+        }
+      }
     }
     applyAnisotropy(scene,config.anisotropy,maxAnisotropy);
     for(const model of Object.values(models))applyAnisotropy(model.scene,config.anisotropy,maxAnisotropy);
     resize();
     const pilot=map?.materialPilot;
-    if(pilot&&value==='ultra'){
+    if(pilot&&usesScannedMaterials(value)){
       const pending=pilot.load().then(()=>{
         if(materialReady!==pending||map?.materialPilot!==pilot)return;
         pilot.setEnabled(true);
@@ -383,13 +1176,679 @@ async function boot({
     if(setting!=='auto'){if(autoTune&&!autoTune.pick)autoTune.cancelled=true;return applyQuality(setting);}
     if(!autoTune||autoTune.cancelled){
       const tuneProbe=createGpuProbe(renderer.getContext());
-      autoTune={probe:tuneProbe,samples:[],pick:tuneProbe.supported?null:'high',cancelled:false};
+      const isMobileOrAndroid=Boolean(touchMode||window.emberAndroid?.isAndroid?.());
+      if(isMobileOrAndroid||!tuneProbe.supported){
+        const hwInfo=readHardwareInfo();
+        if(hwInfo.thermalStatus>0&&currentThermalStatus===0){
+          currentThermalStatus=hwInfo.thermalStatus;
+          drs.setThermalStatus(currentThermalStatus);
+          const st=drs.getState();
+          currentShedHeavyPasses=Boolean(st.shedHeavyPasses);
+          thermalRecommendedMaxHz=Number.isFinite(st.recommendedMaxHz)&&st.recommendedMaxHz>0?st.recommendedMaxHz:null;
+          syncDisplayRefreshTarget();
+        }
+        const hw=pickHardwareAutoQuality(hwInfo);
+        lastHardwareTier=hw.tier;
+        drs.setMinScale(hw.drsFloor);
+        autoTune={probe:tuneProbe,samples:[],pick:hw.quality,hardware:hw,cancelled:false};
+      }else{
+        autoTune={probe:tuneProbe,samples:[],pick:null,cancelled:false};
+      }
     }
     applyQuality(autoTune.pick??'high');
     ui.setAutoQuality?.(autoTune.pick);
   };
   if(match&&renderer)changeQuality(ui.settings.quality);
+  else resize();
   window.addEventListener('resize',resize);
+  if(typeof ResizeObserver==='function'){
+    const viewportObserver=new ResizeObserver(()=>resize());
+    viewportObserver.observe(root);
+  }
+  window.visualViewport?.addEventListener('resize',resize);
+  function syncScreenOrientation(){
+    gyro.setScreenAngle(currentScreenAngle());
+  }
+  window.addEventListener('orientationchange',()=>{
+    syncScreenOrientation();
+    readDisplayCapabilities();
+    syncDisplayRefreshTarget();
+    resize();
+    requestAnimationFrame(resize);
+  });
+  document.addEventListener('fullscreenchange',resize);
+
+  window.__emberAndroidInsets=(topOrObj,right,bottom,left)=>{
+    nativeSafeInsets=parseInsetArgs(topOrObj,right,bottom,left);
+    writeNativeSafeCss(nativeSafeInsets);
+    resize();
+  };
+  window.__emberAndroidScreenAngle=angle=>{
+    gyro.setScreenAngle(normalizeScreenAngle(angle));
+  };
+  window.__emberAndroidThermal=status=>{
+    currentThermalStatus=Number.isFinite(Number(status))?Math.max(0,Math.floor(Number(status))):0;
+    drs.setThermalStatus(currentThermalStatus);
+    applyDrsPressureState();
+  };
+  window.__emberAndroidMemoryPressure=level=>{
+    const pressure=Number.isFinite(Number(level))?Math.max(0,Math.floor(Number(level))):0;
+    drs.setMemoryPressure(pressure);
+    applyDrsPressureState();
+  };
+  window.__emberAndroidBattery=(pctOrObj,chargingArg)=>{
+    let batteryPct, charging;
+    if(pctOrObj&&typeof pctOrObj==='object'){
+      batteryPct=Number(pctOrObj.batteryPct??pctOrObj.pct);
+      charging=Boolean(pctOrObj.charging);
+    }else{
+      batteryPct=Number(pctOrObj);
+      charging=Boolean(chargingArg);
+    }
+    if(!Number.isFinite(batteryPct))return;
+    ui.setBatteryState?.({batteryPct,charging});
+  };
+  window.__emberGyroRecenter=()=>{
+    gyro.flush();
+    gyroRollAngle=0;
+    lastGyroRollRate=0;
+    gyroPeek.reset();
+    gyroStabilizer.reset();
+  };
+  window.__emberGyroPush=(wx,wy,wz,timestampNs,screenAngle)=>{
+    nativeGyroActive=true;
+    const prevCal=gyro.isCalibrating?.()??false;
+    const prevAvail=gyro.isAvailable?.()??false;
+    const prevTs=lastNativePushNs;
+    const dtSec=(prevTs!==null&&Number.isFinite(timestampNs)&&timestampNs>prevTs)?(timestampNs-prevTs)/1e9:0;
+    if(Number.isFinite(timestampNs)&&timestampNs>=0)lastNativePushNs=timestampNs;
+    gyro.pushNativeSample(wx,wy,wz,timestampNs,screenAngle);
+    recordGyroRates(Number(wx),Number(wy),Number(wz),dtSec,screenAngle,1);
+    const calNow=gyro.isCalibrating?.()??false;
+    const availNow=gyro.isAvailable?.()??false;
+    if(availNow!==prevAvail||prevCal!==calNow||(calNow&&performance.now()-lastGyroUiSync>=80)){
+      lastGyroUiSync=performance.now();
+      pushGyroStatusToUi(true);
+    }
+  };
+  window.addEventListener('devicemotion',event=>{
+    if(nativeGyroActive)return;
+    const rr=event?.rotationRate;
+    if(!rr)return;
+    const nowMs=typeof event.timeStamp==='number'&&Number.isFinite(event.timeStamp)&&event.timeStamp>0
+      ?event.timeStamp:performance.now();
+    let dtSec;
+    if(typeof event.interval==='number'&&Number.isFinite(event.interval)&&event.interval>0){
+      dtSec=event.interval>1?event.interval/1000:event.interval;
+    }else if(lastDeviceMotionMs!==null&&nowMs>lastDeviceMotionMs){
+      dtSec=(nowMs-lastDeviceMotionMs)/1000;
+    }else{
+      dtSec=1/60;
+    }
+    lastDeviceMotionMs=nowMs;
+    const prevCal=gyro.isCalibrating?.()??false;
+    const prevAvail=gyro.isAvailable?.()??false;
+    const angle=currentScreenAngle();
+    gyro.pushDeviceMotion(rr,dtSec,angle);
+    if(Number.isFinite(rr.beta)&&Number.isFinite(rr.gamma)&&Number.isFinite(rr.alpha)){
+      recordGyroRates(rr.beta*DEG_TO_RAD,rr.gamma*DEG_TO_RAD,rr.alpha*DEG_TO_RAD,dtSec,angle,1);
+    }
+    const calNow=gyro.isCalibrating?.()??false;
+    const availNow=gyro.isAvailable?.()??false;
+    if(availNow!==prevAvail||prevCal!==calNow||(calNow&&performance.now()-lastGyroUiSync>=80)){
+      lastGyroUiSync=performance.now();
+      pushGyroStatusToUi(true);
+    }
+  },{passive:true});
+  window.__emberAndroidLifecycle=state=>{
+    if(state==='pause'){
+      gyro.flush();
+      touch.reset();
+      touchFireHeld=false;
+      lastTouchSprint=false;
+      resetInnovationsInput();
+      touchOverlay?.resetVisuals?.();
+      if(mode==='playing'||ramp){cancelEntry();pause();}
+    }else if(state==='resume'){
+      gyro.flush();
+      lastDeviceMotionMs=null;
+      lastNativePushNs=null;
+      syncScreenOrientation();
+      readDisplayCapabilities();
+      syncDisplayRefreshTarget();
+      resize();
+      pushGyroStatusToUi(true);
+    }
+  };
+  window.__emberAndroidBack=()=>{
+    if(ui.closeActiveModal?.())return true;
+    if(ui.isSettingsOpen?.()){ui.openSettings?.(false);return true;}
+    const settingsEl=root.querySelector('.eq-settings');
+    if(settingsEl?.dataset.open==='true'){ui.openSettings?.(false);return true;}
+    const openDialog=root.querySelector('dialog[open]');
+    if(openDialog){openDialog.close();return true;}
+    if(mode==='backpack'){closePack();return true;}
+    if(mode==='playing'||ramp){cancelEntry();pause();return true;}
+    if(mode==='pause'&&!session){returnToMenu();return true;}
+    return false;
+  };
+  if(!touchMode&&!verifyMode&&!benchMode&&!lanProbeMode){
+    root.addEventListener('pointerdown',event=>{
+      if(event.pointerType!=='touch'||touchMode)return;
+      touchMode=true;
+      ensureTouchOverlay();
+      ui.setTouchMode?.(true);
+      resize();
+      if(mode==='playing'){
+        touchSessionActive=true;
+        syncTouchUi();
+      }
+    },{passive:true});
+  }
+
+  function shouldUseTouchEntry(){return touchMode;}
+  function isTouchSessionActive(){return touchSessionActive;}
+  function inputCaptured(){return Boolean(lanProbe?.active||touchSessionActive||document.pointerLockElement===surface);}
+  function requestWebMotionPermission(){
+    if(motionPermissionRequested||window.emberAndroid?.isAndroid?.())return;
+    motionPermissionRequested=true;
+    const req=window.DeviceMotionEvent?.requestPermission;
+    if(typeof req==='function'){
+      Promise.resolve().then(()=>req.call(window.DeviceMotionEvent)).catch(()=>{});
+    }
+  }
+  function prepareTouchEntry(){
+    ensureTouchOverlay();
+    touchSessionActive=true;
+    touchFireHeld=false;
+    lastTouchSprint=false;
+    requestWebMotionPermission();
+    syncScreenOrientation();
+    gyro.flush();
+    touch.reset();
+    resetInnovationsInput();
+    touchOverlay?.resetVisuals?.();
+    void warmScene?.resume?.();
+  }
+  function endTouchSession(){
+    touchSessionActive=false;
+    touchFireHeld=false;
+    lastTouchSprint=false;
+    touch.reset();
+    resetInnovationsInput();
+    touchOverlay?.syncState({visible:false});
+  }
+  function readTouchHold(action){
+    if(!touchMode||!touchSessionActive)return false;
+    return typeof touch.getHold==='function'?touch.getHold(action):Boolean(touch.getHolds()[action]);
+  }
+  function resetQuickScopeState(){
+    quickScope.reset();
+    quickScopeActive=false;
+    quickScopePointerId=null;
+    quickScopeSuppressEdge=false;
+    quickScopePendingAimTap=false;
+    quickScopePendingFireTap=false;
+    quickScopePendingUnscopeTap=false;
+  }
+  function resetInnovationsInput(){
+    gyroStabilizer.reset();
+    kineticGestures.reset();
+    gyroPeek.reset();
+    tacticalSlide.cancel();
+    resetQuickScopeState();
+    gyroRollAngle=0;
+    lastGyroYawRate=0;
+    lastGyroPitchRate=0;
+    lastGyroRollRate=0;
+    lastBreathFocus=0;
+    prevBreathFocused=false;
+    prevCrouchHeld=false;
+  }
+  function resetInnovationsOnWeaponChange(){
+    resetQuickScopeState();
+    gyroStabilizer.reset();
+    lastBreathFocus=0;
+    prevBreathFocused=false;
+  }
+  function resetInnovationsOnDeath(){
+    resetInnovationsInput();
+    barrelHeat.reset();
+    tacticalSlide.reset();
+    ui.updateCombatDynamics?.({heat:0,tapReady:true,breathFocus:0,sliding:false,peekOffset:0,streak:0,streakTier:'none'});
+  }
+  function resetMatchInnovations(){
+    resetInnovationsOnDeath();
+    acousticCompass.clear();
+    tacticalPings.clear();
+    perfPassport.reset();
+    lanPeerReloading.clear();
+    ui.updateAcousticCompass?.([],false);
+    ui.updateTacticalPings?.([]);
+  }
+  function handleTouchTriggerInput(payload){
+    if(!payload||payload.action!=='fire')return;
+    const activeWeapon=session?lanWeapon:weapon;
+    const releaseEnabled=Boolean(ui.settings.sniperReleaseFire!==false&&activeWeapon==='sniper'&&mode==='playing'&&player?.alive&&!lanSelf?.staged);
+    if(payload.phase==='down'){
+      const res=quickScope.onFireDown({
+        weapon:activeWeapon,
+        enabled:releaseEnabled,
+        alive:Boolean(player?.alive),
+        x:payload.clientX,
+        y:payload.clientY,
+      });
+      if(res.scoping){
+        quickScopeActive=true;
+        quickScopePointerId=payload.pointerId??null;
+        quickScopeSuppressEdge=true;
+        if(!aim)quickScopePendingAimTap=true;
+      }else{
+        quickScopeActive=false;
+        quickScopePointerId=null;
+      }
+      return;
+    }
+    if(!quickScopeActive)return;
+    if(quickScopePointerId!==null&&payload.pointerId!==undefined&&payload.pointerId!==quickScopePointerId)return;
+    if(payload.phase==='move'){
+      const prevCancel=quickScope.getState().inCancelZone;
+      const mv=quickScope.onFireMove({x:payload.clientX,y:payload.clientY,cancelZoneRadius:72});
+      if(mv.inCancelZone&&!prevCancel)triggerHaptic('tick');
+    }else if(payload.phase==='up'){
+      const up=quickScope.onFireUp();
+      quickScopeActive=false;
+      quickScopePointerId=null;
+      if(up.fireTap){
+        quickScopePendingFireTap=true;
+      }else if(up.cancelled){
+        if(aim)quickScopePendingUnscopeTap=true;
+        triggerHaptic('tick');
+      }
+    }
+  }
+  function readGyroPeekOffset(){
+    if(!touchMode||!player?.alive)return 0;
+    return gyroPeek.getState().lateralOffset;
+  }
+  function stepTacticalSlide(dt,wantCrouch,wasSprinting){
+    const crouchEdge=Boolean(wantCrouch&&!prevCrouchHeld);
+    prevCrouchHeld=Boolean(wantCrouch);
+    if(session||verifyMode||benchMode||lanProbeMode||parity||!player)return null;
+    if(crouchEdge){
+      const curSpeed=Math.hypot(moveX,moveZ);
+      const dirX=curSpeed>0.1?moveX/curSpeed:-Math.sin(player.yaw);
+      const dirZ=curSpeed>0.1?moveZ/curSpeed:-Math.cos(player.yaw);
+      const started=tacticalSlide.tryStart({
+        sprinting:Boolean(wasSprinting),
+        speed:curSpeed,
+        grounded:Boolean(grounded),
+        crouchPressed:true,
+        alive:Boolean(player.alive),
+        enabled:ui.settings.tacticalSlide!==false,
+        nowMs:performance.now(),
+        dirX,
+        dirZ,
+      });
+      if(started){
+        triggerHaptic('slide');
+        audio.step(1.35,stepSurface(map,player),'land');
+      }
+    }
+    return tacticalSlide.step({
+      dtSec:dt,
+      grounded:Boolean(grounded),
+      jumpPressed:Boolean(jumpTap),
+      alive:Boolean(player.alive),
+      moveDirX:-Math.sin(player.yaw),
+      moveDirZ:-Math.cos(player.yaw),
+    });
+  }
+  function pushAcousticEvent(sourceX,sourceZ,kind,occluded,distance){
+    if(mode!=='playing'||!player?.alive||lanSelf?.staged||ui.settings.acousticCompass===false)return;
+    acousticCompass.pushEvent({
+      sourceX,
+      sourceZ,
+      listenerX:player.x,
+      listenerZ:player.z,
+      listenerYaw:player.yaw,
+      kind,
+      occluded:Boolean(occluded),
+      distance,
+      nowMs:performance.now(),
+    });
+  }
+  function trackLanEnemyReloads(peers){
+    if(mode!=='playing'||!player?.alive||lanSelf?.staged||!Array.isArray(peers))return;
+    const seen=new Set();
+    for(const p of peers){
+      if(!p||p.id===session?.id||!p.alive||p.staged||p.connected===false)continue;
+      seen.add(p.id);
+      const nowReload=Boolean(p.reloadFor>0);
+      const prevReload=lanPeerReloading.get(p.id)===true;
+      lanPeerReloading.set(p.id,nowReload);
+      if(nowReload&&!prevReload){
+        const path=stepSpatial(player,p,map);
+        if(path&&path.distance<=16){
+          pushAcousticEvent(p.x,p.z,'reload',Boolean(path.occluded),path.distance);
+        }
+      }
+    }
+    for(const id of lanPeerReloading.keys()){
+      if(!seen.has(id))lanPeerReloading.delete(id);
+    }
+  }
+  const pingDir=new T.Vector3(), pingPoint=new T.Vector3(), pingProj=new T.Vector3();
+  function placeQuickPing(){
+    if(!camera||!map||!player?.alive||lanSelf?.staged)return;
+    pingDir.set(0,0,-1).applyQuaternion(camera.quaternion).normalize();
+    const wallDist=typeof map.raycast==='function'?map.raycast(camera.position,pingDir,40):40;
+    const maxDist=Number.isFinite(wallDist)?Math.min(40,wallDist):40;
+    let enemyHit=null;
+    try{
+      enemyHit=session?traceLanHitboxes(lanRenderedPeers,session.id,camera.position,pingDir,maxDist):bots?.trace?.(camera.position,pingDir,maxDist);
+    }catch{enemyHit=null;}
+    const hitEnemy=Boolean(enemyHit&&Number.isFinite(enemyHit.distance)&&enemyHit.distance<=maxDist);
+    const dist=hitEnemy?enemyHit.distance:maxDist;
+    pingPoint.copy(camera.position).addScaledVector(pingDir,Math.max(1,Math.min(40,dist)));
+    const placedPing=tacticalPings.placePing({
+      x:pingPoint.x,
+      y:pingPoint.y,
+      z:pingPoint.z,
+      distance:dist,
+      kind:hitEnemy?'enemy':'spot',
+      nowMs:performance.now(),
+    });
+    if(placedPing){
+      triggerHaptic('tick');
+      hudClock=.045;
+    }
+  }
+  function recordWeaponShot(kind){
+    barrelHeat.onShot({weapon:kind,nowMs:performance.now()});
+  }
+  function recordBarrelKill(head){
+    barrelHeat.onKill({nowMs:performance.now(),headshot:Boolean(head)});
+  }
+  function recordPerfPassportFrame(frameMs){
+    if(lanSelf?.staged)return;
+    perfPassport.recordFrame({
+      frameMs,
+      drsScale:currentDrsScale,
+      targetHz:activeTargetFps||Math.round(1000/Math.max(4,cachedRefreshMs)),
+      gyroRateHz:gyro.isAvailable?.()?lastGyroRateHz:0,
+      thermalStatus:currentThermalStatus,
+    });
+  }
+  function publishPerfPassport(){
+    if(lastHardwareTier==='unknown'&&renderer){
+      try{lastHardwareTier=pickHardwareAutoQuality(readHardwareInfo()).tier;}catch{/* Ignore probe errors. */}
+    }
+    const summary=perfPassport.summarize({quality,deviceTier:lastHardwareTier,mapId:district});
+    ui.setPerfPassport?.(summary);
+  }
+  function syncInnovationsHud(){
+    const nowMs=performance.now();
+    const live=mode==='playing'&&Boolean(player?.alive)&&!lanSelf?.staged;
+    const compassEnabled=Boolean(live&&ui.settings.acousticCompass!==false);
+    ui.updateAcousticCompass?.(compassEnabled?acousticCompass.getArcs(nowMs):[],compassEnabled);
+
+    const heatState=barrelHeat.getState();
+    const slideState=tacticalSlide.getState();
+    const peekState=gyroPeek.getState();
+    ui.updateCombatDynamics?.({
+      heat:heatState.heat,
+      tapReady:heatState.tapReady,
+      breathFocus:lastBreathFocus,
+      sliding:slideState.active,
+      peekOffset:peekState.lateralOffset,
+      streak:heatState.streak,
+      streakTier:heatState.streakTier,
+    });
+
+    const activePings=live?tacticalPings.getActivePings(nowMs):[];
+    if(activePings.length>0&&camera){
+      const projected=[];
+      pingDir.set(0,0,-1).applyQuaternion(camera.quaternion);
+      for(const p of activePings){
+        pingPoint.set(p.x,p.y,p.z);
+        pingProj.copy(pingPoint).sub(camera.position);
+        if(pingProj.dot(pingDir)<=0.15)continue;
+        pingProj.copy(pingPoint).project(camera);
+        if(pingProj.z<-1||pingProj.z>1)continue;
+        const nx=(pingProj.x+1)*0.5;
+        const ny=(1-pingProj.y)*0.5;
+        if(nx<-0.1||nx>1.1||ny<-0.1||ny>1.1)continue;
+        projected.push({
+          id:p.id,
+          x:nx,
+          y:ny,
+          distance:Math.round(camera.position.distanceTo(pingPoint)),
+          kind:p.kind,
+          lifeRatio:p.lifeRatio,
+          visible:true,
+        });
+      }
+      ui.updateTacticalPings?.(projected);
+    }else{
+      ui.updateTacticalPings?.([]);
+    }
+  }
+  function pullNativeGyroDeltas(){
+    const raw=window.emberAndroid?.drainGyroDeltas?.();
+    if(!raw)return;
+    let delta=null;
+    if(typeof raw==='string'){
+      try{delta=JSON.parse(raw);}catch{return;}
+    }else if(typeof raw==='object'){
+      delta=raw;
+    }
+    if(!delta)return;
+    nativeGyroActive=true;
+    const prevAvail=gyro.isAvailable?.()??false;
+    const prevCal=gyro.isCalibrating?.()??false;
+    const dx=Number(delta.dx), dyDelta=Number(delta.dy), dz=Number(delta.dz), dtSec=Number(delta.dt), count=Number(delta.count);
+    const angle=delta.angle!==undefined?Number(delta.angle):undefined;
+    const ok=gyro.pushNativeDelta(dx,dyDelta,dz,dtSec,count,angle);
+    if(!ok)return;
+    if(Number.isFinite(dtSec)&&dtSec>0){
+      recordGyroRates(dx/dtSec,dyDelta/dtSec,dz/dtSec,dtSec,angle,count||1);
+    }
+    const availNow=gyro.isAvailable?.()??false;
+    const calNow=gyro.isCalibrating?.()??false;
+    if(availNow!==prevAvail||calNow!==prevCal||(calNow&&performance.now()-lastGyroUiSync>=80)){
+      lastGyroUiSync=performance.now();
+      pushGyroStatusToUi(true);
+    }
+  }
+  function consumeExtraLook(rawDt){
+    pullNativeGyroDeltas();
+    const dtSec=Number.isFinite(rawDt)&&rawDt>0?rawDt:1/60;
+    const nowMs=performance.now();
+    if(nowMs-lastGyroSampleAt>120){
+      const decay=Math.exp(-12*dtSec);
+      lastGyroYawRate*=decay;
+      lastGyroPitchRate*=decay;
+      lastGyroRollRate*=decay;
+      if(Math.abs(lastGyroRollRate)<1e-3)lastGyroRollRate=0;
+    }
+    const activeWeapon=session?lanWeapon:weapon;
+    const gyroDelta=gyro.consume({aiming:aim,weapon:activeWeapon});
+    const stab=gyroStabilizer.process({
+      yawDelta:gyroDelta?.yawDelta||0,
+      pitchDelta:gyroDelta?.pitchDelta||0,
+      dtSec,
+      aiming:Boolean(aim),
+      weapon:activeWeapon,
+      focusHeld:false,
+      enabled:ui.settings.gyroBreathFocus!==false&&Boolean(gyroDelta?.active),
+    });
+    lastBreathFocus=stab.breathFocus;
+    const nowBreathFocused=stab.breathFocus>=0.35&&Boolean(aim)&&Boolean(player?.alive);
+    if(nowBreathFocused&&!prevBreathFocused){
+      triggerHaptic('heartbeat');
+    }
+    prevBreathFocused=nowBreathFocused;
+
+    if(mode==='playing'&&player?.alive&&!lanSelf?.staged){
+      const cap=LAN_WEAPONS[activeWeapon]?.capacity??0;
+      const gestureRes=kineticGestures.sample({
+        rollRate:lastGyroRollRate,
+        dtSec,
+        enabled:Boolean(ui.settings.kineticGestures),
+        magFull:cap>0&&ammo>=cap,
+        magEmpty:ammo<=0&&activeWeapon!=='knife',
+        alive:Boolean(player.alive),
+        weapon:activeWeapon,
+        nowMs,
+      });
+      if(gestureRes.gesture==='reload'){
+        if(session){
+          if(activeWeapon!=='knife'&&reloadFor<=0&&ammo<cap&&reserve>0){
+            lanReload=true;
+            triggerHaptic('reload');
+          }
+        }else if(beginReload()){
+          triggerHaptic('reload');
+        }
+      }else if(gestureRes.gesture==='quickSidearm'){
+        if(activeWeapon!=='pistol'){
+          equip('pistol');
+          triggerHaptic('swap');
+        }
+      }
+    }
+
+    const rollDecay=aim?0.65:4.5;
+    gyroRollAngle*=Math.exp(-rollDecay*dtSec);
+    if(Math.abs(gyroRollAngle)<1e-4&&Math.abs(lastGyroRollRate)<0.05)gyroRollAngle=0;
+    gyroPeek.update({
+      rollRad:gyroRollAngle,
+      aiming:Boolean(aim),
+      alive:Boolean(player?.alive),
+      enabled:Boolean(ui.settings.gyroPeekLean&&touchMode),
+      dtSec,
+      canOccupyOffset:offset=>{
+        if(!map||!player)return true;
+        return playerFits(map,player.x+Math.cos(player.yaw)*offset,player.y,player.z-Math.sin(player.yaw)*offset);
+      },
+    });
+
+    const touchDelta=touchMode&&touchSessionActive?touch.consumeLook({aiming:aim,weapon:activeWeapon}):null;
+    const yawDelta=(stab.yawDelta||0)+(touchDelta?.yawDelta||0);
+    const pitchDelta=(stab.pitchDelta||0)+(touchDelta?.pitchDelta||0);
+    if(!yawDelta&&!pitchDelta)return null;
+    return {yawDelta,pitchDelta,rollDelta:0};
+  }
+  function reportAuxLook(extraYawDelta,extraPitchDelta){
+    if(scoped()){
+      const denom=BASE_MOUSE_SCALE*0.30;
+      ui.addScopeSway?.(-extraYawDelta/denom,-extraPitchDelta/denom);
+    }
+    if(session?.video&&player?.alive&&!lanSelf?.staged){
+      const now=performance.now();
+      if(now-lastVideoLook>=8){
+        lastVideoLook=now;
+        const look=cameraLook(player.yaw,player.pitch);
+        session.signal(session.room.hostId,'look',look);
+      }
+    }
+  }
+  function syncTouchUi(){
+    const avail=gyro.isAvailable?.()??false;
+    const cal=gyro.isCalibrating?.()??false;
+    if(avail!==lastGyroAvail||cal!==lastGyroCal||ui.isSettingsOpen?.()){
+      pushGyroStatusToUi();
+    }
+    if(ui.isSettingsOpen?.()){
+      pushGyroVisualizerToUi();
+    }
+    if(!touchOverlay)return;
+    const visible=Boolean(touchMode&&touchSessionActive&&mode==='playing'&&!lanSelf?.staged);
+    touchOverlay.syncState({
+      visible,
+      weapon,
+      primary,
+      aiming:Boolean(aim),
+      crouch:Boolean(player?.crouch>0||held('crouch')),
+      alive:Boolean(player?.alive),
+      gyroActive:Boolean(gyro.isActive?.()),
+      showScores:Boolean(session),
+    });
+    const cap=LAN_WEAPONS[weapon]?.capacity??0;
+    const ammoRatio=weapon==='knife'?1:(cap>0?clamp(ammo/cap,0,1):0);
+    const heatState=barrelHeat.getState();
+    const qs=quickScope.getState();
+    touchOverlay.syncCombatVisuals?.({
+      ammoRatio,
+      heat:heatState.heat,
+      tapReady:heatState.tapReady,
+      reloading:reloadFor>0,
+      sniperScoping:qs.scoping,
+      inCancelZone:qs.inCancelZone,
+    });
+  }
+  function pumpTouchInputs(){
+    if(!touchMode||!touchSessionActive)return true;
+    const edges=touch.consumeEdges();
+    if(edges.pauseTap){pause();return false;}
+    if(edges.backpackTap&&player?.alive&&!lanSelf?.staged){openPack();return false;}
+    const moveHeld=readTouchHold('forward')||readTouchHold('back')||readTouchHold('left')||readTouchHold('right');
+    const fireHeld=readTouchHold('fire');
+    if(moveHeld)ui.completeOnboardingStep('move');
+    if(edges.fireTap||edges.aimTap||edges.heavyTap||fireHeld)ui.completeOnboardingStep('combat');
+    if(!player?.alive||lanSelf?.staged){
+      lastTouchSprint=false;
+      resetQuickScopeState();
+      if(touchFireHeld){touchFireHeld=false;trigger=false;emptyHeld=false;}
+      return true;
+    }
+    const sprintHeld=readTouchHold('sprint');
+    if(sprintHeld&&!lastTouchSprint)triggerHaptic('tick');
+    lastTouchSprint=sprintHeld;
+    if(edges.pingTap)placeQuickPing();
+    if(edges.weaponRequest){
+      equip(edges.weaponRequest==='primary'?primary:edges.weaponRequest);
+      touchFireHeld=false;
+      return true;
+    }
+    if(edges.reloadTap){if(session)lanReload=true;else beginReload();}
+    if(edges.jumpTap)jumpTap=true;
+    if(edges.inspectTap&&!equipFor&&!reloadFor&&!sprint&&!aim&&
+      (!session||lanWeapon===weapon)&&(stream||equipment?.snapshot?.().phase==='ready')){
+      const inspecting=stream?session.signal(session.room.hostId,'inspect'):view()?.inspect?.();
+      if(inspecting){
+        if(weapon==='knife')audio.inspectKnife();
+        else audio.inspectGun(weapon);
+      }
+    }
+    const activeWeapon=session?lanWeapon:weapon;
+    const suppressFire=quickScopeActive||quickScopeSuppressEdge;
+    quickScopeSuppressEdge=false;
+    if(quickScopePendingAimTap){
+      quickScopePendingAimTap=false;
+      if(activeWeapon==='sniper'&&!aim&&(!session||lanWeapon===weapon))aimTap=true;
+    }
+    if(quickScopePendingUnscopeTap){
+      quickScopePendingUnscopeTap=false;
+      if(activeWeapon==='sniper'&&aim&&(!session||lanWeapon===weapon))aimTap=true;
+    }
+    if(quickScopePendingFireTap){
+      quickScopePendingFireTap=false;
+      fireTap=true;
+    }else if(edges.fireTap&&!suppressFire){
+      fireTap=true;
+    }
+    if(!quickScopeActive){
+      if(fireHeld&&!touchFireHeld){touchFireHeld=true;trigger=true;}
+      else if(!fireHeld&&touchFireHeld){touchFireHeld=false;trigger=false;emptyHeld=false;}
+    }else if(touchFireHeld){
+      touchFireHeld=false;trigger=false;emptyHeld=false;
+    }
+    if(edges.aimTap&&activeWeapon==='sniper'&&(!session||lanWeapon===weapon))aimTap=true;
+    if(edges.heavyTap&&activeWeapon==='knife'&&(!session||lanWeapon==='knife'))heavyTap=true;
+    return true;
+  }
 
   applyStyles=({hand,rifle,sniper,knife,pistol})=>{
     if(stream)return session?.signal(session.room?.hostId,'styles',ui.styles);
@@ -420,6 +1879,12 @@ async function boot({
   function inputsOff(){
     confirmedUntil=0;ui.setCrosshair('hidden','neutral');
     keys.clear();trigger=fireTap=aimTap=aimMouse=heavyTap=jumpTap=emptyHeld=lanReload=false;mouseX=mouseY=0;
+    if(typeof gyro!=='undefined')gyro.flush();
+    if(typeof touch!=='undefined')touch.reset();
+    if(typeof touchFireHeld!=='undefined')touchFireHeld=false;
+    if(typeof lastTouchSprint!=='undefined')lastTouchSprint=false;
+    if(typeof resetInnovationsInput==='function')resetInnovationsInput();
+    if(typeof touchOverlay!=='undefined')touchOverlay?.resetVisuals?.();
     if(session&&lanSelf&&!ramp){lanStepTime=0;sendLanInput(false);}
   }
   function resetWeapon() {
@@ -428,6 +1893,7 @@ async function boot({
     weapon=primary;equipment?.reset(weapon);audio.stopActions();
     reloadFor=shotCool=sniperCooldown=equipFor=slashContact=aiming=burst=0;
     lastWheel=-Infinity;aim=rezoom=false;
+    if(typeof resetInnovationsOnWeaponChange==='function')resetInnovationsOnWeaponChange();
   }
   function spawn(p,fresh=false) {
     Object.assign(player,{x:p.x,y:0,z:p.z,yaw:p.yaw??0,pitch:fresh?.007:0,alive:true,hp:100,invulnerable:true,crouch:0});
@@ -435,9 +1901,11 @@ async function boot({
     respawnFor=dy=moveX=moveZ=stepDist=0;sprint=false;inputsOff();
     xKick=yKick=aimWobble=0;
     shield=fresh?1.25:1.55;grounded=true;killStreak=0;ui.resetKillBadge?.();
+    if(typeof resetInnovationsOnDeath==='function')resetInnovationsOnDeath();
   }
   function resetRound() {
     duration=ROUND_SECONDS;player.kills=player.deaths=0;
+    if(typeof resetMatchInnovations==='function')resetMatchInnovations();
     if(bots){
       for(const a of bots.actors)a.kills=a.deaths=0;
       fx?.reset();
@@ -452,10 +1920,12 @@ async function boot({
   }
   function returnToMenu(){
     if(session||(mode!=='pause'&&mode!=='results')||pending)return;
+    if(typeof endTouchSession==='function')endTouchSession();
+    if(typeof resetMatchInnovations==='function')resetMatchInnovations();
     ui.clearOnboarding();
     mode='start';
     resetRound();
-    if(sun)sun.shadow.needsUpdate=true;
+    if(sun&&(typeof config==='undefined'||config.shadow>0))sun.shadow.needsUpdate=true;
     ui.screen('start');
   }
 
@@ -599,6 +2069,7 @@ async function boot({
     lanWeapon=primary;lanEquipFromScope=false;
     resetWeapon(); // Same-map reuse skips spawn; the next server frame owns the live ammo.
     inputsOff();
+    if(typeof resetMatchInnovations==='function')resetMatchInnovations();
     if(showLoadingPanel)ui.screen('loading',{title:t('loading.titleMap',{map:localizedDistrict(district).name})});
   }
 
@@ -718,7 +2189,7 @@ async function boot({
         count:botCount,difficulty:botDifficulty,
       });
       resetRound();
-      if(sun)sun.shadow.needsUpdate=true;
+      if(sun&&(typeof config==='undefined'||config.shadow>0))sun.shadow.needsUpdate=true;
     }
   }
 
@@ -817,7 +2288,7 @@ async function boot({
       });
       fx?.reset();
       resetRound();
-      if(sun)sun.shadow.needsUpdate=true;
+      if(sun&&(typeof config==='undefined'||config.shadow>0))sun.shadow.needsUpdate=true;
       ready=true;
       document.documentElement.dataset.emberReady='1';
     }else if(renderer){
@@ -1378,7 +2849,9 @@ async function boot({
     clearKillFinishers();
     audio.stopActions();
     mode='results';inputsOff();cancelEntry();
+    if(typeof endTouchSession==='function')endTouchSession();
     warmScene?.resume();
+    if(typeof publishPerfPassport==='function')publishPerfPassport();
     ui.screen('results',{rows:rankRows(),kills:player.kills,deaths:player.deaths});
     if(document.pointerLockElement===surface)document.exitPointerLock();
   }
@@ -1386,7 +2859,7 @@ async function boot({
     if(mode!=='playing')return;
     audio.stopActions();
     audio.ui('close');
-    mode='pause';inputsOff();ui.screen('pause');
+    mode='pause';if(typeof endTouchSession==='function')endTouchSession();inputsOff();ui.screen('pause');
     if(session?.view?.canPause)session.pause();
     syncArmory();
     warmScene?.resume();
@@ -1395,7 +2868,7 @@ async function boot({
     if(mode!=='playing'||!player.alive||lanSelf?.staged)return;
     audio.stopActions();
     audio.ui('select');
-    packFromScope=scoped();mode='backpack';inputsOff();aim=aiming=sprint=false;syncHud();ui.backpack(true,primary);
+    packFromScope=scoped();mode='backpack';if(typeof endTouchSession==='function')endTouchSession();inputsOff();aim=aiming=sprint=false;syncHud();ui.backpack(true,primary);
     syncArmory();
     if(document.pointerLockElement)document.exitPointerLock();
   }
@@ -1456,6 +2929,13 @@ async function boot({
       if(!lanSelf)return;
       if(lanProbe?.active){beginEntry(kind);return;}
     }
+    if(typeof shouldUseTouchEntry==='function'&&shouldUseTouchEntry()){
+      syncArmory();
+      audio.unlock();
+      if(typeof prepareTouchEntry==='function')prepareTouchEntry();
+      beginEntry(kind);
+      return;
+    }
     if(!surface.requestPointerLock){
       ui.screen(mode,{message:typeof t==='function'?t('main.noPointerLock'):'此浏览器不支持鼠标锁定。请用电脑上的 Chrome 或 Edge 打开。'});return;
     }
@@ -1481,6 +2961,7 @@ async function boot({
   }
   function cancelEntry() {
     if(typeof clearLanStartTimer==='function')clearLanStartTimer();
+    if(typeof endTouchSession==='function')endTouchSession();
     pending=null;
     if(!ramp)return;
     ramp.menu.inert=false;
@@ -1490,7 +2971,11 @@ async function boot({
   }
   function drawEntry(now) {
     then=lastDraw=now;
-    if(sun&&ramp.draws++%config.tick===0)sun.shadow.needsUpdate=true;
+    const drawIdx=ramp.draws++;
+    if(sun){
+      const sTick=typeof shadowStride==='function'?shadowStride():(config.shadow>0&&config.tick>0?config.tick:0);
+      if(sTick>0&&drawIdx%sTick===0)sun.shadow.needsUpdate=true;
+    }
     if(measureFrames&&renderer)entryPrograms+=countPrograms(renderer.info.programs);
     render();
     if(measureFrames&&renderer)entryPrograms+=countPrograms(renderer.info.programs);
@@ -1521,8 +3006,10 @@ async function boot({
       camera.rotation.set(player.pitch,player.yaw,0);
       if(!player.alive)deathEyeY=camera.position.y;
     }
-    if(kind==='new')audio.startRound(district);
-    else if(reloadFor>0)audio.reload(LAN_WEAPONS[weapon].reload,LAN_WEAPONS[weapon].reload-reloadFor);
+    if(kind==='new'){
+      if(typeof resetMatchInnovations==='function')resetMatchInnovations();
+      audio.startRound(district);
+    }else if(reloadFor>0)audio.reload(LAN_WEAPONS[weapon].reload,LAN_WEAPONS[weapon].reload-reloadFor);
     syncHud();
     if(kind==='new'){
       audio.spawn();
@@ -1618,6 +3105,7 @@ async function boot({
 
   document.addEventListener('pointerlockchange',async()=>{
     if(document.pointerLockElement!==surface){
+      if(typeof isTouchSessionActive==='function'&&isTouchSessionActive())return;
       const wasFast=pending==='lan-start';
       cancelEntry();
       if(wasFast&&lanFrame)showRoomEntry();
@@ -1646,9 +3134,14 @@ async function boot({
     return BASE_MOUSE_SCALE*ui.settings.sensitivity*(aim?(weapon==='sniper'?.30:.72):1);
   }
   function applyMouseLook(scale,rawDt) {
-    const yawDelta=-mouseX*scale, previousPitch=player.pitch;
+    const extraLook=typeof consumeExtraLook==='function'?consumeExtraLook(rawDt):null;
+    const yawDelta=-mouseX*scale+(extraLook?extraLook.yawDelta:0), previousPitch=player.pitch;
+    const pitchDelta=-mouseY*scale+(extraLook?extraLook.pitchDelta:0);
     player.yaw=(player.yaw+yawDelta)%TAU;
-    player.pitch=clamp(previousPitch-mouseY*scale,-maxAng,maxAng);
+    player.pitch=clamp(previousPitch+pitchDelta,-maxAng,maxAng);
+    if(extraLook&&(extraLook.yawDelta||extraLook.pitchDelta)&&typeof reportAuxLook==='function'){
+      reportAuxLook(extraLook.yawDelta,mouseY?extraLook.pitchDelta:player.pitch-previousPitch);
+    }
     // Aim takes the full input immediately. Only the foreground uses angular
     // velocity, expressed in the model's original 60 Hz, sensitivity-1 units.
     const reference=BASE_MOUSE_SCALE*60*rawDt;
@@ -1696,10 +3189,13 @@ async function boot({
     view()?.cancelInspect?.();
     confirmedUntil=0;
     aim=rezoom=aimTap=aimMouse=trigger=fireTap=heavyTap=emptyHeld=false;
+    if(typeof touch!=='undefined')touch.onWeaponChanged(next);
+    if(typeof resetInnovationsOnWeaponChange==='function')resetInnovationsOnWeaponChange();
+    if(mode==='playing'&&typeof triggerHaptic==='function')triggerHaptic('swap');
     if(session){
       if(weaponSlot(next)==='primary')primary=next;
       lanWeapon=next;lanEquipFromScope=wasScoped;lanReload=false;
-      if(mode!=='playing'||(!lanProbe?.active&&document.pointerLockElement!==surface))sendLanInput(false);
+      if(mode!=='playing'||!(typeof inputCaptured==='function'?inputCaptured():(lanProbe?.active||document.pointerLockElement===surface)))sendLanInput(false);
       return;
     }
     Object.assign(stored[weapon],{ammo,reserve});
@@ -1756,6 +3252,8 @@ async function boot({
     killStreak++;
     audio.kill(killStreak,{weapon:kind,style:ui.styles[kind],head,quality:ui.killFxQuality()});
     ui.showKillBadge({head,weapon:kind,skin:ui.styles[kind],streak:killStreak,victim});
+    if(typeof recordBarrelKill==='function')recordBarrelKill(head);
+    if(typeof triggerHaptic==='function')triggerHaptic('kill');
   }
   function clearKillFinishers(){
     lanPendingFinishers.length=0;
@@ -1780,7 +3278,10 @@ async function boot({
   function enemyStep(actor,speed,contact) {
     if(mode!=='playing'||!player?.alive||lanSelf?.staged)return;
     const path=stepSpatial(player,actor,map);
-    if(path && path.routes?.length!==0)audio.enemyStep(path.distance,path.pan,speed,{...path,id:actor.id,surface:stepSurface(map,actor),contact});
+    if(path && path.routes?.length!==0){
+      audio.enemyStep(path.distance,path.pan,speed,{...path,id:actor.id,surface:stepSurface(map,actor),contact});
+      if(typeof pushAcousticEvent==='function')pushAcousticEvent(actor.x,actor.z,'footstep',Boolean(path.occluded),path.distance);
+    }
   }
   function localStep(actor,moved,dt,contact,origin=actor) {
     const step=advanceFootstep(stepDist,moved,dt,actor,true);
@@ -1792,17 +3293,23 @@ async function boot({
   }
   function botShot({x,z,target,hit,head=false,damage,from,to,actor,wall}) {
     const path=shotSpatial(player,from,to,map,target===player);
-    if(path.routes?.length!==0)audio.enemyShot(path.distance,path.pan,'rifle',{...path,id:actor.id});
+    if(path.routes?.length!==0){
+      audio.enemyShot(path.distance,path.pan,'rifle',{...path,id:actor.id});
+      if(typeof pushAcousticEvent==='function')pushAcousticEvent(from?.x??x,from?.z??z,'gunshot',Boolean(path.occluded),path.distance);
+    }
     if(wall)audio.impact(impactSpatial(player,to,map),'rifle');
     if(path.distance<61&&(path.distance<24||seq%3===0))fx.tracer(from,to,false);
     if(!hit||target!==player||!player.alive||player.invulnerable)return;
     player.hp=Math.max(0,player.hp-damage);
     audio.hurt(path.pan);
+    if(typeof triggerHaptic==='function')triggerHaptic('hurt');
     if(player.hp===0){
       audio.death();
       deathEyeY=camera.position.y;
       player.alive=false;respawnFor=RESPAWN_SECONDS;reloadFor=slashContact=0;
       aim=rezoom=sprint=false;view()?.cancelInspect?.();audio.stopReload();inputsOff();
+      if(typeof touch!=='undefined')touch.onDeath();
+      if(typeof resetInnovationsOnDeath==='function')resetInnovationsOnDeath();
       onKill({victim:player,killer:actor,head:Boolean(head)});syncHud();
     }else{
       ui.hurt(Math.atan2(x-player.x,-(z-player.z))+player.yaw);
@@ -1811,7 +3318,9 @@ async function boot({
   }
   function beginReload(){
     if(!player.alive||weapon==='knife'||equipFor>0||reloadFor>0||ammo===LAN_WEAPONS[weapon].capacity||reserve===0)return false;
-    reloadFor=LAN_WEAPONS[weapon].reload;burst=0;audio.reload(reloadFor);return true;
+    reloadFor=LAN_WEAPONS[weapon].reload;burst=0;audio.reload(reloadFor);
+    if(typeof triggerHaptic==='function')triggerHaptic('reload');
+    return true;
   }
   function currentCrosshair() {
     return crosshairMode(weapon,aim,scoped(),mode!=='playing'||!player.alive||sprint||held('scores'));
@@ -1836,6 +3345,17 @@ async function boot({
       crouched:player.crouch>0,videoHeight:stream?.video.videoHeight,
       sniperCharge:clamp(1-sniperCooldown/SNIPER_CADENCE,0,1),sniperShots,rezoom,elapsed,
       rows,scores:held('scores'),player,enemies:stream?lanRenderedPeers.filter(p=>p.id!==session.id&&!p.staged&&p.connected!==false):remote?.actors??bots?.actors??[],map:match.radar});
+    if(!stream?.video?.videoHeight){
+      ui.setPerfTelemetry?.({
+        fps:stream?.fps??fps,
+        targetHz:telemetryTargetHz(),
+        drsScale:currentDrsScale,
+        quality,
+        thermalStatus:currentThermalStatus,
+      });
+    }
+    if(typeof syncTouchUi==='function')syncTouchUi();
+    if(typeof syncInnovationsHud==='function')syncInnovationsHud();
   }
   function tickHud(dt){
     hudClock+=dt;
@@ -1851,23 +3371,39 @@ async function boot({
     const s=Math.sin(player.yaw), c=Math.cos(player.yaw);
     const speed=(low?(aim?1.76:2.32):sprint?7.05:aim?3.0:5.35)*(weapon==='knife'?1.12:1);
     const response=grounded?(wantCrouch?22:17):4.4;
-    // Only trim sprint momentum if normal acceleration would still step backwards
-    // after a flick. Reduce sideways drift in proportion to the opposing speed.
-    if(wasSprinting&&sprint&&grounded&&!jumpTap&&!across&&Math.abs(yawDelta)>Math.PI*dt){
-      const back=moveX*s+moveZ*c;
-      if(back>0&&damp(back,-speed,response,dt)>0){
-        const side=(moveX*c-moveZ*s)*Math.max(0,1-back/speed);
-        moveX=side*c;moveZ=-side*s;
+    const slide=typeof stepTacticalSlide==='function'?stepTacticalSlide(dt,wantCrouch,wasSprinting):null;
+    const effectiveCrouch=wantCrouch||Boolean(slide?.active);
+    const preSpeed=slide&&slide.slideHopBoost>1?Math.hypot(moveX,moveZ):0;
+    if(slide?.active){
+      sprint=false;
+      moveX=slide.dirX*slide.speed;
+      moveZ=slide.dirZ*slide.speed;
+    }else{
+      // Only trim sprint momentum if normal acceleration would still step backwards
+      // after a flick. Reduce sideways drift in proportion to the opposing speed.
+      if(wasSprinting&&sprint&&grounded&&!jumpTap&&!across&&Math.abs(yawDelta)>Math.PI*dt){
+        const back=moveX*s+moveZ*c;
+        if(back>0&&damp(back,-speed,response,dt)>0){
+          const side=(moveX*c-moveZ*s)*Math.max(0,1-back/speed);
+          moveX=side*c;moveZ=-side*s;
+        }
+      }
+      moveX=damp(moveX,(across*c-ahead*s)*speed,n?response:22,dt);
+      moveZ=damp(moveZ,(-across*s-ahead*c)*speed,n?response:22,dt);
+    }
+    const jumped=jumpTap&&grounded;
+    if(jumped){
+      dy=JUMP_SPEED;grounded=false;
+      if(slide&&slide.slideHopBoost>1){
+        const hopSpeed=clamp(Math.max(preSpeed,5.35)*slide.slideHopBoost,5.35,8.4);
+        const hDirX=slide.dirX||(-s), hDirZ=slide.dirZ||(-c);
+        moveX=hDirX*hopSpeed;moveZ=hDirZ*hopSpeed;
       }
     }
-    moveX=damp(moveX,(across*c-ahead*s)*speed,n?response:22,dt);
-    moveZ=damp(moveZ,(-across*s-ahead*c)*speed,n?response:22,dt);
-    const jumped=jumpTap&&grounded;
-    if(jumped){dy=JUMP_SPEED;grounded=false;}
     jumpTap=false;
     const oldX=player.x, oldY=player.y, oldZ=player.z;
     const motion={x:oldX,y:player.y,z:oldZ,vx:moveX,vy:dy,vz:moveZ,grounded,crouch:player.crouch,alive:player.alive,sprint,aim};
-    const landing=stepPlayer(map,motion,dt,wantCrouch);
+    const landing=stepPlayer(map,motion,dt,effectiveCrouch);
     player.x=motion.x;player.y=motion.y;player.z=motion.z;player.crouch=motion.crouch;
     moveX=motion.vx;dy=motion.vy;moveZ=motion.vz;grounded=motion.grounded;
     const distance=Math.hypot(player.x-oldX,player.z-oldZ);
@@ -1883,11 +3419,14 @@ async function boot({
     const alive=player.alive;
     aiming=damp(aiming,aim&&alive?1:0,15,dt);
     if(aim&&alive)zoomWeapon=weapon;
-    const fov=gameplayFov(zoomWeapon,aiming);
+    const fov=gameplayFov(zoomWeapon,aiming,camera.aspect);
     if(Math.abs(camera.fov-fov)>.025){camera.fov=fov;camera.updateProjectionMatrix();}
     if(alive){
       const {yaw,pitch}=look??cameraLook();
-      camera.position.set(player.x,player.y+eyeHeight(player.crouch),player.z);
+      const peekOffset=typeof readGyroPeekOffset==='function'?readGyroPeekOffset():0;
+      const peekX=peekOffset?Math.cos(player.yaw)*peekOffset:0;
+      const peekZ=peekOffset?-Math.sin(player.yaw)*peekOffset:0;
+      camera.position.set(player.x+peekX,player.y+eyeHeight(player.crouch),player.z+peekZ);
       camera.rotation.set(pitch,yaw,0);
     }else{
       const t=clamp((RESPAWN_SECONDS-respawnFor)/DEATH_FALL_SECONDS,0,1);
@@ -1911,6 +3450,12 @@ async function boot({
     if(mode==='playing'){
       audio.shot(kind,distinct);
       audio.casing(stepSurface(map,player),eyeHeight(player.crouch),kind==='sniper');
+      if(typeof recordWeaponShot==='function')recordWeaponShot(kind);
+      if(typeof triggerHaptic==='function'){
+        if(kind==='sniper')triggerHaptic('sniper');
+        else if(kind==='pistol')triggerHaptic('pistol');
+        else triggerHaptic('fire');
+      }
     }
     const audioDone=measureFrames?performance.now():0;
     if(lanProbe?.mark)lanProbe.mark('soundEnd');
@@ -1957,6 +3502,7 @@ async function boot({
       if(bots.hurt(hit.actor,damage,player,hit.head,impactPoint)){
         confirmCrosshairHit(weapon);
         ui.impact(hit.head);audio.hit(hit.head);fx.impact(impactPoint,side.copy(dir).negate(),true);
+        if(typeof triggerHaptic==='function'){if(hit.head)triggerHaptic('headshot');else triggerHaptic('hit');}
       }
     }else{
       impactPoint.copy(camera.position).addScaledVector(dir,wall?.distance??63);
@@ -1991,12 +3537,14 @@ async function boot({
       impactPoint.copy(camera.position).addScaledVector(dir,hit.distance);
       if(bots.hurt(hit.actor,slashDamage,player,false,impactPoint)){
         fx.impact(impactPoint,side.copy(dir).negate(),true);ui.impact();audio.hit(false,'knife');
+        if(typeof triggerHaptic==='function')triggerHaptic('hit');
       }
       return;
     }
     if(wall)audio.impact(impactSpatial(player,impactPoint,map),'knife');
   }
   function simulation(dt,rawDt) {
+    if(typeof pumpTouchInputs==='function'&&!pumpTouchInputs())return;
     duration=Math.max(0,duration-Math.min(.25,rawDt));
     let lookX=0,lookY=0;
     if(player.alive){
@@ -2009,7 +3557,7 @@ async function boot({
       shield=Math.max(0,shield-dt);player.invulnerable=shield>0;
       if(reloadFor>0){
         reloadFor-=dt;
-        if(reloadFor<=0){const n=Math.min(LAN_WEAPONS[weapon].capacity-ammo,reserve);ammo+=n;reserve-=n;reloadFor=0;}
+        if(reloadFor<=0){const n=Math.min(LAN_WEAPONS[weapon].capacity-ammo,reserve);ammo+=n;reserve-=n;reloadFor=0;if(typeof triggerHaptic==='function')triggerHaptic('reloadDone');}
       }
       sniperCooldown=Math.max(0,sniperCooldown-dt);
       const scope=weapon==='sniper'?stepSniperScope({aim,rezoom},{aimTap,lockedAtPress,fireTap,ammo,reserve,
@@ -2057,7 +3605,10 @@ async function boot({
     const heavy=wantsHeavy&&typeof knifeVM?.heavySlash==='function';
     if(lanProbe?.mark)lanProbe.mark('show',{weapon:'knife',heavy});
     if(heavy)knifeVM.heavySlash();else knifeVM?.slash();
-    if(mode==='playing')audio.slash(heavy);
+    if(mode==='playing'){
+      audio.slash(heavy);
+      if(typeof triggerHaptic==='function')triggerHaptic(heavy?'knife_heavy':'knife_light');
+    }
     if(lanProbe?.mark)lanProbe.mark('soundEnd');
     return heavy;
   }
@@ -2074,7 +3625,7 @@ async function boot({
     const control={active:canAct,handStyle:ui.styles.hand,forward:canAct&&held('forward'),back:canAct&&held('back'),left:canAct&&held('left'),right:canAct&&held('right'),
       jump:canAct&&jumpTap,crouch:canAct&&held('crouch'),sprint:canAct&&held('sprint'),fire:canAct&&(trigger||fireTap),
       heavy:canAct&&lanWeapon==='knife'&&heavyTap,
-      aim:canAct&&lanWeapon!=='knife'&&aimMouse,yaw:look.yaw,pitch:look.pitch,
+      aim:canAct&&lanWeapon!=='knife'&&(aimMouse||(typeof readTouchHold==='function'&&readTouchHold('aim'))),yaw:look.yaw,pitch:look.pitch,
       ...(lanWeapon==='sniper'?{aimTap:canAct&&aimTap,autoRezoom:ui.settings.autoRezoom}:{}),
       ...(lanWeapon==='sniper'||lanWeapon==='pistol'?{fireTap:canAct&&fireTap}:{}),
       reload:canAct&&lanReload,weapon:lanWeapon,view:lanView};
@@ -2113,11 +3664,19 @@ async function boot({
       confirmedUntil=0;
       equipment?.select(state.weapon,lanEquipFromScope||scoped());
       weapon=state.weapon;lanEquipFromScope=false;
+      if(typeof touch!=='undefined')touch.onWeaponChanged(weapon);
+      if(typeof resetInnovationsOnWeaponChange==='function')resetInnovationsOnWeaponChange();
       if(mode==='playing')audio.equip(weapon);
       hudClock=.045;
     }
-    if(reloadFor>0&&!state.reloadFor)audio.stopReload();
-    if(!reloadFor&&state.reloadFor>0&&mode==='playing')audio.reload(LAN_WEAPONS[state.weapon].reload);
+    if(reloadFor>0&&!state.reloadFor){
+      audio.stopReload();
+      if(mode==='playing'&&mag.ammo>ammo&&typeof triggerHaptic==='function')triggerHaptic('reloadDone');
+    }
+    if(!reloadFor&&state.reloadFor>0&&mode==='playing'){
+      audio.reload(LAN_WEAPONS[state.weapon].reload);
+      if(typeof triggerHaptic==='function')triggerHaptic('reload');
+    }
     if(ammo!==mag.ammo||reserve!==mag.reserve||Boolean(reloadFor)!==Boolean(state.reloadFor)||
       Boolean(equipFor)!==Boolean(state.equipFor))hudClock=.045;
     primary=state.primary??(weapon==='rifle'||weapon==='sniper'?weapon:primary);
@@ -2144,6 +3703,7 @@ async function boot({
       lanWeapon=weapon=self.weapon;aimTap=lanEquipFromScope=false;aiming=stepDist=sniperCooldown=0;
       xKick=yKick=aimWobble=0;
       killStreak=0;ui.resetKillBadge?.();
+      if(typeof resetInnovationsOnDeath==='function')resetInnovationsOnDeath();
       equipment?.reset(weapon);
       if(respawn&&mode==='playing'){inputsOff();lanProbe?.resumeHold();audio.spawn();ui.notice(typeof t==='function'?t('main.respawned'):'已重生');}
     }else if(!self.staged&&self.ack!==undefined){
@@ -2155,6 +3715,8 @@ async function boot({
       if(mode==='playing')audio.death();
       deathEyeY=mode==='playing'?camera.position.y:self.y+eyeHeight(self.crouch);
       aim=aimTap=sprint=false;killStreak=0;ui.resetKillBadge?.();view()?.cancelInspect?.();
+      if(typeof touch!=='undefined')touch.onDeath();
+      if(typeof resetInnovationsOnDeath==='function')resetInnovationsOnDeath();
     }
     Object.assign(player,{id:self.id,name:self.name,hp:self.hp,alive:self.alive,kills:self.kills,deaths:self.deaths});
     if(old?.hp!==self.hp)hudClock=.045;
@@ -2246,6 +3808,7 @@ async function boot({
     const angle=Math.atan2(x-player.x,-(z-player.z))+player.yaw;
     if(player.alive)ui.hurt(angle);
     audio.hurt(Math.sin(angle));
+    triggerHaptic('hurt');
   }
   function presentRemoteShot(e) {
     if(lanProbe?.mark)lanProbe.mark('remote',{seq:e.seq,shotIndex:e.shotIndex,pressSeq:e.pressSeq,pressShot:e.pressShot});
@@ -2256,8 +3819,13 @@ async function boot({
     }
     if(mode==='playing'){
       const path=shotSpatial(player,lanFrom,lanTo,map,e.hit===session.id,e.weapon);
-      if(e.weapon==='knife')audio.remoteSlash(path.distance,path.pan);
-      else if(path.routes?.length!==0)audio.enemyShot(path.distance,path.pan,e.weapon,{...path,id:e.shooter});
+      if(e.weapon==='knife'){
+        audio.remoteSlash(path.distance,path.pan);
+        if(path.distance<14&&typeof pushAcousticEvent==='function')pushAcousticEvent(lanFrom.x,lanFrom.z,'footstep',Boolean(path.occluded),path.distance);
+      }else if(path.routes?.length!==0){
+        audio.enemyShot(path.distance,path.pan,e.weapon,{...path,id:e.shooter});
+        if(typeof pushAcousticEvent==='function')pushAcousticEvent(lanFrom.x,lanFrom.z,'gunshot',Boolean(path.occluded),path.distance);
+      }
       if(e.wall)audio.impact(impactSpatial(player,lanTo,map),e.weapon);
     }
     if(e.hit&&!e.protected)fx?.impact(lanTo,side.subVectors(lanFrom,lanTo).normalize(),true);
@@ -2269,7 +3837,8 @@ async function boot({
     const p=lanSelf;
     if(!p)return;
     if(!p.alive)respawnFor=Math.max(0,respawnFor-dt);
-    const active=mode==='playing'&&(lanProbe?.active||document.pointerLockElement===surface);
+    const active=mode==='playing'&&(typeof inputCaptured==='function'?inputCaptured():(lanProbe?.active||document.pointerLockElement===surface));
+    if(active&&typeof pumpTouchInputs==='function'&&!pumpTouchInputs())return;
     const canAct=active&&player.alive&&!state?.over;
     const {players:peers,clock,tick:renderTick,mode:sampleMode}=session.sampleRemote(performance.now());
     lanRenderedPeers=peers;lanSampleMode=sampleMode;lanPoseStep=0;lanView=Number.isFinite(clock)?clock:undefined;
@@ -2322,7 +3891,10 @@ async function boot({
     }
     lanEvents();
     const remoteShots=state?.over?[]:lanShotTimeline.takeThrough(renderTick,peers,session.view?.host);
-    if(!state?.over)lanFootsteps.update(peers,session.id,dt);
+    if(!state?.over){
+      lanFootsteps.update(peers,session.id,dt);
+      if(typeof trackLanEnemyReloads==='function')trackLanEnemyReloads(peers);
+    }
     remote?.update(peers,session.id,dt,remoteShots);
     for(const shot of remoteShots)presentRemoteShot(shot);
     if(lanPendingFinishers.length&&state)presentLanFinishers(renderTick,peers,state);
@@ -2332,7 +3904,10 @@ async function boot({
     if(!p.staged)tickHud(dt);
     if(state?.over)finish();
     fx?.update(dt,camera.position);
-    if(sun&&seq%config.tick===0)sun.shadow.needsUpdate=true;
+    if(sun){
+      const sTick=typeof shadowStride==='function'?shadowStride():(config.tick||0);
+      if(sTick>0&&seq%sTick===0)sun.shadow.needsUpdate=true;
+    }
   }
 
   function placed(p,isMenu=false) {
@@ -2353,7 +3928,7 @@ async function boot({
     if(session?.broadcast&&session.room?.phase==='playing'&&lanFrame&&!videoUnavailable&&
       session.room.players.some(p=>p.video&&p.connected&&p.ready)){
       try{
-        guestCameras??=createGuestCameras(session,estimateRefreshMs(rafIntervals));
+        guestCameras??=createGuestCameras(session,hasMeasuredRefresh?cachedRefreshMs:null);
         guestCameras.render(scene,remote.actors,session.latest??lanFrame,now);
       }catch(err){
         console.warn('无法生成朋友视角，已切换为本机渲染。',err.name);
@@ -2372,7 +3947,7 @@ async function boot({
     renderer.info.autoReset=false;renderer.info.reset();
     renderer.autoClear=true;
     probe?.begin('reflection');
-    match.streetMirror?.update(renderer,camera,config.reflection,elapsed,mirrorEnabled,renderReference);
+    match.streetMirror?.update(renderer,camera,currentShedHeavyPasses?null:config.reflection,elapsed,mirrorEnabled&&!currentShedHeavyPasses,renderReference);
     probe?.end();
     if(config.composite)match.highComposite.render(renderer,probe,fx.killFinisherGroup);
     else{probe?.begin('world');renderer.render(scene,camera);probe?.end();}
@@ -2413,16 +3988,22 @@ async function boot({
       placed(inspection);if(inspection.weapon&&!inspection.hold)view().update(dt,{});
     }else if(mode==='playing'&&!session){
       simulation(dt,rawDt);
-      if(seq%config.tick===0)sun.shadow.needsUpdate=true;
+      const sTick=shadowStride();
+      if(sun&&sTick>0&&seq%sTick===0)sun.shadow.needsUpdate=true;
     }else if((mode==='start'||mode==='results')&&!stream&&shots){
       warmTime+=dt;
       placed(mode==='start'?(district==='harbor'?{x:.1,z:21.14,y:2.18,yaw:-.157,pitch:.095}:shots.vista):shots.quay,true);
     }
-    if(mode==='playing')syncCrosshair();
+    if(mode==='playing'){
+      barrelHeat.step(dt,performance.now());
+      syncCrosshair();
+    }
     match.landscape?.update(elapsed);
   }
 
-  const rafIntervals=[];
+  const RAF_RING_SIZE=120;
+  const rafRing=new Float64Array(RAF_RING_SIZE);
+  let rafIndex=0, rafCount=0, lastRefreshEstimateAt=-Infinity;
   let lastRaf=0,lastDraw=-Infinity;
   function frame(now) {
     if(ramp){
@@ -2436,12 +4017,35 @@ async function boot({
       requestAnimationFrame(frame);
       return;
     }
-    if(lastRaf){rafIntervals.push(now-lastRaf);if(rafIntervals.length>120)rafIntervals.shift();}
+    if(lastRaf){
+      rafRing[rafIndex]=now-lastRaf;
+      rafIndex=(rafIndex+1)%RAF_RING_SIZE;
+      if(rafCount<RAF_RING_SIZE)rafCount++;
+    }
     lastRaf=now;
-    if(autoPending()&&autoTune.refreshMs==null&&rafIntervals.length>=30)autoTune.refreshMs=estimateRefreshMs(rafIntervals)??1000/60;
+    const needsAutoRefresh=autoPending()&&autoTune.refreshMs==null&&rafCount>=30;
+    if(rafCount>=10&&(needsAutoRefresh||!hasMeasuredRefresh||now-lastRefreshEstimateAt>=500)){
+      const est=estimateRefreshMs(rafCount<RAF_RING_SIZE?rafRing.subarray(0,rafCount):rafRing);
+      lastRefreshEstimateAt=now;
+      if(est!=null){
+        const prevMs=cachedRefreshMs;
+        cachedRefreshMs=est;
+        hasMeasuredRefresh=true;
+        if(Math.abs(est-prevMs)>0.25)syncDisplayRefreshTarget();
+      }
+    }
+    if(needsAutoRefresh)autoTune.refreshMs=hasMeasuredRefresh?cachedRefreshMs:1000/60;
+    if(mode!=='playing'&&(gyro.isCalibrating?.()||ui.isSettingsOpen?.())){
+      pullNativeGyroDeltas();
+      if(typeof pushGyroVisualizerToUi==='function')pushGyroVisualizerToUi();
+    }
     const calibrating=autoTuning();
-    if(!calibrating&&!renderDue({mode,sinceLastMs:now-lastDraw,frameDivisor:ui.settings.frameRate==='half'?2:1,
-      refreshMs:estimateRefreshMs(rafIntervals)??1000/60})){
+    const frameSetting=ui.settings.frameRate;
+    const targetFps=(frameSetting==='full'&&!thermalRecommendedMaxHz&&!(displayMaxHz>HRR_MAX_HZ+0.5))
+      ?null
+      :activeTargetFps;
+    if(!calibrating&&!renderDue({mode,sinceLastMs:now-lastDraw,frameDivisor:frameSetting==='half'?2:1,
+      refreshMs:cachedRefreshMs,targetFps})){
       if(guestCameras)renderGuests(now);
       requestAnimationFrame(frame);
       return;
@@ -2456,6 +4060,16 @@ async function boot({
     tick(Math.min(.052,rawDt),rawDt);
     const renderStarted=measureFrames?performance.now():0;
     render();
+    if(mode==='playing'&&!verifyMode&&!stepped&&!benchMode&&!lanProbeMode&&!inspection&&!ramp&&!stream){
+      const frameMs=rawDt*1000;
+      const nextDrsScale=drs.sample(frameMs,now);
+      if(Math.abs(nextDrsScale-currentDrsScale)>1e-6){
+        applyRenderScale(nextDrsScale);
+      }
+      if(typeof recordPerfPassportFrame==='function'){
+        recordPerfPassportFrame(frameMs);
+      }
+    }
     const timing=measureFrames&&renderer?{tickMs:renderStarted-started,renderMs:performance.now()-renderStarted,
       newPrograms:betweenFrames+countPrograms(renderer.info.programs),shotTiming}:undefined;
     lanProbe?.record(now,timing,renderStarted);
@@ -2598,7 +4212,7 @@ async function boot({
         const a=bots.actors[index];Object.assign(a,{x,z,y:0,vx:0,vz:0,alive:true,hp:100,shield:0,shotIn:.52,think:0,deadFor:0,aim:1,yaw:yaw??Math.atan2(player.x-x,player.z-z)});
         a.model.root.visible=true;a.model.root.position.set(x,0,z);a.model.root.rotation.y=a.yaw;a.model.collapse(null,0);
         a.model.pose({stride,gait:stride?.8:0,aim:1,pitch:0,recoil:0,flashTime:0,idle:0});a.model.skull.getWorldPosition(a.skull);
-        sun.shadow.needsUpdate=true;return true;
+        if(sun&&config.shadow>0)sun.shadow.needsUpdate=true;return true;
       },
       expire:(s=.1)=>{duration=s;},
       unlock:()=>document.exitPointerLock(),
@@ -2703,15 +4317,18 @@ async function boot({
   if(guestMode){
     audio.prepare();
     const guestSession=connectLanSession({
+      ...(initialAndroidServerUrl?{serverUrl:initialAndroidServerUrl}:{}),
       owner:false,
       single:true,
-      video:'auto',
+      video:initialAndroidServerUrl?false:'auto',
       primary,
     });
     attachUnifiedSession(guestSession);
   }else if(session?.single){
     audio.prepare();
     await mountMatch({withBots:false});
+    if(renderer)changeQuality(ui.settings.quality);
+    else resize();
     await prepareMatch(true);
     attachUnifiedSession(session);
     prewarmLanDistrict(district);
@@ -2729,6 +4346,9 @@ async function boot({
 }
 
 async function start() {
+  if(query.has('layoutAudit')){
+    return bootLayoutAudit({district:defaultDistrict});
+  }
   const desktop=window.emberDesktop??null;
   if(parity){
     if(query.get('lan')==='1'){
@@ -2745,9 +4365,19 @@ async function start() {
       initialDesktopGuestUrl:serverParam||null,
     });
   }
-  // Browser / non-desktop capability probe (skip for explicit local ?verify / ?bench runs).
+  const androidLan=androidServer(location);
+  if(androidLan){
+    return boot({
+      district:defaultDistrict,
+      guestMode:true,
+      capabilities:{mode:'browser-guest',hasDesktop:false},
+      initialAndroidServerUrl:androidLan.href,
+    });
+  }
+  // Browser / non-desktop capability probe (skip for explicit local ?verify / ?bench runs or offline Android WebView).
   const isLocalGate=import.meta.env.DEV&&(query.has('verify')||query.has('bench'));
-  const roomMode=isLocalGate?null:await probeBackendMode();
+  const isOfflineAndroid=Boolean(window.emberAndroid?.isAndroid?.());
+  const roomMode=(isLocalGate||isOfflineAndroid)?null:await probeBackendMode();
   if(roomMode==='desktop'){
     // Zero-WebGL Jackbox Browser Guest mode!
     return boot({

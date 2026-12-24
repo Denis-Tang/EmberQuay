@@ -41,11 +41,45 @@ function loadBank(ctx,name,duration,channels=1) {
 // and peak envelope at every tier, so a streak never turns up the mix.
 const resolutions = [659.26, 739.99, 880, 987.77, 1108.73];
 
+export const AUDIO_PROFILES = Object.freeze(['studio', 'speaker', 'earbuds']);
+
+const AUDIO_PROFILE_CONFIGS = Object.freeze({
+  studio: Object.freeze({
+    presenceGainDb: 0,
+    lowCutHz: 20,
+    highShelfDb: 0,
+    compressorRatio: 5,
+    stereoWidth: 1.0,
+  }),
+  speaker: Object.freeze({
+    presenceGainDb: 3.5,
+    lowCutHz: 150,
+    highShelfDb: 0,
+    compressorRatio: 6.5,
+    stereoWidth: 0.85,
+  }),
+  earbuds: Object.freeze({
+    presenceGainDb: 0.5,
+    lowCutHz: 45,
+    highShelfDb: -3.0,
+    compressorRatio: 5,
+    stereoWidth: 1.0,
+  }),
+});
+
+export function getAudioProfileConfig(profile) {
+  return (typeof profile === 'string' && Object.hasOwn(AUDIO_PROFILE_CONFIGS, profile))
+    ? AUDIO_PROFILE_CONFIGS[profile]
+    : AUDIO_PROFILE_CONFIGS.studio;
+}
+
 /** Offline game audio. Volume is normalized 0..1; enemy distance is in scene units. */
 export function createAudio(seed = 0x454d4252) {
   let ctx, bus, enemyFeet, master, sniperBus, sniperMaster, sniperWetSend, crackCurve, noiseBuffer, details, scenery;
+  let profileLowCut, profilePresence, profileHighShelf;
   let footfalls, weapons, reports, loading, blasts;
   let volume = 0.58;
+  let activeProfile = 'studio';
   let lastShot = -Infinity, lastStep = -Infinity, lastEmpty = -Infinity;
   const emitters = new Map();
   let lastHurt = -Infinity, lastFeedback = -Infinity;
@@ -195,8 +229,17 @@ export function createAudio(seed = 0x454d4252) {
           return Math.abs(x) < .6 ? x : Math.sign(x)*(.6 + .26*Math.tanh((Math.abs(x)-.6)/.26));
         });
         output.connect(ctx.destination);
+        profileLowCut = ctx.createBiquadFilter();
+        profilePresence = ctx.createBiquadFilter();
+        profilePresence.type = 'peaking';
+        profilePresence.frequency.value = 2400;
+        profilePresence.Q.value = 0.9;
+        profileHighShelf = ctx.createBiquadFilter();
+        profileHighShelf.type = 'highshelf';
+        profileHighShelf.frequency.value = 6500;
+        profileLowCut.connect(profilePresence).connect(profileHighShelf).connect(output);
         enemyFeet.connect(softLimit);
-        bus.connect(softLimit).connect(master).connect(output);
+        bus.connect(softLimit).connect(master).connect(profileLowCut);
 
         // Dedicated high-headroom sniper bus: transparent safety peak limiter ONLY above -1.8 dB
         // so transient crack & uncompressed sub-bass retain full physical weight without clipping.
@@ -208,7 +251,8 @@ export function createAudio(seed = 0x454d4252) {
         sniperBus.release.value = 0.085;
         sniperMaster = ctx.createGain();
         sniperMaster.gain.value = volume * .68;
-        sniperBus.connect(sniperMaster).connect(output);
+        sniperBus.connect(sniperMaster).connect(profileLowCut);
+        applyProfileToNodes(false);
 
         crackCurve = new Float32Array(513);
         for (let i = 0; i < crackCurve.length; i++) {
@@ -266,6 +310,51 @@ export function createAudio(seed = 0x454d4252) {
     } finally {
       resuming = false;
     }
+  }
+
+  function applyProfileToNodes(smooth = false) {
+    if (!ctx || ctx.state === 'closed') return;
+    const cfg = getAudioProfileConfig(activeProfile);
+    const now = ctx.currentTime;
+    const setParam = (param, target) => {
+      if (!param) return;
+      if (smooth && typeof param.setTargetAtTime === 'function') {
+        param.setTargetAtTime(target, now, 0.025);
+      } else {
+        param.value = target;
+      }
+    };
+    if (profileLowCut) {
+      // Studio stays 0 dB neutral peaking; speaker/earbuds engage highpass low-cut cleanly.
+      if (activeProfile === 'studio') {
+        profileLowCut.type = 'peaking';
+        profileLowCut.Q.value = 0.707;
+        setParam(profileLowCut.frequency, 100);
+        setParam(profileLowCut.gain, 0);
+      } else {
+        profileLowCut.type = 'highpass';
+        profileLowCut.Q.value = 0.707;
+        setParam(profileLowCut.frequency, cfg.lowCutHz);
+      }
+    }
+    if (profilePresence) {
+      setParam(profilePresence.gain, cfg.presenceGainDb);
+    }
+    if (profileHighShelf) {
+      setParam(profileHighShelf.gain, cfg.highShelfDb);
+    }
+    if (bus) {
+      setParam(bus.ratio, cfg.compressorRatio);
+    }
+  }
+
+  function setProfile(profile) {
+    activeProfile = AUDIO_PROFILES.includes(profile) ? profile : 'studio';
+    applyProfileToNodes(true);
+  }
+
+  function getProfile() {
+    return activeProfile;
   }
 
   function setVolume(value) {
@@ -883,5 +972,5 @@ export function createAudio(seed = 0x454d4252) {
     tone(t + 0.13, 0.067, 0.29, 436, 441, 'sine', 0.14, 0.032);
   }
 
-  return { prepare, unlock, samplesReady: () => loading, shot, enemyShot, hit, kill, step, enemyStep, reload, stopReload, stopActions, equip, slash, remoteSlash, inspectKnife, empty, hurt, spawn, setVolume, ...actions };
+  return { prepare, unlock, samplesReady: () => loading, shot, enemyShot, hit, kill, step, enemyStep, reload, stopReload, stopActions, equip, slash, remoteSlash, inspectKnife, empty, hurt, spawn, setVolume, setProfile, getProfile, ...actions };
 }

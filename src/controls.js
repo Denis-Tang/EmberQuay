@@ -1,5 +1,8 @@
-import { QUALITY_IDS } from './render-budget.js';
+import { FRAME_RATE_OPTIONS, QUALITY_IDS } from './render-budget.js';
 import { DEFAULT_BOT_COUNT, DEFAULT_BOT_DIFFICULTY, isBotCount, isBotDifficulty } from './bot-gunner.js';
+import { GYRO_DEFAULTS, GYRO_MODES } from './gyro-aim.js';
+import { AUDIO_PROFILES } from './audio.js';
+import { HUD_LAYOUT_PRESETS } from './hud-customizer.js';
 import { isEnglish } from './i18n.js';
 
 export const BINDING_LABELS = Object.freeze({
@@ -114,11 +117,29 @@ export function loadSettings() {
     // Older saves said 'high' for the supersampled 2K look; it now means native resolution,
     // and that look is the explicit 'ultra' choice. New players start on 'auto'.
     quality: QUALITY_IDS.includes(saved?.quality) ? saved.quality : 'auto',
-    frameRate: ['full', 'half'].includes(saved?.frameRate) ? saved.frameRate : 'full',
+    frameRate: FRAME_RATE_OPTIONS.includes(saved?.frameRate) ? saved.frameRate : 'full',
+    dynamicResolution: saved?.dynamicResolution !== false,
     autoRezoom: saved?.autoRezoom !== false,
     killFxQuality: ['full', 'clean', 'off'].includes(saved?.killFxQuality) ? saved.killFxQuality : 'full',
     volume: numberSetting(saved?.volume, 0.65, 0, 1),
     sensitivity: numberSetting(saved?.sensitivity, 1, 0.3, 2.5),
+    gyroMode: GYRO_MODES.includes(saved?.gyroMode) ? saved.gyroMode : GYRO_DEFAULTS.mode,
+    gyroSensitivity: numberSetting(saved?.gyroSensitivity, GYRO_DEFAULTS.sensitivity, 0.2, 3.0),
+    gyroInvertY: saved?.gyroInvertY === true,
+    touchSensitivity: numberSetting(saved?.touchSensitivity, 1, 0.3, 2.5),
+    crouchToggle: saved?.crouchToggle !== false,
+    adsToggle: saved?.adsToggle !== false,
+    fireDragAim: saved?.fireDragAim !== false,
+    floatingStick: saved?.floatingStick !== false,
+    haptics: saved?.haptics !== false,
+    gyroBreathFocus: saved?.gyroBreathFocus !== false,
+    kineticGestures: saved?.kineticGestures === true,
+    gyroPeekLean: saved?.gyroPeekLean !== false,
+    tacticalSlide: saved?.tacticalSlide !== false,
+    sniperReleaseFire: saved?.sniperReleaseFire !== false,
+    acousticCompass: saved?.acousticCompass !== false,
+    audioProfile: AUDIO_PROFILES.includes(saved?.audioProfile) ? saved.audioProfile : 'studio',
+    hudPreset: Object.hasOwn(HUD_LAYOUT_PRESETS, saved?.hudPreset) ? saved.hudPreset : '2-finger',
     botCount: isBotCount(saved?.botCount) ? saved.botCount : DEFAULT_BOT_COUNT,
     botDifficulty: isBotDifficulty(saved?.botDifficulty) ? saved.botDifficulty : DEFAULT_BOT_DIFFICULTY,
     bindings: new Set(Object.values(bindings)).size === Object.keys(bindings).length ? bindings : { ...DEFAULT_BINDINGS },

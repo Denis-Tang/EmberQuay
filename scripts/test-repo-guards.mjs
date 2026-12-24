@@ -20,6 +20,7 @@ import {
   buildSilentLaunchArgs,
   launchSilent,
   pointerLockInitScript,
+  virtualPointerLockInitScript,
 } from './silent-browser.mjs';
 
 const REPO_ROOT = resolve(fileURLToPath(import.meta.url), '../..');
@@ -289,4 +290,23 @@ test('repository passes browser-launcher, markdown-link, test-wiring, and agent-
   assert.deepEqual(checkMarkdownLinks(REPO_ROOT), []);
   assert.deepEqual(checkTestWiring(REPO_ROOT), []);
   assert.deepEqual(checkAgentDocContracts(REPO_ROOT, { maxAgentsBytes: AGENTS_MAX_BYTES }), []);
+});
+
+test('silent-browser: the virtual lock never reaches the native request and cannot be replaced', async () => {
+  let native = 0;
+  class FakeElement {}
+  FakeElement.prototype.requestPointerLock = () => { native++; };
+  class FakeDocument extends EventTarget {}
+  const document = new FakeDocument(), element = new FakeElement();
+  let changes = 0;
+  document.addEventListener('pointerlockchange', () => { changes++; });
+  vm.runInNewContext(`(${virtualPointerLockInitScript})()`, { window: {}, document, Document: FakeDocument, Element: FakeElement, Event, setTimeout, Promise });
+  assert.throws(() => { 'use strict'; FakeElement.prototype.requestPointerLock = () => { native++; }; }, TypeError);
+  await element.requestPointerLock({ unadjustedMovement: true });
+  assert.equal(document.pointerLockElement, element);
+  await new Promise(resolve => setTimeout(resolve, 5));
+  document.exitPointerLock();
+  assert.equal(document.pointerLockElement, null);
+  await new Promise(resolve => setTimeout(resolve, 5));
+  assert.deepEqual([native, changes], [0, 2]);
 });

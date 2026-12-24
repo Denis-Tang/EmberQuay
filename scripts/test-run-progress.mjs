@@ -75,6 +75,12 @@ test('every station and decision survives storage, JSON and repeated re-entry', 
       const saved = loadRun(storage);
       assert.deepEqual(saved, state, 'loadRun must return the complete checkpoint');
       const resumed = play(create(seed, JSON.parse(JSON.stringify(saved))));
+      // 第一站还没进图时由 mapReady 出场；其余进度续局要先把玩家和护盾摆好，之后逐条一致。
+      if (kind !== 'loadMap' || state.station > 1) {
+        const [spawn] = resumed.splice(0, 2);
+        assert.equal(spawn.type, 'spawn');
+        assert.deepEqual(spawn.list.map(p => [p.id, p.hp, p.shield, p.weapon]), [['player', 100, 50, state.primary]]);
+      }
       assert.deepEqual(resumed, log.slice(index), `${kind} at command ${index} changed on re-entry`);
     }
   }

@@ -190,7 +190,7 @@ test('player entry asks for raw input; only unsupported raw movement permits one
     const calls = [];
     let failures = 0, onError;
     const district = DISTRICT_IDS[0];
-    const g = {pending: null, ready: true, mode: kind === 'resume' ? 'pause' : 'start', syncArmory: noop, audio: {unlock: noop},
+    const g = {pending: null, relocking: false, modeMapWork: null, ready: true, mode: kind === 'resume' ? 'pause' : 'start', syncArmory: noop, audio: {unlock: noop},
       session: kind === 'lan-start' ? {view: {host: true}, startMatch: () => true} : null,
       district, isDistrict: id => id === district, match: {}, stream: false, prewarmedDistrict: district,
       lanActorsWarmed: district, prewarmedLayout: {}, lanProbe: null, navigator: {}, clearLanStartTimer: noop, setTimeout: noop,

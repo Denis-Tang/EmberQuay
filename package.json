@@ -42,6 +42,7 @@
     "gate:map-art": "npm run gate:cyber-art && npm run gate:materials --",
     "gate:materials": "node --test scripts/test-map-art.mjs && node scripts/gate-map-art.mjs",
     "bench:gpu": "node scripts/bench-gpu.mjs",
+    "verify:modes": "node scripts/verify-lobby-modes.mjs",
     "verify:map-switch": "node scripts/verify-map-switch.mjs",
     "verify:host-parity": "node scripts/verify-host-parity.mjs",
     "bench:lan-timing": "node scripts/bench-lan-timing.mjs",

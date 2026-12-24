@@ -357,3 +357,8 @@
   line-height: 1.35;
   color: var(--mh-muted);
 }
+
+/* 挑强化和路线时，刚触发的连杀徽章不能盖住卡片。 */
+.eq-ui:has(.eq-mh-offer:not([hidden])) .eq-kill-badge {
+  visibility: hidden;
+}

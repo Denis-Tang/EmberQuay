@@ -10,6 +10,9 @@ const SHIELD_REGEN_RATE = 15;
 const REVEAL_LEFT = 2;
 const REVEAL_AFTER = 15;
 const GUN_KINDS = ['rifle', 'sniper', 'pistol'];
+// 每张地图都会新建一个玩家对象；一局之内换图时，这些要跟着人走。
+const CARRIED_PLAYER_FIELDS = ['team', 'kind', 'maxHp', 'hp', 'baseShieldMax', 'shieldHp', 'shieldDelayLeft', 'brokenFor',
+  'speedScale', 'baseSpeedScale', 'speedTimer', 'damageScale', 'lockedPrimary', 'lockedGun', 'meleeOnly', 'kills', 'deaths'];
 
 function safeStorage(storage) {
   if (storage !== undefined) return storage;
@@ -464,6 +467,9 @@ export function createModeHost({
       case 'loadMap': {
         loadingMap = true;
         const token = ++loadToken;
+        const before = getPlayer?.();
+        const carried = before && Object.fromEntries(CARRIED_PLAYER_FIELDS
+          .filter((key) => before[key] !== undefined).map((key) => [key, before[key]]));
         Promise.resolve()
           .then(() => {
             if (!disposed && token === loadToken) return onLoadMap(cmd.district);
@@ -472,6 +478,8 @@ export function createModeHost({
             () => {
               if (disposed || token !== loadToken) return;
               loadingMap = false;
+              const player = getPlayer?.();
+              if (carried && player && player !== before) Object.assign(player, carried);
               syncBotHooks();
               if (runtime && !runtime.finished) {
                 clearField();

@@ -1,6 +1,28 @@
+export const DEFAULT_FOV = 65;
+export const CS_RADIANS_PER_COUNT = Math.PI / 180 * 0.022;
+
 // Vertical field of view of the world camera, in degrees. Only aiming changes it.
-export function gameplayFov(weapon, aiming) {
-  return 65 - aiming * (weapon === 'sniper' ? 47 : 17);
+export function gameplayFov(weapon, aiming, baseFov = DEFAULT_FOV) {
+  const base = Number.isFinite(baseFov) ? baseFov : DEFAULT_FOV;
+  const target = weapon === 'sniper' ? 18 : 48;
+  return base - aiming * (base - target);
+}
+
+// Radians per mouse count, keeping screen-centre speed matched to the displayed FOV.
+export function lookScale({
+  sensitivity = 1.5,
+  adsSensitivity = 1,
+  aiming = 0,
+  fov,
+  baseFov = DEFAULT_FOV,
+  zoomWeapon = 'rifle',
+} = {}) {
+  const base = Number.isFinite(baseFov) ? baseFov : DEFAULT_FOV;
+  const shown = Number.isFinite(fov) ? fov : gameplayFov(zoomWeapon, aiming, base);
+  const ads = Number.isFinite(adsSensitivity) ? adsSensitivity : 1;
+  const adsMultiplier = 1 + (ads - 1) * aiming;
+  return CS_RADIANS_PER_COUNT * sensitivity * adsMultiplier
+    * Math.tan(shown * Math.PI / 360) / Math.tan(base * Math.PI / 360);
 }
 
 export const SCOPE_VISIBLE_AT = .68;

@@ -238,6 +238,95 @@ function remoteKnife(builder, chest, pal) {
   return knife;
 }
 
+function buildInfectedHand(builder, forearm, length, s) {
+  const b = builder(forearm, 'Infected clawed hand', .58);
+  const palm = 0x6f4385;
+  const claw = 0x9b80aa;
+  const sx = s < 0 ? -1 : 1;
+  b.form(palm, [[-.070, .022, .032], [-.040, .025, .042], [-.015, .023, .035], [.012, .026, .028]], { sides: 10, squareness: .74 }, LEATHER);
+  b.part('pad', palm, sx * .022, -.044, 0, .016, .040, .068, .09, 0, 0, LEATHER, .60);
+  for (let j = 0; j < 4; j++) {
+    const z = .030 - .020 * j, tipY = .102 - .005 * Math.abs(j - 1) - .005 * (j === 3);
+    b.piping(claw, [[sx * .012, -.060, z], [sx * .006, -tipY, z], [-sx * .024, -tipY - .012, z - .002]], .0088 - .0004 * j, SKIN);
+  }
+  b.piping(claw, [[-sx * .008, -.029, .024], [-sx * .030, -.054, .040], [-sx * .044, -.084, .018]], .011, SKIN);
+  const hand = b.finish();
+  hand.position.y = -length;
+  hand.visible = false;
+  return hand;
+}
+
+function tintInfectedGeometry(geometry, backup) {
+  const col = geometry.attributes.color;
+  const fin = geometry.attributes.botFinish;
+  if (!col || !fin) return;
+  const srcCol = backup.color;
+  const srcFin = backup.finish;
+  for (let i = 0; i < col.count; i++) {
+    const r = srcCol[i * 3], g = srcCol[i * 3 + 1], b = srcCol[i * 3 + 2];
+    const fx = srcFin[i * 4], fy = srcFin[i * 4 + 1], fz = srcFin[i * 4 + 2], fw = srcFin[i * 4 + 3];
+    const luma = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    const shade = clamp(0.32 + Math.sqrt(Math.max(0, luma)) * 0.78, 0.24, 1.02);
+    const isSkin = fz < -0.5 || (fy === 0 && fz > 0.05 && fz < 0.20 && fx > 0.70);
+    const isLens = fx < 0.22 && fy > 0.20;
+    const isArmor = !isSkin && !isLens && fx < 0.45;
+    let tr, tg, tb;
+    if (isSkin) {
+      tr = 0.371 * shade * 0.86;
+      tg = 0.262 * shade * 0.86;
+      tb = 0.445 * shade * 0.86;
+    } else if (isLens) {
+      tr = 0.085 * shade;
+      tg = 0.050 * shade;
+      tb = 0.115 * shade;
+    } else if (isArmor) {
+      tr = 0.128 * shade;
+      tg = 0.048 * shade;
+      tb = 0.188 * shade;
+    } else {
+      tr = 0.212 * shade;
+      tg = 0.076 * shade;
+      tb = 0.296 * shade;
+    }
+    col.setXYZ(i, tr, tg, tb);
+    const nextW = fw > 0 ? 0 : fw;
+    const nextX = isLens ? fx : Math.max(fx, fw > 0 ? 0.74 : 0.62);
+    fin.setXYZW(i, nextX, isLens ? fy : Math.min(fy, 0.25), fz, nextW);
+  }
+  col.needsUpdate = true;
+  fin.needsUpdate = true;
+}
+
+// 衣服染成指定颜色，皮肤和镜片不动，用来一眼认出首领和精英。
+const ACCENTS = { boss: { cloth: [.36, .045, .035], armor: [.075, .066, .07] }, elite: { cloth: [.46, .235, .045], armor: null } };
+function tintAccentGeometry(geometry, backup, { armor, cloth }) {
+  const col = geometry.attributes.color, src = backup.color, fin = backup.finish;
+  for (let i = 0; i < col.count; i++) {
+    const r = src[i * 3], g = src[i * 3 + 1], b = src[i * 3 + 2];
+    const fx = fin[i * 4], fy = fin[i * 4 + 1], fz = fin[i * 4 + 2];
+    const isSkin = fz < -0.5 || (fy === 0 && fz > 0.05 && fz < 0.20 && fx > 0.70);
+    const isLens = fx < 0.22 && fy > 0.20;
+    const tint = isSkin || isLens ? null : fx < 0.45 ? armor : cloth;
+    if (!tint) { col.setXYZ(i, r, g, b); continue; }
+    const shade = clamp(0.42 + Math.sqrt(Math.max(0, 0.2126 * r + 0.7152 * g + 0.0722 * b)) * 0.9, 0.4, 1.1);
+    col.setXYZ(i, tint[0] * shade, tint[1] * shade, tint[2] * shade);
+  }
+  col.needsUpdate = true;
+}
+
+function restoreGeometry(geometry, backup) {
+  const col = geometry.attributes.color;
+  const fin = geometry.attributes.botFinish;
+  if (col && backup.color) {
+    col.array.set(backup.color);
+    col.needsUpdate = true;
+  }
+  if (fin && backup.finish) {
+    fin.array.set(backup.finish);
+    fin.needsUpdate = true;
+  }
+}
+
 export function createBotModelKit() {
   const { builder, material, dispose: disposeParts } = createBotGeometry(); const suits = [];
   const pistolTemplates = new Map();
@@ -302,11 +391,99 @@ export function createBotModelKit() {
     const origin = new THREE.Vector3(), heading = new THREE.Vector3(), load = new THREE.Vector3(), pelvisOffset = new THREE.Vector3();
     const inverseBody = new THREE.Matrix4(), inverseWaist = new THREE.Quaternion(), bodyRotation = new THREE.Quaternion();
     const footwork = createFootwork(frame); let movingPose = false;
+    let infectedState = false;
+    let accentState = null;
+    let infectedBackup = null;
+    let infectedHands = null;
+    const excludedVisuals = new Set([gun, flash, core, knife, pistol, offhand].filter(Boolean));
 
-    function pose({ stride = 0, gait = 0, legYaw = 0, aim = 0, pitch = 0, recoil = 0, flashTime = 0, idle = 0, motion = false, dt = 0, weapon = 'rifle', slash = 0, crouch = 0 } = {}) {
-      const blade = knife && weapon === 'knife', sidearm = pistol && weapon === 'pistol';
+    function isExcludedMesh(obj) {
+      for (let cur = obj; cur && cur !== root; cur = cur.parent) {
+        if (excludedVisuals.has(cur)) return true;
+        if (infectedHands && infectedHands.includes(cur)) return true;
+      }
+      return false;
+    }
+
+    function ensureKnifeVisuals() {
+      if (!knife) {
+        knife = remoteKnife(builder, chest, pal);
+        excludedVisuals.add(knife);
+      }
+      if (!offhand) {
+        const rightLimb = limbs[1];
+        offhand = freeGlove(builder, rightLimb.lower, rightLimb.ll, pal);
+        excludedVisuals.add(offhand);
+      }
+    }
+
+    function ensureInfectedVisuals() {
+      if (!infectedHands) {
+        infectedHands = limbs.map((limb) => buildInfectedHand(builder, limb.lower, limb.ll, limb.s));
+      }
+      backupColors();
+    }
+
+    function backupColors() {
+      if (!infectedBackup) {
+        infectedBackup = new Map();
+        root.traverse((obj) => {
+          if (!obj.isMesh || isExcludedMesh(obj)) return;
+          const geo = obj.geometry;
+          if (!geo?.attributes?.color || !geo?.attributes?.botFinish || infectedBackup.has(geo)) return;
+          infectedBackup.set(geo, {
+            color: Float32Array.from(geo.attributes.color.array),
+            finish: Float32Array.from(geo.attributes.botFinish.array),
+          });
+        });
+      }
+    }
+
+    function setAccent(kind) {
+      const next = Object.hasOwn(ACCENTS, kind ?? '') ? kind : null;
+      if (next === accentState) return;
+      accentState = next;
+      if (infectedState) return;
+      backupColors();
+      for (const [geo, backup] of infectedBackup) {
+        if (next) tintAccentGeometry(geo, backup, ACCENTS[next]);
+        else restoreGeometry(geo, backup);
+      }
+    }
+
+    function setInfected(active) {
+      const next = Boolean(active);
+      if (next === infectedState) return;
+      infectedState = next;
+      if (next) {
+        ensureInfectedVisuals();
+        for (const [geo, backup] of infectedBackup) tintInfectedGeometry(geo, backup);
+        gun.visible = false;
+        if (knife) knife.visible = false;
+        if (pistol) pistol.visible = false;
+        if (offhand) offhand.visible = false;
+        flash.visible = core.visible = false;
+        for (const h of infectedHands) h.visible = true;
+      } else {
+        if (infectedBackup) {
+          for (const [geo, backup] of infectedBackup) restoreGeometry(geo, backup);
+        }
+        if (infectedHands) {
+          for (const h of infectedHands) h.visible = false;
+        }
+        gun.visible = true;
+      }
+    }
+
+    function pose({ stride = 0, gait = 0, legYaw = 0, aim = 0, pitch = 0, recoil = 0, flashTime = 0, idle = 0, motion = false, dt = 0, weapon = 'rifle', slash = 0, crouch = 0, infected = false, windup = 0 } = {}) {
+      const isInfected = infectedState || Boolean(infected);
+      const wantBlade = !isInfected && weapon === 'knife';
+      if (wantBlade && (!knife || !offhand)) ensureKnifeVisuals();
+      const blade = wantBlade && Boolean(knife), sidearm = !isInfected && pistol && weapon === 'pistol';
       const g = clamp(gait, 0, 1), c = clamp(crouch, 0, 1), sway = Math.sin(stride), wave = Math.cos(stride);
       const bounce = Math.abs(sway);
+      const lunge = isInfected ? clamp(slash, 0, 1) : 0;
+      const coil = isInfected ? clamp(windup, 0, 1) : 0;
 
       // Unified straight pelvis + chest spine lean (zero arched back / protruding buttocks).
       const drop = .018 + aim * .018 + g * (.032 + .024 * (1 - bounce)) + c * .505;
@@ -410,25 +587,58 @@ export function createBotModelKit() {
       } else { footwork.clear(); pelvisOffset.set(0, 0, 0); }
 
       const held = sidearm ? pistol : gun;
-      if (remote) {
-        gun.visible = !blade && !sidearm; knife.visible = offhand.visible = blade; pistol.visible = sidearm;
-        if (blade) {
-          gun.position.set(-.11, .29 + slash * .10, .24 + slash * .16);
-          gun.rotation.set(.12 - pitch + slash * .16, .36 - slash * 1.04, -.12 - slash * .30);
-          knife.position.copy(gun.position); knife.rotation.copy(gun.rotation);
-        } else if (sidearm) {
-          // Both wrists converge on the grip and follow the compact weapon's recoil.
-          pistol.position.copy(gun.position);
-          pistol.position.x += .070; pistol.position.y += .020 + recoil * .018; pistol.position.z += .143;
-          pistol.rotation.copy(gun.rotation);
-          pistol.rotation.x -= .145 * (1 - aim) + recoil * .18;
-          pistol.rotation.y -= .105 * (1 - aim) + .075 * g;
-          pistol.rotation.z += .025;
+      if (isInfected) {
+        const hunch = 0.28 + 0.08 * g + 0.07 * lunge - 0.06 * coil;
+        const stanceDrop = 0.042 * (1 - c);
+        waist.position.y -= stanceDrop;
+        chest.position.y -= stanceDrop;
+        traceChest.position.y = chest.position.y;
+        chest.rotation.x += hunch;
+        chest.rotation.y += 0.18 + 0.09 * sway * g - 0.24 * lunge + 0.14 * coil;
+        chest.rotation.z += 0.08 * wave * g;
+        head.rotation.x -= hunch * 0.78;
+        head.rotation.y -= 0.16 - 0.14 * lunge;
+        head.rotation.z += 0.06 * sway;
+        gun.visible = false;
+        if (knife) knife.visible = false;
+        if (pistol) pistol.visible = false;
+        if (offhand) offhand.visible = false;
+        if (infectedHands) {
+          for (const h of infectedHands) h.visible = true;
         }
-        if (flashSocket.parent !== held) {
-          held.add(flashSocket);
-          flashSocket.position.set(0, sidearm ? .024 : .021, sidearm ? .120 : .498);
-          flashSocket.scale.setScalar(sidearm ? .60 : 1);
+      } else {
+        if (infectedHands) {
+          for (const h of infectedHands) h.visible = false;
+        }
+        if (remote) {
+          gun.visible = !blade && !sidearm; knife.visible = offhand.visible = blade; pistol.visible = sidearm;
+          if (blade) {
+            gun.position.set(-.11, .29 + slash * .10, .24 + slash * .16);
+            gun.rotation.set(.12 - pitch + slash * .16, .36 - slash * 1.04, -.12 - slash * .30);
+            knife.position.copy(gun.position); knife.rotation.copy(gun.rotation);
+          } else if (sidearm) {
+            // Both wrists converge on the grip and follow the compact weapon's recoil.
+            pistol.position.copy(gun.position);
+            pistol.position.x += .070; pistol.position.y += .020 + recoil * .018; pistol.position.z += .143;
+            pistol.rotation.copy(gun.rotation);
+            pistol.rotation.x -= .145 * (1 - aim) + recoil * .18;
+            pistol.rotation.y -= .105 * (1 - aim) + .075 * g;
+            pistol.rotation.z += .025;
+          }
+          if (flashSocket.parent !== held) {
+            held.add(flashSocket);
+            flashSocket.position.set(0, sidearm ? .024 : .021, sidearm ? .120 : .498);
+            flashSocket.scale.setScalar(sidearm ? .60 : 1);
+          }
+        } else {
+          gun.visible = !blade;
+          if (knife) knife.visible = blade;
+          if (offhand) offhand.visible = blade;
+          if (blade) {
+            gun.position.set(-.11, .29 + slash * .10, .24 + slash * .16);
+            gun.rotation.set(.12 - pitch + slash * .16, .36 - slash * 1.04, -.12 - slash * .30);
+            knife.position.copy(gun.position); knife.rotation.copy(gun.rotation);
+          }
         }
       }
 
@@ -483,7 +693,14 @@ export function createBotModelKit() {
         // Natural CS2 third-person arm IK:
         // Right firing arm (-X): elbow hangs naturally ~40° downward-outward;
         // Left support arm (+X): mid-handguard grip keeps left elbow naturally bent (~66°-70°).
-        if (blade && s > 0) hand.set(.254, .124 + .046 * c + .035 * g, .238 + .082 * g * wave);
+        if (isInfected) {
+          const armWave = Math.sin(stride + (s < 0 ? 0 : Math.PI));
+          const swipe = s < 0 ? lunge : lunge * 0.45;
+          const reachX = s * (0.245 - 0.12 * swipe) + (s < 0 ? 0.14 * swipe : 0);
+          const reachY = 0.135 + 0.045 * g + 0.11 * coil - 0.06 * swipe + 0.035 * armWave * g;
+          const reachZ = 0.365 + 0.075 * armWave * g - 0.10 * coil + 0.12 * swipe;
+          hand.set(reachX, reachY, reachZ);
+        } else if (blade && s > 0) hand.set(.254, .124 + .046 * c + .035 * g, .238 + .082 * g * wave);
         else if (sidearm) hand.set(s < 0 ? -.035 : .036, s < 0 ? -.073 : -.069, s < 0 ? -.080 : -.064).applyMatrix4(held.matrix);
         else hand.set(s < 0 ? -.031 : .029, s < 0 ? -.071 : -.042, s < 0 ? -.081 : .100).applyMatrix4(held.matrix);
         axis.subVectors(hand, upper.position); const reach = clamp(axis.length(), Math.abs(ul - ll) + .001, ul + ll - .0002); axis.normalize();
@@ -495,7 +712,7 @@ export function createBotModelKit() {
         elbowFlex.position.copy(lower.position); elbowFlex.quaternion.slerpQuaternions(upper.quaternion, lower.quaternion, .5);
         suit.morphTargetInfluences[fold] = THREE.MathUtils.smoothstep(1 - dir.dot(axis.copy(lower.position).sub(upper.position).normalize()), s < 0 ? .85 : .04, s < 0 ? 1.85 : .58);
       }
-      flash.visible = core.visible = !blade && flashTime > 0; flash.rotation.z = idle * 35; core.rotation.z = -idle * 25;
+      flash.visible = core.visible = !isInfected && !blade && flashTime > 0; flash.rotation.z = idle * 35; core.rotation.z = -idle * 25;
     }
 
     function collapse(direction, amount, sink = 0) { fall.quaternion.setFromAxisAngle(direction ?? RX, amount); fall.position.y = .9 - .727 * (1 - Math.cos(amount)) - sink; }
@@ -509,7 +726,7 @@ export function createBotModelKit() {
         pelvis: worldArray(waist), left: limb(limbs[0], 0), right: limb(limbs[1], 1),
       };
     }
-    pose(); return { root, muzzle, skull, pose, collapse, artPose, tall, frame, visualMuzzle: flashSocket, archetype: arch };
+    pose(); return { root, muzzle, skull, pose, collapse, artPose, setInfected, setAccent, isInfected: () => infectedState, tall, frame, visualMuzzle: flashSocket, archetype: arch };
   }
   function dispose() { for (const suit of suits) { suit.geometry.dispose(); suit.skeleton.dispose(); } disposeParts(); flashGeo.dispose(); amber.dispose(); white.dispose(); }
   return { create, dispose, flashMeshes };

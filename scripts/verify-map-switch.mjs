@@ -95,19 +95,23 @@ try {
     assert.deepEqual(await stats(), baseline, 'navigation, input registrations, rAF loops or pointer locks changed');
   }
   async function select(map, from) {
+    if (from === 'start') {
+      const setupOpen = await page.evaluate(() => Boolean(document.querySelector('[data-testid="mode-start"]')?.getClientRects().length));
+      if (!setupOpen) await click('[data-eq-mode="deathmatch"]');
+    }
     await click(`[data-eq-panel="${from}"] [data-map="${map}"]`);
     await screen(map, 'start');
     await stable();
     assert.equal(new URL(page.url()).searchParams.get('map'), map);
     const { name, radar } = districtInfo(map);
-    assert.deepEqual(await page.evaluate(() => [
-      document.querySelector('[data-eq="district-name"]').textContent,
+    assert.deepEqual(await page.evaluate(expectedMap => [
+      document.querySelector(`[data-eq-panel="start"] [data-map="${expectedMap}"] .eq-mcard-name`)?.textContent,
       document.querySelector('.eq-radar-label span').textContent,
-      Boolean(document.querySelector('[data-testid="web-lan-info"]')) && !document.querySelector('[data-testid="lan-entry"]')?.getAttribute('href'),
+      Boolean(document.querySelector('[data-testid="lobby-friends"]')) && !document.querySelector('[data-testid="lan-entry"]')?.getAttribute('href'),
       window.__ember.snapshot().quality, document.querySelector('#eq-volume').value,
       document.querySelector('#eq-bind-key-forward').textContent,
       document.querySelector('[data-style-cat="hand"][aria-pressed="true"]').dataset.styleId,
-    ]), [name, radar, true, 'high', '0.37', 'T', 'tactical']);
+    ], map), [name, radar, true, 'high', '0.37', 'T', 'tactical']);
     assert.equal(await page.evaluate(map => document.querySelector('.eq-ui').dataset.district === map &&
       document.querySelectorAll(`[data-map="${map}"][aria-pressed="true"]`).length === 2, map), true);
   }

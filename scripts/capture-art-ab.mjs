@@ -31,7 +31,8 @@ try {
       const p=await ctx.newPage();p.on('pageerror',e=>errors.push(e.message));p.on('console',m=>{if(m.type()==='error')errors.push(m.text());});
       await p.goto(`${origin}/?map=${map}&verify&stepped`);
       await p.waitForFunction(()=>window.__ember?.snapshot().ready,undefined,{timeout:45000});
-      await p.getByTestId('start').click();await p.waitForFunction(()=>__ember.snapshot().mode==='playing'&&!!document.pointerLockElement);
+      await p.locator('[data-eq-mode="deathmatch"]').click();
+      await p.getByTestId('mode-start').click();await p.waitForFunction(()=>__ember.snapshot().mode==='playing'&&!!document.pointerLockElement);
       await p.evaluate(()=>{__ember.freeze(true);__ember.step(60);});
       for(const view of views){
         const f=await p.evaluate(async ({map,view})=>{

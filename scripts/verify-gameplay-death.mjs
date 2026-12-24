@@ -66,7 +66,8 @@ try {
     const frame = name => path && page.screenshot({ path: join(path,`${name}.jpg`), type: 'jpeg', quality: 85 });
 
     await page.getByTestId('quality').selectOption('fast');
-    await page.getByTestId('start').click();
+    await page.locator('[data-eq-mode="deathmatch"]').click();
+    await page.getByTestId('mode-start').click();
     await playing();
     await page.evaluate(() => __ember.freeze(true));
     if (map==='cyber') {

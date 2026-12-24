@@ -256,6 +256,7 @@ try {
       shots.push(...rows);
       for (const row of rows) console.log(`${map}/${row.view}/${row.motion}`, JSON.stringify(row.metrics));
     } else if (opt.cards) {
+      await page.locator('[data-eq-mode="deathmatch"]').click();
       const grid = page.locator('[data-eq="solo-stage"] .eq-district-options');
       await grid.waitFor({state:'visible',timeout:15000});
       await page.evaluate(() => document.fonts.ready);

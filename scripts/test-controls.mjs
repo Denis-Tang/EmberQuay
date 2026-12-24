@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { BINDING_LABELS, DEFAULT_BINDINGS, cycleWeapon, isBindingCode, loadSettings, resolveBindingEdit, saveSettings } from '../src/controls.js';
+import { BINDING_LABELS, DEFAULT_BINDINGS, SENSITIVITY_VERSION, cycleWeapon, isBindingCode, loadSettings, resolveBindingEdit, saveSettings } from '../src/controls.js';
 
 function settingsStorage(t, initial) {
   const stored = new Map([['ember-quay.settings', JSON.stringify(initial)]]);
@@ -69,4 +69,15 @@ test('resolveBindingEdit blocks binding backpack to Digit1/Digit2 directly or vi
   assert.deepEqual(resolveBindingEdit(b, 'knife', 'KeyB'), { ok: false, reason: 'conflict', other: 'backpack', canSwap: true });
   // Unused valid key succeeds.
   assert.deepEqual(resolveBindingEdit(b, 'backpack', 'KeyV'), { ok: true });
+});
+
+test('CS sensitivity scale, ADS multiplier and FOV defaults persist and migrate legacy saves once', (t) => {
+  settingsStorage(t, { sensitivity: 1 });
+  const migrated = loadSettings();
+  assert.equal(migrated.sensitivityVersion, SENSITIVITY_VERSION);
+  assert.equal(migrated.sensitivity, 4.58);
+  assert.equal(migrated.adsSensitivity, 1);
+  assert.equal(migrated.fov, 65);
+  saveSettings(migrated);
+  assert.deepEqual(loadSettings(), migrated);
 });

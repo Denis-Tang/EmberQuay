@@ -146,7 +146,7 @@ async function exerciseRoom(win, options, out, lan, report, check) {
   await host.wait("document.documentElement.dataset.emberReady === '1'", 'desktop ready');
 
   // Solo -> LAN -> Solo round trip inside unified single-shell (.eq-ui) with 0 .eq-lan nodes and 0 leaked buttons.
-  await host.click('lan-entry');
+  await host.click('lobby-friends');
   const owner = await host.wait("trace.room?.phase === 'menu' && trace.room.hostId", 'private host menu');
   check('desktop defaults to private with single-shell LAN card',
     !lan.status().hosting && lan.activity().friends === 0 &&
@@ -154,13 +154,13 @@ async function exerciseRoom(win, options, out, lan, report, check) {
   writeFileSync(join(out, 'lobby-lan-off.png'), (await host.capture()).toPNG());
 
   await host.click('mode-solo');
-  await host.wait("document.documentElement.dataset.emberReady === '1' && Boolean(document.querySelector('[data-testid=\"start\"]')?.getClientRects().length)", 'local solo menu');
+  await host.wait("document.documentElement.dataset.emberReady === '1' && Boolean(document.querySelector('[data-testid=\"lobby-primary\"]')?.getClientRects().length)", 'local solo menu');
   check('Solo return leaves zero .eq-lan DOM nodes or leaked controls', await host.run(`!document.querySelector('.eq-lan') &&
     !document.querySelector('[data-testid="room-change"]') && !document.querySelector('.eq-ui').inert &&
     document.querySelectorAll('.game-canvas').length === 1`));
 
   await host.run('trace.room = null');
-  await host.click('lan-entry');
+  await host.click('lobby-friends');
   const returned = await host.wait("trace.room?.phase === 'menu' && trace.room.hostId", 'existing host menu');
   check('solo menu round trip preserves owner and document', owner === returned && host.boot === await host.run('trace.boot'));
 
@@ -342,7 +342,7 @@ async function exerciseRoom(win, options, out, lan, report, check) {
 
     // Atomic closeToSolo from LAN (0 friends) shuts down port 4174 and returns to Solo with undo banner.
     await host.click('mode-solo');
-    await host.wait("!document.querySelector('[data-testid=\"lan-panel\"]')?.getClientRects().length && Boolean(document.querySelector('[data-testid=\"start\"]')?.getClientRects().length)", 'atomic closeToSolo');
+    await host.wait("!document.querySelector('[data-testid=\"lan-panel\"]')?.getClientRects().length && Boolean(document.querySelector('[data-testid=\"lobby-primary\"]')?.getClientRects().length)", 'atomic closeToSolo');
     check('closeToSolo stops hosting and restores Solo cleanly', !lan.status().hosting && !lan.status().listenerActive &&
       await host.run("Boolean(document.querySelector('[data-testid=\"undo-banner\"]')) && !document.querySelector('.eq-lan')"));
 

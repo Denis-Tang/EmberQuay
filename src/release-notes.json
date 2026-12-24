@@ -57,6 +57,28 @@
       "thanks": "Thanks for joining us at Ember Quay. Have fun out there!"
     }
   },
+  "1.4.1-preview.20": {
+    "zh": {
+      "title": "三种新玩法来了，今晚换个打法",
+      "items": [
+        "远征：一个人闯六站，每站挑一项强化，最后去会会老闸长沈铁。",
+        "生化感染：准备时间一过就有人变异，被抓到也能换边接着打。",
+        "军备竞赛：打得越好，换枪越快，最后一刀定胜负。",
+        "拿步枪快速转身时，枪身不再大幅甩动。大厅也能一眼看清玩什么。"
+      ],
+      "thanks": "谢谢你告诉我们转身会头晕，祝你今晚闯过第六站！"
+    },
+    "en": {
+      "title": "Three new ways to play tonight",
+      "items": [
+        "Expedition: fight through six stops alone, pick an upgrade at each and face Warden Shen.",
+        "Infection: someone turns when the prep timer ends. Get caught and you fight on for the other side.",
+        "Arms Race: every few takedowns swap your gun, and the last one has to be with a knife.",
+        "Your rifle swings far less on fast turns, and the lobby shows what you can play at a glance."
+      ],
+      "thanks": "Thanks for telling us fast turns felt dizzying. Have fun out there!"
+    }
+  },
   "1.4.1-preview.19": {
     "zh": {
       "title": "单机联机切换更稳，战斗和桌面更顺手",

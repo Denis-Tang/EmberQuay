@@ -55,9 +55,10 @@ try {
     await page.waitForFunction(() => window.__ember?.snapshot().ready || document.querySelector('.eq-ui')?.dataset.screen === 'error');
     assert.deepEqual(errors, []);
     assert.ok(await page.evaluate(()=>window.__ember?.snapshot().ready), id+' failed to finish loading');
-    await checkPicker('start', id);
-    assert.ok(await page.getByTestId('web-lan-info').isVisible());
+    assert.ok(await page.getByTestId('lobby-friends').isVisible());
     assert.equal(await page.locator('a[href*="/?lan=1"]').count(), 0);
+    await page.locator('[data-eq-mode="deathmatch"]').click();
+    await checkPicker('start', id);
     const world = await loadLanWorld(id);
     const live = await page.evaluate(async () => {
       const {layoutVersion} = await import('/src/lan-world.js');
@@ -69,7 +70,7 @@ try {
       ['start', id, 'fast', world.layoutVersion, false]);
     assert.ok(live.map.triangles > 0);
     await capture(id + '-menu');
-    await page.getByTestId('start').click();
+    await page.getByTestId('mode-start').click();
     await page.waitForFunction(() => __ember.snapshot().mode === 'playing' && Boolean(document.pointerLockElement));
     const initial = await step(12);
     assert.equal(initial.actors.length, 6);

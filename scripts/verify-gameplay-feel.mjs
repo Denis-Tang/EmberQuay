@@ -212,7 +212,8 @@ async function verifyMap(browser, origin, map, lane, result) {
     result.renderer = await page.evaluate(() => __ember.gpu());
     result.quality = await page.evaluate(() => __ember.snapshot().quality);
     if (quality) assert.equal(result.quality, quality);
-    await page.getByTestId('start').click();
+    await page.locator('[data-eq-mode="deathmatch"]').click();
+    await page.getByTestId('mode-start').click();
     await playing();
     await page.evaluate(() => window.__ember.freeze(true));
     if (!crosshairOnly && !feedbackOnly && map === 'harbor') {

@@ -883,5 +883,20 @@ export function createAudio(seed = 0x454d4252) {
     tone(t + 0.13, 0.067, 0.29, 436, 441, 'sine', 0.14, 0.032);
   }
 
-  return { prepare, unlock, samplesReady: () => loading, shot, enemyShot, hit, kill, step, enemyStep, reload, stopReload, stopActions, equip, slash, remoteSlash, inspectKnife, empty, hurt, spawn, setVolume, ...actions };
+  function telegraph(distance = 12, pan = 0, kind = 'sniper') {
+    const t = time();
+    if (!Number.isFinite(t)) return;
+    // Routed through the secondary `details` bus at modest gain so enemy footsteps
+    // on `enemyFeet` always remain dominant.
+    const atten = 1 / (1 + Math.max(0, distance) * 0.08);
+    if (kind === 'boss-sweep') {
+      tone(t, 0.055 * atten, 0.24, 520, 740, 'triangle', clamp(pan, -0.8, 0.8), 0.02, details);
+    } else if (kind === 'spawn') {
+      noise(t, 0.032 * atten, 0.16, 'bandpass', 640, 1.4, clamp(pan, -0.8, 0.8), 980, 0.03, undefined, details);
+    } else {
+      tone(t, 0.048 * atten, 0.18, 1240, 1520, 'sine', clamp(pan, -0.8, 0.8), 0.015, details);
+    }
+  }
+
+  return { prepare, unlock, samplesReady: () => loading, shot, enemyShot, hit, kill, step, enemyStep, reload, stopReload, stopActions, equip, slash, remoteSlash, inspectKnife, empty, hurt, spawn, telegraph, setVolume, ...actions };
 }

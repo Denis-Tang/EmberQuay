@@ -42,7 +42,8 @@ try {
   await page.waitForFunction(() => window.__ember?.snapshot().ready, null, { timeout: 60000 });
   assert.equal(await page.evaluate(()=>__ember.snapshot().district),values.map);
   const playing = () => page.waitForFunction(() => __ember.snapshot().mode === 'playing' && document.pointerLockElement);
-  await page.getByTestId('start').click();
+  await page.locator('[data-eq-mode="deathmatch"]').click();
+  await page.getByTestId('mode-start').click();
   await playing();
   await page.evaluate(() => __ember.freeze(true));
 

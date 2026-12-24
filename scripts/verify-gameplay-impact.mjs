@@ -61,7 +61,8 @@ async function capture(origin, map, target, fire) {
     await page.goto(`${origin}/?verify&stepped&map=${map}`, { waitUntil: 'domcontentloaded' });
     await page.waitForFunction(() => window.__ember?.snapshot().ready || document.querySelector('.eq-ui[data-screen="error"]'), null, { timeout: 40000 });
     assert.deepEqual(errors, [], `${map}: engine startup`);
-    await page.getByTestId('start').click();
+    await page.locator('[data-eq-mode="deathmatch"]').click();
+    await page.getByTestId('mode-start').click();
     await page.waitForFunction(() => __ember.snapshot().mode === 'playing' && document.pointerLockElement?.matches('.game-canvas'));
     const site = fixtures[map];
     const setup = await page.evaluate(({ site, yaw, pitch, target }) => {

@@ -513,8 +513,8 @@ export function createViewmodel(kind = 'rifle', {
     sightBlend = dampVal(sightBlend, aim && !sprinting && !reload ? 1 : 0, 13);
     raised = dampVal(raised, clamp(raise, 0, 1), 11);
     lower = dampVal(lower, grounded ? 0 : 1, 8);
-    swayX = THREE.MathUtils.damp(swayX, clamp(lookX * 0.0014, -0.060, 0.060), 16, lookDt ?? dt);
-    swayY = THREE.MathUtils.damp(swayY, clamp(lookY * 0.0012, -0.046, 0.046), 16, lookDt ?? dt);
+    swayX = THREE.MathUtils.damp(swayX, 0.013 * Math.tanh(lookX * 0.032), 36, lookDt ?? dt);
+    swayY = THREE.MathUtils.damp(swayY, 0.018 * Math.tanh(lookY * 0.08), 36, lookDt ?? dt);
     phase += dt * (1.6 + stride * (3.45 + run * 1.35));
     sprayHeat *= Math.exp(-3.4 * dt);
 

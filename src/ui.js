@@ -26,6 +26,15 @@ import {
   isEnglish, onLocaleChange, setLocale, t, translateServerMessage,
 } from './i18n.js';
 import { createLobbyUpdates, lobbyUpdatesButton } from './lobby-updates.js';
+import {
+  HUD_CONTROL_IDS,
+  HUD_LAYOUT_PRESETS,
+  decodeHudLayoutCode,
+  encodeHudLayoutCode,
+  loadHudLayout,
+  sanitizeHudLayout,
+  saveHudLayout,
+} from './hud-customizer.js';
 
 export const PRIMARY_STORAGE_KEY = 'ember-quay.primary';
 export const ONBOARDING_STORAGE_KEY = 'ember-quay.onboarding.v1';
@@ -53,7 +62,7 @@ export const GUEST_DYES = [
   { index: 3, name: '金黄', hex: '#c29b48' },
 ];
 
-const esc = (value) => String(value ?? '').replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+const esc = (value) => String(value ?? '').replace(/[&<>\x22\x27]/g, (c) => `&#${c.charCodeAt(0)};`);
 
 const marker = `<svg viewBox="0 0 40 40" fill="none" aria-hidden="true">
   <path d="M20 2.5 37.5 20 20 37.5 2.5 20 20 2.5Z" stroke="currentColor" stroke-width="1.3"/>
@@ -157,6 +166,18 @@ function activeStylePresetName(styles, primary = 'rifle') {
   return weaponMeta && handMeta ? `${weaponMeta.tag} · ${handMeta.tag}` : t('solo.customSkin');
 }
 
+function isAndroidApp() {
+  try {
+    return Boolean(globalThis.window?.emberAndroid?.isAndroid?.());
+  } catch {
+    return false;
+  }
+}
+
+function armoryTargetAttrs() {
+  return isAndroidApp() ? '' : ' target="_blank" rel="opener"';
+}
+
 export function createUI(root, {
   district = 'arcade',
   lan = false,
@@ -196,6 +217,11 @@ export function createUI(root, {
   onResult,
   onReady,
   onSensitivity,
+  onSettingsChange,
+  onGyroCalibrate,
+  onHudLayoutChange,
+  onApplyPerfAdvice,
+  onBatterySaver,
   onPrimary,
   onCloseBackpack,
   onStyles,
@@ -208,6 +234,19 @@ export function createUI(root, {
   let roomSession = null;
 
   const settings = loadSettings();
+  if (typeof settings.dynamicResolution !== 'boolean') settings.dynamicResolution = true;
+  if (typeof settings.fireDragAim !== 'boolean') settings.fireDragAim = true;
+  if (typeof settings.floatingStick !== 'boolean') settings.floatingStick = true;
+  if (typeof settings.haptics !== 'boolean') settings.haptics = true;
+  if (typeof settings.gyroBreathFocus !== 'boolean') settings.gyroBreathFocus = true;
+  if (typeof settings.kineticGestures !== 'boolean') settings.kineticGestures = false;
+  if (typeof settings.gyroPeekLean !== 'boolean') settings.gyroPeekLean = true;
+  if (typeof settings.tacticalSlide !== 'boolean') settings.tacticalSlide = true;
+  if (typeof settings.sniperReleaseFire !== 'boolean') settings.sniperReleaseFire = true;
+  if (typeof settings.acousticCompass !== 'boolean') settings.acousticCompass = true;
+  if (!['studio', 'speaker', 'earbuds'].includes(settings.audioProfile)) settings.audioProfile = 'studio';
+  if (!Object.hasOwn(HUD_LAYOUT_PRESETS, settings.hudPreset)) settings.hudPreset = '2-finger';
+  let activeHudLayout = loadHudLayout();
   const styles = loadStyles();
 
   // Unified lobby state (all rendered cleanly inside .eq-ui, zero .eq-lan reparenting).
@@ -301,8 +340,26 @@ export function createUI(root, {
         ${esc(t('hud.obBanner'))}
       </div>
       <div class="eq-feed" aria-label="${esc(t('hud.feedAria'))}"></div>
-      <div class="eq-cross" aria-hidden="true" hidden><i></i><i></i><i></i><i></i><b></b></div>
+      <div class="eq-acoustic-compass" data-eq="acoustic-compass" aria-label="${esc(t('hud.acousticCompassAria'))}" aria-hidden="true" hidden>
+        <svg class="eq-compass-svg" viewBox="-100 -100 200 200" aria-hidden="true">
+          <circle class="eq-compass-ring" cx="0" cy="0" r="82"/>
+          <g class="eq-compass-arcs" data-eq="compass-arcs">
+            <path class="eq-compass-arc" data-arc-idx="0" hidden/>
+            <path class="eq-compass-arc" data-arc-idx="1" hidden/>
+            <path class="eq-compass-arc" data-arc-idx="2" hidden/>
+            <path class="eq-compass-arc" data-arc-idx="3" hidden/>
+            <path class="eq-compass-arc" data-arc-idx="4" hidden/>
+            <path class="eq-compass-arc" data-arc-idx="5" hidden/>
+          </g>
+        </svg>
+      </div>
+      <div class="eq-cross" aria-hidden="true" hidden><span class="eq-cross-focus" aria-hidden="true"></span><i></i><i></i><i></i><i></i><b></b></div>
       <div class="eq-hit" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
+      <div class="eq-tactical-pings" data-eq="tactical-pings" aria-hidden="true" hidden>
+        <div class="eq-tactical-ping" data-ping-idx="0" hidden><i class="eq-ping-diamond"></i><span class="eq-ping-dist"></span></div>
+        <div class="eq-tactical-ping" data-ping-idx="1" hidden><i class="eq-ping-diamond"></i><span class="eq-ping-dist"></span></div>
+        <div class="eq-tactical-ping" data-ping-idx="2" hidden><i class="eq-ping-diamond"></i><span class="eq-ping-dist"></span></div>
+      </div>
       <div class="eq-kb-stage" aria-live="polite">
         ${buildKillBadgeMarkup({ testId: 'kill-badge', hidden: true })}
       </div>
@@ -331,7 +388,7 @@ export function createUI(root, {
         <div class="eq-weapon-state" data-eq="weapon-state">${esc(t('hud.magReserve'))}</div>
       </div>
       <div class="eq-shortcuts"><kbd data-bindings="scores"></kbd> <span data-eq="hud-sc-scores">${esc(t('hud.shortcutScores'))}</span> <i></i> <kbd data-bindings="backpack"></kbd> <span data-eq="hud-sc-bp">${esc(t('hud.shortcutLoadout'))}</span> <i></i> <kbd>Esc</kbd> <span data-eq="hud-esc-label">${esc(legacyLan ? t('hud.matchMenu') : t('hud.pause'))}</span></div>
-      <div class="eq-fps"><span data-eq="fps">0</span> FPS</div>
+      <div class="eq-fps" data-eq="fps-pill" data-tone="ok" aria-label="${esc(t('hud.telemetryAria'))}"><span data-eq="fps">0</span><span class="eq-fps-unit" data-eq="fps-unit"> FPS</span><span class="eq-fps-meta" data-eq="fps-meta" hidden></span></div>
       <div class="eq-board eq-glass${legacyLan ? ' eq-board-lan' : ''}" aria-label="${esc(t('hud.boardAria'))}" hidden>
         <div class="eq-board-top"><div><span class="eq-eyebrow">MATCH REPORT</span><h2 data-eq="board-title">${esc(t('hud.boardTitle'))}</h2></div><span><kbd data-bindings="scores"></kbd> <span data-eq="board-hold">${esc(t('hud.boardHold'))}</span></span></div>
         <table><thead><tr><th scope="col" data-eq="th-rank">${esc(t('hud.colRank'))}</th><th scope="col" data-eq="th-player">${esc(t('hud.colPlayer'))}</th>${legacyLan ? `<th scope="col" data-eq="th-role">${esc(t('hud.colRole'))}</th>` : ''}<th scope="col" data-eq="th-kills">${esc(t('hud.colKills'))}</th><th scope="col" data-eq="th-deaths">${esc(t('hud.colDeaths'))}</th></tr></thead><tbody></tbody></table>
@@ -540,6 +597,32 @@ export function createUI(root, {
                 <div><span data-eq="res-deaths-lbl">${esc(t('hud.colDeaths'))}</span><strong data-eq="result-deaths">0</strong></div>
               </div>
               <div class="eq-results-board" data-eq="results-board"></div>
+              <section class="eq-perf-passport" data-eq="perf-passport" data-testid="perf-passport" hidden>
+                <div class="eq-passport-head">
+                  <div class="eq-passport-title-wrap">
+                    <span class="eq-eyebrow" data-eq="passport-title">${esc(t('passport.title'))}</span>
+                    <span class="eq-passport-advice" data-eq="passport-advice"></span>
+                  </div>
+                  <div class="eq-passport-grade-wrap">
+                    <span class="eq-passport-grade-lbl" data-eq="passport-grade-lbl">${esc(t('passport.grade'))}</span>
+                    <strong class="eq-passport-grade" data-eq="passport-grade" data-grade="S">S</strong>
+                  </div>
+                </div>
+                <div class="eq-passport-grid">
+                  <div class="eq-passport-stat"><span data-eq="pp-lbl-avg">${esc(t('passport.avgFps'))}</span><strong data-eq="pp-val-avg">—</strong></div>
+                  <div class="eq-passport-stat"><span data-eq="pp-lbl-low1">${esc(t('passport.low1Fps'))}</span><strong data-eq="pp-val-low1">—</strong></div>
+                  <div class="eq-passport-stat"><span data-eq="pp-lbl-low01">${esc(t('passport.low01Fps'))}</span><strong data-eq="pp-val-low01">—</strong></div>
+                  <div class="eq-passport-stat"><span data-eq="pp-lbl-p95">${esc(t('passport.p95Ms'))}</span><strong data-eq="pp-val-p95">—</strong></div>
+                  <div class="eq-passport-stat"><span data-eq="pp-lbl-drs">${esc(t('passport.avgDrs'))}</span><strong data-eq="pp-val-drs">—</strong></div>
+                  <div class="eq-passport-stat"><span data-eq="pp-lbl-hold">${esc(t('passport.hzHold'))}</span><strong data-eq="pp-val-hold">—</strong></div>
+                  <div class="eq-passport-stat"><span data-eq="pp-lbl-gyro">${esc(t('passport.gyroHz'))}</span><strong data-eq="pp-val-gyro">—</strong></div>
+                  <div class="eq-passport-stat"><span data-eq="pp-lbl-thermal">${esc(t('passport.thermal'))}</span><strong data-eq="pp-val-thermal">—</strong></div>
+                </div>
+                <div class="eq-passport-actions">
+                  <button type="button" class="eq-config-button eq-passport-advice-btn" data-eq="passport-apply-btn" data-testid="passport-apply-advice" hidden>${esc(t('passport.applyAdvice'))}</button>
+                  <button type="button" class="eq-config-button eq-passport-copy-btn" data-eq="passport-copy-btn" data-testid="passport-copy">${esc(t('passport.copySummary'))}</button>
+                </div>
+              </section>
               ${legacyLan ? '' : districtPicker('solo.pickNextDistrict')}
               <p class="eq-results-guest-note" data-eq="results-guest-note" hidden>${esc(t('results.guestNote'))}</p>
               <div class="eq-results-actions">
@@ -589,16 +672,61 @@ export function createUI(root, {
         </header>
         <div class="eq-settings-list">
           <label class="eq-setting-row" for="eq-language"><span data-eq="lang-setting-label">${esc(t('lang.label'))}</span><select id="eq-language" data-testid="language"><option value="zh">简体中文</option><option value="en">English</option></select></label>
-          <label class="eq-setting-row" for="eq-quality"><span data-eq="quality-label">${esc(t('settings.quality'))}</span><select id="eq-quality" data-testid="quality"><option value="auto" selected>${esc(t('settings.q.auto'))}</option><option value="ultra">${esc(t('settings.q.ultra'))}</option><option value="high">${esc(t('settings.q.high'))}</option><option value="balanced">${esc(t('settings.q.balanced'))}</option><option value="fast">${esc(t('settings.q.fast'))}</option></select></label>
-          <label class="eq-setting-row" for="eq-frame-rate"><span data-eq="fps-label">${esc(t('settings.frameRate'))}</span><select id="eq-frame-rate" data-testid="frame-rate"><option value="full" selected>${esc(t('settings.fps.full'))}</option><option value="half">${esc(t('settings.fps.half'))}</option></select></label>
+          <label class="eq-setting-row" for="eq-quality"><span data-eq="quality-label">${esc(t('settings.quality'))}</span><select id="eq-quality" data-testid="quality"><option value="auto" selected>${esc(t('settings.q.auto'))}</option><option value="ultra3k">${esc(t('settings.q.ultra3k'))}</option><option value="ultra">${esc(t('settings.q.ultra'))}</option><option value="high">${esc(t('settings.q.high'))}</option><option value="balanced">${esc(t('settings.q.balanced'))}</option><option value="fast">${esc(t('settings.q.fast'))}</option><option value="lite">${esc(t('settings.q.lite'))}</option></select></label>
+          <label class="eq-setting-row" for="eq-frame-rate"><span data-eq="fps-label">${esc(t('settings.frameRate'))}</span><select id="eq-frame-rate" data-testid="frame-rate"><option value="full" selected>${esc(t('settings.fps.full'))}</option><option value="165">${esc(t('settings.fps.165'))}</option><option value="144">${esc(t('settings.fps.144'))}</option><option value="120">${esc(t('settings.fps.120'))}</option><option value="90">${esc(t('settings.fps.90'))}</option><option value="60">${esc(t('settings.fps.60'))}</option><option value="half">${esc(t('settings.fps.half'))}</option></select></label>
+          <label class="eq-setting-row eq-toggle-row" for="eq-dynamic-resolution" data-eq="drs-row" title="${esc(t('settings.dynamicResolutionHint'))}"><span data-eq="drs-label">${esc(t('settings.dynamicResolution'))}</span><span class="eq-toggle-control"><input id="eq-dynamic-resolution" data-testid="dynamic-resolution" type="checkbox"><i aria-hidden="true"></i></span></label>
           <label class="eq-setting-row" for="eq-volume"><span><span data-eq="vol-label">${esc(t('settings.volume'))}</span> <output for="eq-volume">65%</output></span><input id="eq-volume" data-testid="volume" type="range" min="0" max="1" step="0.01" value="0.65"></label>
+          <label class="eq-setting-row" for="eq-audio-profile"><span data-eq="audio-profile-label">${esc(t('settings.audioProfile'))}</span><select id="eq-audio-profile" data-testid="audio-profile"><option value="studio">${esc(t('settings.audioProfile.studio'))}</option><option value="speaker">${esc(t('settings.audioProfile.speaker'))}</option><option value="earbuds">${esc(t('settings.audioProfile.earbuds'))}</option></select></label>
           <label class="eq-setting-row" for="eq-sensitivity"><span><span data-eq="sens-label">${esc(t('settings.sensitivity'))}</span> <output for="eq-sensitivity">1.00</output></span><input id="eq-sensitivity" data-testid="sensitivity" type="range" min="0.3" max="2.5" step="0.05" value="1"></label>
           <label class="eq-setting-row" for="eq-kill-fx"><span data-eq="kill-fx-label">${esc(t('settings.killFx'))}</span><select id="eq-kill-fx" data-testid="kill-fx"><option value="full">${esc(t('settings.killFx.full'))}</option><option value="clean">${esc(t('settings.killFx.clean'))}</option><option value="off">${esc(t('settings.killFx.off'))}</option></select></label>
           <label class="eq-setting-row" for="eq-crosshair-style"><span data-eq="cross-label">${esc(t('settings.crosshair'))}</span><select id="eq-crosshair-style" data-testid="crosshair-style"><option value="cross">${esc(t('settings.crosshair.cross'))}</option><option value="dot">${esc(t('settings.crosshair.dot'))}</option></select></label>
           <label class="eq-setting-row" for="eq-auto-rezoom"><span data-eq="rezoom-label">${esc(t('settings.autoRezoom'))}</span><select id="eq-auto-rezoom" data-testid="auto-rezoom"><option value="on">${esc(t('settings.on'))}</option><option value="off">${esc(t('settings.off'))}</option></select></label>
           <div class="eq-setting-row"><span data-eq="controls-label">${esc(t('settings.controls'))}</span><button class="eq-config-button" type="button" data-eq="drawer-bindings" aria-haspopup="dialog" aria-controls="eq-bindings">${esc(t('settings.editBindings'))}</button></div>
-          <div class="eq-setting-row"><span data-eq="armory-label">${esc(t('settings.armory'))}</span><a class="eq-config-button" data-eq="armory-open-link" href="./armory.html" target="_blank" rel="opener">${esc(t('settings.openArmory'))}</a></div>
+          <div class="eq-setting-row"><span data-eq="armory-label">${esc(t('settings.armory'))}</span><a class="eq-config-button" data-eq="armory-open-link" href="./armory.html"${armoryTargetAttrs()}>${esc(t('settings.openArmory'))}</a></div>
+          <div class="eq-setting-section-title" data-eq="mobile-section-label">${esc(t('settings.mobileSection'))}</div>
+          <div class="eq-setting-row eq-setting-row-stack">
+            <span data-eq="gyro-mode-label">${esc(t('settings.gyroMode'))}</span>
+            <div class="eq-gyro-mode-seg" id="eq-gyro-mode" data-testid="gyro-mode" role="group" aria-label="${esc(t('settings.gyroMode'))}">
+              <button type="button" class="eq-gyro-mode-btn" data-gyro-mode="off" aria-pressed="false">${esc(t('settings.gyroMode.off'))}</button>
+              <button type="button" class="eq-gyro-mode-btn" data-gyro-mode="ads" aria-pressed="false">${esc(t('settings.gyroMode.ads'))}</button>
+              <button type="button" class="eq-gyro-mode-btn" data-gyro-mode="always" aria-pressed="false">${esc(t('settings.gyroMode.always'))}</button>
+            </div>
+          </div>
+          <label class="eq-setting-row" for="eq-gyro-sensitivity"><span><span data-eq="gyro-sens-label">${esc(t('settings.gyroSensitivity'))}</span> <output for="eq-gyro-sensitivity">1.00</output></span><input id="eq-gyro-sensitivity" data-testid="gyro-sensitivity" type="range" min="0.2" max="3.0" step="0.05" value="1"></label>
+          <label class="eq-setting-row eq-toggle-row" for="eq-gyro-invert-y"><span data-eq="gyro-invert-label">${esc(t('settings.gyroInvertY'))}</span><span class="eq-toggle-control"><input id="eq-gyro-invert-y" data-testid="gyro-invert-y" type="checkbox"><i aria-hidden="true"></i></span></label>
+          <div class="eq-setting-row eq-gyro-cal-row">
+            <div class="eq-gyro-status-col">
+              <span data-eq="gyro-status-label">${esc(t('settings.gyroStatus'))}</span>
+              <span class="eq-gyro-status" data-eq="gyro-status" data-testid="gyro-status">${esc(t('settings.gyroStatus.unavailable'))}</span>
+            </div>
+            <button class="eq-config-button eq-gyro-cal-btn" type="button" data-action="gyro-calibrate" data-testid="gyro-calibrate">${esc(t('settings.gyroCalibrate'))}</button>
+          </div>
+          <div class="eq-setting-row eq-setting-row-stack eq-gyro-vis-row" data-eq="gyro-vis-row">
+            <div class="eq-gyro-vis-head">
+              <span data-eq="gyro-vis-label">${esc(t('settings.gyroVisualizer'))}</span>
+              <span class="eq-gyro-vis-readout" data-eq="gyro-vis-readout">${esc(t('settings.gyroVisualizerIdle'))}</span>
+            </div>
+            <div class="eq-gyro-vis">
+              <canvas class="eq-gyro-canvas" data-eq="gyro-canvas" data-testid="gyro-canvas" width="280" height="92" aria-label="${esc(t('settings.gyroVisualizerCanvasAria'))}"></canvas>
+            </div>
+            <span class="eq-gyro-vis-hint" data-eq="gyro-vis-hint">${esc(t('settings.gyroVisualizerHint'))}</span>
+          </div>
+          <label class="eq-setting-row eq-toggle-row" for="eq-gyro-breath-focus" data-eq="gyro-breath-row" title="${esc(t('settings.gyroBreathFocusHint'))}"><span data-eq="gyro-breath-label">${esc(t('settings.gyroBreathFocus'))}</span><span class="eq-toggle-control"><input id="eq-gyro-breath-focus" data-testid="gyro-breath-focus" type="checkbox"><i aria-hidden="true"></i></span></label>
+          <label class="eq-setting-row eq-toggle-row" for="eq-kinetic-gestures" data-eq="kinetic-gestures-row" title="${esc(t('settings.kineticGesturesHint'))}"><span data-eq="kinetic-gestures-label">${esc(t('settings.kineticGestures'))}</span><span class="eq-toggle-control"><input id="eq-kinetic-gestures" data-testid="kinetic-gestures" type="checkbox"><i aria-hidden="true"></i></span></label>
+          <label class="eq-setting-row eq-toggle-row" for="eq-gyro-peek-lean" data-eq="gyro-peek-row" title="${esc(t('settings.gyroPeekLeanHint'))}"><span data-eq="gyro-peek-label">${esc(t('settings.gyroPeekLean'))}</span><span class="eq-toggle-control"><input id="eq-gyro-peek-lean" data-testid="gyro-peek-lean" type="checkbox"><i aria-hidden="true"></i></span></label>
+          <label class="eq-setting-row" for="eq-touch-sensitivity"><span><span data-eq="touch-sens-label">${esc(t('settings.touchSensitivity'))}</span> <output for="eq-touch-sensitivity">1.00</output></span><input id="eq-touch-sensitivity" data-testid="touch-sensitivity" type="range" min="0.3" max="2.5" step="0.05" value="1"></label>
+          <label class="eq-setting-row eq-toggle-row" for="eq-crouch-toggle"><span data-eq="crouch-toggle-label">${esc(t('settings.crouchToggle'))}</span><span class="eq-toggle-control"><input id="eq-crouch-toggle" data-testid="crouch-toggle" type="checkbox"><i aria-hidden="true"></i></span></label>
+          <label class="eq-setting-row eq-toggle-row" for="eq-ads-toggle"><span data-eq="ads-toggle-label">${esc(t('settings.adsToggle'))}</span><span class="eq-toggle-control"><input id="eq-ads-toggle" data-testid="ads-toggle" type="checkbox"><i aria-hidden="true"></i></span></label>
+          <label class="eq-setting-row eq-toggle-row" for="eq-fire-drag-aim" data-eq="fire-drag-row" title="${esc(t('settings.fireDragAimHint'))}"><span data-eq="fire-drag-label">${esc(t('settings.fireDragAim'))}</span><span class="eq-toggle-control"><input id="eq-fire-drag-aim" data-testid="fire-drag-aim" type="checkbox"><i aria-hidden="true"></i></span></label>
+          <label class="eq-setting-row eq-toggle-row" for="eq-floating-stick" data-eq="floating-stick-row" title="${esc(t('settings.floatingStickHint'))}"><span data-eq="floating-stick-label">${esc(t('settings.floatingStick'))}</span><span class="eq-toggle-control"><input id="eq-floating-stick" data-testid="floating-stick" type="checkbox"><i aria-hidden="true"></i></span></label>
+          <label class="eq-setting-row eq-toggle-row" for="eq-tactical-slide" data-eq="tactical-slide-row" title="${esc(t('settings.tacticalSlideHint'))}"><span data-eq="tactical-slide-label">${esc(t('settings.tacticalSlide'))}</span><span class="eq-toggle-control"><input id="eq-tactical-slide" data-testid="tactical-slide" type="checkbox"><i aria-hidden="true"></i></span></label>
+          <label class="eq-setting-row eq-toggle-row" for="eq-sniper-release-fire" data-eq="sniper-release-row" title="${esc(t('settings.sniperReleaseFireHint'))}"><span data-eq="sniper-release-label">${esc(t('settings.sniperReleaseFire'))}</span><span class="eq-toggle-control"><input id="eq-sniper-release-fire" data-testid="sniper-release-fire" type="checkbox"><i aria-hidden="true"></i></span></label>
+          <label class="eq-setting-row eq-toggle-row" for="eq-acoustic-compass" data-eq="acoustic-compass-row" title="${esc(t('settings.acousticCompassHint'))}"><span data-eq="acoustic-compass-label">${esc(t('settings.acousticCompass'))}</span><span class="eq-toggle-control"><input id="eq-acoustic-compass" data-testid="acoustic-compass" type="checkbox"><i aria-hidden="true"></i></span></label>
+          <label class="eq-setting-row eq-toggle-row" for="eq-haptics" data-eq="haptics-row" title="${esc(t('settings.hapticsHint'))}"><span data-eq="haptics-label">${esc(t('settings.haptics'))}</span><span class="eq-toggle-control"><input id="eq-haptics" data-testid="haptics" type="checkbox"><i aria-hidden="true"></i></span></label>
+          <label class="eq-setting-row" for="eq-hud-preset"><span data-eq="hud-preset-label">${esc(t('settings.hudPreset'))}</span><select id="eq-hud-preset" data-testid="hud-preset"><option value="2-finger">${esc(t('settings.hudPreset.2-finger'))}</option><option value="3-finger-claw">${esc(t('settings.hudPreset.3-finger-claw'))}</option><option value="4-finger-pro">${esc(t('settings.hudPreset.4-finger-pro'))}</option></select></label>
+          <div class="eq-setting-row"><span data-eq="hud-studio-label">${esc(t('settings.hudStudio'))}</span><button class="eq-config-button" type="button" data-eq="open-hud-studio" data-testid="open-hud-studio" aria-haspopup="dialog">${esc(t('settings.hudStudioOpen'))}</button></div>
           <div class="eq-setting-hint" data-eq="desktop-f11-hint" hidden><kbd>F11</kbd> <span data-eq="desktop-f11-text">${esc(t('settings.f11Hint'))}</span></div>
+          <div class="eq-setting-hint" data-eq="android-back-hint" hidden><span data-eq="android-back-text">${esc(t('settings.androidBackHint'))}</span></div>
         </div>
       </aside>
     </div>
@@ -653,7 +781,7 @@ export function createUI(root, {
           </div>
           <p data-eq="sidearm-stats">${esc(t('bp.sidearmStats', LAN_WEAPONS.pistol))}</p>
           ${styleOptions('pistol')}
-          <a class="eq-backpack-link" data-testid="pistol-armory-link" href="./armory.html?category=pistol&amp;view=orbit" target="_blank" rel="opener">${esc(t('bp.sidearmArmory'))}</a>
+          <a class="eq-backpack-link" data-testid="pistol-armory-link" href="./armory.html?category=pistol&amp;view=orbit"${armoryTargetAttrs()}>${esc(t('bp.sidearmArmory'))}</a>
         </section>
         <section class="eq-style-picker" data-eq="style-picker" aria-label="${esc(t('bp.styleHeading'))}">
           <div class="eq-style-head">
@@ -670,7 +798,7 @@ export function createUI(root, {
           </div>
         </section>
       </div>
-      <footer><span data-eq="bp-footer-select"></span><a class="eq-backpack-link" data-eq="bp-footer-armory" href="./armory.html" target="_blank" rel="opener">${esc(t('bp.footerArmory'))}</a><span data-eq="bp-footer-close"></span></footer>
+      <footer><span data-eq="bp-footer-select"></span><a class="eq-backpack-link" data-eq="bp-footer-armory" href="./armory.html"${armoryTargetAttrs()}>${esc(t('bp.footerArmory'))}</a><span data-eq="bp-footer-close"></span></footer>
     </dialog>
 
     <!-- KEYBINDINGS DIALOG -->
@@ -710,6 +838,63 @@ export function createUI(root, {
       <div class="eq-confirm-actions">
         <button type="button" class="eq-button eq-primary eq-btn-sm" data-testid="web-lan-close">${esc(t('weblan.ok'))}</button>
       </div>
+    </dialog>
+
+    <!-- LOW-BATTERY 1-TAP POWER-SAVE BANNER (#12b, hidden by default) -->
+    <div class="eq-battery-banner eq-glass" data-eq="battery-banner" data-testid="battery-banner" role="status" hidden>
+      <span class="eq-battery-icon" aria-hidden="true">⚡</span>
+      <span class="eq-battery-text" data-eq="battery-text"></span>
+      <button type="button" class="eq-pill-accent eq-pill-sm eq-battery-action" data-eq="battery-saver-btn" data-testid="battery-saver">${esc(t('hud.lowBatteryAction'))}</button>
+      <button type="button" class="eq-battery-dismiss" data-eq="battery-dismiss" data-testid="battery-dismiss" aria-label="${esc(t('hud.lowBatteryDismissAria'))}">✕</button>
+    </div>
+
+    <!-- INTERACTIVE HUD LAYOUT STUDIO DIALOG (#7) -->
+    <dialog class="eq-hud-studio eq-glass" data-eq="hud-studio" data-testid="hud-studio" aria-labelledby="eq-hud-studio-title">
+      <header class="eq-hud-studio-head">
+        <div>
+          <span class="eq-eyebrow">HUD STUDIO / 03</span>
+          <h2 id="eq-hud-studio-title" data-eq="hud-studio-title">${esc(t('hudStudio.title'))}</h2>
+        </div>
+        <button type="button" class="eq-config-button eq-drawer-close" data-eq="hud-studio-close" data-testid="hud-studio-close" aria-label="${esc(t('hudStudio.closeAria'))}">✕</button>
+      </header>
+      <div class="eq-hud-studio-body">
+        <p class="eq-hud-studio-desc" data-eq="hud-studio-desc">${esc(t('hudStudio.desc'))}</p>
+        <div class="eq-hud-studio-presets" role="group" aria-label="${esc(t('hudStudio.presets'))}">
+          <button type="button" class="eq-hud-studio-preset-btn" data-studio-preset="2-finger" aria-pressed="false">${esc(t('settings.hudPreset.2-finger'))}</button>
+          <button type="button" class="eq-hud-studio-preset-btn" data-studio-preset="3-finger-claw" aria-pressed="false">${esc(t('settings.hudPreset.3-finger-claw'))}</button>
+          <button type="button" class="eq-hud-studio-preset-btn" data-studio-preset="4-finger-pro" aria-pressed="false">${esc(t('settings.hudPreset.4-finger-pro'))}</button>
+        </div>
+        <div class="eq-hud-studio-stage" data-eq="hud-studio-stage">
+          <div class="eq-hud-studio-reticle" aria-hidden="true"></div>
+          ${HUD_CONTROL_IDS.map((id) => `<button type="button" class="eq-hud-studio-token eq-hud-token-${id}" data-studio-ctrl="${id}" aria-pressed="false"><span>${esc(t(`hudStudio.ctrl.${id}`))}</span></button>`).join('')}
+        </div>
+        <div class="eq-hud-studio-inspector">
+          <strong class="eq-hud-studio-selected" data-eq="hud-studio-selected"></strong>
+          <div class="eq-hud-studio-sliders">
+            <label class="eq-hud-studio-slider" for="eq-hud-scale">
+              <span><span data-eq="hud-scale-lbl">${esc(t('hudStudio.scale'))}</span> <output data-eq="hud-scale-val">100%</output></span>
+              <input id="eq-hud-scale" data-eq="hud-scale-input" type="range" min="0.8" max="1.4" step="0.05" value="1">
+            </label>
+            <label class="eq-hud-studio-slider" for="eq-hud-opacity">
+              <span><span data-eq="hud-opacity-lbl">${esc(t('hudStudio.opacity'))}</span> <output data-eq="hud-opacity-val">100%</output></span>
+              <input id="eq-hud-opacity" data-eq="hud-opacity-input" type="range" min="0.35" max="1" step="0.05" value="1">
+            </label>
+          </div>
+        </div>
+        <div class="eq-hud-studio-code-row">
+          <label class="eq-hud-code-lbl" for="eq-hud-code-input" data-eq="hud-code-lbl">${esc(t('hudStudio.codeLabel'))}</label>
+          <div class="eq-hud-code-bar">
+            <input id="eq-hud-code-input" type="text" class="eq-hud-code-input" data-eq="hud-layout-code" data-testid="hud-layout-code" placeholder="${esc(t('hudStudio.codePlaceholder'))}" spellcheck="false" autocomplete="off">
+            <button type="button" class="eq-config-button" data-eq="hud-code-copy" data-testid="hud-code-copy">${esc(t('hudStudio.copyCode'))}</button>
+            <button type="button" class="eq-config-button" data-eq="hud-code-import" data-testid="hud-code-import">${esc(t('hudStudio.importCode'))}</button>
+          </div>
+          <p class="eq-hud-studio-status" data-eq="hud-studio-status" role="status"></p>
+        </div>
+      </div>
+      <footer class="eq-hud-studio-foot">
+        <button type="button" class="eq-config-button" data-eq="hud-studio-reset" data-testid="hud-studio-reset">${esc(t('hudStudio.reset'))}</button>
+        <button type="button" class="eq-button eq-primary eq-btn-sm" data-eq="hud-studio-apply" data-testid="hud-studio-apply">${esc(t('hudStudio.apply'))}</button>
+      </footer>
     </dialog>`;
   root.append(shell);
 
@@ -730,6 +915,16 @@ export function createUI(root, {
   const guestSky = named('guest-sky');
   const menuFooter = named('menu-footer');
   const chapter = named('chapter');
+  const hudStudioDialog = test('hud-studio');
+  const batteryBanner = named('battery-banner');
+  const acousticCompassEl = named('acoustic-compass');
+  const compassArcEls = [...shell.querySelectorAll('.eq-compass-arc')];
+  const tacticalPingsEl = named('tactical-pings');
+  const tacticalPingEls = [...shell.querySelectorAll('.eq-tactical-ping')];
+  const gyroCanvas = named('gyro-canvas');
+  const gyroCanvasCtx = gyroCanvas?.getContext?.('2d') ?? null;
+  const gyroVisReadout = named('gyro-vis-readout');
+  const perfPassportEl = named('perf-passport');
   const settingsDrawer = named('settings-drawer');
   const bindingDialog = find('.eq-binding-dialog');
   const backpackDialog = test('backpack');
@@ -759,7 +954,11 @@ export function createUI(root, {
   const matchClock = find('.eq-clock');
   const kills = named('kills');
   const deaths = named('deaths');
+  const fpsPill = named('fps-pill');
   const fps = named('fps');
+  const fpsUnit = named('fps-unit');
+  const fpsMeta = named('fps-meta');
+  const postureEl = named('posture');
   const weaponSlot = named('weapon-slot');
   const weaponSlotEn = named('weapon-slot-en');
   const weaponAmmo = named('weapon-ammo');
@@ -822,11 +1021,90 @@ export function createUI(root, {
   let guestBackoffTimer = null;
   let obTimers = [];
   let obState = { active: false, move: false, combat: false, swap: false };
+  let touchModeEnabled = false;
+  let lastGyroStatus = {
+    available: false,
+    source: 'none',
+    active: false,
+    calibrating: false,
+    progress: 0,
+    mode: settings.gyroMode,
+  };
+
+  const QUALITY_BADGE = Object.freeze({
+    ultra3k: '3K',
+    ultra: '2K',
+    high: 'HQ',
+    balanced: 'BAL',
+    fast: 'FAST',
+    lite: 'LITE',
+  });
+  const QUALITY_LABEL_KEY = Object.freeze({
+    ultra3k: 'settings.q.ultra3k',
+    ultra: 'settings.q.ultra',
+    high: 'settings.q.high',
+    balanced: 'settings.q.balanced',
+    fast: 'settings.q.fast',
+    lite: 'settings.q.lite',
+  });
+  const FRAME_RATE_NUMERIC_OPTIONS = Object.freeze(['165', '144', '120', '90', '60']);
+  const displayCaps = { maxHz: null, supportedHz: [] };
+  const perfTelemetry = {
+    active: false,
+    fps: 0,
+    targetHz: 0,
+    drsScale: 1,
+    quality: null,
+    thermalStatus: 0,
+  };
+  let lastTelemetryPaintAt = -Infinity;
+  let lastFpsText = '0';
+  let lastFpsUnit = ' FPS';
+  let lastFpsMeta = '';
+  let lastFpsMetaHidden = true;
+  let lastFpsTone = 'ok';
+  let lastFpsTitle = '';
+
+  // HUD hot-loop dirty-checking caches to avoid redundant 165 Hz style/DOM mutations.
+  let lastHudDead = null;
+  let lastBoardHidden = null;
+  let lastRespawnHidden = null;
+  let lastRespawnText = null;
+  let lastCrossGap = null;
+  let lastHpVal = null;
+  let lastHealthLow = null;
+  let lastHealthPct = null;
+  let lastCrouched = null;
+  let lastWeaponKey = '';
+  let lastAmmo = null;
+  let lastReserve = null;
+  let lastAmmoLow = null;
+  let lastWeaponStateKey = '';
+  let lastClockSec = null;
+  let lastClockEnding = null;
+  let lastKills = null;
+  let lastDeaths = null;
 
   function setText(node, value) {
     if (!node) return;
     const text = String(value ?? '');
     if (node.textContent !== text) node.textContent = text;
+  }
+
+  function syncTouchCopy() {
+    setText(named('start-hint'), legacyLan ? '' : t(touchModeEnabled ? 'solo.startHintTouch' : 'solo.startHint'));
+    setText(named('ready-title'), t(touchModeEnabled ? 'ready.titleTouch' : 'ready.title'));
+    if (current === 'pause') renderPausePanel();
+  }
+
+  function setTouchMode(enabled) {
+    touchModeEnabled = Boolean(enabled);
+    const flag = touchModeEnabled ? '1' : '0';
+    root.dataset.touchMode = flag;
+    shell.dataset.touchMode = flag;
+    hud.classList.toggle('is-touch-mode', touchModeEnabled);
+    menu.classList.toggle('is-touch-mode', touchModeEnabled);
+    syncTouchCopy();
   }
 
   function moveKeysLabel() {
@@ -946,6 +1224,8 @@ export function createUI(root, {
     }
     syncCopyLabels();
     named('desktop-f11-hint').hidden = !caps.hasDesktop;
+    const androidBackHint = named('android-back-hint');
+    if (androidBackHint) androidBackHint.hidden = !isAndroidApp();
     setText(named('binding-fixed'), t('bind.fixed', {
       rmb: t('bind.rightClick'),
       esc: isMultiplayerLive() ? t('hud.matchMenu') : t('hud.pause'),
@@ -1480,7 +1760,9 @@ export function createUI(root, {
       : esc(t('pause.badgePaused'));
     const curInfo = localizedDistrict(currentDistrict);
     setText(named('pause-map-label'), curInfo.name);
-    setText(named('pause-desc'), liveMp ? t('pause.descLive') : t('pause.descPaused'));
+    setText(named('pause-desc'), liveMp
+      ? t(touchModeEnabled ? 'pause.descLiveTouch' : 'pause.descLive')
+      : t(touchModeEnabled ? 'pause.descPausedTouch' : 'pause.descPaused'));
 
     const copyBtn = test('pause-copy-invite');
     copyBtn.hidden = !isHost;
@@ -1703,6 +1985,45 @@ export function createUI(root, {
     const next = Boolean(open);
     settingsDrawer.dataset.open = String(next);
     settingsDrawer.setAttribute('aria-hidden', String(!next));
+    if (next) paintGyroVisualizerFrame();
+  }
+
+  function isSettingsOpen() {
+    return settingsDrawer.dataset.open === 'true';
+  }
+
+  function closeActiveModal() {
+    if (confirmDialog.open) {
+      pendingConfirm = null;
+      confirmDialog.close();
+      return true;
+    }
+    if (webLanDialog.open) {
+      webLanDialog.close();
+      return true;
+    }
+    if (hudStudioDialog?.open) {
+      hudStudioDialog.close();
+      return true;
+    }
+    if (updatesDialog.open) {
+      updatesDialog.close();
+      return true;
+    }
+    if (bindingDialog.open) {
+      if (editing) stopBinding();
+      else bindingDialog.close();
+      return true;
+    }
+    if (backpackDialog.open) {
+      requestCloseBackpack();
+      return true;
+    }
+    if (isSettingsOpen()) {
+      openSettings(false);
+      return true;
+    }
+    return false;
   }
 
   // --- Novice Front-60s FTUE ---
@@ -2036,10 +2357,14 @@ export function createUI(root, {
     });
   }
 
-  document.addEventListener('mousemove', (event) => {
+  function addScopeSway(dx = 0, dy = 0) {
     if (!scopeActive) return;
-    scopeSwayX = clamp(scopeSwayX + (event.movementX || 0) * 0.012, -1, 1);
-    scopeSwayY = clamp(scopeSwayY + (event.movementY || 0) * 0.012, -1, 1);
+    if (Number.isFinite(dx)) scopeSwayX = clamp(scopeSwayX + dx * 0.012, -1, 1);
+    if (Number.isFinite(dy)) scopeSwayY = clamp(scopeSwayY + dy * 0.012, -1, 1);
+  }
+
+  document.addEventListener('mousemove', (event) => {
+    addScopeSway(event.movementX || 0, event.movementY || 0);
   }, { passive: true });
 
   function setDistrict(id) {
@@ -2078,29 +2403,83 @@ export function createUI(root, {
     settings.quality = quality.value;
     saveSettings(settings);
     onQuality?.(settings.quality);
+    onSettingsChange?.(settings);
   });
   const frameRate = test('frame-rate');
-  frameRate.value = settings.frameRate;
+  function syncFrameRateOptions() {
+    if (!frameRate) return;
+    const supported = displayCaps.supportedHz;
+    const rawMax = displayCaps.maxHz ?? (supported.length ? Math.max(...supported) : null);
+    const effectiveMax = Number.isFinite(rawMax) && rawMax > 0 ? Math.round(rawMax) : null;
+    const fullOpt = frameRate.querySelector('[value="full"]');
+    if (fullOpt) {
+      fullOpt.textContent = effectiveMax
+        ? t('settings.fps.fullHz', { hz: Math.min(165, effectiveMax) })
+        : t('settings.fps.full');
+    }
+    for (const val of FRAME_RATE_NUMERIC_OPTIONS) {
+      const opt = frameRate.querySelector(`[value="${val}"]`);
+      if (!opt) continue;
+      const hz = Number(val);
+      const baseLabel = t(`settings.fps.${val}`);
+      const unsupported = effectiveMax !== null && hz > effectiveMax + 1;
+      if (unsupported) {
+        const isCurrent = settings.frameRate === val;
+        opt.hidden = !isCurrent;
+        opt.disabled = !isCurrent;
+        opt.textContent = isCurrent
+          ? `${baseLabel}${t('settings.fps.unsupportedTag', { maxHz: effectiveMax })}`
+          : baseLabel;
+      } else {
+        opt.hidden = false;
+        opt.disabled = false;
+        opt.textContent = baseLabel;
+      }
+    }
+    const halfOpt = frameRate.querySelector('[value="half"]');
+    if (halfOpt) halfOpt.textContent = t('settings.fps.half');
+    if ([...frameRate.options].some((o) => o.value === settings.frameRate)) {
+      frameRate.value = settings.frameRate;
+    } else {
+      frameRate.value = 'full';
+    }
+  }
+  function setDisplayCapabilities({ maxHz, supportedHz } = {}) {
+    const cleanSupported = Array.isArray(supportedHz)
+      ? supportedHz.map(Number).filter((hz) => Number.isFinite(hz) && hz >= 30 && hz <= 360).sort((a, b) => a - b)
+      : [];
+    const cleanMax = Number.isFinite(Number(maxHz)) && Number(maxHz) >= 30
+      ? Number(maxHz)
+      : (cleanSupported.length ? cleanSupported[cleanSupported.length - 1] : null);
+    displayCaps.supportedHz = cleanSupported;
+    displayCaps.maxHz = cleanMax;
+    syncFrameRateOptions();
+  }
+  syncFrameRateOptions();
   frameRate.addEventListener('change', () => {
     settings.frameRate = frameRate.value;
     saveSettings(settings);
+    syncFrameRateOptions();
+    onSettingsChange?.(settings);
   });
   const killFx = test('kill-fx');
   killFx.value = settings.killFxQuality;
   killFx.addEventListener('change', () => {
     settings.killFxQuality = killFx.value;
     saveSettings(settings);
+    onSettingsChange?.(settings);
   });
   const autoRezoom = test('auto-rezoom');
   autoRezoom.value = settings.autoRezoom ? 'on' : 'off';
   autoRezoom.addEventListener('change', () => {
     settings.autoRezoom = autoRezoom.value === 'on';
     saveSettings(settings);
+    onSettingsChange?.(settings);
   });
   const autoOption = quality.querySelector('option[value="auto"]');
   function setAutoQuality(pick) {
     lastAutoQuality = pick ?? null;
-    const nameKey = { ultra: 'settings.q.ultra', high: 'settings.q.high', balanced: 'settings.q.balanced', fast: 'settings.q.fast' }[pick];
+    const nameKey = QUALITY_LABEL_KEY[pick];
     autoOption.textContent = nameKey ? t('settings.q.autoPick', { name: t(nameKey) }) : t('settings.q.auto');
   }
   const crosshairStyle = test('crosshair-style');
@@ -2111,28 +2490,788 @@ export function createUI(root, {
     cross.dataset.shape = crosshairStyle.value;
     try { localStorage.setItem(crosshairStyleKey, crosshairStyle.value); } catch {}
   });
-  for (const [key, handler, format] of [
-    ['volume', onVolume, (x) => `${Math.round(x * 100)}%`],
-    ['sensitivity', onSensitivity, (x) => x.toFixed(2)],
+  for (const [testId, settingKey, handler, format] of [
+    ['volume', 'volume', onVolume, (x) => `${Math.round(x * 100)}%`],
+    ['sensitivity', 'sensitivity', onSensitivity, (x) => x.toFixed(2)],
+    ['gyro-sensitivity', 'gyroSensitivity', null, (x) => x.toFixed(2)],
+    ['touch-sensitivity', 'touchSensitivity', null, (x) => x.toFixed(2)],
   ]) {
-    const slider = test(key);
-    const output = slider.closest('label').querySelector('output');
+    const slider = test(testId);
+    if (!slider) continue;
+    const output = slider.closest('label')?.querySelector('output');
     const paint = () => {
       const x = Number(slider.value);
       slider.style.setProperty('--eq-range', `${100 * (x - slider.min) / (slider.max - slider.min)}%`);
-      output.value = format(x);
+      if (output) output.value = format(x);
       return x;
     };
-    slider.value = settings[key];
-    settings[key] = paint();
+    slider.value = settings[settingKey];
+    settings[settingKey] = paint();
     slider.addEventListener('input', () => {
-      settings[key] = paint();
+      settings[settingKey] = paint();
       saveSettings(settings);
-      handler?.(settings[key]);
+      handler?.(settings[settingKey]);
+      onSettingsChange?.(settings);
     });
   }
 
+  const gyroModeGroup = test('gyro-mode');
+  const gyroModeButtons = [...shell.querySelectorAll('[data-gyro-mode]')];
+  const gyroStatusEl = named('gyro-status');
+  const gyroCalBtn = find('[data-action="gyro-calibrate"]');
+
+  function paintGyroMode() {
+    for (const btn of gyroModeButtons) {
+      const active = btn.dataset.gyroMode === settings.gyroMode;
+      btn.setAttribute('aria-pressed', String(active));
+      btn.classList.toggle('is-active', active);
+    }
+  }
+
+  function renderGyroStatus() {
+    if (!gyroStatusEl && !gyroCalBtn) return;
+    const st = lastGyroStatus;
+    const mode = st.mode ?? settings.gyroMode;
+    const pct = Math.round(clamp(Number(st.progress) || 0, 0, 1) * 100);
+    if (gyroCalBtn) {
+      gyroCalBtn.disabled = Boolean(st.calibrating);
+      setText(gyroCalBtn, st.calibrating ? t('settings.gyroCalibrating', { percent: pct }) : t('settings.gyroCalibrate'));
+    }
+    if (!gyroStatusEl) return;
+    if (st.calibrating) {
+      gyroStatusEl.dataset.state = 'calibrating';
+      setText(gyroStatusEl, t('settings.gyroStatus.calibrating', { percent: pct }));
+      return;
+    }
+    if (mode === 'off') {
+      gyroStatusEl.dataset.state = 'off';
+      setText(gyroStatusEl, t('settings.gyroStatus.off'));
+      return;
+    }
+    if (st.available) {
+      const srcKey = st.source === 'native' ? 'settings.gyroStatus.native' : 'settings.gyroStatus.web';
+      const modeKey = mode === 'ads' ? 'settings.gyroMode.ads' : 'settings.gyroMode.always';
+      gyroStatusEl.dataset.state = st.source === 'native' ? 'native' : 'web';
+      setText(gyroStatusEl, `${t(srcKey)} · ${t(modeKey)}`);
+      return;
+    }
+    gyroStatusEl.dataset.state = 'unavailable';
+    setText(gyroStatusEl, t('settings.gyroStatus.unavailable'));
+  }
+
+  function setGyroStatus(status = {}) {
+    if (status && typeof status === 'object') {
+      lastGyroStatus = { ...lastGyroStatus, ...status };
+    }
+    renderGyroStatus();
+  }
+
+  paintGyroMode();
+  renderGyroStatus();
+  for (const btn of gyroModeButtons) {
+    btn.addEventListener('click', () => {
+      const next = btn.dataset.gyroMode;
+      if (!['off', 'ads', 'always'].includes(next) || next === settings.gyroMode) return;
+      settings.gyroMode = next;
+      lastGyroStatus.mode = next;
+      saveSettings(settings);
+      paintGyroMode();
+      renderGyroStatus();
+      onSettingsChange?.(settings);
+    });
+  }
+  gyroCalBtn?.addEventListener('click', () => {
+    onGyroCalibrate?.();
+  });
+
+  for (const [testId, settingKey] of [
+    ['dynamic-resolution', 'dynamicResolution'],
+    ['gyro-invert-y', 'gyroInvertY'],
+    ['gyro-breath-focus', 'gyroBreathFocus'],
+    ['kinetic-gestures', 'kineticGestures'],
+    ['gyro-peek-lean', 'gyroPeekLean'],
+    ['crouch-toggle', 'crouchToggle'],
+    ['ads-toggle', 'adsToggle'],
+    ['fire-drag-aim', 'fireDragAim'],
+    ['floating-stick', 'floatingStick'],
+    ['tactical-slide', 'tacticalSlide'],
+    ['sniper-release-fire', 'sniperReleaseFire'],
+    ['acoustic-compass', 'acousticCompass'],
+    ['haptics', 'haptics'],
+  ]) {
+    const input = test(testId);
+    if (!input) continue;
+    input.checked = Boolean(settings[settingKey]);
+    input.addEventListener('change', () => {
+      settings[settingKey] = Boolean(input.checked);
+      saveSettings(settings);
+      onSettingsChange?.(settings);
+    });
+  }
+
+  const audioProfileSelect = test('audio-profile');
+  if (audioProfileSelect) {
+    audioProfileSelect.value = settings.audioProfile;
+    audioProfileSelect.addEventListener('change', () => {
+      const next = audioProfileSelect.value;
+      if (!['studio', 'speaker', 'earbuds'].includes(next)) return;
+      settings.audioProfile = next;
+      saveSettings(settings);
+      onSettingsChange?.(settings);
+    });
+  }
+
+  const hudPresetSelect = test('hud-preset');
+  if (hudPresetSelect) {
+    hudPresetSelect.value = settings.hudPreset;
+    hudPresetSelect.addEventListener('change', () => {
+      const next = hudPresetSelect.value;
+      if (!Object.hasOwn(HUD_LAYOUT_PRESETS, next)) return;
+      settings.hudPreset = next;
+      saveSettings(settings);
+      activeHudLayout = saveHudLayout(HUD_LAYOUT_PRESETS[next]);
+      onHudLayoutChange?.(activeHudLayout);
+      onSettingsChange?.(settings);
+    });
+  }
+
+  // --- #8 Live Gyro Aim Visualizer (runs ONLY while Settings drawer is open!) ---
+  const GYRO_VIS_TRAIL = 24;
+  const gyroTrailX = new Float32Array(GYRO_VIS_TRAIL);
+  const gyroTrailY = new Float32Array(GYRO_VIS_TRAIL);
+  let gyroTrailHead = 0;
+  let gyroTrailCount = 0;
+  let lastGyroVisSample = {
+    yawRate: 0,
+    pitchRate: 0,
+    rollRate: 0,
+    breathFocus: 0,
+    bias: null,
+    calibrating: false,
+    sensitivity: settings.gyroSensitivity,
+  };
+  let lastGyroReadoutText = '';
+  let lastGyroReadoutAt = -Infinity;
+
+  function paintGyroVisualizerFrame() {
+    if (!gyroCanvas || !gyroCanvasCtx) return;
+    const ctx = gyroCanvasCtx;
+    const w = gyroCanvas.width || 280;
+    const h = gyroCanvas.height || 92;
+    const cx = w * 0.5;
+    const cy = h * 0.44;
+    const radius = Math.min(w * 0.34, h * 0.36);
+    const s = lastGyroVisSample;
+    const sens = Number.isFinite(s.sensitivity) ? clamp(s.sensitivity, 0.2, 3.0) : settings.gyroSensitivity;
+    const scale = radius / Math.max(0.6, 2.2 / Math.sqrt(sens));
+
+    ctx.clearRect(0, 0, w, h);
+    ctx.fillStyle = '#070e17';
+    ctx.fillRect(0, 0, w, h);
+
+    // Reference crosshairs & outer scope ring
+    ctx.strokeStyle = 'rgba(255, 244, 228, 0.14)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(cx - radius - 14, cy);
+    ctx.lineTo(cx + radius + 14, cy);
+    ctx.moveTo(cx, cy - radius - 4);
+    ctx.lineTo(cx, cy + radius + 4);
+    ctx.stroke();
+
+    ctx.beginPath();
+    ctx.arc(cx, cy, radius, 0, Math.PI * 2);
+    ctx.stroke();
+
+    // Inner deadzone circle (emerald dashed)
+    const dzRadius = Math.max(5, radius * 0.22);
+    ctx.save();
+    ctx.setLineDash([3, 3]);
+    ctx.strokeStyle = 'rgba(110, 240, 189, 0.52)';
+    ctx.beginPath();
+    ctx.arc(cx, cy, dzRadius, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.restore();
+
+    // Breath-hold stabilization halo
+    const breath = clamp(Number(s.breathFocus) || 0, 0, 1);
+    if (breath > 0.02) {
+      ctx.strokeStyle = `rgba(100, 243, 237, ${(0.28 + breath * 0.58).toFixed(2)})`;
+      ctx.lineWidth = 2.2;
+      ctx.beginPath();
+      ctx.arc(cx, cy, dzRadius + (radius - dzRadius) * (1 - breath * 0.65), 0, Math.PI * 2);
+      ctx.stroke();
+    }
+
+    // Recent motion trail
+    if (gyroTrailCount > 1) {
+      ctx.strokeStyle = 'rgba(244, 184, 114, 0.45)';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      for (let i = 0; i < gyroTrailCount; i += 1) {
+        const idx = (gyroTrailHead - gyroTrailCount + i + GYRO_VIS_TRAIL) % GYRO_VIS_TRAIL;
+        const px = cx + clamp(-gyroTrailX[idx] * scale, -radius, radius);
+        const py = cy + clamp(-gyroTrailY[idx] * scale, -radius, radius);
+        if (i === 0) ctx.moveTo(px, py);
+        else ctx.lineTo(px, py);
+      }
+      ctx.stroke();
+    }
+
+    // Live reticle dot
+    const dotX = cx + clamp(-(Number(s.yawRate) || 0) * scale, -radius, radius);
+    const dotY = cy + clamp(-(Number(s.pitchRate) || 0) * scale, -radius, radius);
+    ctx.fillStyle = s.calibrating ? '#fbbf24' : breath > 0.2 ? '#64f3ed' : '#ffbf7a';
+    ctx.beginPath();
+    ctx.arc(dotX, dotY, 4.2, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Bottom horizontal roll tilt bar (informational gauge for peek-lean / wrist-flick)
+    const barW = Math.min(w - 28, 176);
+    const barX = cx - barW * 0.5;
+    const barY = h - 11;
+    ctx.fillStyle = 'rgba(255, 244, 228, 0.14)';
+    ctx.fillRect(barX, barY, barW, 4);
+    const rollNorm = clamp((Number(s.rollRate) || 0) / 4.0, -1, 1);
+    const fillW = Math.abs(rollNorm) * (barW * 0.5);
+    ctx.fillStyle = Math.abs(rollNorm) >= 0.78 ? '#ff7778' : '#64f3ed';
+    ctx.fillRect(rollNorm >= 0 ? cx : cx - fillW, barY, fillW, 4);
+    ctx.fillStyle = 'rgba(255, 244, 228, 0.55)';
+    ctx.fillRect(cx - 0.5, barY - 2, 1, 8);
+  }
+
+  function updateGyroVisualizer(sample = {}) {
+    if (!isSettingsOpen() || !gyroCanvas || !gyroCanvasCtx) return;
+    if (!sample || typeof sample !== 'object') return;
+    const yawRate = Number.isFinite(sample.yawRate) ? sample.yawRate : 0;
+    const pitchRate = Number.isFinite(sample.pitchRate) ? sample.pitchRate : 0;
+    const rollRate = Number.isFinite(sample.rollRate) ? sample.rollRate : 0;
+    const breathFocus = Number.isFinite(sample.breathFocus) ? clamp(sample.breathFocus, 0, 1) : 0;
+    lastGyroVisSample = {
+      yawRate,
+      pitchRate,
+      rollRate,
+      breathFocus,
+      bias: sample.bias && typeof sample.bias === 'object' ? sample.bias : lastGyroVisSample.bias,
+      calibrating: Boolean(sample.calibrating),
+      sensitivity: Number.isFinite(sample.sensitivity) ? sample.sensitivity : settings.gyroSensitivity,
+    };
+    gyroTrailX[gyroTrailHead] = yawRate;
+    gyroTrailY[gyroTrailHead] = pitchRate;
+    gyroTrailHead = (gyroTrailHead + 1) % GYRO_VIS_TRAIL;
+    if (gyroTrailCount < GYRO_VIS_TRAIL) gyroTrailCount += 1;
+
+    paintGyroVisualizerFrame();
+
+    const now = performance.now();
+    if (gyroVisReadout && now - lastGyroReadoutAt >= 100) {
+      lastGyroReadoutAt = now;
+      let nextText;
+      if (breathFocus > 0.05) {
+        nextText = t('settings.gyroVisualizerBreath', { pct: Math.round(breathFocus * 100) });
+      } else if (lastGyroVisSample.bias) {
+        const bx = Number(lastGyroVisSample.bias.x ?? lastGyroVisSample.bias.yaw ?? 0).toFixed(3);
+        const by = Number(lastGyroVisSample.bias.y ?? lastGyroVisSample.bias.pitch ?? 0).toFixed(3);
+        nextText = t('settings.gyroVisualizerBias', { bx, by });
+      } else {
+        nextText = `${yawRate.toFixed(2)} / ${pitchRate.toFixed(2)} rad/s`;
+      }
+      if (nextText !== lastGyroReadoutText) {
+        lastGyroReadoutText = nextText;
+        setText(gyroVisReadout, nextText);
+      }
+    }
+  }
+
+  // --- #7 Interactive HUD Layout Studio ---
+  const HUD_STAGE_BASE = Object.freeze({
+    stick: { x: 13, y: 69 },
+    fire: { x: 84, y: 71 },
+    aim: { x: 69, y: 72 },
+    heavy: { x: 69, y: 56 },
+    reload: { x: 69, y: 40 },
+    crouch: { x: 79, y: 40 },
+    jump: { x: 89, y: 40 },
+    weapons: { x: 50, y: 88 },
+    pause: { x: 89, y: 12 },
+  });
+  const studioPresetBtns = [...hudStudioDialog.querySelectorAll('[data-studio-preset]')];
+  const studioTokenEls = [...hudStudioDialog.querySelectorAll('[data-studio-ctrl]')];
+  const studioStageEl = named('hud-studio-stage');
+  const studioSelectedEl = named('hud-studio-selected');
+  const studioScaleInput = named('hud-scale-input');
+  const studioScaleVal = named('hud-scale-val');
+  const studioOpacityInput = named('hud-opacity-input');
+  const studioOpacityVal = named('hud-opacity-val');
+  const studioCodeInput = named('hud-layout-code');
+  const studioStatusEl = named('hud-studio-status');
+  let draftHudLayout = sanitizeHudLayout(activeHudLayout);
+  let selectedHudCtrl = 'fire';
+  let studioDrag = null;
+
+  function setStudioStatus(text, isError = false) {
+    if (!studioStatusEl) return;
+    setText(studioStatusEl, text);
+    studioStatusEl.classList.toggle('is-error', Boolean(isError));
+  }
+
+  function paintHudStudio() {
+    if (!hudStudioDialog) return;
+    for (const btn of studioPresetBtns) {
+      const active = btn.dataset.studioPreset === draftHudLayout.preset;
+      btn.setAttribute('aria-pressed', String(active));
+      btn.classList.toggle('is-active', active);
+    }
+    for (const token of studioTokenEls) {
+      const id = token.dataset.studioCtrl;
+      const base = HUD_STAGE_BASE[id] ?? { x: 50, y: 50 };
+      const c = draftHudLayout.controls[id] ?? { dx: 0, dy: 0, scale: 1, opacity: 1 };
+      const leftPct = clamp(base.x + c.dx * 100, 6, 94);
+      const topPct = clamp(base.y + c.dy * 100, 9, 91);
+      token.style.left = `${leftPct.toFixed(2)}%`;
+      token.style.top = `${topPct.toFixed(2)}%`;
+      token.style.setProperty('--eq-token-scale', c.scale.toFixed(3));
+      token.style.opacity = c.opacity.toFixed(3);
+      const sel = id === selectedHudCtrl;
+      token.classList.toggle('is-selected', sel);
+      token.setAttribute('aria-pressed', String(sel));
+    }
+    const selCtrl = draftHudLayout.controls[selectedHudCtrl] ?? { dx: 0, dy: 0, scale: 1, opacity: 1 };
+    setText(studioSelectedEl, t('hudStudio.selected', { name: t(`hudStudio.ctrl.${selectedHudCtrl}`) }));
+    if (studioScaleInput) {
+      studioScaleInput.value = selCtrl.scale.toFixed(2);
+      studioScaleInput.style.setProperty('--eq-range', `${((selCtrl.scale - 0.8) / 0.6) * 100}%`);
+    }
+    if (studioScaleVal) studioScaleVal.value = `${Math.round(selCtrl.scale * 100)}%`;
+    if (studioOpacityInput) {
+      studioOpacityInput.value = selCtrl.opacity.toFixed(2);
+      studioOpacityInput.style.setProperty('--eq-range', `${((selCtrl.opacity - 0.35) / 0.65) * 100}%`);
+    }
+    if (studioOpacityVal) studioOpacityVal.value = `${Math.round(selCtrl.opacity * 100)}%`;
+    if (studioCodeInput && document.activeElement !== studioCodeInput) {
+      studioCodeInput.value = encodeHudLayoutCode(draftHudLayout);
+    }
+  }
+
+  function setHudLayout(layout) {
+    activeHudLayout = sanitizeHudLayout(layout);
+    draftHudLayout = sanitizeHudLayout(activeHudLayout);
+    if (settings.hudPreset !== activeHudLayout.preset) {
+      settings.hudPreset = activeHudLayout.preset;
+      if (hudPresetSelect) hudPresetSelect.value = settings.hudPreset;
+    }
+    if (hudStudioDialog?.open) paintHudStudio();
+  }
+
+  function openHudStudio(layout) {
+    openSettings(false);
+    draftHudLayout = sanitizeHudLayout(layout ?? activeHudLayout);
+    setStudioStatus('');
+    paintHudStudio();
+    if (!hudStudioDialog.open) hudStudioDialog.showModal();
+  }
+
+  named('open-hud-studio')?.addEventListener('click', () => openHudStudio());
+  named('hud-studio-close')?.addEventListener('click', () => hudStudioDialog.close());
+
+  for (const btn of studioPresetBtns) {
+    btn.addEventListener('click', () => {
+      const preset = btn.dataset.studioPreset;
+      if (!Object.hasOwn(HUD_LAYOUT_PRESETS, preset)) return;
+      draftHudLayout = sanitizeHudLayout(HUD_LAYOUT_PRESETS[preset]);
+      setStudioStatus('');
+      paintHudStudio();
+    });
+  }
+
+  for (const token of studioTokenEls) {
+    token.addEventListener('pointerdown', (e) => {
+      if (e.pointerType === 'mouse' && e.button !== 0) return;
+      e.preventDefault();
+      const id = token.dataset.studioCtrl;
+      selectedHudCtrl = id;
+      const rect = studioStageEl?.getBoundingClientRect();
+      if (rect && rect.width > 1 && rect.height > 1) {
+        const cur = draftHudLayout.controls[id];
+        studioDrag = {
+          id,
+          pointerId: e.pointerId,
+          startX: e.clientX,
+          startY: e.clientY,
+          origDx: cur.dx,
+          origDy: cur.dy,
+          stageW: rect.width,
+          stageH: rect.height,
+        };
+        try { token.setPointerCapture?.(e.pointerId); } catch { /* ignore */ }
+      }
+      paintHudStudio();
+    });
+    token.addEventListener('pointermove', (e) => {
+      if (!studioDrag || e.pointerId !== studioDrag.pointerId) return;
+      e.preventDefault();
+      const ddx = (e.clientX - studioDrag.startX) / studioDrag.stageW;
+      const ddy = (e.clientY - studioDrag.startY) / studioDrag.stageH;
+      const base = HUD_STAGE_BASE[studioDrag.id] ?? { x: 50, y: 50 };
+      const minDx = Math.max(-0.75, (6 - base.x) / 100);
+      const maxDx = Math.min(0.75, (94 - base.x) / 100);
+      const minDy = Math.max(-0.75, (9 - base.y) / 100);
+      const maxDy = Math.min(0.75, (91 - base.y) / 100);
+      draftHudLayout.controls[studioDrag.id].dx = clamp(studioDrag.origDx + ddx, minDx, maxDx);
+      draftHudLayout.controls[studioDrag.id].dy = clamp(studioDrag.origDy + ddy, minDy, maxDy);
+      paintHudStudio();
+    });
+    const endStudioDrag = (e) => {
+      if (!studioDrag || e.pointerId !== studioDrag.pointerId) return;
+      studioDrag = null;
+      try {
+        if (token.hasPointerCapture?.(e.pointerId)) token.releasePointerCapture(e.pointerId);
+      } catch { /* ignore */ }
+    };
+    token.addEventListener('pointerup', endStudioDrag);
+    token.addEventListener('pointercancel', endStudioDrag);
+  }
+
+  studioScaleInput?.addEventListener('input', () => {
+    const val = clamp(Number(studioScaleInput.value) || 1, 0.8, 1.4);
+    draftHudLayout.controls[selectedHudCtrl].scale = val;
+    paintHudStudio();
+  });
+  studioOpacityInput?.addEventListener('input', () => {
+    const val = clamp(Number(studioOpacityInput.value) || 1, 0.35, 1.0);
+    draftHudLayout.controls[selectedHudCtrl].opacity = val;
+    paintHudStudio();
+  });
+
+  named('hud-code-copy')?.addEventListener('click', () => {
+    const code = encodeHudLayoutCode(draftHudLayout);
+    if (studioCodeInput) studioCodeInput.value = code;
+    navigator.clipboard?.writeText?.(code).catch(() => {});
+    setStudioStatus(t('hudStudio.copiedCode'), false);
+  });
+
+  named('hud-code-import')?.addEventListener('click', () => {
+    const rawCode = String(studioCodeInput?.value ?? '').trim();
+    const decoded = decodeHudLayoutCode(rawCode);
+    if (!decoded) {
+      setStudioStatus(t('hudStudio.importInvalid'), true);
+      return;
+    }
+    draftHudLayout = sanitizeHudLayout(decoded);
+    paintHudStudio();
+    setStudioStatus(t('hudStudio.importSuccess'), false);
+  });
+
+  named('hud-studio-reset')?.addEventListener('click', () => {
+    const preset = Object.hasOwn(HUD_LAYOUT_PRESETS, draftHudLayout.preset) ? draftHudLayout.preset : '2-finger';
+    draftHudLayout = sanitizeHudLayout(HUD_LAYOUT_PRESETS[preset]);
+    setStudioStatus('');
+    paintHudStudio();
+  });
+
+  named('hud-studio-apply')?.addEventListener('click', () => {
+    activeHudLayout = saveHudLayout(draftHudLayout);
+    settings.hudPreset = activeHudLayout.preset;
+    if (hudPresetSelect) hudPresetSelect.value = settings.hudPreset;
+    saveSettings(settings);
+    onHudLayoutChange?.(activeHudLayout);
+    onSettingsChange?.(settings);
+    hudStudioDialog.close();
+  });
+
+  // --- #3 360° Acoustic Combat Compass (dirty-checked pooled 6-arc SVG) ---
+  let lastCompassVisible = false;
+  const lastCompassArcKeys = new Array(compassArcEls.length).fill('');
+
+  function updateAcousticCompass(arcs, enabled = true) {
+    if (!acousticCompassEl) return;
+    const validList = enabled && Array.isArray(arcs) ? arcs : null;
+    const count = validList ? Math.min(validList.length, compassArcEls.length) : 0;
+    const shouldShow = count > 0;
+    if (shouldShow !== lastCompassVisible) {
+      lastCompassVisible = shouldShow;
+      acousticCompassEl.hidden = !shouldShow;
+    }
+    if (!shouldShow) return;
+
+    const R = 82;
+    for (let i = 0; i < compassArcEls.length; i += 1) {
+      const pathEl = compassArcEls[i];
+      if (i >= count) {
+        if (lastCompassArcKeys[i] !== 'off') {
+          lastCompassArcKeys[i] = 'off';
+          pathEl.hidden = true;
+        }
+        continue;
+      }
+      const arc = validList[i];
+      if (!arc || !Number.isFinite(arc.bearingRad)) {
+        if (lastCompassArcKeys[i] !== 'off') {
+          lastCompassArcKeys[i] = 'off';
+          pathEl.hidden = true;
+        }
+        continue;
+      }
+      const kind = arc.kind === 'gunshot' || arc.kind === 'reload' ? arc.kind : 'footstep';
+      const qBearing = Math.round(arc.bearingRad * 50) / 50;
+      const qHalfSpan = Math.round(clamp((Number(arc.width) || 0.44) * 0.5, 0.12, 0.6) * 50) / 50;
+      const qOpacity = Math.round(clamp(Number(arc.opacity) || 0, 0.06, 0.78) * 50) / 50;
+      const arcKey = `${kind}|${qBearing}|${qHalfSpan}|${qOpacity}`;
+      if (arcKey === lastCompassArcKeys[i]) continue;
+      lastCompassArcKeys[i] = arcKey;
+
+      const a0 = qBearing - qHalfSpan;
+      const a1 = qBearing + qHalfSpan;
+      const x0 = R * Math.sin(a0);
+      const y0 = -R * Math.cos(a0);
+      const x1 = R * Math.sin(a1);
+      const y1 = -R * Math.cos(a1);
+      pathEl.setAttribute('d', `M ${x0.toFixed(1)} ${y0.toFixed(1)} A ${R} ${R} 0 0 1 ${x1.toFixed(1)} ${y1.toFixed(1)}`);
+      pathEl.dataset.kind = kind;
+      pathEl.style.opacity = String(qOpacity);
+      pathEl.hidden = false;
+    }
+  }
+
+  // --- #6 Diegetic Barrel-Heat / Tap-Beat & Breath-Focus HUD Hooks (zero-flash, dirty-checked) ---
+  let lastDynHeat = -1;
+  let lastDynBreath = -1;
+  let lastDynTapReady = null;
+  let lastDynSliding = null;
+  let lastDynPeek = 'none';
+  let lastDynStreakTier = 'none';
+
+  function updateCombatDynamics(dyn = {}) {
+    if (!dyn || typeof dyn !== 'object') return;
+    if (dyn.heat !== undefined) {
+      const qHeat = Math.round(clamp(Number(dyn.heat) || 0, 0, 1) * 40) / 40;
+      if (qHeat !== lastDynHeat) {
+        lastDynHeat = qHeat;
+        cross.style.setProperty('--eq-barrel-heat', String(qHeat));
+      }
+    }
+    if (dyn.breathFocus !== undefined) {
+      const qBreath = Math.round(clamp(Number(dyn.breathFocus) || 0, 0, 1) * 40) / 40;
+      if (qBreath !== lastDynBreath) {
+        lastDynBreath = qBreath;
+        cross.style.setProperty('--eq-breath-focus', String(qBreath));
+        cross.classList.toggle('is-breath-focused', qBreath > 0.15);
+      }
+    }
+    if (dyn.tapReady !== undefined) {
+      const ready = Boolean(dyn.tapReady);
+      if (ready !== lastDynTapReady) {
+        lastDynTapReady = ready;
+        cross.dataset.tapReady = ready ? 'true' : 'false';
+      }
+    }
+    if (dyn.sliding !== undefined) {
+      const isSlide = Boolean(dyn.sliding);
+      if (isSlide !== lastDynSliding) {
+        lastDynSliding = isSlide;
+        hud.classList.toggle('is-sliding', isSlide);
+      }
+    }
+    if (dyn.peekOffset !== undefined) {
+      const off = Number(dyn.peekOffset) || 0;
+      const nextPeek = off > 0.04 ? 'right' : off < -0.04 ? 'left' : 'none';
+      if (nextPeek !== lastDynPeek) {
+        lastDynPeek = nextPeek;
+        hud.dataset.peek = nextPeek;
+      }
+    }
+    if (dyn.streakTier !== undefined) {
+      const tier = typeof dyn.streakTier === 'string' && dyn.streakTier ? dyn.streakTier : 'none';
+      if (tier !== lastDynStreakTier) {
+        lastDynStreakTier = tier;
+        cross.dataset.streakTier = tier;
+      }
+    }
+  }
+
+  // --- #12a Tactical Ping Projected Badges (dirty-checked 3-slot pool) ---
+  let lastPingsVisible = false;
+  const lastPingKeys = new Array(tacticalPingEls.length).fill('');
+
+  function updateTacticalPings(projectedPings = []) {
+    if (!tacticalPingsEl) return;
+    const list = Array.isArray(projectedPings) ? projectedPings : [];
+    let visibleCount = 0;
+    for (let i = 0; i < tacticalPingEls.length; i += 1) {
+      const el = tacticalPingEls[i];
+      const item = list[i];
+      const ok = item && item.visible !== false && Number.isFinite(item.x) && Number.isFinite(item.y)
+        && (item.lifeRatio === undefined || item.lifeRatio > 0.01);
+      if (!ok) {
+        if (lastPingKeys[i] !== 'off') {
+          lastPingKeys[i] = 'off';
+          el.hidden = true;
+        }
+        continue;
+      }
+      visibleCount += 1;
+      const isNormalized = item.unit !== 'px' && item.x >= -0.2 && item.x <= 1.2 && item.y >= -0.2 && item.y <= 1.2;
+      const leftStr = isNormalized
+        ? `${clamp(item.x * 100, 4, 96).toFixed(1)}%`
+        : `${Math.round(item.x)}px`;
+      const topStr = isNormalized
+        ? `${clamp(item.y * 100, 6, 94).toFixed(1)}%`
+        : `${Math.round(item.y)}px`;
+      const dist = Number.isFinite(item.distance) ? `${Math.max(1, Math.round(item.distance))}m` : '';
+      const kind = item.kind === 'enemy' ? 'enemy' : 'spot';
+      const qOp = Math.round(clamp(Number(item.lifeRatio ?? 1), 0.15, 0.92) * 25) / 25;
+      const key = `${leftStr}|${topStr}|${dist}|${kind}|${qOp}`;
+      if (key === lastPingKeys[i]) continue;
+      lastPingKeys[i] = key;
+      el.style.left = leftStr;
+      el.style.top = topStr;
+      el.style.opacity = String(qOp);
+      el.dataset.kind = kind;
+      setText(el.querySelector('.eq-ping-dist'), dist);
+      el.hidden = false;
+    }
+    const shouldShow = visibleCount > 0;
+    if (shouldShow !== lastPingsVisible) {
+      lastPingsVisible = shouldShow;
+      tacticalPingsEl.hidden = !shouldShow;
+    }
+  }
+
+  // --- #10 Match Performance Passport on Results Screen ---
+  let lastPerfPassport = null;
+  let lastPassportApplied = false;
+
+  function resolvePassportAdviceText(adviceKey) {
+    if (typeof adviceKey === 'string' && adviceKey.length > 0) {
+      const direct = t(adviceKey);
+      if (direct !== adviceKey) return direct;
+      if (/thermal.*severe/i.test(adviceKey)) return t('passport.advice.thermalSevere');
+      if (/thermal/i.test(adviceKey)) return t('passport.advice.thermalModerate');
+      if (/quality|lower/i.test(adviceKey)) return t('passport.advice.lowerQuality');
+      if (/drs|balance/i.test(adviceKey)) return t('passport.advice.enableDrsBalance');
+      if (/nodata|short/i.test(adviceKey)) return t('passport.advice.nodata');
+    }
+    return t('passport.advice.optimal');
+  }
+
+  function isActionablePassportAdvice(adviceKey) {
+    if (typeof adviceKey !== 'string' || !adviceKey) return false;
+    return !/(?:optimal|nodata)/i.test(adviceKey);
+  }
+
+  function renderPerfPassport() {
+    if (!perfPassportEl) return;
+    const s = lastPerfPassport;
+    if (!s || !Number.isFinite(s.frames) || s.frames <= 0) {
+      perfPassportEl.hidden = true;
+      return;
+    }
+    perfPassportEl.hidden = false;
+    const grade = ['S+', 'S', 'A', 'B', 'C'].includes(s.grade) ? s.grade : 'B';
+    const gradeEl = named('passport-grade');
+    if (gradeEl) {
+      gradeEl.dataset.grade = grade;
+      setText(gradeEl, grade);
+    }
+    setText(named('passport-advice'), resolvePassportAdviceText(s.adviceKey));
+    setText(named('pp-val-avg'), Number.isFinite(s.avgFps) ? `${Math.round(s.avgFps)} FPS` : '—');
+    setText(named('pp-val-low1'), Number.isFinite(s.low1Fps) ? `${Math.round(s.low1Fps)} FPS` : '—');
+    setText(named('pp-val-low01'), Number.isFinite(s.low01Fps) ? `${Math.round(s.low01Fps)} FPS` : '—');
+    setText(named('pp-val-p95'), Number.isFinite(s.p95Ms) ? `${Number(s.p95Ms).toFixed(1)} ms` : '—');
+    setText(named('pp-val-drs'), Number.isFinite(s.avgDrsPct) ? `${Math.round(s.avgDrsPct)}%` : '—');
+    setText(named('pp-val-hold'), Number.isFinite(s.hzHoldPct) ? `${Math.round(s.hzHoldPct)}%` : '—');
+    setText(named('pp-val-gyro'), Number.isFinite(s.gyroHz) && s.gyroHz > 0 ? `${Math.round(s.gyroHz)} Hz` : '—');
+    const thermalLvl = clamp(Math.floor(Number(s.peakThermal) || 0), 0, 3);
+    setText(named('pp-val-thermal'), t(`passport.thermal.${thermalLvl}`));
+
+    const applyBtn = named('passport-apply-btn');
+    if (applyBtn) {
+      const actionable = isActionablePassportAdvice(s.adviceKey);
+      applyBtn.hidden = !actionable;
+      applyBtn.disabled = lastPassportApplied;
+      setText(applyBtn, lastPassportApplied ? t('passport.appliedAdvice') : t('passport.applyAdvice'));
+    }
+  }
+
+  function setPerfPassport(summary) {
+    lastPassportApplied = false;
+    if (!summary || typeof summary !== 'object' || !Number.isFinite(summary.frames) || summary.frames <= 0) {
+      lastPerfPassport = null;
+      if (perfPassportEl) perfPassportEl.hidden = true;
+      return;
+    }
+    lastPerfPassport = { ...summary };
+    renderPerfPassport();
+  }
+
+  named('passport-apply-btn')?.addEventListener('click', () => {
+    if (!lastPerfPassport || lastPassportApplied) return;
+    lastPassportApplied = true;
+    renderPerfPassport();
+    onApplyPerfAdvice?.(lastPerfPassport.adviceKey, lastPerfPassport);
+  });
+
+  named('passport-copy-btn')?.addEventListener('click', () => {
+    const s = lastPerfPassport;
+    if (!s) return;
+    const summaryText = [
+      `EmberQuay Passport [${s.grade}]`,
+      `Avg ${Math.round(s.avgFps ?? 0)} FPS`,
+      `1% ${Math.round(s.low1Fps ?? 0)}`,
+      `0.1% ${Math.round(s.low01Fps ?? 0)}`,
+      `P95 ${Number(s.p95Ms ?? 0).toFixed(1)}ms`,
+      `DRS ${Math.round(s.avgDrsPct ?? 100)}%`,
+      `Hold ${Math.round(s.hzHoldPct ?? 0)}%`,
+      s.gyroHz > 0 ? `Gyro ${Math.round(s.gyroHz)}Hz` : null,
+    ].filter(Boolean).join(' · ');
+    navigator.clipboard?.writeText?.(summaryText).catch(() => {});
+    const copyBtn = named('passport-copy-btn');
+    if (copyBtn) {
+      setText(copyBtn, t('passport.copiedSummary'));
+      setTimeout(() => setText(copyBtn, t('passport.copySummary')), 1800);
+    }
+  });
+
+  // --- #12b Low-Battery 1-Tap Lite 60Hz Banner ---
+  let batteryState = { batteryPct: 100, charging: true };
+  let batteryDismissed = false;
+
+  function renderBatteryBanner() {
+    if (!batteryBanner) return;
+    const pct = batteryState.batteryPct;
+    const show = !batteryDismissed && Number.isFinite(pct) && pct >= 0 && pct <= 15 && !batteryState.charging;
+    batteryBanner.hidden = !show;
+    if (show) {
+      setText(named('battery-text'), t('hud.lowBattery', { pct: Math.round(pct) }));
+    }
+  }
+
+  function setBatteryState(info = {}) {
+    if (!info || typeof info !== 'object') return;
+    const rawPct = info.batteryPct !== undefined ? info.batteryPct : info.pct;
+    const pct = Number(rawPct);
+    if (!Number.isFinite(pct)) return;
+    const charging = Boolean(info.charging);
+    batteryState = { batteryPct: clamp(pct, 0, 100), charging };
+    if (charging || batteryState.batteryPct > 18) {
+      batteryDismissed = false;
+    }
+    renderBatteryBanner();
+  }
+
+  named('battery-saver-btn')?.addEventListener('click', () => {
+    batteryDismissed = true;
+    renderBatteryBanner();
+    onBatterySaver?.();
+  });
+
+  named('battery-dismiss')?.addEventListener('click', () => {
+    batteryDismissed = true;
+    renderBatteryBanner();
+  });
+
   function paintBindings() {
+    lastWeaponStateKey = '';
     for (const node of shell.querySelectorAll('[data-bindings]')) {
       const actions = node.dataset.bindings.split(' ');
       setText(node, actions.map((action) => keyLabel(settings.bindings[action])).join(' '));
@@ -2295,6 +3434,7 @@ export function createUI(root, {
     renderLanJoinBody();
   }
   function applyStyleChange(next) {
+    lastWeaponKey = '';
     Object.assign(styles, saveStyles(next));
     scopeOverlay.setStyle(styles.sniper);
     paintStyles();
@@ -2304,6 +3444,7 @@ export function createUI(root, {
     const loaded = loadStyles();
     const changed = Object.keys(loaded).some((k) => styles[k] !== loaded[k]);
     if (!changed) return false;
+    lastWeaponKey = '';
     Object.assign(styles, loaded);
     scopeOverlay.setStyle(styles.sniper);
     paintStyles();
@@ -2476,14 +3617,18 @@ export function createUI(root, {
 
   function syncQualityLabels() {
     setAutoQuality(lastAutoQuality);
+    const optUltra3k = quality.querySelector('[value="ultra3k"]');
     const optUltra = quality.querySelector('[value="ultra"]');
     const optHigh = quality.querySelector('[value="high"]');
     const optBalanced = quality.querySelector('[value="balanced"]');
     const optFast = quality.querySelector('[value="fast"]');
+    const optLite = quality.querySelector('[value="lite"]');
     const optStream = quality.querySelector('[value="stream"]');
+    if (optUltra3k) optUltra3k.textContent = t('settings.q.ultra3k');
     if (optUltra) optUltra.textContent = t('settings.q.ultra');
     if (optHigh) optHigh.textContent = t('settings.q.high');
     if (optBalanced) optBalanced.textContent = t('settings.q.balanced');
+    if (optLite) optLite.textContent = t('settings.q.lite');
     if (optStream) {
       optStream.textContent = t('guest.hostRender');
       if (optFast) optFast.textContent = t('guest.localRenderLowLat');
@@ -2492,6 +3637,86 @@ export function createUI(root, {
       if (optFast) optFast.textContent = t('settings.q.fast');
       setText(named('quality-label'), t('settings.quality'));
     }
+  }
+
+  function paintPerfTelemetry(force = false) {
+    const now = performance.now();
+    if (!force && now - lastTelemetryPaintAt < 450) return;
+    lastTelemetryPaintAt = now;
+
+    const fpsVal = Math.max(0, Math.round(Number.isFinite(perfTelemetry.fps) ? perfTelemetry.fps : 0));
+    const hzVal = Number.isFinite(perfTelemetry.targetHz) && perfTelemetry.targetHz > 0
+      ? Math.round(perfTelemetry.targetHz)
+      : 0;
+    const drsScale = Number.isFinite(perfTelemetry.drsScale) && perfTelemetry.drsScale > 0
+      ? clamp(perfTelemetry.drsScale, 0.1, 1.0)
+      : 1.0;
+    const drsPct = Math.round(drsScale * 100);
+    const qualityId = perfTelemetry.quality;
+    const tierCode = QUALITY_BADGE[qualityId] ?? '';
+    const thermal = Number.isFinite(perfTelemetry.thermalStatus) ? perfTelemetry.thermalStatus : 0;
+
+    const nextFpsText = String(fpsVal);
+    const nextUnitText = hzVal > 0 ? `/${hzVal}Hz` : ' FPS';
+    const metaParts = [];
+    if (drsPct > 0) metaParts.push(`${drsPct}%`);
+    if (tierCode) metaParts.push(tierCode);
+    const nextMetaText = metaParts.length ? ` · ${metaParts.join(' · ')}` : '';
+    const nextMetaHidden = !nextMetaText;
+
+    const refHz = hzVal > 0 ? hzVal : 60;
+    const ratio = fpsVal > 0 ? fpsVal / refHz : 1;
+    let nextTone = 'ok';
+    if (thermal >= 3 || (fpsVal > 0 && ratio < 0.72) || drsScale <= 0.65) {
+      nextTone = 'danger';
+    } else if (thermal >= 2 || (fpsVal > 0 && ratio < 0.90) || drsScale < 0.95) {
+      nextTone = 'warn';
+    }
+
+    const qualityLabel = QUALITY_LABEL_KEY[qualityId] ? t(QUALITY_LABEL_KEY[qualityId]) : (tierCode || '—');
+    const baseTip = t('hud.telemetryTooltip', {
+      fps: fpsVal,
+      targetHz: refHz,
+      drs: drsPct,
+      quality: qualityLabel,
+    });
+    const nextTitle = thermal >= 2 ? `${baseTip} · ${t('hud.telemetryThermal')}` : baseTip;
+
+    if (nextFpsText !== lastFpsText) {
+      lastFpsText = nextFpsText;
+      setText(fps, nextFpsText);
+    }
+    if (nextUnitText !== lastFpsUnit) {
+      lastFpsUnit = nextUnitText;
+      setText(fpsUnit, nextUnitText);
+    }
+    if (nextMetaText !== lastFpsMeta) {
+      lastFpsMeta = nextMetaText;
+      setText(fpsMeta, nextMetaText);
+    }
+    if (nextMetaHidden !== lastFpsMetaHidden) {
+      lastFpsMetaHidden = nextMetaHidden;
+      if (fpsMeta) fpsMeta.hidden = nextMetaHidden;
+    }
+    if (nextTone !== lastFpsTone) {
+      lastFpsTone = nextTone;
+      if (fpsPill) fpsPill.dataset.tone = nextTone;
+    }
+    if (nextTitle !== lastFpsTitle) {
+      lastFpsTitle = nextTitle;
+      if (fpsPill) fpsPill.title = nextTitle;
+    }
+  }
+
+  function setPerfTelemetry(data = {}, options = {}) {
+    if (!data || typeof data !== 'object') return;
+    perfTelemetry.active = true;
+    if (Number.isFinite(data.fps)) perfTelemetry.fps = data.fps;
+    if (Number.isFinite(data.targetHz) && data.targetHz > 0) perfTelemetry.targetHz = data.targetHz;
+    if (Number.isFinite(data.drsScale) && data.drsScale > 0) perfTelemetry.drsScale = data.drsScale;
+    if (typeof data.quality === 'string' && data.quality.length > 0) perfTelemetry.quality = data.quality;
+    if (Number.isFinite(data.thermalStatus)) perfTelemetry.thermalStatus = data.thermalStatus;
+    paintPerfTelemetry(Boolean(options?.force));
   }
 
   function setRoom(session) {
@@ -2534,7 +3759,8 @@ export function createUI(root, {
     }
     if (kind === 'ready_gate') {
       setText(named('ready-source'), details.source ?? t('ready.sourceSynced'));
-      setText(named('ready-sub'), details.message ?? t('ready.sub'));
+      setText(named('ready-title'), t(touchModeEnabled ? 'ready.titleTouch' : 'ready.title'));
+      setText(named('ready-sub'), details.message ?? t(touchModeEnabled ? 'ready.subTouch' : 'ready.sub'));
       test('ready-leave').hidden = !Boolean(roomSession && !roomSession.view?.host);
     }
     if (kind === 'error') {
@@ -2560,6 +3786,7 @@ export function createUI(root, {
       if (kind === 'ready_gate') onReady?.();
       if (updatesDialog.open) updatesDialog.close();
       if (bindingDialog.open) bindingDialog.close();
+      if (hudStudioDialog?.open) hudStudioDialog.close();
       openSettings(false);
       const play = matchScreen(kind);
       const leavingBackpack = prev === 'backpack' && kind === 'playing';
@@ -2569,6 +3796,7 @@ export function createUI(root, {
       for (const panel of panels) panel.hidden = panel.dataset.eqPanel !== kind;
       if (play) {
         board.hidden = true;
+        lastBoardHidden = true;
         radarTime = -Infinity;
         if (menu.contains(document.activeElement)) document.activeElement.blur();
         if (lastState) update(lastState);
@@ -2581,6 +3809,9 @@ export function createUI(root, {
         }
         hitPulse?.cancel();
         setCrosshair('hidden', 'neutral');
+        updateAcousticCompass([], false);
+        updateTacticalPings([]);
+        updateCombatDynamics({ heat: 0, breathFocus: 0, tapReady: true, sliding: false, peekOffset: 0, streakTier: 'none' });
         scopeSwayX = scopeSwayY = 0;
         lastScopeTick = null;
         menuScroll.scrollTop = 0;
@@ -2595,12 +3826,20 @@ export function createUI(root, {
     const inBackpack = backpackDialog.open || current === 'backpack';
     const showBoard = Boolean(state.scores && !inBackpack);
     const sniper = state.weapon === 'sniper';
-    const scoped = Boolean(sniper && state.scoped && !state.dead && !showBoard && !inBackpack);
+    const dead = Boolean(state.dead);
+    const scoped = Boolean(sniper && state.scoped && !dead && !showBoard && !inBackpack);
     const sniperCharge = Number.isFinite(state.sniperCharge) ? state.sniperCharge : 1;
     const now = performance.now();
-    board.hidden = !showBoard;
-    const dead = Boolean(state.dead);
-    hud.classList.toggle('is-dead', dead);
+
+    const boardHidden = !showBoard;
+    if (boardHidden !== lastBoardHidden) {
+      lastBoardHidden = boardHidden;
+      board.hidden = boardHidden;
+    }
+    if (dead !== lastHudDead) {
+      lastHudDead = dead;
+      hud.classList.toggle('is-dead', dead);
+    }
     if (dead) {
       if (!wasDead || killBadgeEngine.getStreak() > 0 || !killBadge.hidden) resetKillBadge();
       damage.classList.remove('is-active');
@@ -2630,37 +3869,178 @@ export function createUI(root, {
     }
     lastSniperShot = state.sniperShots;
     lastScopeTick = state.elapsed;
-    cross.style.setProperty('--eq-gap', `${clamp(Math.round(state.spread ?? 5), 2, 36)}px`);
+
+    const gap = clamp(Math.round(state.spread ?? 5), 2, 36);
+    if (gap !== lastCrossGap) {
+      lastCrossGap = gap;
+      cross.style.setProperty('--eq-gap', `${gap}px`);
+    }
+
     const life = Math.ceil(state.hp ?? 0);
-    setText(hp, Math.max(0, life));
-    health.classList.toggle('is-low', life <= 30);
-    healthBar.style.setProperty('--eq-health', `${clamp(life, 0, 100)}%`);
-    setText(named('posture'), state.crouched ? t('hud.postureCrouched') : t('hud.postureStanding'));
+    const hpShown = Math.max(0, life);
+    if (hpShown !== lastHpVal) {
+      lastHpVal = hpShown;
+      setText(hp, hpShown);
+    }
+    const healthLow = life <= 30;
+    if (healthLow !== lastHealthLow) {
+      lastHealthLow = healthLow;
+      health.classList.toggle('is-low', healthLow);
+    }
+    const healthPct = clamp(life, 0, 100);
+    if (healthPct !== lastHealthPct) {
+      lastHealthPct = healthPct;
+      healthBar.style.setProperty('--eq-health', `${healthPct}%`);
+    }
+
+    const crouched = Boolean(state.crouched);
+    if (crouched !== lastCrouched) {
+      lastCrouched = crouched;
+      setText(postureEl, crouched ? t('hud.postureCrouched') : t('hud.postureStanding'));
+    }
+
     const knife = state.weapon === 'knife';
     const pistol = state.weapon === 'pistol';
-    setText(weaponSlot, knife ? t('hud.meleeSlot') : pistol ? localizedStyleMeta('pistol', styles.pistol).name : primaryOption(sniper ? 'sniper' : 'rifle').name);
-    setText(weaponSlotEn, knife ? '03 / MELEE' : pistol ? '02 / SIDEARM' : sniper ? 'PRIMARY / SR' : 'PRIMARY / AR');
-    weaponAmmo.hidden = knife;
-    knifeName.hidden = !knife;
-    setText(knifeName, t('weapon.knife.name'));
-    if (!knife) {
-      setText(ammo, state.ammo ?? 0);
-      setText(reserve, state.reserve ?? 0);
+    const lang = getLocale();
+    const weaponKey = `${state.weapon}|${styles.pistol}|${lang}`;
+    if (weaponKey !== lastWeaponKey) {
+      lastWeaponKey = weaponKey;
+      setText(weaponSlot, knife ? t('hud.meleeSlot') : pistol ? localizedStyleMeta('pistol', styles.pistol).name : primaryOption(sniper ? 'sniper' : 'rifle').name);
+      setText(weaponSlotEn, knife ? '03 / MELEE' : pistol ? '02 / SIDEARM' : sniper ? 'PRIMARY / SR' : 'PRIMARY / AR');
+      weaponAmmo.hidden = knife;
+      knifeName.hidden = !knife;
+      setText(knifeName, t('weapon.knife.name'));
     }
-    loadout.classList.toggle('is-low', !knife && (state.ammo ?? 0) <= (sniper ? 1 : pistol ? 3 : 5));
-    const knifeHint = t('hud.knifeHint', { key: keyLabel(settings.bindings.inspect) });
-    setText(weaponState, state.dead ? t('hud.waitingRespawn') : state.equipping ? t('hud.equipping') : knife ? knifeHint : state.reloading ? t('hud.reloading')
-      : state.ammo === 0 && state.reserve === 0 ? t('hud.ammoEmpty') : state.ammo === 0 ? t('hud.pressReload', { key: keyLabel(settings.bindings.reload) })
-        : sniper && sniperCharge < 1 ? (state.rezoom ? t('hud.boltingCancel') : t('hud.bolting'))
-          : sniper ? (scoped ? t('hud.rmbUnscope') : t('hud.rmbScope')) : pistol ? t('hud.sidearmHint') : t('hud.magReserve'));
-    setText(timer, clock(state.time));
-    matchClock.classList.toggle('is-ending', (state.time ?? 0) <= 20);
-    setText(kills, state.kills ?? 0);
-    setText(deaths, state.deaths ?? 0);
+
+    const ammoVal = state.ammo ?? 0;
+    const reserveVal = state.reserve ?? 0;
+    if (!knife) {
+      if (ammoVal !== lastAmmo) {
+        lastAmmo = ammoVal;
+        setText(ammo, ammoVal);
+      }
+      if (reserveVal !== lastReserve) {
+        lastReserve = reserveVal;
+        setText(reserve, reserveVal);
+      }
+    }
+    const ammoLow = !knife && ammoVal <= (sniper ? 1 : pistol ? 3 : 5);
+    if (ammoLow !== lastAmmoLow) {
+      lastAmmoLow = ammoLow;
+      loadout.classList.toggle('is-low', ammoLow);
+    }
+
+    const wsCode = dead ? 1
+      : state.equipping ? 2
+        : knife ? 3
+          : state.reloading ? 4
+            : ammoVal === 0 && reserveVal === 0 ? 5
+              : ammoVal === 0 ? 6
+                : sniper && sniperCharge < 1 ? (state.rezoom ? 7 : 8)
+                  : sniper ? (scoped ? 9 : 10)
+                    : pistol ? 11 : 12;
+    const weaponStateKey = `${wsCode}|${lang}`;
+    if (weaponStateKey !== lastWeaponStateKey) {
+      lastWeaponStateKey = weaponStateKey;
+      const nextStateText = wsCode === 1 ? t('hud.waitingRespawn')
+        : wsCode === 2 ? t('hud.equipping')
+          : wsCode === 3 ? t('hud.knifeHint', { key: keyLabel(settings.bindings.inspect) })
+            : wsCode === 4 ? t('hud.reloading')
+              : wsCode === 5 ? t('hud.ammoEmpty')
+                : wsCode === 6 ? t('hud.pressReload', { key: keyLabel(settings.bindings.reload) })
+                  : wsCode === 7 ? t('hud.boltingCancel')
+                    : wsCode === 8 ? t('hud.bolting')
+                      : wsCode === 9 ? t('hud.rmbUnscope')
+                        : wsCode === 10 ? t('hud.rmbScope')
+                          : wsCode === 11 ? t('hud.sidearmHint')
+                            : t('hud.magReserve');
+      setText(weaponState, nextStateText);
+    }
+
+    const clockSec = Math.max(0, Math.ceil(state.time ?? 0));
+    if (clockSec !== lastClockSec) {
+      lastClockSec = clockSec;
+      setText(timer, clock(state.time));
+    }
+    const clockEnding = (state.time ?? 0) <= 20;
+    if (clockEnding !== lastClockEnding) {
+      lastClockEnding = clockEnding;
+      matchClock.classList.toggle('is-ending', clockEnding);
+    }
+
+    const killsVal = state.kills ?? 0;
+    if (killsVal !== lastKills) {
+      lastKills = killsVal;
+      setText(kills, killsVal);
+    }
+    const deathsVal = state.deaths ?? 0;
+    if (deathsVal !== lastDeaths) {
+      lastDeaths = deathsVal;
+      setText(deaths, deathsVal);
+    }
+
     const rate = Math.round(state.fps ?? 0);
-    setText(fps, state.videoHeight ? `${state.videoHeight}p · ${rate}` : rate);
-    respawn.hidden = !state.dead || showBoard;
-    if (state.dead) setText(respawnTime, Math.max(0, state.respawn ?? 0).toFixed(1));
+    if (state.videoHeight) {
+      const nextText = `${state.videoHeight}p · ${rate}`;
+      if (nextText !== lastFpsText) {
+        lastFpsText = nextText;
+        setText(fps, nextText);
+      }
+      if (lastFpsUnit !== ' FPS') {
+        lastFpsUnit = ' FPS';
+        setText(fpsUnit, ' FPS');
+      }
+      if (!lastFpsMetaHidden) {
+        lastFpsMetaHidden = true;
+        if (fpsMeta) fpsMeta.hidden = true;
+      }
+    } else if (state.telemetry && typeof state.telemetry === 'object') {
+      setPerfTelemetry({ fps: state.fps, ...state.telemetry });
+    } else if (
+      state.targetHz !== undefined
+      || state.drsScale !== undefined
+      || state.quality !== undefined
+      || state.thermalStatus !== undefined
+    ) {
+      setPerfTelemetry({
+        fps: state.fps,
+        targetHz: state.targetHz,
+        drsScale: state.drsScale,
+        quality: state.quality,
+        thermalStatus: state.thermalStatus,
+      });
+    } else if (perfTelemetry.active) {
+      if (Number.isFinite(state.fps)) perfTelemetry.fps = state.fps;
+      paintPerfTelemetry(false);
+    } else if (now - lastTelemetryPaintAt >= 450 || lastTelemetryPaintAt === -Infinity) {
+      lastTelemetryPaintAt = now;
+      const nextText = String(rate);
+      if (nextText !== lastFpsText) {
+        lastFpsText = nextText;
+        setText(fps, nextText);
+      }
+      if (lastFpsUnit !== ' FPS') {
+        lastFpsUnit = ' FPS';
+        setText(fpsUnit, ' FPS');
+      }
+      if (!lastFpsMetaHidden) {
+        lastFpsMetaHidden = true;
+        if (fpsMeta) fpsMeta.hidden = true;
+      }
+    }
+
+    const respawnHidden = !dead || showBoard;
+    if (respawnHidden !== lastRespawnHidden) {
+      lastRespawnHidden = respawnHidden;
+      respawn.hidden = respawnHidden;
+    }
+    if (dead) {
+      const nextRespawn = Math.max(0, state.respawn ?? 0).toFixed(1);
+      if (nextRespawn !== lastRespawnText) {
+        lastRespawnText = nextRespawn;
+        setText(respawnTime, nextRespawn);
+      }
+    }
     if (showBoard) paintBoard(state.rows);
     if (now - radarTime > 80) {
       radarTime = now;
@@ -2931,11 +4311,19 @@ export function createUI(root, {
     setText(named('lang-setting-label'), t('lang.label'));
     syncQualityLabels();
     setText(named('fps-label'), t('settings.frameRate'));
-    const fpsFull = frameRate.querySelector('[value="full"]');
-    const fpsHalf = frameRate.querySelector('[value="half"]');
-    if (fpsFull) fpsFull.textContent = t('settings.fps.full');
-    if (fpsHalf) fpsHalf.textContent = t('settings.fps.half');
+    syncFrameRateOptions();
+    setText(named('drs-label'), t('settings.dynamicResolution'));
+    named('drs-row')?.setAttribute('title', t('settings.dynamicResolutionHint'));
     setText(named('vol-label'), t('settings.volume'));
+    setText(named('audio-profile-label'), t('settings.audioProfile'));
+    if (audioProfileSelect) {
+      const apStudio = audioProfileSelect.querySelector('[value="studio"]');
+      const apSpeaker = audioProfileSelect.querySelector('[value="speaker"]');
+      const apEarbuds = audioProfileSelect.querySelector('[value="earbuds"]');
+      if (apStudio) apStudio.textContent = t('settings.audioProfile.studio');
+      if (apSpeaker) apSpeaker.textContent = t('settings.audioProfile.speaker');
+      if (apEarbuds) apEarbuds.textContent = t('settings.audioProfile.earbuds');
+    }
     setText(named('sens-label'), t('settings.sensitivity'));
     setText(named('kill-fx-label'), t('settings.killFx'));
     const kfxFull = killFx.querySelector('[value="full"]');
@@ -2958,7 +4346,93 @@ export function createUI(root, {
     setText(named('drawer-bindings'), t('settings.editBindings'));
     setText(named('armory-label'), t('settings.armory'));
     setText(named('armory-open-link'), t('settings.openArmory'));
+    setText(named('mobile-section-label'), t('settings.mobileSection'));
+    setText(named('gyro-mode-label'), t('settings.gyroMode'));
+    gyroModeGroup?.setAttribute('aria-label', t('settings.gyroMode'));
+    for (const btn of gyroModeButtons) {
+      const mode = btn.dataset.gyroMode;
+      const modeKey = mode === 'off' ? 'settings.gyroMode.off' : mode === 'ads' ? 'settings.gyroMode.ads' : 'settings.gyroMode.always';
+      setText(btn, t(modeKey));
+    }
+    setText(named('gyro-sens-label'), t('settings.gyroSensitivity'));
+    setText(named('gyro-invert-label'), t('settings.gyroInvertY'));
+    setText(named('gyro-status-label'), t('settings.gyroStatus'));
+    renderGyroStatus();
+    setText(named('gyro-vis-label'), t('settings.gyroVisualizer'));
+    setText(named('gyro-vis-hint'), t('settings.gyroVisualizerHint'));
+    gyroCanvas?.setAttribute('aria-label', t('settings.gyroVisualizerCanvasAria'));
+    if (!lastGyroReadoutText) setText(gyroVisReadout, t('settings.gyroVisualizerIdle'));
+    setText(named('gyro-breath-label'), t('settings.gyroBreathFocus'));
+    named('gyro-breath-row')?.setAttribute('title', t('settings.gyroBreathFocusHint'));
+    setText(named('kinetic-gestures-label'), t('settings.kineticGestures'));
+    named('kinetic-gestures-row')?.setAttribute('title', t('settings.kineticGesturesHint'));
+    setText(named('gyro-peek-label'), t('settings.gyroPeekLean'));
+    named('gyro-peek-row')?.setAttribute('title', t('settings.gyroPeekLeanHint'));
+    setText(named('touch-sens-label'), t('settings.touchSensitivity'));
+    setText(named('crouch-toggle-label'), t('settings.crouchToggle'));
+    setText(named('ads-toggle-label'), t('settings.adsToggle'));
+    setText(named('fire-drag-label'), t('settings.fireDragAim'));
+    named('fire-drag-row')?.setAttribute('title', t('settings.fireDragAimHint'));
+    setText(named('floating-stick-label'), t('settings.floatingStick'));
+    named('floating-stick-row')?.setAttribute('title', t('settings.floatingStickHint'));
+    setText(named('tactical-slide-label'), t('settings.tacticalSlide'));
+    named('tactical-slide-row')?.setAttribute('title', t('settings.tacticalSlideHint'));
+    setText(named('sniper-release-label'), t('settings.sniperReleaseFire'));
+    named('sniper-release-row')?.setAttribute('title', t('settings.sniperReleaseFireHint'));
+    setText(named('acoustic-compass-label'), t('settings.acousticCompass'));
+    named('acoustic-compass-row')?.setAttribute('title', t('settings.acousticCompassHint'));
+    setText(named('haptics-label'), t('settings.haptics'));
+    named('haptics-row')?.setAttribute('title', t('settings.hapticsHint'));
+    setText(named('hud-preset-label'), t('settings.hudPreset'));
+    if (hudPresetSelect) {
+      for (const presetId of ['2-finger', '3-finger-claw', '4-finger-pro']) {
+        const opt = hudPresetSelect.querySelector(`[value="${presetId}"]`);
+        if (opt) opt.textContent = t(`settings.hudPreset.${presetId}`);
+      }
+    }
+    setText(named('hud-studio-label'), t('settings.hudStudio'));
+    setText(named('open-hud-studio'), t('settings.hudStudioOpen'));
     setText(named('desktop-f11-text'), t('settings.f11Hint'));
+    setText(named('android-back-text'), t('settings.androidBackHint'));
+
+    // Interactive HUD Layout Studio dialog
+    setText(named('hud-studio-title'), t('hudStudio.title'));
+    named('hud-studio-close')?.setAttribute('aria-label', t('hudStudio.closeAria'));
+    setText(named('hud-studio-desc'), t('hudStudio.desc'));
+    hudStudioDialog?.querySelector('.eq-hud-studio-presets')?.setAttribute('aria-label', t('hudStudio.presets'));
+    for (const btn of studioPresetBtns) {
+      setText(btn, t(`settings.hudPreset.${btn.dataset.studioPreset}`));
+    }
+    for (const token of studioTokenEls) {
+      setText(token.querySelector('span'), t(`hudStudio.ctrl.${token.dataset.studioCtrl}`));
+    }
+    setText(named('hud-scale-lbl'), t('hudStudio.scale'));
+    setText(named('hud-opacity-lbl'), t('hudStudio.opacity'));
+    setText(named('hud-code-lbl'), t('hudStudio.codeLabel'));
+    if (studioCodeInput) studioCodeInput.placeholder = t('hudStudio.codePlaceholder');
+    setText(named('hud-code-copy'), t('hudStudio.copyCode'));
+    setText(named('hud-code-import'), t('hudStudio.importCode'));
+    setText(named('hud-studio-reset'), t('hudStudio.reset'));
+    setText(named('hud-studio-apply'), t('hudStudio.apply'));
+    if (hudStudioDialog?.open) paintHudStudio();
+
+    // Match Performance Passport & Battery Banner & Acoustic Compass
+    setText(named('passport-title'), t('passport.title'));
+    setText(named('passport-grade-lbl'), t('passport.grade'));
+    setText(named('pp-lbl-avg'), t('passport.avgFps'));
+    setText(named('pp-lbl-low1'), t('passport.low1Fps'));
+    setText(named('pp-lbl-low01'), t('passport.low01Fps'));
+    setText(named('pp-lbl-p95'), t('passport.p95Ms'));
+    setText(named('pp-lbl-drs'), t('passport.avgDrs'));
+    setText(named('pp-lbl-hold'), t('passport.hzHold'));
+    setText(named('pp-lbl-gyro'), t('passport.gyroHz'));
+    setText(named('pp-lbl-thermal'), t('passport.thermal'));
+    setText(named('passport-copy-btn'), t('passport.copySummary'));
+    renderPerfPassport();
+    setText(named('battery-saver-btn'), t('hud.lowBatteryAction'));
+    named('battery-dismiss')?.setAttribute('aria-label', t('hud.lowBatteryDismissAria'));
+    renderBatteryBanner();
+    acousticCompassEl?.setAttribute('aria-label', t('hud.acousticCompassAria'));
 
     // Reconnect overlay
     setText(named('rc-title'), t('rc.title'));
@@ -3041,6 +4515,14 @@ export function createUI(root, {
     setText(named('weblan-body2'), t('weblan.body2'));
     setText(test('web-lan-close'), t('weblan.ok'));
 
+    // Telemetry pill localization & HUD dirty-cache invalidation
+    fpsPill?.setAttribute('aria-label', t('hud.telemetryAria'));
+    lastCrouched = null;
+    lastWeaponKey = '';
+    lastWeaponStateKey = '';
+    lastTelemetryPaintAt = -Infinity;
+    if (perfTelemetry.active) paintPerfTelemetry(true);
+
     // Invalidate memoized panels & refresh active views
     lastLanJoinKey = '';
     lastGuestKey = '';
@@ -3050,6 +4532,7 @@ export function createUI(root, {
     lastState = savedLastState;
     paintBackpackSelection();
     paintBindings();
+    syncTouchCopy();
     renderLobbyAll();
     if (current === 'results' && lastResultsDetails) renderResultsPanel(lastResultsDetails);
     if (lastState && matchScreen(current)) update(lastState);
@@ -3073,6 +4556,8 @@ export function createUI(root, {
     screen,
     setRoom,
     setCapabilities,
+    setDisplayCapabilities,
+    setPerfTelemetry,
     setLobbyState,
     setPrimary,
     localRendering,
@@ -3080,8 +4565,23 @@ export function createUI(root, {
     update,
     warmHud,
     setCrosshair,
+    addScopeSway,
+    setGyroStatus,
+    updateGyroVisualizer,
+    openHudStudio,
+    setHudLayout,
+    updateAcousticCompass,
+    setAcousticCompass: updateAcousticCompass,
+    updateCombatDynamics,
+    updateTacticalPings,
+    setPerfPassport,
+    setBatteryState,
+    setBatteryStatus: setBatteryState,
+    setTouchMode,
     backpack,
     openSettings,
+    isSettingsOpen,
+    closeActiveModal,
     openConfirm,
     toast,
     showUndoBanner,

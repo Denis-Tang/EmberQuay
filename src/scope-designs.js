@@ -375,9 +375,12 @@ export const SCOPE_STYLES_CSS = `
 .eq-scope-circular-shell {
   position: relative;
   width: min(${SCOPE_META.tactical.diameterPercent}vh, ${SCOPE_META.tactical.diameterPercent}vw);
+  width: calc(min(100dvh, 100dvw) * ${(SCOPE_META.tactical.diameterPercent / 100).toFixed(2)});
+  max-width: ${SCOPE_META.tactical.diameterPercent}%;
+  max-height: ${SCOPE_META.tactical.diameterPercent}%;
   aspect-ratio: 1;
   border-radius: 50%;
-  box-shadow: 0 0 0 160vmax #030508;
+  box-shadow: 0 0 0 220vmax #030508;
   will-change: transform;
   animation: eq-scope-enter 160ms cubic-bezier(0.16, 1, 0.3, 1);
 }
@@ -388,18 +391,21 @@ export const SCOPE_STYLES_CSS = `
     0 0 18px rgba(66, 245, 200, 0.18),
     0 0 0 3px #0c1317,
     0 0 0 5px rgba(66, 245, 200, 0.28),
-    0 0 0 160vmax #030507,
+    0 0 0 220vmax #030507,
     inset 0 0 36px rgba(4, 12, 14, 0.82),
     inset 0 0 76px rgba(34, 212, 174, 0.10);
 }
 
 .eq-scope-luminous-shell {
   width: min(${SCOPE_META.luminous.diameterPercent}vh, ${SCOPE_META.luminous.diameterPercent}vw);
+  width: calc(min(100dvh, 100dvw) * ${(SCOPE_META.luminous.diameterPercent / 100).toFixed(2)});
+  max-width: ${SCOPE_META.luminous.diameterPercent}%;
+  max-height: ${SCOPE_META.luminous.diameterPercent}%;
   border: 1.5px solid rgba(132, 246, 255, 0.80);
   box-shadow:
     0 0 28px rgba(82, 240, 255, 0.36),
     0 0 0 2px rgba(18, 48, 66, 0.85),
-    0 0 0 160vmax rgba(2, 6, 12, 0.96),
+    0 0 0 220vmax rgba(2, 6, 12, 0.96),
     inset 0 0 40px rgba(5, 22, 34, 0.68),
     inset 0 0 84px rgba(100, 242, 255, 0.16);
 }
@@ -407,9 +413,10 @@ export const SCOPE_STYLES_CSS = `
 /* Faceted stealth prism container (Shadow) */
 .eq-scope-prism-shell {
   position: relative;
-  width: min(94vw, 102vh);
+  width: min(94%, 94dvw, calc(min(100dvh, 100dvw) * 1.04));
   aspect-ratio: 1000 / 880;
-  max-height: 92vh;
+  max-width: 94%;
+  max-height: min(92%, 92dvh);
   will-change: transform;
   animation: eq-scope-enter 160ms cubic-bezier(0.16, 1, 0.3, 1);
 }

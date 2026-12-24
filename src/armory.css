@@ -19,6 +19,10 @@
   --arm-font-mono: "Cascadia Mono", Consolas, monospace;
   --arm-shadow: 0 18px 42px rgba(2, 6, 12, 0.58), inset 0 1px 0 rgba(210, 244, 255, 0.08);
   --arm-radius: 10px;
+  --eq-safe-top: max(env(safe-area-inset-top, 0px), var(--eq-native-safe-top, 0px));
+  --eq-safe-right: max(env(safe-area-inset-right, 0px), var(--eq-native-safe-right, 0px));
+  --eq-safe-bottom: max(env(safe-area-inset-bottom, 0px), var(--eq-native-safe-bottom, 0px));
+  --eq-safe-left: max(env(safe-area-inset-left, 0px), var(--eq-native-safe-left, 0px));
 }
 
 body[data-lighting="harbor"] {
@@ -43,7 +47,9 @@ html,
 body,
 .armory-app {
   width: 100%;
+  width: 100dvw;
   height: 100%;
+  height: 100dvh;
   margin: 0;
   overflow: hidden;
   background: var(--arm-bg);
@@ -153,9 +159,9 @@ body[data-scope-preview="true"] .armory-dock {
    ------------------------------------------------------------------------- */
 .armory-topbar {
   position: absolute;
-  top: 14px;
-  left: 16px;
-  right: 16px;
+  top: calc(var(--eq-safe-top) + 14px);
+  left: calc(var(--eq-safe-left) + 16px);
+  right: calc(var(--eq-safe-right) + 16px);
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -309,9 +315,9 @@ body[data-lighting="harbor"] .armory-seg-btn.is-active {
 .armory-dock {
   pointer-events: auto;
   position: absolute;
-  top: 78px;
-  left: 16px;
-  bottom: 18px;
+  top: calc(var(--eq-safe-top) + 78px);
+  left: calc(var(--eq-safe-left) + 16px);
+  bottom: calc(var(--eq-safe-bottom) + 18px);
   width: clamp(276px, 21vw, 316px);
   display: flex;
   flex-direction: column;
@@ -782,9 +788,9 @@ body[data-lighting="harbor"] .armory-apply-btn {
    ------------------------------------------------------------------------- */
 .armory-bottombar {
   position: absolute;
-  left: calc(clamp(276px, 21vw, 316px) + 32px);
-  right: 20px;
-  bottom: 18px;
+  left: calc(var(--eq-safe-left) + clamp(276px, 21vw, 316px) + 32px);
+  right: calc(var(--eq-safe-right) + 20px);
+  bottom: calc(var(--eq-safe-bottom) + 18px);
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -957,8 +963,9 @@ body[data-lighting="harbor"] .armory-apply-btn {
    ------------------------------------------------------------------------- */
 .armory-toast {
   position: absolute;
-  top: 78px;
-  right: 20px;
+  top: calc(var(--eq-safe-top) + 78px);
+  right: calc(var(--eq-safe-right) + 20px);
+  max-width: calc(100dvw - var(--eq-safe-left) - var(--eq-safe-right) - 32px);
   display: inline-flex;
   align-items: center;
   gap: 10px;
@@ -997,7 +1004,7 @@ body[data-lighting="harbor"] .armory-apply-btn {
 /* -------------------------------------------------------------------------
    Responsive Adaptation
    ------------------------------------------------------------------------- */
-@media (max-width: 980px) {
+@media (max-width: 980px) and (min-height: 501px) {
   .armory-topbar {
     flex-direction: column;
     align-items: stretch;
@@ -1009,32 +1016,135 @@ body[data-lighting="harbor"] .armory-apply-btn {
   }
 
   .armory-dock {
-    top: 126px;
+    top: calc(var(--eq-safe-top) + 126px);
     width: 252px;
   }
 
   .armory-bottombar {
-    left: 278px;
+    left: calc(var(--eq-safe-left) + 278px);
   }
 }
 
-@media (max-width: 720px) {
+@media (max-width: 720px) and (min-height: 501px) {
   .armory-dock {
     top: auto;
-    left: 12px;
-    right: 12px;
-    bottom: 84px;
+    left: calc(var(--eq-safe-left) + 12px);
+    right: calc(var(--eq-safe-right) + 12px);
+    bottom: calc(var(--eq-safe-bottom) + 84px);
     width: auto;
-    max-height: 36vh;
+    max-height: 36dvh;
   }
 
   .armory-bottombar {
-    left: 12px;
-    right: 12px;
-    bottom: 12px;
+    left: calc(var(--eq-safe-left) + 12px);
+    right: calc(var(--eq-safe-right) + 12px);
+    bottom: calc(var(--eq-safe-bottom) + 12px);
   }
 
   .orbit-hint {
     display: none;
+  }
+}
+
+/* Compact Landscape Phones (e.g. 640x360, 844x390, 915x412): keep 3D viewport wide & clear */
+@media (max-height: 500px) {
+  .armory-topbar {
+    top: calc(var(--eq-safe-top) + 6px);
+    left: calc(var(--eq-safe-left) + 10px);
+    right: calc(var(--eq-safe-right) + 10px);
+    flex-direction: row;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .armory-brand {
+    padding: 5px 10px;
+    gap: 8px;
+  }
+
+  .armory-emblem,
+  .armory-subtitle {
+    display: none;
+  }
+
+  .armory-title-group h1 {
+    font-size: 12.5px;
+    white-space: nowrap;
+  }
+
+  .armory-top-controls {
+    gap: 5px;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+
+  .armory-top-controls::-webkit-scrollbar {
+    display: none;
+  }
+
+  .armory-seg-btn {
+    padding: 4px 8px;
+    font-size: 11px;
+    gap: 5px;
+  }
+
+  .armory-back-link {
+    padding: 5px 10px;
+    font-size: 11px;
+    white-space: nowrap;
+  }
+
+  .armory-dock {
+    top: calc(var(--eq-safe-top) + 46px);
+    left: calc(var(--eq-safe-left) + 10px);
+    right: auto;
+    bottom: calc(var(--eq-safe-bottom) + 8px);
+    width: clamp(196px, 27vw, 244px);
+    max-height: none;
+  }
+
+  .armory-dock-scroll {
+    padding: 9px 10px;
+    gap: 10px;
+  }
+
+  .armory-dock-footer {
+    padding: 8px 10px;
+  }
+
+  .armory-apply-btn {
+    padding: 8px 10px;
+    font-size: 11.5px;
+  }
+
+  .armory-bottombar {
+    left: calc(var(--eq-safe-left) + clamp(196px, 27vw, 244px) + 18px);
+    right: calc(var(--eq-safe-right) + 10px);
+    bottom: calc(var(--eq-safe-bottom) + 8px);
+    gap: 5px;
+  }
+
+  .armory-action-dock {
+    padding: 4px;
+    gap: 4px;
+  }
+
+  .armory-action-btn {
+    padding: 5px 9px;
+    font-size: 11px;
+    gap: 5px;
+  }
+
+  .armory-action-btn kbd,
+  .orbit-hint {
+    display: none;
+  }
+
+  .armory-toast {
+    top: calc(var(--eq-safe-top) + 46px);
+    right: calc(var(--eq-safe-right) + 10px);
+    padding: 7px 12px;
+    font-size: 11.5px;
   }
 }

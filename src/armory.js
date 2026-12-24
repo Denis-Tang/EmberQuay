@@ -1499,23 +1499,35 @@ function initArmory() {
   window.addEventListener('blur', () => { state.firingHeld = false; });
 
   // Responsive Resize + Asymmetric Orbit Center Offset (keeps 3D weapon clear of left dock!)
+  const dockEl = document.querySelector('.armory-dock');
   let viewportW = window.innerWidth;
   let viewportH = window.innerHeight;
 
   function applyOrbitViewOffset(cam) {
-    if (state.viewMode === 'orbit' && viewportW > 900) {
-      const dockWidth = clamp(viewportW * 0.21, 276, 316) + 16;
-      const yOffset = state.category === 'character' ? 18 : 0;
-      cam.setViewOffset(viewportW, viewportH, -dockWidth * 0.44, yOffset, viewportW, viewportH);
-    } else {
-      cam.clearViewOffset();
+    if (state.viewMode === 'orbit') {
+      const rect = dockEl?.getBoundingClientRect();
+      const isSideDock = Boolean(rect && rect.width > 0 && rect.width < viewportW * 0.65 && rect.left < viewportW * 0.25);
+      if (isSideDock) {
+        const dockSpan = Math.max(0, rect.right);
+        const yOffset = state.category === 'character' ? 18 : 0;
+        cam.setViewOffset(viewportW, viewportH, -dockSpan * 0.44, yOffset, viewportW, viewportH);
+        return;
+      }
+      if (!dockEl && viewportW > 900) {
+        const dockWidth = clamp(viewportW * 0.21, 276, 316) + 16;
+        const yOffset = state.category === 'character' ? 18 : 0;
+        cam.setViewOffset(viewportW, viewportH, -dockWidth * 0.44, yOffset, viewportW, viewportH);
+        return;
+      }
     }
+    cam.clearViewOffset();
   }
 
   function handleResize() {
-    viewportW = Math.max(1, window.innerWidth);
-    viewportH = Math.max(1, window.innerHeight);
+    viewportW = Math.max(1, Math.round(window.visualViewport?.width || window.innerWidth));
+    viewportH = Math.max(1, Math.round(window.visualViewport?.height || window.innerHeight));
     const aspect = viewportW / viewportH;
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     renderer.setSize(viewportW, viewportH, false);
     studio.resize(aspect);
     knifeVM.resize(aspect);
@@ -1531,7 +1543,24 @@ function initArmory() {
     studio.orbitCamera.updateProjectionMatrix();
   }
 
+  function applyAndroidSafeInsets(topOrObj = 0, right = 0, bottom = 0, left = 0) {
+    const t = topOrObj && typeof topOrObj === 'object' ? topOrObj.top : topOrObj;
+    const r = topOrObj && typeof topOrObj === 'object' ? topOrObj.right : right;
+    const b = topOrObj && typeof topOrObj === 'object' ? topOrObj.bottom : bottom;
+    const l = topOrObj && typeof topOrObj === 'object' ? topOrObj.left : left;
+    const clean = (v) => `${Number.isFinite(Number(v)) && Number(v) > 0 ? Number(v) : 0}px`;
+    const rootStyle = document.documentElement.style;
+    rootStyle.setProperty('--eq-native-safe-top', clean(t));
+    rootStyle.setProperty('--eq-native-safe-right', clean(r));
+    rootStyle.setProperty('--eq-native-safe-bottom', clean(b));
+    rootStyle.setProperty('--eq-native-safe-left', clean(l));
+    handleResize();
+  }
+  window.__emberAndroidInsets = applyAndroidSafeInsets;
+
   window.addEventListener('resize', handleResize);
+  window.visualViewport?.addEventListener('resize', handleResize);
+  window.addEventListener('orientationchange', handleResize);
   window.addEventListener('pagehide', () => characterShow.dispose());
 
   // Compute rock-solid world orbit target for each category so 360° orbit centers cleanly.
@@ -1621,14 +1650,36 @@ function initArmory() {
 
   // In popup windows opened from the game, "返回游戏" closes this showcase window and focuses the game
   // instead of spawning a nested second copy of index.html inside the armory window.
+  // In the Android WebView shell, navigate cleanly back in-app via history.back() (or ./index.html).
+  function navigateBackInApp() {
+    if (window.history.length > 1) {
+      window.history.back();
+    } else {
+      window.location.href = './index.html';
+    }
+  }
   const backLinkEl = document.querySelector('.armory-back-link');
   backLinkEl?.addEventListener('click', (e) => {
+    if (window.emberAndroid?.isAndroid?.()) {
+      e.preventDefault();
+      navigateBackInApp();
+      return;
+    }
     if (window.opener && !window.opener.closed) {
       e.preventDefault();
       try { window.opener.focus?.(); } catch { /* ignore */ }
       window.close();
     }
   });
+  window.__emberAndroidBack = () => {
+    if (state.scopePreview) {
+      audio.scope(false, true);
+      setScopePreview(false, { silent: true });
+      return true;
+    }
+    navigateBackInApp();
+    return true;
+  };
 
   // Expose non-invasive control surface for programmatic inspection & verification.
   const armoryApi = {

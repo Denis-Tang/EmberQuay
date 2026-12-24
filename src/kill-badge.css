@@ -21,7 +21,7 @@
 }
 
 .eq-hud.is-scoped .eq-kb-stage {
-  top: 85.5%;
+  top: min(82%, calc(100% - var(--eq-safe-bottom, 0px) - 86px));
   transform: translate(-50%, -50%) scale(0.86);
 }
 
@@ -930,6 +930,98 @@
 
 .eq-kill-badge.is-holding .eq-kb-sheen-bar {
   animation: eq-kb-sheen-wing calc(620ms / var(--kb-speed, 1)) cubic-bezier(0.16, 0.88, 0.24, 1) calc(90ms / var(--kb-speed, 1)) 1 both;
+}
+
+/* ============================================================================
+ * MOBILE / TOUCH & COMPACT VIEWPORT ADAPTATION
+ * Keeps kill-badge cleanly centered with zero overlap against notice, bottom
+ * bar, left thumbstick, and right combat cluster across all 9 device profiles.
+ * ============================================================================ */
+
+.eq-hud.is-touch-mode .eq-kb-stage,
+.eq-hud.is-touch-mode.is-scoped .eq-kb-stage {
+  top: 63%;
+  transform: translate(-50%, -50%);
+}
+
+.eq-hud.is-touch-mode .eq-kill-badge {
+  --kb-slam: 1.14;
+  width: 164px;
+  min-height: 76px;
+}
+
+.eq-ui .eq-hud.is-touch-mode .eq-kill-badge .eq-kb-glyph,
+.eq-hud.is-touch-mode .eq-kill-badge .eq-kb-glyph {
+  width: 152px;
+}
+
+.eq-hud.is-touch-mode .eq-kb-caption {
+  margin-top: -6px;
+  gap: 5px;
+  padding: 2px 8px;
+}
+
+.eq-hud.is-touch-mode .eq-kb-title {
+  font-size: 10.5px;
+  letter-spacing: 0.08em;
+}
+
+.eq-hud.is-touch-mode .eq-kb-sub,
+.eq-hud.is-touch-mode .eq-kb-type-pill {
+  font-size: 8.5px;
+  letter-spacing: 0.06em;
+}
+
+@media (max-width: 560px) {
+  .eq-hud.is-touch-mode .eq-kb-stage,
+  .eq-hud.is-touch-mode.is-scoped .eq-kb-stage {
+    top: 60%;
+  }
+
+  .eq-hud.is-touch-mode .eq-kill-badge {
+    --kb-slam: 1.12;
+    width: 132px;
+    min-height: 60px;
+  }
+
+  .eq-ui .eq-hud.is-touch-mode .eq-kill-badge .eq-kb-glyph,
+  .eq-hud.is-touch-mode .eq-kill-badge .eq-kb-glyph {
+    width: 122px;
+  }
+}
+
+@media (max-height: 500px) {
+  .eq-hud.is-touch-mode .eq-kb-stage,
+  .eq-hud.is-touch-mode.is-scoped .eq-kb-stage {
+    top: calc(var(--eq-safe-top, 0px) + 162px);
+    transform: translate(-50%, -50%);
+  }
+
+  .eq-hud.is-touch-mode .eq-kill-badge {
+    --kb-slam: 1.10;
+    width: 112px;
+    min-height: 50px;
+  }
+
+  .eq-ui .eq-hud.is-touch-mode .eq-kill-badge .eq-kb-glyph,
+  .eq-hud.is-touch-mode .eq-kill-badge .eq-kb-glyph {
+    width: 104px;
+  }
+
+  .eq-hud.is-touch-mode .eq-kb-caption {
+    margin-top: -4px;
+    gap: 4px;
+    padding: 1px 6px;
+  }
+
+  .eq-hud.is-touch-mode .eq-kb-title {
+    font-size: 9.5px;
+  }
+
+  .eq-hud.is-touch-mode .eq-kb-sub,
+  .eq-hud.is-touch-mode .eq-kb-type-pill {
+    font-size: 8px;
+  }
 }
 
 /* ============================================================================

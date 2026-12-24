@@ -15,7 +15,7 @@ const tests = [
   // lan
   'scripts/test-room-core.mjs', 'scripts/test-room-client.mjs', 'scripts/test-friend-profiles.mjs', 'scripts/test-host-parity.mjs',
   'scripts/test-lan-world.mjs', 'scripts/test-lan-match.mjs', 'scripts/test-lan-room.mjs', 'scripts/test-lan-ack.mjs',
-  'scripts/test-lan-predict.mjs', 'scripts/test-lan-e2e.mjs', 'scripts/test-lan-fairness.mjs',
+  'scripts/test-lan-predict.mjs', 'scripts/test-lan-fairness.mjs',
   'scripts/test-lan-schedule.mjs', 'scripts/test-lan-interp-replay.mjs', 'scripts/test-lan-actors.mjs',
   'scripts/test-bot-config.mjs', 'scripts/test-lan-smooth.mjs', 'scripts/test-lan-bots.mjs', 'scripts/test-lan-lifecycle.mjs',
   'scripts/test-lan-weapon.mjs', 'scripts/test-lan-backpressure.mjs', 'scripts/test-frame-hitch.mjs', 'scripts/test-world-batches.mjs',
@@ -41,7 +41,11 @@ const tests = [
   'scripts/test-desktop.mjs', 'scripts/test-desktop-package-graph.mjs',
   'scripts/test-update-policy.mjs', 'scripts/test-release-notes.mjs',
 ];
+// Paced by the wall clock against a live 60 Hz server: other test files competing for the
+// CPU show up as prediction errors, so this one runs alone.
+const realtime = ['scripts/test-lan-e2e.mjs'];
 const stages = [
+  ['live LAN timing', ['--test', ...realtime]],
   ['node --test', ['--test', ...tests]],
   ['map art', ['scripts/gate-map-art.mjs']],
   ['shot fixtures', ['scripts/verify-gameplay-feel.mjs', '--fixtures-only']],

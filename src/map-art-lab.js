@@ -95,11 +95,15 @@ async function openPreview() {
   renderer.toneMapping = T.ACESFilmicToneMapping;
   renderer.toneMappingExposure = 1.08;
   renderer.info.autoReset = false;
-  renderer.shadowMap.enabled = true;
+  const hasShadows = quality.shadow > 0;
+  renderer.shadowMap.enabled = hasShadows;
   renderer.shadowMap.type = T.PCFShadowMap;
-  sun.shadow.mapSize.set(quality.shadow, quality.shadow);
+  sun.castShadow = hasShadows;
+  if (hasShadows) {
+    sun.shadow.mapSize.set(quality.shadow, quality.shadow);
+  }
   renderer.shadowMap.autoUpdate = false;
-  renderer.shadowMap.needsUpdate = true;
+  renderer.shadowMap.needsUpdate = hasShadows;
   // Freeze the map's ambient animation at the match's initial state for repeatable comparisons.
   landscape?.update(0);
 
@@ -256,7 +260,7 @@ async function openPreview() {
     frame = 0;
     const moving = touchMoves.size || [...keys].some(code => travelKeys.has(code) || lookKeys.has(code));
     if (moving) motion(previous ? Math.min((now - previous) / 1000, .05) : 1 / 60);
-    if (renderer.shadowMap.needsUpdate) {
+    if (renderer.shadowMap.enabled && renderer.shadowMap.needsUpdate) {
       // Bake from the complete original scene, not the mirror or a clipped view.
       enablePilot(false);
       renderer.setScissorTest(false);
@@ -391,10 +395,14 @@ async function openPreview() {
   });
   canvas.addEventListener('webglcontextrestored', () => {
     lost = false;
-    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.enabled = hasShadows;
     renderer.shadowMap.type = T.PCFShadowMap;
+    sun.castShadow = hasShadows;
+    if (hasShadows) {
+      sun.shadow.mapSize.set(quality.shadow, quality.shadow);
+    }
     renderer.shadowMap.autoUpdate = false;
-    renderer.shadowMap.needsUpdate = sun.shadow.needsUpdate = true;
+    renderer.shadowMap.needsUpdate = sun.shadow.needsUpdate = hasShadows;
     renderer.info.autoReset = false;
     resize();
   });

@@ -1,6 +1,10 @@
-// Vertical field of view of the world camera, in degrees. Only aiming changes it.
-export function gameplayFov(weapon, aiming) {
-  return 65 - aiming * (weapon === 'sniper' ? 47 : 17);
+import { computeAdaptiveFov } from './adaptive-viewport.js';
+
+// Vertical field of view of the world camera, in degrees. Only aiming changes it at >=16:9;
+// narrower/portrait viewports expand smoothly via computeAdaptiveFov.
+export function gameplayFov(weapon, aiming, aspect) {
+  const base = 65 - aiming * (weapon === 'sniper' ? 47 : 17);
+  return computeAdaptiveFov(base, aspect);
 }
 
 export const SCOPE_VISIBLE_AT = .68;

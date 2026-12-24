@@ -37,6 +37,11 @@ export function createHighQualityComposite(scene, camera, ao, { reference = fals
     }));
   }
 
+  let lastWidth = 0;
+  let lastHeight = 0;
+  let lastAoWidth = 0;
+  let lastAoHeight = 0;
+
   return {
     dispose() {
       hdr.dispose();
@@ -49,9 +54,18 @@ export function createHighQualityComposite(scene, camera, ao, { reference = fals
       ao.dispose();
     },
     setSize(width, height, aoScale) {
-      hdr.setSize(width, height);
-      shaded?.setSize(width, height);
-      ao.setSize(Math.max(1, Math.round(width * aoScale)), Math.max(1, Math.round(height * aoScale)));
+      const w = Math.max(1, Math.round(width));
+      const h = Math.max(1, Math.round(height));
+      const aoW = Math.max(1, Math.round(w * aoScale));
+      const aoH = Math.max(1, Math.round(h * aoScale));
+      if (w === lastWidth && h === lastHeight && aoW === lastAoWidth && aoH === lastAoHeight) return;
+      lastWidth = w;
+      lastHeight = h;
+      lastAoWidth = aoW;
+      lastAoHeight = aoH;
+      hdr.setSize(w, h);
+      shaded?.setSize(w, h);
+      ao.setSize(aoW, aoH);
     },
     render(renderer, probe, killFinisherGroup) {
       probe?.begin('world');

@@ -1,6 +1,7 @@
 import * as T from 'three';
 import {Reflector} from 'three/addons/objects/Reflector.js';
 import {QUALITY_PRESETS} from './render-budget.js';
+import {computeReflectionTargetSize} from './adaptive-viewport.js';
 
 // One planar view for all puddles. It renders only the city, never the
 // first-person model, HUD, AO pass, or the pavement reading this target.
@@ -65,8 +66,13 @@ export function createStreetReflection(scene,surfaceY=.021){
       camera.updateWorldMatrix(true,false);
       if(!reference&&!needsReflection(renderer,camera))return;
       const {scale,cap,samples}=budget;
-      const w=Math.max(1,Math.min(cap,Math.round(renderer.domElement.width*scale)));
-      const h=Math.max(1,Math.round(w/camera.aspect));
+      const {width:w,height:h}=computeReflectionTargetSize({
+        domWidth:renderer.domElement.width,
+        domHeight:renderer.domElement.height,
+        aspect:camera.aspect,
+        scale,
+        cap,
+      });
       const target=plane.getRenderTarget();
       // Only the mirror colour is sampled; skip resolving its MSAA depth.
       target.resolveDepthBuffer=false;

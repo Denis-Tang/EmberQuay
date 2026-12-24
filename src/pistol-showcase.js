@@ -3,6 +3,7 @@ import { buildPistolModel, PISTOL_SIGHT_HEIGHT } from './pistol-models.js';
 import { createArticulatedHand, HAND_POSES } from './viewmodel-hands.js';
 import { normalizeStyles, STYLE_IDS } from './viewmodel-styles.js';
 import { createConicalMuzzleFlash, disposeObject3D } from './weapon-fx.js';
+import { computeViewmodelFraming } from './adaptive-viewport.js';
 
 const INSPECT_DURATION = 2.6;
 const { clamp, damp, smoothstep } = THREE.MathUtils;
@@ -89,6 +90,7 @@ function createAfterSmoke(seed) {
 export function createPistolShowcase(styles) {
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(52, 16 / 9, .015, 14);
+  let framing = computeViewmodelFraming('pistol', camera.aspect);
   const rig = new THREE.Group();
   rig.name = 'pistol viewmodel';
   const glove = new THREE.Group();
@@ -303,11 +305,11 @@ export function createPistolShowcase(styles) {
     const belowFrame = (1 - clamp(drawProgress / .24, 0, 1)) ** 2;
     const drop = 1 - raised;
     const sight = PISTOL_SIGHT_HEIGHT[weaponStyle];
-    const narrow = Math.min(1, camera.aspect / 1.2);
+    const narrow = framing.hipXScale;
     rig.position.set((.103 * hip - .025 * inspectWeight + .007 * step + .034 * run + .061 * draw + .075 * stow) * narrow,
       -.093 * hip - sight * aimWeight + .064 * inspectWeight + .021 * swap + .005 * bob
         - .038 * run - .018 * airborne - .17 * draw - .19 * belowFrame - .40 * stow - .38 * drop,
-      -.326 + .025 * kick - .042 * swap + .025 * run + .030 * draw + .028 * stow);
+      -.326 - framing.zPullback * hip + .025 * kick - .042 * swap + .025 * run + .030 * draw + .028 * stow);
     rig.rotation.set(.085 * hip + .15 * kick + .23 * swap - swayY * hip
         + .016 * bob - .20 * run - .30 * draw - .23 * stow - .32 * drop,
       .19 * hip + 1.02 * inspectWeight - swayX * hip + .21 * run + .24 * draw + .16 * stow,
@@ -337,7 +339,9 @@ export function createPistolShowcase(styles) {
     setFlowSpeed(speed) { flowSpeed = speed; },
     resize(aspect) {
       if (!Number.isFinite(aspect) || aspect <= 0) return;
+      framing = computeViewmodelFraming('pistol', aspect);
       camera.aspect = aspect;
+      camera.fov = framing.fov;
       camera.updateProjectionMatrix();
     },
     setLighting(mode = 'cyber') {

@@ -5,6 +5,7 @@ import { bindHandShading } from './hand-shading.js';
 import { buildWeaponModel } from './viewmodel-weapons.js';
 import { DEFAULT_STYLES } from './viewmodel-styles.js';
 import { disposeObject3D, computeCollinearHipAim, createConicalMuzzleFlash } from './weapon-fx.js';
+import { computeViewmodelFraming } from './adaptive-viewport.js';
 
 const clamp = THREE.MathUtils.clamp;
 const mix = THREE.MathUtils.lerp;
@@ -370,10 +371,13 @@ export function createViewmodel(kind = 'rifle', {
   let inspectBlend = 0, inspectBeat = 0;
   let inspectTimer = 0;
   let aspect = camera.aspect;
+  let framing = computeViewmodelFraming(kind, aspect);
 
   function resize(nextAspect) {
     if (!Number.isFinite(nextAspect) || nextAspect <= 0) return;
+    framing = computeViewmodelFraming(kind, nextAspect);
     camera.aspect = aspect = smokeAspect.value = nextAspect;
+    camera.fov = framing.fov;
     camera.updateProjectionMatrix();
   }
 
@@ -537,9 +541,9 @@ export function createViewmodel(kind = 'rifle', {
       }
     }
 
-    const hipX = (sniper ? 0.365 : 0.315) * clamp(aspect / 1.45, 0.58, 1.06);
+    const hipX = (sniper ? 0.365 : 0.315) * framing.hipXScale;
     const hipY = sniper ? -0.360 : -0.308;
-    const hipZ = sniper ? -0.845 : -0.785;
+    const hipZ = (sniper ? -0.845 : -0.785) - framing.zPullback;
     const collinearAim = sniper ? null : computeCollinearHipAim(hipX, hipY, hipZ, nozzle.position.y, rigScale, 3.6);
     const hipPitch = sniper ? 0.035 : collinearAim.pitch;
     const hipYaw = sniper ? 0.168 : collinearAim.yaw;

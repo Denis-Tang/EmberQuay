@@ -9,6 +9,7 @@ import {
 } from './weapon-craft.js';
 import { createArticulatedHand, HAND_POSES, lerpHandPose } from './viewmodel-hands.js';
 import { DEFAULT_STYLES } from './viewmodel-styles.js';
+import { computeViewmodelFraming } from './adaptive-viewport.js';
 
 const { clamp, damp, lerp, smoothstep } = THREE.MathUtils;
 const TAU = Math.PI * 2;
@@ -1099,9 +1100,14 @@ export function createKnifeViewmodel({
   const slashSample = new Float32Array(10);
   const heavySample = new Float32Array(12);
 
+  let framing = computeViewmodelFraming('knife', camera.aspect);
+
   function resize(aspect) {
     if (!Number.isFinite(aspect) || aspect <= 0) return;
+    framing = computeViewmodelFraming('knife', aspect);
     camera.aspect = aspect;
+    const baseFov = framing.fov;
+    camera.fov = clamp(baseFov + cameraLunge * 5.2, baseFov - 4, baseFov + 7);
     camera.updateProjectionMatrix();
   }
 
@@ -1273,7 +1279,7 @@ export function createKnifeViewmodel({
     const tremorY = hitStopWindow * Math.cos(heavyNorm * 410) * 0.0020;
 
     // Camera-space combat framing & locomotion sway.
-    const narrow = clamp(camera.aspect / 1.55, 0.48, 1.0);
+    const narrow = framing.hipXScale;
     const enter = smoothstep(drawNorm, 0.05, 0.65);
     // Blend locomotion out during the large gestures. Otherwise residual
     // sprint and look offsets stack with the arc at the edge of the screen.
@@ -1290,7 +1296,7 @@ export function createKnifeViewmodel({
 
     // Translate both hands, extended sleeves, prop, and trail strictly below the viewport during equip/holster exchange.
     const belowFrame = 1 - smoothstep(drawNorm, 0, 0.12);
-    rig.position.set(0.09 * stow * narrow, -0.96 * stow - 0.58 * belowFrame, 0.04 * stow - .34 * (1 - narrow));
+    rig.position.set(0.09 * stow * narrow, -0.96 * stow - 0.58 * belowFrame, 0.04 * stow - framing.zPullback);
 
     // Wide-perspective 64-deg showcase framing.
     const baseRX =  0.164;
@@ -1357,7 +1363,8 @@ export function createKnifeViewmodel({
     const stowFade = 1 - smoothstep(stow, 0.05, 0.88);
     hitFlash = hFlash * stowFade * (1 - belowFrame);
 
-    const targetFov = clamp(BASE_FOV + cameraLunge * 5.2, 60, 71);
+    const baseFov = framing.fov;
+    const targetFov = clamp(baseFov + cameraLunge * 5.2, baseFov - 4, baseFov + 7);
     if (Math.abs(camera.fov - targetFov) > 0.01) {
       camera.fov = targetFov;
       camera.updateProjectionMatrix();

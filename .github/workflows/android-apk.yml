@@ -1,0 +1,201 @@
+name: Android Mobile Release (Isolated Channel)
+
+on:
+  push:
+    branches:
+      - 'feat/android-mobile'
+    tags:
+      - 'v*-android.*'
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Android release version (must match x.y.z-android.n, e.g. 1.4.1-android.1)'
+        required: true
+        default: '1.4.1-android.1'
+        type: string
+      notes:
+        description: 'Optional extra changelog note for this Android build'
+        required: false
+        default: ''
+        type: string
+      dry_run:
+        description: 'Rehearsal mode: verify, build APK, and package without publishing a GitHub Release'
+        required: false
+        default: true
+        type: boolean
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-apk-${{ github.event.pull_request.number && format('pr-{0}', github.event.pull_request.number) || github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    name: Resolve Android Release Plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.resolve.outputs.version }}
+      dry_run: ${{ steps.resolve.outputs.dry_run }}
+      extra_notes: ${{ steps.resolve.outputs.extra_notes }}
+    steps:
+      - name: Resolve version and publish mode
+        id: resolve
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+          INPUT_VERSION: ${{ inputs.version }}
+          INPUT_DRY_RUN: ${{ inputs.dry_run }}
+          INPUT_NOTES: ${{ inputs.notes }}
+        run: |
+          set -euo pipefail
+          if [[ "$EVENT_NAME" == "workflow_dispatch" ]]; then
+            ver="$INPUT_VERSION"
+            dry="$INPUT_DRY_RUN"
+            notes="$INPUT_NOTES"
+          elif [[ "$REF_TYPE" == "tag" ]]; then
+            ver="${REF_NAME#v}"
+            dry="false"
+            notes=""
+          else
+            ver="1.4.1-android.0"
+            dry="true"
+            notes=""
+          fi
+
+          if [[ ! "$ver" =~ ^[0-9]+\.[0-9]+\.[0-9]+-android\.[0-9]+$ ]]; then
+            echo "Invalid Android version '$ver'. Expected format like 1.4.1-android.1"
+            exit 1
+          fi
+
+          echo "Resolved Android plan: version=$ver dry_run=$dry ref=$REF_NAME ($REF_TYPE)"
+          echo "version=$ver" >> "$GITHUB_OUTPUT"
+          echo "dry_run=$dry" >> "$GITHUB_OUTPUT"
+          {
+            echo "extra_notes<<__EQ_ANDROID_NOTES_EOF__"
+            printf '%s\n' "$notes"
+            echo "__EQ_ANDROID_NOTES_EOF__"
+          } >> "$GITHUB_OUTPUT"
+
+  android-apk:
+    name: Verify Gates, Layout Audit & Build Android APK
+    needs: plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.8'
+
+      - name: Ensure Android SDK platform 35 and build-tools 35
+        run: |
+          set -euo pipefail
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
+          if [[ ! -d "$SDK_ROOT/platforms/android-35" || ! -d "$SDK_ROOT/build-tools/35.0.0" ]]; then
+            yes | "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null || true
+            "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "build-tools;35.0.0"
+          fi
+
+      - name: Install Node dependencies (npmjs CDN with lockfile integrity)
+        run: |
+          set -euo pipefail
+          node -e '
+            const fs = require("node:fs");
+            const lock = fs.readFileSync("package-lock.json", "utf8")
+              .replaceAll("https://registry.npmmirror.com/", "https://registry.npmjs.org/");
+            fs.writeFileSync("package-lock.json", lock);
+          '
+          npm ci --ignore-scripts --registry=https://registry.npmjs.org --no-audit --no-fund
+          git checkout -- package-lock.json
+
+      - name: Run mobile, repo-guard, and Android deterministic gates
+        run: |
+          npm run test:mobile
+          node --test scripts/test-repo-guards.mjs scripts/test-comfort-camera.mjs scripts/test-render-budget.mjs scripts/test-controls.mjs scripts/test-i18n.mjs
+          npm run gate:gyro
+          npm run gate:viewport
+          npm run gate:mobile-perf
+          npm run gate:mobile-innovations
+          npm run gate:android
+
+      - name: Build client web bundle and sync Android assets
+        run: |
+          npx vite build
+          node scripts/gate-map-art.mjs --dist
+          npm run android:sync
+          npm run gate:android -- --synced
+
+      - name: Run 36-case silent-browser multi-device layout gate
+        run: npm run gate:mobile-layout
+
+      - name: Run Android JVM unit tests and build debug APK
+        working-directory: android
+        run: gradle testDebugUnitTest assembleDebug --no-daemon --stacktrace
+
+      - name: Verify and package Android release APK
+        env:
+          ANDROID_VERSION: ${{ needs.plan.outputs.version }}
+          ANDROID_EXTRA_NOTES: ${{ needs.plan.outputs.extra_notes }}
+          GITHUB_SHA: ${{ github.sha }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+        run: |
+          npm run gate:android -- --apk android/app/build/outputs/apk/debug/app-debug.apk
+          node scripts/package-android-release.mjs \
+            --version "$ANDROID_VERSION" \
+            --apk android/app/build/outputs/apk/debug/app-debug.apk \
+            --out release/android
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ember-quay-android-${{ needs.plan.outputs.version }}-${{ github.run_attempt }}
+          path: |
+            release/android/EmberQuay-Android-${{ needs.plan.outputs.version }}.apk
+            release/android/RELEASE_NOTES.md
+          if-no-files-found: error
+
+      - name: Publish isolated Android GitHub Pre-release (v*-android.*)
+        if: ${{ needs.plan.outputs.dry_run != 'true' }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          ANDROID_VERSION: ${{ needs.plan.outputs.version }}
+          REF_TYPE: ${{ github.ref_type }}
+          COMMIT_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          ver="$ANDROID_VERSION"
+          tag="v$ver"
+          apk="release/android/EmberQuay-Android-$ver.apk"
+          notes="release/android/RELEASE_NOTES.md"
+          extra_args=()
+          if [[ "$REF_TYPE" != "tag" ]]; then
+            extra_args+=(--target "$COMMIT_SHA")
+          fi
+          gh release create "$tag" "$apk" \
+            "${extra_args[@]}" \
+            --prerelease \
+            --title "Ember Quay 安卓移动版 $ver（120–165 Hz · 3K/稳帧 · 200 Hz 陀螺仪）" \
+            --notes-file "$notes"

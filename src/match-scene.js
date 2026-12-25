@@ -147,30 +147,39 @@ export function disposeMapScene(scene) {
 
 // Shared by the match and the walk-through. A tour needs the real sky,
 // lighting, surfaces and collision layout without starting a round.
+const vesperaLight = {
+  fog: 0xdab997, near: 68, far: 310, direction: [-.56, .46, .69],
+  sun: [0xffd7a4, 3.35], hemi: [0xa8c8e8, 0x8f745e, 1.55], bounce: [0xffc98f, .48],
+};
+
 export async function createMapScene(district) {
-  const cyber=Boolean(cityLight[district]), harbor=district==='harbor', air=cityLight[district]??highlands[district];
+  const vespera=district==='vespera';
+  const cyber=Boolean(cityLight[district]), harbor=district==='harbor';
+  const air=vespera?vesperaLight:(cityLight[district]??highlands[district]);
   const scene=new T.Scene();
-  scene.background=new T.Color(0xb8c5c5);
+  scene.background=new T.Color(vespera?0xc8a98a:0xb8c5c5);
   scene.fog=air?.far?new T.Fog(air.fog,air.near,air.far)
     :new T.FogExp2(air?.fog??0xbdc6be,air?.density??.0078);
-  const camera=new T.PerspectiveCamera(65,1,.12,265);
+  const camera=new T.PerspectiveCamera(65,1,.12,vespera?560:265);
   camera.rotation.order='YXZ';
   const sunDirection=new T.Vector3(...(air?.direction??[-.52,.75,.35])).normalize();
   const sun=new T.DirectionalLight(...(air?.sun??[0xffebd5,3.85]));
-  sun.position.copy(sunDirection).multiplyScalar(72);
+  sun.position.copy(sunDirection).multiplyScalar(vespera?92:72);
   sun.castShadow=true;
-  Object.assign(sun.shadow.camera,{left:-48,right:48,top:48,bottom:-48,near:8,far:154});
+  Object.assign(sun.shadow.camera,vespera
+    ?{left:-62,right:62,top:56,bottom:-56,near:10,far:210}
+    :{left:-48,right:48,top:48,bottom:-48,near:8,far:154});
   sun.shadow.camera.updateProjectionMatrix();
-  sun.shadow.normalBias=.032;
-  sun.shadow.bias=-.00017;
+  sun.shadow.normalBias=vespera?.036:.032;
+  sun.shadow.bias=vespera?-.00022:-.00017;
   sun.shadow.radius=2.28;
   sun.shadow.autoUpdate=false;
   sun.shadow.needsUpdate=true;
   scene.add(sun,sun.target,new T.HemisphereLight(...(air?.hemi??[0xc5daee,0xb6a18d,2.04])));
   const bounce=new T.DirectionalLight(...(air?.bounce??[0xffe9cd,.46]));
-  bounce.position.set(24,8,-31);scene.add(bounce);
+  bounce.position.set(vespera?34:24,vespera?14:8,vespera?-42:-31);scene.add(bounce);
   const {createMap,defaultSpawn,shots}=await loadDistrict(district);
-  const landscape=district==='arcade'?createTransit(scene):cyber?null:harbor?(await import('./landscape.js')).createLandscape(scene,{sunDirection})
+  const landscape=district==='arcade'?createTransit(scene):cyber||vespera?null:harbor?(await import('./landscape.js')).createLandscape(scene,{sunDirection})
     :createHighlandSky(scene,district,sunDirection);
   if(cyber)createCyberSky(scene,district);
   const map=createMap(scene);
@@ -178,13 +187,18 @@ export async function createMapScene(district) {
     const transit=landscape.update;
     landscape.update=t=>{transit(t);map.landscape.update(t);};
   }
+  let mapLandscape=landscape??map.landscape;
+  if(vespera&&!mapLandscape&&typeof map.update==='function'){
+    let prev=0;
+    mapLandscape={update(t){const dt=t>prev?Math.min(.05,t-prev):0;prev=t;map.update(dt,t);}};
+  }
   if(map.ready){
     try { await map.ready; }
     catch(error){ disposeMapScene(scene); throw error; }
   }
   installMapMaterials(scene,map,district);
   const streetMirror=cyber||map.reflectionY!=null?createStreetReflection(scene,map.reflectionY):null;
-  return {scene,camera,sun,landscape:landscape??map.landscape,map,defaultSpawn,shots,streetMirror,cyber};
+  return {scene,camera,sun,landscape:mapLandscape,map,defaultSpawn,shots,streetMirror,cyber};
 }
 
 export async function createMatchScene(district, {renderReference, effectsRoot, botPool, botCount, botDifficulty, onShot, onKill, onStep}) {
@@ -195,7 +209,7 @@ export async function createMatchScene(district, {renderReference, effectsRoot, 
     {radius:4.1,lumaPhi:8,depthPhi:2.0,normalPhi:2.8,samples:12});
   stabilizeGTAO(ao);
   ao.blendIntensity=.67;
-  ao.setSceneClipBox(new T.Box3(new T.Vector3(map.bounds.minX-3,-.32,map.bounds.minZ-3),new T.Vector3(map.bounds.maxX+3,cyber?35:21,map.bounds.maxZ+3)));
+  ao.setSceneClipBox(new T.Box3(new T.Vector3(map.bounds.minX-3,-.32,map.bounds.minZ-3),new T.Vector3(map.bounds.maxX+3,district==='vespera'?42:cyber?35:21,map.bounds.maxZ+3)));
   const highComposite=createHighQualityComposite(scene,camera,ao,{reference:renderReference});
 
   const player={id:'player',name:'你',kills:0,deaths:0,alive:true,hp:100,x:defaultSpawn.x,y:0,z:defaultSpawn.z,yaw:defaultSpawn.yaw,pitch:0,crouch:0};

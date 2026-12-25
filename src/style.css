@@ -2257,7 +2257,12 @@ video.game-canvas { object-fit: contain; background: #060a11; pointer-events: no
   --eq-rust: #528a79; --eq-stroke: #b9f9d452; --eq-menu-option: #102f29f5;
   --eq-title: #b6fba9; --eq-stop: #fff; --eq-button-end: #74d8ac;
 }
-.eq-ui:is([data-district="ridge"], [data-district="ruins"], [data-district="garden"]) {
+.eq-ui[data-district="vespera"] {
+  --eq-ink: #16131a; --eq-paper: #fbf4e8; --eq-muted: #dccbb2; --eq-amber: #f2c478;
+  --eq-rust: #68c7bd; --eq-stroke: #f2c4784d; --eq-menu-option: #201a24f5;
+  --eq-title: #ffd894; --eq-stop: #68c7bd; --eq-button-end: #d89b4a;
+}
+.eq-ui:is([data-district="ridge"], [data-district="ruins"], [data-district="garden"], [data-district="vespera"]) {
   color: var(--eq-paper);
   & .eq-scrim {
     background:

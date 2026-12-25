@@ -921,6 +921,7 @@ export function createUI(root, {
     ridge: ['#88cfff', '#bcdfff', '#83ceff', '#ff944e', '#f3ffff', '#092338'],
     ruins: ['#ffd2a6', '#ffc095', '#60eddb', '#ff896c', '#ddfffa', '#2f1414'],
     garden: ['#b9fbd3', '#aff8c2', '#7cffbb', '#fd888b', '#ecfffa', '#0e281d'],
+    vespera: ['#f2c478', '#e5cba4', '#68c7bd', '#ef8764', '#fff3d6', '#18141c'],
   };
 
   const scopeOverlay = createScopeOverlay(scope, { style: styles.sniper });

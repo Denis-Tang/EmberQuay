@@ -126,7 +126,7 @@ export function createRunState({
 
 function advanceAfterPerkDraft(state, commands) {
   let rng = state.rng;
-  if (state.remainingMaps.length > 1) {
+  if (state.station < TOTAL_STATIONS - 1 && state.remainingMaps.length > 1) {
     const drafted = draftRouteOffer({ rng, remainingMaps: state.remainingMaps });
     rng = drafted.rng;
     const offer = drafted.offer;

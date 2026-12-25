@@ -136,6 +136,7 @@ export function createActionAudio({time, tone, noise, mechanism, air, ring, rand
       case 'ruins': air(t,.068,270,105,.38); air(t,.018,1840,670,-.49); break;
       case 'garden': air(t,.025,1550,700,-.34); ring(t,740,.43); ring(t,1109,.24); break;
       case 'arcade': air(t,.035,630,370,.22); ring(t,330,-.24); ring(t,494,.43); break;
+      case 'vespera': air(t,.048,460,210,-.36); air(t,.018,1620,580,.34); ring(t,440,-.28); ring(t,659,.32); break;
     }
   }
 

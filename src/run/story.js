@@ -8,6 +8,7 @@ export const STATION_IDS = Object.freeze([
   'ridge',
   'ruins',
   'garden',
+  'vespera',
 ]);
 
 export const PERK_IDS = Object.freeze([
@@ -178,6 +179,24 @@ export const STORY = deepFreeze({
       {
         zh: '玻璃穹顶透着光，枪声一响静得吓人。',
         en: 'Glass dome lets the sky in, then traps every gunshot.',
+      },
+    ],
+    vespera: [
+      {
+        zh: '钟楼星盘还在转，桥上桥下都能架枪。',
+        en: 'The clock astrolabe still turns. Watch both decks of the viaduct.',
+      },
+      {
+        zh: '干船坞龙门吊太显眼，贴着市集拱廊绕过去。',
+        en: 'The gantry towers over the dock—flank through the amber arcade.',
+      },
+      {
+        zh: '五座石桥跨过潮闸，踩稳了别漏掉侧面。',
+        en: 'Five stone locks span the canal. Check your flanks on every crossing.',
+      },
+      {
+        zh: '青铜闸门挡着海风，北崖穹顶一眼望到底。',
+        en: 'Bronze lock gates hold the tide, with the north dome watching all.',
       },
     ],
   },

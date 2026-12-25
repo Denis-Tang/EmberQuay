@@ -37,6 +37,12 @@ const views = {
     ['ferns', -10.7, -4.4, -13.6, -12.3],
     ['palms', 18.4, -10.7, 21.2, -5.6],
   ],
+  vespera: [
+    ['canal-quay', -9.8, 24.5, -16.0, 16.5],
+    ['bazaar-lane', 22.8, -11.5, 16.5, -16.5],
+    ['drydock-yard', -22.5, 22.0, -33.0, 16.5],
+    ['north-ridge', 11.2, -31.5, 15.5, -27.5],
+  ],
 };
 
 function streetViews(poses) {

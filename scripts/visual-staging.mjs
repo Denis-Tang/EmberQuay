@@ -31,6 +31,7 @@ export function visualStaging(id, shots) {
     ridge: { ...shots.vista, yaw: 0 },
     ruins: shots.facade,
     garden: shots.quay,
+    vespera: shots.facade,
   }[id];
   if (!anchor) throw new Error(`No character staging for ${id}`);
   const { x, z, yaw } = anchor;

@@ -20,9 +20,10 @@ export function revision() {
 // item of a shard includes about a minute of browser and shader warm-up).
 // Weights affect scheduling only. Keep each map/preset intact so the camera
 // order and simulation ticks stay unchanged. Unknown maps get a cautious guess.
-const surface = {arcade:{high:5.3, balanced:2.4, fast:2}, cyber:{high:4, balanced:2.1, fast:1.8},
-  harbor:{high:3}, ridge:{high:1}, ruins:{high:1.4}, garden:{high:1.4}};
-const comfort = {arcade:4.3, cyber:4.9, harbor:4.8, ridge:1.6, ruins:2.2, garden:1.7};
+const surface = {arcade:{high:5.3, balanced:2.4, fast:2, ultra:2.2}, cyber:{high:4, balanced:2.1, fast:1.8, ultra:2},
+  harbor:{high:3, ultra:2.2}, ridge:{high:1, ultra:1.4}, ruins:{high:1.4, ultra:1.6}, garden:{high:1.4, ultra:1.6},
+  vespera:{high:1.8, ultra:2}};
+const comfort = {arcade:4.3, cyber:4.9, harbor:4.8, ridge:1.6, ruins:2.2, garden:1.7, vespera:2};
 const budget = 600; // Hundredths of a minute, for exact packing comparisons.
 const maxShards = 13; // Only logic and FFA run alongside render (15 concurrent jobs).
 

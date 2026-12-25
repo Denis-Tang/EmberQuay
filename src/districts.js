@@ -51,6 +51,15 @@ const districts = [
     enDescription: 'Jellyfish north, sunwheels south. Forest to the west, aqueduct to the east. The giant lotus marks the center.',
     load: () => import('./garden-map.js'),
   },
+  {
+    id: 'vespera', name: '暮钟潮闸城', en: 'VESPERA LOCK', code: 'VL', number: '07',
+    scale: 'grand',
+    chapter: '潮闸城 / VESPERA LOCK', radar: '潮闸图',
+    description: '跨越百米潮汐运河与圣曜双层石拱高架桥，在天文钟楼、蒸汽干船坞与琥珀市集间立体交锋。',
+    enName: 'Vespera Lock', enChapter: 'SECTOR 07 / VESPERA LOCK', enRadar: 'TIDAL LOCK',
+    enDescription: 'Span the grand tidal canal and Solis double-arch viaduct between the clock spire, drydock gantry, and amber bazaar.',
+    load: () => import('./vespera-map.js'),
+  },
 ];
 
 const byId = new Map(districts.map(info => [info.id, Object.freeze(info)]));

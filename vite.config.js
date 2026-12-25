@@ -31,6 +31,7 @@ export default defineConfig({
         main: resolve(__dirname, 'index.html'),
         armory: resolve(__dirname, 'armory.html'),
         killDemo: resolve(__dirname, 'kill-demo.html'),
+        vesperaShowcase: resolve(__dirname, 'vespera-showcase.html'),
       },
     },
   },

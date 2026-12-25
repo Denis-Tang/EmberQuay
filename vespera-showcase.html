@@ -1,0 +1,973 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="color-scheme" content="dark" />
+  <meta name="theme-color" content="#161418" />
+  <title>暮钟潮闸城 · VESPERA LOCK — Ember Quay 交互式三维实景试玩</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --ink: #fbf4e8;
+      --muted: #cabca6;
+      --dim: #9a8d7a;
+      --gold: #f2c478;
+      --gold-strong: #ffd894;
+      --copper: #68c7bd;
+      --ember: #e97856;
+      --bg: #141216;
+      --glass: rgba(18, 16, 21, 0.74);
+      --glass-strong: rgba(16, 14, 19, 0.88);
+      --edge: rgba(242, 196, 120, 0.28);
+      --edge-soft: rgba(255, 236, 205, 0.14);
+      --shadow: 0 10px 34px rgba(7, 6, 10, 0.52);
+      --pad-x: max(16px, env(safe-area-inset-left));
+      --pad-y: max(14px, env(safe-area-inset-top));
+      --font-sans: system-ui, -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif;
+      --font-serif: Georgia, "Noto Serif SC", "Songti SC", "STSong", serif;
+      --font-mono: ui-monospace, "SFMono-Regular", "JetBrains Mono", Consolas, monospace;
+    }
+    * { box-sizing: border-box; }
+    [hidden] { display: none !important; }
+    html, body {
+      margin: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      overscroll-behavior: none;
+      background: var(--bg);
+      color: var(--ink);
+      font-family: var(--font-sans);
+      -webkit-font-smoothing: antialiased;
+    }
+    main {
+      position: fixed;
+      inset: 0;
+      isolation: isolate;
+    }
+    #stage {
+      display: block;
+      width: 100%;
+      height: 100%;
+      touch-action: none;
+      cursor: grab;
+      transition: filter 220ms ease;
+    }
+    #stage.dragging { cursor: grabbing; }
+    #stage.fps-locked { cursor: none; }
+    #stage.lens-grayscale { filter: grayscale(1) contrast(1.05); }
+    #stage.lens-silhouette { filter: grayscale(1) contrast(2.45) brightness(0.84); }
+
+    button {
+      color: inherit;
+      font: inherit;
+      cursor: pointer;
+      border: 0;
+      background: none;
+      -webkit-tap-highlight-color: transparent;
+    }
+    button:focus-visible {
+      outline: 2px solid var(--gold);
+      outline-offset: 2px;
+    }
+
+    /* HUD shell */
+    .vs-hud {
+      position: absolute;
+      inset: 0;
+      pointer-events: none;
+      z-index: 4;
+      transition: opacity 200ms ease;
+    }
+    .vs-hud.photo-hidden {
+      opacity: 0;
+      pointer-events: none;
+    }
+    .vs-hud.photo-hidden * {
+      pointer-events: none !important;
+    }
+    .vs-glass {
+      background: var(--glass);
+      border: 1px solid var(--edge);
+      box-shadow: var(--shadow);
+      backdrop-filter: blur(14px) saturate(1.22);
+      -webkit-backdrop-filter: blur(14px) saturate(1.22);
+    }
+
+    /* Top-left title badge */
+    .vs-brand {
+      position: absolute;
+      top: var(--pad-y);
+      left: var(--pad-x);
+      max-width: min(390px, calc(100vw - 32px));
+      padding: 13px 16px 14px;
+      border-radius: 13px;
+      pointer-events: auto;
+      transition: padding 200ms ease, background 200ms ease;
+    }
+    .vs-brand.compact {
+      padding: 9px 13px 10px;
+      background: rgba(18, 16, 21, 0.58);
+    }
+    .vs-eyebrow {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      margin: 0 0 4px;
+      font: 600 10px/1.2 var(--font-mono);
+      letter-spacing: 0.14em;
+      text-transform: uppercase;
+      color: var(--gold);
+    }
+    .vs-eyebrow::before {
+      content: '';
+      width: 6px;
+      height: 6px;
+      background: var(--gold);
+      transform: rotate(45deg);
+      flex: none;
+    }
+    .vs-title-row {
+      display: flex;
+      align-items: baseline;
+      flex-wrap: wrap;
+      gap: 6px 10px;
+    }
+    .vs-brand h1 {
+      margin: 0;
+      font: 700 clamp(20px, 2.3vw, 28px)/1.12 var(--font-serif);
+      letter-spacing: 0.08em;
+      color: var(--ink);
+      text-shadow: 0 2px 12px rgba(0, 0, 0, 0.45);
+    }
+    .vs-brand.compact h1 {
+      font-size: 18px;
+    }
+    .vs-en {
+      font: 600 11px/1 var(--font-mono);
+      letter-spacing: 0.16em;
+      color: var(--gold);
+      opacity: 0.92;
+    }
+    .vs-metrics-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 5px;
+      margin-top: 8px;
+    }
+    .vs-brand.compact .vs-metrics-row,
+    .vs-brand.compact .vs-intro-copy {
+      display: none;
+    }
+    .vs-tag {
+      padding: 2px 7px;
+      border-radius: 999px;
+      border: 1px solid var(--edge-soft);
+      background: rgba(255, 244, 224, 0.07);
+      font: 500 11px/1.4 var(--font-mono);
+      color: var(--muted);
+      white-space: nowrap;
+    }
+    .vs-tag.highlight {
+      border-color: rgba(242, 196, 120, 0.42);
+      color: var(--gold-strong);
+      background: rgba(242, 196, 120, 0.12);
+    }
+    .vs-intro-copy {
+      margin: 8px 0 0;
+      font-size: 12px;
+      line-height: 1.5;
+      color: var(--muted);
+    }
+    .vs-cta-row {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 6px;
+      margin-top: 10px;
+    }
+    .vs-brand.compact .vs-cta-row {
+      margin-top: 7px;
+    }
+    .vs-btn-play {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      min-height: 34px;
+      padding: 0 13px;
+      border-radius: 8px;
+      background: linear-gradient(135deg, #f3c87b, #d89b4a);
+      color: #1b130a;
+      font-weight: 700;
+      font-size: 12.5px;
+      letter-spacing: 0.03em;
+      box-shadow: 0 4px 16px rgba(240, 184, 92, 0.34);
+      transition: transform 120ms ease, filter 120ms ease;
+    }
+    .vs-btn-play:hover { filter: brightness(1.07); transform: translateY(-1px); }
+    .vs-btn-play:active { transform: translateY(0); }
+    .vs-mode-pills {
+      display: inline-flex;
+      padding: 2px;
+      border-radius: 8px;
+      border: 1px solid var(--edge-soft);
+      background: rgba(10, 9, 13, 0.56);
+      gap: 2px;
+    }
+    .vs-mode-pills button {
+      min-height: 29px;
+      padding: 0 9px;
+      border-radius: 6px;
+      font-size: 11.5px;
+      color: var(--muted);
+      white-space: nowrap;
+      transition: background 140ms ease, color 140ms ease;
+    }
+    .vs-mode-pills button:hover { color: var(--ink); }
+    .vs-mode-pills button[aria-pressed="true"] {
+      background: rgba(242, 196, 120, 0.22);
+      color: var(--gold-strong);
+      font-weight: 600;
+    }
+
+    /* Top-center Live-Ops Event tracker */
+    .vs-event-bar {
+      position: absolute;
+      top: var(--pad-y);
+      left: 50%;
+      transform: translateX(-50%);
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 7px 14px;
+      border-radius: 999px;
+      pointer-events: auto;
+      white-space: nowrap;
+      transition: border-color 240ms ease, box-shadow 240ms ease;
+    }
+    .vs-event-bar.climax {
+      border-color: var(--gold-strong);
+      box-shadow: 0 0 24px rgba(242, 196, 120, 0.42), var(--shadow);
+    }
+    .vs-event-dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: var(--copper);
+      box-shadow: 0 0 10px var(--copper);
+    }
+    .vs-event-bar.climax .vs-event-dot {
+      background: var(--gold-strong);
+      box-shadow: 0 0 12px var(--gold-strong);
+    }
+    .vs-event-label {
+      font-size: 12px;
+      font-weight: 600;
+      letter-spacing: 0.04em;
+      color: var(--ink);
+    }
+    .vs-event-sep {
+      width: 1px;
+      height: 13px;
+      background: var(--edge);
+    }
+    .vs-event-stat {
+      font: 600 12px/1 var(--font-mono);
+      color: var(--gold-strong);
+      font-variant-numeric: tabular-nums;
+    }
+    .vs-event-sub {
+      font: 500 11.5px/1 var(--font-mono);
+      color: var(--copper);
+      font-variant-numeric: tabular-nums;
+    }
+
+    /* Top-right toolbar */
+    .vs-toolbar {
+      position: absolute;
+      top: var(--pad-y);
+      right: var(--pad-x);
+      display: flex;
+      flex-direction: column;
+      align-items: flex-end;
+      gap: 7px;
+      pointer-events: auto;
+    }
+    .vs-toolbar-row {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+      justify-content: flex-end;
+    }
+    .vs-phase-group {
+      display: inline-flex;
+      padding: 3px;
+      border-radius: 10px;
+      gap: 2px;
+    }
+    .vs-phase-group button {
+      min-height: 30px;
+      padding: 0 10px;
+      border-radius: 7px;
+      font-size: 12px;
+      color: var(--muted);
+      white-space: nowrap;
+      transition: background 140ms ease, color 140ms ease;
+    }
+    .vs-phase-group button:hover { color: var(--ink); }
+    .vs-phase-group button[aria-pressed="true"] {
+      background: var(--gold);
+      color: #1c130a;
+      font-weight: 700;
+    }
+    .vs-phase-group button small {
+      font: 600 10px/1 var(--font-mono);
+      opacity: 0.72;
+      margin-right: 4px;
+    }
+    .vs-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      min-height: 34px;
+      padding: 0 11px;
+      border-radius: 9px;
+      font-size: 12px;
+      color: var(--ink);
+      white-space: nowrap;
+      transition: border-color 140ms ease, background 140ms ease;
+    }
+    .vs-chip:hover { border-color: var(--gold-strong); }
+    .vs-chip[aria-pressed="true"] {
+      background: rgba(242, 196, 120, 0.24);
+      border-color: var(--gold);
+      color: var(--gold-strong);
+      font-weight: 600;
+    }
+    .vs-chip kbd {
+      font: 600 10px/1 var(--font-mono);
+      padding: 2px 4px;
+      border-radius: 4px;
+      background: rgba(255, 255, 255, 0.1);
+      color: var(--gold);
+    }
+
+    /* Exit photo-mode floating button */
+    #exit-photo {
+      position: absolute;
+      top: var(--pad-y);
+      right: var(--pad-x);
+      z-index: 8;
+      pointer-events: auto;
+      opacity: 0.78;
+    }
+    #exit-photo:hover { opacity: 1; }
+
+    /* Right-side collapsible Designer Inspector Drawer */
+    .vs-drawer {
+      position: absolute;
+      top: calc(var(--pad-y) + 84px);
+      right: var(--pad-x);
+      bottom: calc(var(--pad-y) + 92px);
+      width: min(334px, calc(100vw - 32px));
+      border-radius: 13px;
+      padding: 12px 13px;
+      overflow-y: auto;
+      overscroll-behavior: contain;
+      pointer-events: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 11px;
+      transform: translateX(0);
+      transition: transform 220ms cubic-bezier(0.22, 1, 0.36, 1), opacity 180ms ease;
+    }
+    .vs-drawer.closed {
+      transform: translateX(calc(100% + 28px));
+      opacity: 0;
+      pointer-events: none;
+    }
+    .vs-sec-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      margin-bottom: 6px;
+    }
+    .vs-sec-head h2 {
+      margin: 0;
+      font-size: 12px;
+      font-weight: 700;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: var(--gold);
+    }
+    .vs-mini-toggle {
+      font-size: 11px;
+      padding: 3px 8px;
+      border-radius: 6px;
+      border: 1px solid var(--edge);
+      background: rgba(255, 245, 224, 0.06);
+      color: var(--muted);
+    }
+    .vs-mini-toggle[aria-pressed="true"] {
+      border-color: var(--gold);
+      background: rgba(242, 196, 120, 0.22);
+      color: var(--gold-strong);
+      font-weight: 600;
+    }
+    .vs-map-wrap {
+      position: relative;
+      border-radius: 9px;
+      overflow: hidden;
+      border: 1px solid var(--edge-soft);
+      background: #10151b;
+    }
+    #minimap {
+      display: block;
+      width: 100%;
+      height: auto;
+      cursor: crosshair;
+    }
+    .vs-map-caption {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 5px 8px;
+      font: 500 10.5px/1.3 var(--font-mono);
+      color: var(--muted);
+      background: rgba(11, 13, 18, 0.85);
+      border-top: 1px solid var(--edge-soft);
+    }
+    .vs-lens-grid {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 4px;
+    }
+    .vs-lens-grid button {
+      min-height: 30px;
+      padding: 3px 4px;
+      border-radius: 7px;
+      border: 1px solid var(--edge-soft);
+      background: rgba(255, 255, 255, 0.04);
+      font-size: 11px;
+      color: var(--muted);
+    }
+    .vs-lens-grid button[aria-pressed="true"] {
+      border-color: var(--gold);
+      background: rgba(242, 196, 120, 0.24);
+      color: var(--gold-strong);
+      font-weight: 700;
+    }
+    .vs-lens-note {
+      margin: 5px 0 0;
+      font-size: 11px;
+      line-height: 1.45;
+      color: var(--muted);
+    }
+    .vs-gate-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      padding: 7px 9px;
+      border-radius: 8px;
+      background: rgba(104, 199, 189, 0.11);
+      border: 1px solid rgba(104, 199, 189, 0.34);
+      margin-bottom: 7px;
+    }
+    .vs-p0-badge {
+      font: 700 11px/1.2 var(--font-mono);
+      color: #8df2e6;
+    }
+    .vs-grade-pill {
+      font: 700 12px/1 var(--font-mono);
+      padding: 3px 8px;
+      border-radius: 6px;
+      background: var(--gold);
+      color: #1c130a;
+    }
+    .vs-gate-list {
+      display: grid;
+      gap: 6px;
+    }
+    .vs-gate-row {
+      display: grid;
+      gap: 3px;
+    }
+    .vs-gate-meta {
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+      font-size: 11px;
+      gap: 6px;
+    }
+    .vs-gate-name { color: var(--ink); font-weight: 500; }
+    .vs-gate-val {
+      font: 600 10.5px/1 var(--font-mono);
+      color: var(--gold-strong);
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
+    }
+    .vs-bar {
+      height: 5px;
+      border-radius: 99px;
+      background: rgba(255, 255, 255, 0.09);
+      overflow: hidden;
+    }
+    .vs-bar > i {
+      display: block;
+      height: 100%;
+      border-radius: inherit;
+      background: linear-gradient(90deg, var(--copper), var(--gold));
+    }
+    .vs-telemetry {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 5px;
+      padding-top: 7px;
+      border-top: 1px solid var(--edge-soft);
+    }
+    .vs-tel-cell {
+      padding: 5px 7px;
+      border-radius: 7px;
+      background: rgba(255, 255, 255, 0.04);
+      border: 1px solid var(--edge-soft);
+    }
+    .vs-tel-cell span {
+      display: block;
+      font: 500 9.5px/1.2 var(--font-mono);
+      color: var(--dim);
+      text-transform: uppercase;
+    }
+    .vs-tel-cell strong {
+      display: block;
+      margin-top: 2px;
+      font: 600 12px/1.2 var(--font-mono);
+      color: var(--ink);
+      font-variant-numeric: tabular-nums;
+    }
+
+    /* Bottom Landmark Quick-Teleport Dock */
+    .vs-dock {
+      position: absolute;
+      left: 50%;
+      bottom: var(--pad-y);
+      transform: translateX(-50%);
+      max-width: calc(100vw - 28px);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 6px;
+      pointer-events: none;
+    }
+    .vs-landmark-caption {
+      padding: 5px 12px;
+      border-radius: 999px;
+      font-size: 12px;
+      color: var(--ink);
+      max-width: min(680px, calc(100vw - 36px));
+      text-align: center;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      pointer-events: auto;
+    }
+    .vs-landmark-caption strong {
+      color: var(--gold-strong);
+      margin-right: 6px;
+    }
+    .vs-landmarks {
+      display: flex;
+      flex-wrap: nowrap;
+      overflow-x: auto;
+      max-width: 100%;
+      padding: 4px;
+      border-radius: 12px;
+      gap: 4px;
+      pointer-events: auto;
+    }
+    .vs-lm-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      min-height: 34px;
+      padding: 0 10px;
+      border-radius: 8px;
+      border: 1px solid transparent;
+      font-size: 12px;
+      color: var(--muted);
+      white-space: nowrap;
+      transition: background 140ms ease, border-color 140ms ease, color 140ms ease;
+    }
+    .vs-lm-btn small {
+      font: 700 10.5px/1 var(--font-mono);
+      color: var(--gold);
+    }
+    .vs-lm-btn:hover {
+      border-color: var(--edge);
+      color: var(--ink);
+    }
+    .vs-lm-btn[aria-pressed="true"] {
+      background: rgba(242, 196, 120, 0.22);
+      border-color: var(--gold);
+      color: var(--ink);
+      font-weight: 600;
+    }
+    .vs-controls-hint {
+      padding: 4px 11px;
+      border-radius: 999px;
+      background: rgba(14, 12, 16, 0.66);
+      border: 1px solid var(--edge-soft);
+      font: 500 11px/1.3 var(--font-mono);
+      color: var(--muted);
+      white-space: nowrap;
+      max-width: 100%;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    /* Center FPS crosshair & hitmarker */
+    .vs-crosshair {
+      position: absolute;
+      top: 50%;
+      left: 50%;
+      width: 28px;
+      height: 28px;
+      transform: translate(-50%, -50%);
+      pointer-events: none;
+    }
+    .vs-crosshair i {
+      position: absolute;
+      background: rgba(255, 245, 224, 0.9);
+      box-shadow: 0 0 3px rgba(0, 0, 0, 0.8);
+      transition: transform 80ms ease;
+    }
+    .vs-crosshair .t { top: 2px; left: 13px; width: 2px; height: 7px; }
+    .vs-crosshair .b { bottom: 2px; left: 13px; width: 2px; height: 7px; }
+    .vs-crosshair .l { left: 2px; top: 13px; width: 7px; height: 2px; }
+    .vs-crosshair .r { right: 2px; top: 13px; width: 7px; height: 2px; }
+    .vs-crosshair .dot {
+      top: 13px; left: 13px; width: 2px; height: 2px; border-radius: 50%;
+      background: var(--gold-strong);
+    }
+    .vs-crosshair.firing .t { transform: translateY(-4px); }
+    .vs-crosshair.firing .b { transform: translateY(4px); }
+    .vs-crosshair.firing .l { transform: translateX(-4px); }
+    .vs-crosshair.firing .r { transform: translateX(4px); }
+    .vs-hitmark {
+      position: absolute;
+      top: 50%;
+      left: 50%;
+      width: 22px;
+      height: 22px;
+      transform: translate(-50%, -50%) scale(0.8);
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 90ms ease, transform 90ms ease;
+    }
+    .vs-hitmark.show {
+      opacity: 1;
+      transform: translate(-50%, -50%) scale(1.05);
+    }
+
+    /* Interact & toast notification */
+    .vs-prompt {
+      position: absolute;
+      top: calc(50% + 36px);
+      left: 50%;
+      transform: translateX(-50%);
+      padding: 6px 14px;
+      border-radius: 999px;
+      font-size: 12.5px;
+      font-weight: 600;
+      color: var(--gold-strong);
+      border-color: var(--gold);
+      pointer-events: none;
+    }
+    .vs-toast {
+      position: absolute;
+      top: 64px;
+      left: 50%;
+      transform: translateX(-50%) translateY(-8px);
+      padding: 8px 16px;
+      border-radius: 10px;
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--gold-strong);
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 220ms ease, transform 220ms ease;
+      z-index: 6;
+    }
+    .vs-toast.show {
+      opacity: 1;
+      transform: translateX(-50%) translateY(0);
+    }
+
+    /* Art-Director Diagnostic Overlays */
+    .vs-eyelevel-overlay {
+      position: absolute;
+      inset: 0;
+      pointer-events: none;
+      z-index: 3;
+    }
+    .vs-eyelevel-band {
+      position: absolute;
+      left: 0;
+      right: 0;
+      top: 40%;
+      height: 22%;
+      border-top: 1.5px dashed rgba(104, 199, 189, 0.78);
+      border-bottom: 1.5px dashed rgba(242, 196, 120, 0.78);
+      background: linear-gradient(180deg, rgba(104, 199, 189, 0.08), rgba(242, 196, 120, 0.06));
+    }
+    .vs-eyelevel-tag {
+      position: absolute;
+      left: var(--pad-x);
+      padding: 3px 8px;
+      border-radius: 5px;
+      background: rgba(15, 16, 20, 0.82);
+      font: 600 10.5px/1.2 var(--font-mono);
+      color: #9bf2e8;
+    }
+    .vs-eyelevel-tag.top { top: -22px; }
+    .vs-eyelevel-tag.bot { bottom: -22px; color: var(--gold-strong); }
+    .vs-eyelevel-sil {
+      position: absolute;
+      left: 50%;
+      top: 50%;
+      transform: translate(-50%, -44%);
+      opacity: 0.65;
+    }
+    .vs-value-legend {
+      position: absolute;
+      left: var(--pad-x);
+      bottom: calc(var(--pad-y) + 128px);
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      padding: 6px 10px;
+      border-radius: 9px;
+      font: 500 10.5px/1.3 var(--font-mono);
+      z-index: 4;
+    }
+    .vs-swatch {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      color: var(--muted);
+    }
+    .vs-swatch i {
+      width: 12px;
+      height: 12px;
+      border-radius: 3px;
+      border: 1px solid rgba(255, 255, 255, 0.25);
+    }
+
+    /* Loading veil (fades out immediately after first render frame!) */
+    .vs-loader {
+      position: absolute;
+      inset: 0;
+      z-index: 20;
+      display: grid;
+      place-items: center;
+      background: radial-gradient(circle at 50% 42%, #2a211b, #121015 72%);
+      transition: opacity 320ms ease;
+    }
+    .vs-loader.done {
+      opacity: 0;
+      pointer-events: none;
+    }
+    .vs-loader-box {
+      padding: 20px 28px;
+      border-radius: 14px;
+      border: 1px solid var(--edge);
+      background: rgba(18, 16, 21, 0.86);
+      text-align: center;
+    }
+    .vs-loader-box h2 {
+      margin: 0 0 6px;
+      font: 700 22px/1.2 var(--font-serif);
+      color: var(--gold-strong);
+      letter-spacing: 0.1em;
+    }
+    .vs-loader-box p {
+      margin: 0;
+      font: 500 12px/1.5 var(--font-mono);
+      color: var(--muted);
+    }
+
+    @media (max-width: 980px) {
+      .vs-event-bar { top: auto; bottom: calc(var(--pad-y) + 92px); left: var(--pad-x); transform: none; }
+      .vs-brand { max-width: 280px; }
+    }
+    @media (max-width: 720px) {
+      .vs-toolbar { top: auto; bottom: calc(var(--pad-y) + 132px); }
+      .vs-controls-hint { display: none; }
+      .vs-landmark-caption { display: none; }
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <canvas id="stage" aria-label="暮钟潮闸城三维实景试玩画布"></canvas>
+
+    <!-- Art-Director Eye-Level Quiet Zone Overlay -->
+    <div class="vs-eyelevel-overlay" id="eyelevel-overlay" hidden>
+      <div class="vs-eyelevel-band">
+        <span class="vs-eyelevel-tag top">UPPER FRIEZE &gt; 2.40m · 建筑高区剪影与装饰带</span>
+        <span class="vs-eyelevel-tag bot">EYE-LEVEL QUIET ZONE 0.90–1.90m · 人物轮廓安静对比带（站姿 1.76m / 蹲姿 1.16m）</span>
+        <svg class="vs-eyelevel-sil" width="120" height="120" viewBox="0 0 120 120" fill="none" aria-hidden="true">
+          <circle cx="42" cy="24" r="9" stroke="#9bf2e8" stroke-width="1.6" />
+          <path d="M28 42c4-5 24-5 28 0l4 30h-9l-3 36h-12l-3-36h-9l4-30Z" stroke="#9bf2e8" stroke-width="1.6" />
+          <circle cx="84" cy="54" r="8" stroke="#f2c478" stroke-width="1.6" stroke-dasharray="3 2" />
+          <path d="M72 69c3-4 21-4 24 0l3 21h-8l-2 18H79l-2-18h-8l3-21Z" stroke="#f2c478" stroke-width="1.6" stroke-dasharray="3 2" />
+        </svg>
+      </div>
+    </div>
+
+    <!-- Grayscale 3-Tier Value Separation Legend -->
+    <div class="vs-value-legend vs-glass" id="value-legend" hidden>
+      <span class="vs-swatch"><i style="background:#2d2d2d"></i>前景暗锚 L 15–32%</span>
+      <span class="vs-swatch"><i style="background:#7a7a7a"></i>中景安静墙 L 42–62%</span>
+      <span class="vs-swatch"><i style="background:#cfcfcf"></i>远景雾化天空 L 72–92%</span>
+    </div>
+
+    <!-- Main Interactive HUD -->
+    <div class="vs-hud" id="hud">
+      <!-- Top-Left Identity & CTA -->
+      <section class="vs-brand vs-glass" id="brand-card" aria-label="暮钟潮闸城介绍">
+        <p class="vs-eyebrow">SECTOR 07 · GRAND OPEN-WORLD CITADEL</p>
+        <div class="vs-title-row">
+          <h1>暮钟潮闸城</h1>
+          <span class="vs-en">VESPERA LOCK</span>
+        </div>
+        <div class="vs-metrics-row">
+          <span class="vs-tag highlight">104×88m · 9,152 m²</span>
+          <span class="vs-tag highlight">2.74× 余烬港</span>
+          <span class="vs-tag">±320m 开放峡湾</span>
+          <span class="vs-tag">6 大地标</span>
+        </div>
+        <p class="vs-intro-copy">黄昏黄金时刻 · 跨峡巨型潮汐船闸、圣曜双层石拱高架桥与 38m 铜穹天文钟塔之城。</p>
+        <div class="vs-cta-row">
+          <button type="button" class="vs-btn-play" id="btn-play-fps">▶ 开始第一人称试玩</button>
+          <div class="vs-mode-pills" role="group" aria-label="镜头模式">
+            <button type="button" data-mode="fps" aria-pressed="false">FPS [P]</button>
+            <button type="button" data-mode="drone" aria-pressed="false">航拍 [F]</button>
+            <button type="button" data-mode="tour" aria-pressed="true">巡览 [T]</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- Top-Center Live-Ops Event Objective Pill -->
+      <div class="vs-event-bar vs-glass" id="event-bar" role="status" aria-live="polite">
+        <span class="vs-event-dot" aria-hidden="true"></span>
+        <span class="vs-event-label" id="event-title">潮汐溯光节 · Festival of the Turning Tide</span>
+        <span class="vs-event-sep" aria-hidden="true"></span>
+        <span class="vs-event-stat" id="beacon-count">潮核 0/5</span>
+        <span class="vs-event-sub" id="drone-count">无人机 0</span>
+      </div>
+
+      <!-- Top-Right Live-Ops Phase Switcher & Tools -->
+      <div class="vs-toolbar">
+        <div class="vs-toolbar-row">
+          <div class="vs-phase-group vs-glass" role="group" aria-label="节庆时段切换">
+            <button type="button" data-phase="ebb" aria-pressed="true"><small>7</small>落潮启闸</button>
+            <button type="button" data-phase="convergence" aria-pressed="false"><small>8</small>钟楼鸣潮</button>
+            <button type="button" data-phase="solstice" aria-pressed="false"><small>9</small>暮蓝潮汐夜</button>
+          </div>
+        </div>
+        <div class="vs-toolbar-row">
+          <button type="button" class="vs-chip vs-glass" id="btn-drawer" aria-pressed="false">设计检视 <kbd>G</kbd></button>
+          <button type="button" class="vs-chip vs-glass" id="btn-photo" aria-pressed="false">纯净摄影 <kbd>H</kbd></button>
+          <button type="button" class="vs-chip vs-glass" id="btn-audio" aria-pressed="false">音效: 静 <kbd>M</kbd></button>
+        </div>
+      </div>
+
+      <!-- Right-Side Collapsible Designer Inspector & Scale Minimap Drawer -->
+      <aside class="vs-drawer vs-glass closed" id="inspector-drawer" aria-label="美术门禁与尺度检视抽屉">
+        <div>
+          <div class="vs-sec-head">
+            <h2>2D 战术蓝图与尺度对比</h2>
+            <button type="button" class="vs-mini-toggle" id="btn-harbor-overlay" aria-pressed="true">余烬港 2.74× 叠加</button>
+          </div>
+          <div class="vs-map-wrap">
+            <canvas id="minimap" width="286" height="242" title="点击小地图可快速传送到目标区域"></canvas>
+            <div class="vs-map-caption">
+              <span>VESPERA 104×88m (9,152 m²)</span>
+              <span id="harbor-caption" style="color:var(--gold)">虚线: 余烬港 60×55.6m</span>
+            </div>
+          </div>
+        </div>
+
+        <div>
+          <div class="vs-sec-head">
+            <h2>美术导演实时检视与材质</h2>
+            <button type="button" class="vs-mini-toggle" id="btn-ultra-pbr" aria-pressed="true">Ultra PBR 1024²: 开</button>
+          </div>
+          <div class="vs-lens-grid" role="group" aria-label="检视滤镜">
+            <button type="button" data-lens="normal" aria-pressed="true">标准</button>
+            <button type="button" data-lens="grayscale" aria-pressed="false">灰度明度</button>
+            <button type="button" data-lens="silhouette" aria-pressed="false">天际剪影</button>
+            <button type="button" data-lens="eyelevel" aria-pressed="false">眼高框线</button>
+          </div>
+          <p class="vs-lens-note" id="lens-note">标准黄金时刻 ACES Filmic 渲染 · 启用 PMREM 天空环境反射与 7 组 1024² Ultra PBR 法线/粗糙度贴图。</p>
+        </div>
+
+        <div>
+          <div class="vs-sec-head">
+            <h2>量化审美门禁评分卡 (7 维度)</h2>
+            <span style="font:600 10px var(--font-mono);color:var(--dim)">GATE v2</span>
+          </div>
+          <div class="vs-gate-head">
+            <span class="vs-p0-badge">✓ P0 视觉舒缓门禁: 优先放行</span>
+            <span class="vs-grade-pill" id="gate-grade">S · 94</span>
+          </div>
+          <div class="vs-gate-list" id="gate-list"></div>
+          <div class="vs-telemetry">
+            <div class="vs-tel-cell"><span>FPS</span><strong id="tel-fps">—</strong></div>
+            <div class="vs-tel-cell"><span>Draw Calls</span><strong id="tel-calls">—</strong></div>
+            <div class="vs-tel-cell"><span>Triangles</span><strong id="tel-tris">—</strong></div>
+          </div>
+        </div>
+      </aside>
+
+      <!-- Bottom Landmark Quick-Teleport Bar -->
+      <div class="vs-dock">
+        <div class="vs-landmark-caption vs-glass" id="landmark-caption">
+          <strong>01 潮汐天文钟楼</strong><span>38m 旋转黄铜星盘、四面琥珀钟盘与十字穹顶穿廊</span>
+        </div>
+        <nav class="vs-landmarks vs-glass" id="landmark-bar" aria-label="六大地标快速传送"></nav>
+        <div class="vs-controls-hint" id="controls-hint">
+          拖拽/方向键转头 · 点击「开始第一人称试玩」启用真实碰撞跑跳射击 · 1–6 地标 · 7–9 节庆时段 · G 检视 · H 摄影
+        </div>
+      </div>
+
+      <!-- Center FPS Crosshair & Hitmarker -->
+      <div class="vs-crosshair" id="crosshair" hidden aria-hidden="true">
+        <i class="t"></i><i class="b"></i><i class="l"></i><i class="r"></i><i class="dot"></i>
+      </div>
+      <svg class="vs-hitmark" id="hitmark" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+        <path d="M5 5l4.5 4.5M19 5l-4.5 4.5M5 19l4.5-4.5M19 19l-4.5-4.5" stroke="#ffd894" stroke-width="2.2" stroke-linecap="round"/>
+      </svg>
+
+      <div class="vs-prompt vs-glass" id="interact-prompt" hidden></div>
+    </div>
+
+    <div class="vs-toast vs-glass" id="toast" role="status" aria-live="polite"></div>
+
+    <button type="button" class="vs-chip vs-glass" id="exit-photo" hidden>显示界面 <kbd>H</kbd></button>
+
+    <div class="vs-loader" id="loader" role="status">
+      <div class="vs-loader-box">
+        <h2>暮钟潮闸城 · VESPERA LOCK</h2>
+        <p id="loader-text">正在构建 9,152 m² 潮汐峡湾与六大地标…</p>
+      </div>
+    </div>
+  </main>
+
+  <script type="module" src="./src/vespera-showcase.js"></script>
+</body>
+</html>

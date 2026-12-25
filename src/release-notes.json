@@ -57,6 +57,26 @@
       "thanks": "Thanks for joining us at Ember Quay. Have fun out there!"
     }
   },
+  "1.4.1-preview.22": {
+    "zh": {
+      "title": "新大地图「暮钟潮闸城」来了",
+      "items": [
+        "全新海港大地图「暮钟潮闸城」上线，面积超过旧港两倍半，单机、联机与远征都能玩。",
+        "从天文钟楼、双层石拱桥到干船坞大帆船与琥珀市集，六大地标让你抬头就能辨清方向。",
+        "大厅与选图卡片同步换新，进场就能听见峡湾海风与铜钟回响。"
+      ],
+      "thanks": "谢谢你一直陪我们打磨地图，欢迎来暮钟潮闸城逛一逛！"
+    },
+    "en": {
+      "title": "New grand harbor map: Vespera Lock",
+      "items": [
+        "Play Vespera Lock in solo, LAN and Expedition — a grand coastal lock city over twice Harbor's size.",
+        "Six tall landmarks from the Clock Spire and Solis Viaduct to the Drydock schooner guide every flank.",
+        "Lobby cards, theme colors and coastal bell chimes are live for Vespera Lock across every game mode."
+      ],
+      "thanks": "Thanks for exploring with us. Enjoy the sunset views at Vespera Lock!"
+    }
+  },
   "1.4.1-preview.21": {
     "zh": {
       "title": "远征能一路打到底了",

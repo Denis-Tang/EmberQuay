@@ -437,6 +437,7 @@ const footOcclusionSites = {
   ridge: [[16,-8.8], [7.2,-8.8], [24.8,-8.8]],
   ruins: [[12.8,5.6], [12.8,14.4], [4,5.6]],
   garden: [[-12.2,8.2], [-12.2,15], [-19,8.2]],
+  vespera: [[-24,-16], [-14,-16], [-24,-6]],
 };
 
 for (const id of GATE_MAPS) test(`${id}: a solid building blocks enemy steps and landings without ducking`, t => withAudio(async ({audio, context, at}) => {

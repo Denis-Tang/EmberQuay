@@ -210,8 +210,8 @@ function runIdleMatch(district, world, defaultSpawn, seed) {
   }
 }
 
-test('infection pace across all 6 real maps (5 seeds each, idle player, standard difficulty)', async (t) => {
-  assert.equal(DISTRICT_IDS.length, 6, 'expected 6 real districts');
+test('infection pace across all real maps (5 seeds each, idle player, standard difficulty)', async (t) => {
+  assert.ok(DISTRICT_IDS.length >= 6, 'expected at least 6 real districts');
   const allRounds = [];
 
   for (const id of DISTRICT_IDS) {
@@ -239,7 +239,8 @@ test('infection pace across all 6 real maps (5 seeds each, idle player, standard
   }
 
   const totalCount = allRounds.length;
-  assert.equal(totalCount, DISTRICT_IDS.length * SEEDS.length * 3, '90 total rounds');
+  const expectedTotal = DISTRICT_IDS.length * SEEDS.length * 3;
+  assert.equal(totalCount, expectedTotal, `${expectedTotal} total rounds`);
 
   const medTotal = median(allRounds.map((r) => r.totalSeconds));
   const medCombat = median(allRounds.map((r) => r.combatSeconds));
@@ -249,7 +250,7 @@ test('infection pace across all 6 real maps (5 seeds each, idle player, standard
   const shortRate = shortCount / totalCount;
 
   t.diagnostic(
-    `ALL 6 MAPS (${totalCount} rounds): medianTotal=${medTotal.toFixed(1)}s, medianCombat=${medCombat.toFixed(1)}s, ` +
+    `ALL ${DISTRICT_IDS.length} MAPS (${totalCount} rounds): medianTotal=${medTotal.toFixed(1)}s, medianCombat=${medCombat.toFixed(1)}s, ` +
     `survivorWin=${(survivorWinRate * 100).toFixed(1)}% (${dawnCount}/${totalCount}), ` +
     `short(<20s)=${(shortRate * 100).toFixed(1)}% (${shortCount}/${totalCount})`,
   );

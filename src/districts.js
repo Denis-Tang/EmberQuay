@@ -51,6 +51,14 @@ const districts = [
     enDescription: 'Jellyfish north, sunwheels south. Forest to the west, aqueduct to the east. The giant lotus marks the center.',
     load: () => import('./garden-map.js'),
   },
+  {
+    id: 'solstice', name: '日蚀潮闸城', en: 'SOLSTICE CITADEL', code: 'SC', number: '07',
+    chapter: '潮闸城 / SOLSTICE CITADEL', radar: '潮闸城图',
+    description: '跨越船闸水道与双层罗马拱桥，在星晷大钟塔下穿行盐仓拱巷、干船台与海岬观星台。',
+    enName: 'Solstice Citadel', enChapter: 'SECTOR 07 / SOLSTICE CITADEL', enRadar: 'CITADEL',
+    enDescription: 'Cross the tidal lock canal and Roman double viaduct beneath the 52m Astrolabe Bell-Tower, linking ochre salt alleys, the caravel drydock, and the northern sea-cliff observatory.',
+    load: () => import('./solstice-map.js'),
+  },
 ];
 
 const byId = new Map(districts.map(info => [info.id, Object.freeze(info)]));

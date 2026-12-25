@@ -40,11 +40,11 @@ fn main() {
         println!(
             "Ember Quay Rust Ultra-Light 2K Edition\n\
              Usage:\n\
-               ember-quay-rs [--map=arcade|cyber|harbor|ridge|ruins|garden] [--join=ws://HOST:4174/ws]\n\
-               ember-quay-rs --server [--host=0.0.0.0] [--port=4174] [--map=arcade] [--bots=6]\n\
+               ember-quay-rs [--map=arcade|cyber|harbor|ridge|ruins|garden|solstice] [--join=ws://HOST:4174/ws]\n\
+               ember-quay-rs --server [--host=0.0.0.0] [--port=4174] [--map=solstice] [--bots=6]\n\
                ember-quay-rs --smoke --out=DIR [--size=2560x1440]\n\
                ember-quay-rs --gate [--out=DIR]\n\
-               ember-quay-rs --bench [--map=harbor] [--size=2560x1440] [--frames=60]"
+               ember-quay-rs --bench [--map=solstice] [--size=2560x1440] [--frames=60]"
         );
         return;
     }
@@ -123,7 +123,7 @@ fn run_dedicated_server(args: &[String]) {
     }
 }
 
-/// Completely silent, windowless, zero-pointer-lock 2K verification across ALL 6 maps.
+/// Completely silent, windowless, zero-pointer-lock 2K verification across ALL embedded maps.
 fn run_headless_smoke(args: &[String]) -> Result<(), String> {
     let out_dir = PathBuf::from(arg_val(args, "--out=").unwrap_or(".cache/rust-smoke"));
     let (width, height) = parse_size(arg_val(args, "--size="), (2560, 1440));
@@ -248,6 +248,8 @@ fn run_headless_smoke(args: &[String]) -> Result<(), String> {
             quality_label: RenderPreset::Native2K.label(),
             sensitivity: 1.0,
             muted: true,
+            web_shell_overlay: false,
+            tour_mode: false,
         };
 
         let t_render = Instant::now();
@@ -282,7 +284,7 @@ fn run_headless_smoke(args: &[String]) -> Result<(), String> {
         headless.save_png(&png_path, &rgba)?;
 
         println!(
-            "  PASS {:7} | load {:5.1}ms | sim {:5.3}ms/tick | render {:6.1}ms | {:2} DC | {:5} vis tris ({}/{}) | GPU {:.2} MB | luma {:.1}±{:.1}",
+            "  PASS {:8} | load {:5.1}ms | sim {:5.3}ms/tick | render {:6.1}ms | {:2} DC | {:5} vis tris ({}/{}) | GPU {:.2} MB | luma {:.1}±{:.1}",
             id,
             load_ms,
             sim_step_ms,
@@ -324,7 +326,7 @@ fn run_headless_smoke(args: &[String]) -> Result<(), String> {
         serde_json::to_string_pretty(&summary).unwrap(),
     )
     .map_err(|e| format!("write smoke-report.json: {e}"))?;
-    println!("SMOKE ALL 6 MAPS PASSED -> {}", out_dir.display());
+    println!("SMOKE ALL {} MAPS PASSED -> {}", DISTRICT_IDS.len(), out_dir.display());
     Ok(())
 }
 
@@ -393,17 +395,102 @@ fn run_headless_gates(args: &[String]) -> Result<(), String> {
         summary.worst_viewmodel_spike_ratio * 100.0,
         summary.preset_checks
     );
+    if let Some(ow) = &summary.cinematic_open_world {
+        println!(
+            "  Cinematic Open-World ({}): {:.0}x{:.0}m ({:.0} m2 = {:.2}x area) | {} tris ({:.2} MB) | {} chunks | {} lights",
+            ow.map,
+            ow.scale.width_m,
+            ow.scale.depth_m,
+            ow.scale.area_m2,
+            ow.scale.area_ratio_vs_max_legacy,
+            ow.scale.triangles,
+            ow.scale.gpu_geometry_mb,
+            ow.scale.chunks,
+            ow.scale.point_lights
+        );
+        for lv in &ow.landmark_visibility {
+            println!(
+                "    [1 Landmark] {:14}: upperArch={:.1}% skylineΔY={:.1} hSpan={:.1}% [{}]",
+                lv.view,
+                lv.upper_non_sky_ratio * 100.0,
+                lv.skyline_contrast,
+                lv.silhouette_height_frac * 100.0,
+                if lv.passed { "PASS" } else { "FAIL" }
+            );
+        }
+        for vh in &ow.value_hierarchy {
+            println!(
+                "    [2 Value]    {:14}: P10={:.1} P50={:.1} P95={:.1} DR={:.1} clipW={:.2}% crushB={:.2}% [{}]",
+                vh.view,
+                vh.p10,
+                vh.p50,
+                vh.p95,
+                vh.dynamic_range,
+                vh.clipped_white_ratio * 100.0,
+                vh.crushed_black_ratio * 100.0,
+                if vh.passed { "PASS" } else { "FAIL" }
+            );
+        }
+        for cb in &ow.combat_band {
+            println!(
+                "    [3 Belt]     {:14}: glare={:.2}% edges={:.2}% [{}]",
+                cb.view,
+                cb.glare_ratio * 100.0,
+                cb.edge_clutter_ratio * 100.0,
+                if cb.passed { "PASS" } else { "FAIL" }
+            );
+        }
+        for ac in &ow.open_world_actors {
+            println!(
+                "    [3 Actor]    {:14} ({:.1}m): area={:.2}m2 head={:.3}m2 bodyC={:.1}% headC={:.1}%",
+                ac.view,
+                ac.distance,
+                ac.area,
+                ac.head_area,
+                ac.body_contrast * 100.0,
+                ac.head_contrast * 100.0
+            );
+        }
+        println!(
+            "    [4 Grayscale] min pairwise dissimilarity across {} pairs = {:.3} (>=0.220)",
+            ow.grayscale_wayfinding.len(),
+            ow.min_grayscale_dissimilarity
+        );
+        for ad in &ow.atmospheric_depth {
+            println!(
+                "    [5 Depth]    {:14}: nearC={:.2} farC={:.2} attenC={:.1}% nearS={:.3} farS={:.3} [{}]",
+                ad.view,
+                ad.near_contrast,
+                ad.far_contrast,
+                ad.contrast_attenuation * 100.0,
+                ad.near_chroma,
+                ad.far_chroma,
+                if ad.passed { "PASS" } else { "FAIL" }
+            );
+        }
+        for pd in &ow.palette_discipline {
+            println!(
+                "    [6 Palette]  {:14}: neutral={:.1}% mid={:.1}% accent={:.1}% [{}]",
+                pd.view,
+                pd.neutral_ratio * 100.0,
+                pd.mid_chroma_ratio * 100.0,
+                pd.high_accent_ratio * 100.0,
+                if pd.passed { "PASS" } else { "FAIL" }
+            );
+        }
+    }
 
     if !summary.failures.is_empty() {
         return Err(summary.failures.join("\n"));
     }
     println!(
-        "ALL DETERMINISTIC VISUAL GATES PASSED ({} comfort + {} surface + {} cyber-art + {} viewmodel + {} preset)",
+        "ALL DETERMINISTIC VISUAL GATES PASSED ({} comfort + {} surface + {} cyber-art + {} viewmodel + {} preset{})",
         summary.comfort_segments,
         summary.surface_sequences,
         summary.cyber_art_checks,
         summary.viewmodel_checks,
-        summary.preset_checks
+        summary.preset_checks,
+        if summary.cinematic_open_world.is_some() { " + 6-pillar solstice open-world" } else { "" }
     );
     Ok(())
 }
@@ -777,6 +864,15 @@ impl ApplicationHandler for DesktopApp {
                     KeyCode::Digit4 if down && in_menu => self.session.select_map_index(3),
                     KeyCode::Digit5 if down && in_menu => self.session.select_map_index(4),
                     KeyCode::Digit6 if down && in_menu => self.session.select_map_index(5),
+                    KeyCode::Digit7 if down && in_menu => self.session.select_map_index(6),
+                    KeyCode::F6 if down => {
+                        let next = (self.session.diag_mode + 1) % 5;
+                        self.session.set_diag_mode(next);
+                    }
+                    KeyCode::F7 if down => {
+                        let next = if self.session.festival_twilight > 0.5 { 0.0 } else { 1.0 };
+                        self.session.set_festival_twilight(next);
+                    }
                     KeyCode::Equal | KeyCode::NumpadAdd if down && in_menu => self.session.adjust_bots(1),
                     KeyCode::Minus | KeyCode::NumpadSubtract if down && in_menu => self.session.adjust_bots(-1),
                     KeyCode::KeyB if down && in_menu => self.session.cycle_difficulty(),
@@ -813,6 +909,8 @@ impl ApplicationHandler for DesktopApp {
                         g.renderer.load_map(&g.device, &self.session.map);
                         self.session.map_dirty_gpu = false;
                     }
+                    g.renderer.set_diag_mode(self.session.diag_mode);
+                    g.renderer.set_festival_twilight(self.session.festival_twilight);
                     match g.surface.get_current_texture() {
                         Ok(output) => {
                             let view = output.texture.create_view(&Default::default());

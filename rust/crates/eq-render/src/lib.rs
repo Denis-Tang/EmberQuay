@@ -82,6 +82,7 @@ struct FrameUniforms {
     sky_ground: [f32; 4],
     accent_color: [f32; 4],
     muzzle_pos: [f32; 4],
+    diag_params: [f32; 4],
     light_pos_range: [[f32; 4]; MAX_POINT_LIGHTS],
     light_col_int: [[f32; 4]; MAX_POINT_LIGHTS],
 }
@@ -230,6 +231,10 @@ pub struct WorldRenderer {
     color_format: wgpu::TextureFormat,
     msaa_samples: u32,
     vm_subpixel_offset: [f32; 2],
+    diag_mode: u32,
+    festival_twilight: f32,
+    is_open_world: bool,
+    sky_only: bool,
     sky_pipeline: wgpu::RenderPipeline,
     world_pipeline: wgpu::RenderPipeline,
     vm_pipeline: wgpu::RenderPipeline,
@@ -650,6 +655,10 @@ impl WorldRenderer {
             color_format,
             msaa_samples,
             vm_subpixel_offset: [0.0, 0.0],
+            diag_mode: 0,
+            festival_twilight: 0.0,
+            is_open_world: false,
+            sky_only: false,
             sky_pipeline,
             world_pipeline,
             vm_pipeline,
@@ -687,9 +696,32 @@ impl WorldRenderer {
         self.vm_subpixel_offset = [dx_px, dy_px];
     }
 
+    pub fn set_diag_mode(&mut self, mode: u32) {
+        self.diag_mode = mode.min(4);
+    }
+
+    pub fn diag_mode(&self) -> u32 {
+        self.diag_mode
+    }
+
+    pub fn set_festival_twilight(&mut self, amount: f32) {
+        self.festival_twilight = amount.clamp(0.0, 1.0);
+    }
+
+    pub fn festival_twilight(&self) -> f32 {
+        self.festival_twilight
+    }
+
+    pub fn set_sky_only(&mut self, sky_only: bool) {
+        self.sky_only = sky_only;
+    }
+
     pub fn load_map(&mut self, device: &wgpu::Device, map: &BakedMap) {
         self.lighting = map.lighting;
         self.point_lights = map.point_lights.clone();
+        let span_x = map.bounds.max_x - map.bounds.min_x;
+        let span_z = map.bounds.max_z - map.bounds.min_z;
+        self.is_open_world = span_x >= 100.0 || span_z >= 100.0;
         self.chunks = map
             .chunks
             .iter()
@@ -810,7 +842,7 @@ impl WorldRenderer {
         self.ensure_scene_targets(device, scene_w, scene_h, use_scaled);
 
         let aspect = (self.width as f32) / (self.height as f32).max(1.0);
-        let proj = Mat4::perspective_rh(camera.fov_deg.to_radians(), aspect, 0.12, 260.0);
+        let proj = Mat4::perspective_rh(camera.fov_deg.to_radians(), aspect, 0.14, 560.0);
         let view = camera.view_matrix();
         let vp = proj * view;
         let inv_vp = vp.inverse();
@@ -840,11 +872,17 @@ impl WorldRenderer {
             hemi_ground: [l.hemi_ground[0], l.hemi_ground[1], l.hemi_ground[2], preset.detail_strength()],
             fog_color: [l.fog_color[0], l.fog_color[1], l.fog_color[2], l.fog_density],
             fog_params: [l.fog_near, l.fog_far, vm_state.muzzle_flash * 2.4, 1.08],
-            sky_zenith: [l.sky_zenith[0], l.sky_zenith[1], l.sky_zenith[2], 1.0],
-            sky_horizon: [l.sky_horizon[0], l.sky_horizon[1], l.sky_horizon[2], 1.0],
-            sky_ground: [l.sky_ground[0], l.sky_ground[1], l.sky_ground[2], 1.0],
+            sky_zenith: [l.sky_zenith[0], l.sky_zenith[1], l.sky_zenith[2], scene_w as f32],
+            sky_horizon: [l.sky_horizon[0], l.sky_horizon[1], l.sky_horizon[2], scene_h as f32],
+            sky_ground: [l.sky_ground[0], l.sky_ground[1], l.sky_ground[2], if self.is_open_world { 1.0 } else { 0.0 }],
             accent_color: [l.accent_color[0], l.accent_color[1], l.accent_color[2], 1.0],
             muzzle_pos: [camera.pos.x, camera.pos.y - 0.1, camera.pos.z, num_lights as f32],
+            diag_params: [
+                self.diag_mode as f32,
+                self.festival_twilight,
+                if self.color_format.is_srgb() { 0.0 } else { 1.0 },
+                0.0,
+            ],
             light_pos_range,
             light_col_int,
         };
@@ -984,26 +1022,28 @@ impl WorldRenderer {
                 occlusion_query_set: None,
             });
 
-            pass.set_pipeline(&self.world_pipeline);
-            pass.set_bind_group(0, &self.frame_bind, &[]);
-            for ch in &self.chunks {
-                if !frustum.intersects_aabb(ch.min, ch.max) {
-                    continue;
+            if !self.sky_only {
+                pass.set_pipeline(&self.world_pipeline);
+                pass.set_bind_group(0, &self.frame_bind, &[]);
+                for ch in &self.chunks {
+                    if !frustum.intersects_aabb(ch.min, ch.max) {
+                        continue;
+                    }
+                    pass.set_vertex_buffer(0, ch.vbuf.slice(..));
+                    pass.set_index_buffer(ch.ibuf.slice(..), wgpu::IndexFormat::Uint16);
+                    pass.draw_indexed(0..ch.index_count, 0, 0..1);
+                    draw_calls += 1;
+                    visible_tris += ch.index_count / 3;
+                    visible_chunks += 1;
                 }
-                pass.set_vertex_buffer(0, ch.vbuf.slice(..));
-                pass.set_index_buffer(ch.ibuf.slice(..), wgpu::IndexFormat::Uint16);
-                pass.draw_indexed(0..ch.index_count, 0, 0..1);
-                draw_calls += 1;
-                visible_tris += ch.index_count / 3;
-                visible_chunks += 1;
-            }
 
-            if dyn_indices > 0 {
-                pass.set_vertex_buffer(0, self.dyn_vbuf.slice(..));
-                pass.set_index_buffer(self.dyn_ibuf.slice(..), wgpu::IndexFormat::Uint16);
-                pass.draw_indexed(0..dyn_indices, 0, 0..1);
-                draw_calls += 1;
-                visible_tris += dyn_indices / 3;
+                if dyn_indices > 0 {
+                    pass.set_vertex_buffer(0, self.dyn_vbuf.slice(..));
+                    pass.set_index_buffer(self.dyn_ibuf.slice(..), wgpu::IndexFormat::Uint16);
+                    pass.draw_indexed(0..dyn_indices, 0, 0..1);
+                    draw_calls += 1;
+                    visible_tris += dyn_indices / 3;
+                }
             }
 
             pass.set_pipeline(&self.sky_pipeline);

@@ -410,6 +410,98 @@ pub struct ViewmodelRow {
 }
 
 #[derive(Clone, Debug, Serialize)]
+pub struct LandmarkVistaMetric {
+    pub view: String,
+    pub upper_non_sky_ratio: f64,
+    pub skyline_contrast: f64,
+    pub silhouette_height_frac: f64,
+    pub passed: bool,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct ValueHierarchyMetric {
+    pub view: String,
+    pub p10: f64,
+    pub p50: f64,
+    pub p95: f64,
+    pub dynamic_range: f64,
+    pub clipped_white_ratio: f64,
+    pub crushed_black_ratio: f64,
+    pub passed: bool,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct CombatBandMetric {
+    pub view: String,
+    pub glare_ratio: f64,
+    pub edge_clutter_ratio: f64,
+    pub passed: bool,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct GrayscalePairMetric {
+    pub view_a: String,
+    pub view_b: String,
+    pub dissimilarity: f64,
+    pub passed: bool,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct AtmosphericDepthMetric {
+    pub view: String,
+    pub near_contrast: f64,
+    pub far_contrast: f64,
+    pub near_chroma: f64,
+    pub far_chroma: f64,
+    pub contrast_attenuation: f64,
+    pub chroma_attenuation: f64,
+    pub separation_score: f64,
+    pub passed: bool,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct PaletteDisciplineMetric {
+    pub view: String,
+    pub neutral_ratio: f64,
+    pub mid_chroma_ratio: f64,
+    pub high_accent_ratio: f64,
+    pub passed: bool,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct OpenWorldScaleReport {
+    pub map: String,
+    pub width_m: f64,
+    pub depth_m: f64,
+    pub area_m2: f64,
+    pub width_ratio_vs_max_legacy: f64,
+    pub depth_ratio_vs_max_legacy: f64,
+    pub area_ratio_vs_max_legacy: f64,
+    pub triangles: usize,
+    pub gpu_geometry_mb: f64,
+    pub chunks: usize,
+    pub point_lights: usize,
+    pub spawns: usize,
+    pub passed: bool,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct CinematicOpenWorldReport {
+    pub map: String,
+    pub scale: OpenWorldScaleReport,
+    pub landmark_visibility: Vec<LandmarkVistaMetric>,
+    pub value_hierarchy: Vec<ValueHierarchyMetric>,
+    pub combat_band: Vec<CombatBandMetric>,
+    pub open_world_actors: Vec<ActorContrastRow>,
+    pub grayscale_districts: Vec<String>,
+    pub grayscale_wayfinding: Vec<GrayscalePairMetric>,
+    pub min_grayscale_dissimilarity: f64,
+    pub atmospheric_depth: Vec<AtmosphericDepthMetric>,
+    pub palette_discipline: Vec<PaletteDisciplineMetric>,
+    pub all_passed: bool,
+}
+
+#[derive(Clone, Debug, Serialize)]
 pub struct GateSummary {
     pub adapter: String,
     pub comfort_segments: usize,
@@ -423,6 +515,7 @@ pub struct GateSummary {
     pub cyber_streets: Vec<CyberStreetMetrics>,
     pub cyber_actors: Vec<ActorContrastRow>,
     pub viewmodels: Vec<ViewmodelRow>,
+    pub cinematic_open_world: Option<CinematicOpenWorldReport>,
     pub failures: Vec<String>,
 }
 
@@ -449,6 +542,363 @@ fn is_blank_frame(rgba: &[u8]) -> bool {
     !rgba
         .chunks_exact(4)
         .any(|px| px[0] != r0 || px[1] != g0 || px[2] != b0)
+}
+
+#[inline]
+fn rgb_saturation_value(r: u8, g: u8, b: u8) -> (f64, f64) {
+    let rf = r as f64 / 255.0;
+    let gf = g as f64 / 255.0;
+    let bf = b as f64 / 255.0;
+    let mx = rf.max(gf).max(bf);
+    let mn = rf.min(gf).min(bf);
+    let sat = if mx > 0.04 { (mx - mn) / mx } else { 0.0 };
+    (sat, mx)
+}
+
+/// Pillar 1: Landmark Visibility & Triangulation Gate.
+/// Compares upper-frame `y ∈ [5%, 45%]` against ground-truth sky plate to measure
+/// architectural skyline dominance and silhouette luminance contrast (`ΔY >= 20`).
+pub fn measure_landmark_visibility(
+    view: &str,
+    rgba: &[u8],
+    sky_plate: &[u8],
+    width: usize,
+    height: usize,
+) -> LandmarkVistaMetric {
+    let y0 = (height as f64 * 0.05) as usize;
+    let y1 = ((height as f64 * 0.45) as usize).max(y0 + 1).min(height);
+    let x_cen0 = (width as f64 * 0.15) as usize;
+    let x_cen1 = (width as f64 * 0.85) as usize;
+
+    let mut upper_total = 0u64;
+    let mut non_sky = 0u64;
+    let mut contrast_sum = 0.0f64;
+    let mut min_arch_y = y1;
+    let mut max_arch_y = y0;
+    let mut has_central_arch = false;
+
+    for y in y0..y1 {
+        for x in 0..width {
+            let i = (y * width + x) * 4;
+            upper_total += 1;
+            let diff = (rgba[i] as i32 - sky_plate[i] as i32).abs()
+                + (rgba[i + 1] as i32 - sky_plate[i + 1] as i32).abs()
+                + (rgba[i + 2] as i32 - sky_plate[i + 2] as i32).abs();
+            if diff >= 12 {
+                non_sky += 1;
+                contrast_sum += (display_luma(rgba, i) - display_luma(sky_plate, i)).abs() as f64;
+                if x >= x_cen0 && x < x_cen1 {
+                    has_central_arch = true;
+                    min_arch_y = min_arch_y.min(y);
+                    max_arch_y = max_arch_y.max(y);
+                }
+            }
+        }
+    }
+
+    let upper_non_sky_ratio = non_sky as f64 / upper_total.max(1) as f64;
+    let skyline_contrast = if non_sky > 0 { contrast_sum / non_sky as f64 } else { 0.0 };
+    let silhouette_height_frac = if has_central_arch && max_arch_y >= min_arch_y {
+        (max_arch_y - min_arch_y + 1) as f64 / (y1 - y0).max(1) as f64
+    } else {
+        0.0
+    };
+    let passed = upper_non_sky_ratio >= 0.08
+        && upper_non_sky_ratio <= 0.90
+        && skyline_contrast >= 20.0
+        && silhouette_height_frac >= 0.35;
+
+    LandmarkVistaMetric {
+        view: view.into(),
+        upper_non_sky_ratio,
+        skyline_contrast,
+        silhouette_height_frac,
+        passed,
+    }
+}
+
+/// Pillar 2: Chiaroscuro Value Hierarchy Gate.
+pub fn measure_value_hierarchy(view: &str, rgba: &[u8], width: usize, height: usize) -> ValueHierarchyMetric {
+    let n = width * height;
+    let mut lumas = Vec::with_capacity(n);
+    let mut clipped = 0u64;
+    let mut crushed = 0u64;
+    for i in 0..n {
+        let y = display_luma(rgba, i * 4);
+        if y >= 250.0 {
+            clipped += 1;
+        }
+        if y <= 6.0 {
+            crushed += 1;
+        }
+        lumas.push(y);
+    }
+    lumas.sort_by(|a, b| a.total_cmp(b));
+    let pct = |q: f64| -> f64 {
+        let idx = ((q * (n.saturating_sub(1)) as f64).round() as usize).min(n.saturating_sub(1));
+        lumas[idx] as f64
+    };
+    let p10 = pct(0.10);
+    let p50 = pct(0.50);
+    let p95 = pct(0.95);
+    let dynamic_range = p95 - p10;
+    let clipped_white_ratio = clipped as f64 / n.max(1) as f64;
+    let crushed_black_ratio = crushed as f64 / n.max(1) as f64;
+    let passed = (12.0..=68.0).contains(&p10)
+        && (62.0..=165.0).contains(&p50)
+        && (165.0..=248.0).contains(&p95)
+        && dynamic_range >= 105.0
+        && clipped_white_ratio <= 0.045
+        && crushed_black_ratio <= 0.050;
+
+    ValueHierarchyMetric {
+        view: view.into(),
+        p10,
+        p50,
+        p95,
+        dynamic_range,
+        clipped_white_ratio,
+        crushed_black_ratio,
+        passed,
+    }
+}
+
+/// Pillar 3a: Combat-Band Quietness Gate (`y ∈ [42%, 66%]`, `x ∈ [18%, 82%]`).
+pub fn measure_combat_band(view: &str, rgba: &[u8], width: usize, height: usize) -> CombatBandMetric {
+    let y0 = ((height as f64 * 0.42) as usize).max(1);
+    let y1 = ((height as f64 * 0.66) as usize).min(height);
+    let x0 = ((width as f64 * 0.18) as usize).max(1);
+    let x1 = ((width as f64 * 0.82) as usize).min(width);
+    let mut belt = 0u64;
+    let mut glare = 0u64;
+    let mut edges = 0u64;
+    for y in y0..y1 {
+        for x in x0..x1 {
+            let i = (y * width + x) * 4;
+            let l = display_luma(rgba, i);
+            belt += 1;
+            if l > 212.0 {
+                glare += 1;
+            }
+            let gx = (l - display_luma(rgba, i - 4)).abs();
+            let gy = (l - display_luma(rgba, i - width * 4)).abs();
+            if gx.max(gy) > 42.0 {
+                edges += 1;
+            }
+        }
+    }
+    let glare_ratio = glare as f64 / belt.max(1) as f64;
+    let edge_clutter_ratio = edges as f64 / belt.max(1) as f64;
+    let passed = glare_ratio <= 0.035 && edge_clutter_ratio <= 0.12;
+    CombatBandMetric {
+        view: view.into(),
+        glare_ratio,
+        edge_clutter_ratio,
+        passed,
+    }
+}
+
+/// Pillar 4: Grayscale Wayfinding Distinctiveness Gate (`MAP-DESIGN.md` §5).
+/// Crops out upper sky (`y ∈ [35%, 95%]`), extracts a Z-normalized `24×16` structural
+/// luminance block grid + 8-bin edge orientation histogram, and scores pairwise dissimilarity.
+#[derive(Clone, Debug)]
+pub struct GrayscaleSignature {
+    pub grid: [f64; 24 * 16],
+    pub edge_hist: [f64; 8],
+}
+
+pub fn extract_grayscale_signature(rgba: &[u8], width: usize, height: usize) -> GrayscaleSignature {
+    let y0 = (height as f64 * 0.35) as usize;
+    let y1 = ((height as f64 * 0.95) as usize).max(y0 + 2).min(height);
+    let band_h = (y1 - y0).max(1);
+
+    let mut raw_grid = [0.0f64; 24 * 16];
+    let mut counts = [0u64; 24 * 16];
+    let mut edge_hist = [0.0f64; 8];
+    let mut edge_total = 0.0f64;
+
+    for y in y0..y1 {
+        let gy = (((y - y0) * 16) / band_h).min(15);
+        for x in 0..width {
+            let gx = ((x * 24) / width.max(1)).min(23);
+            let i = (y * width + x) * 4;
+            let lum = display_luma(rgba, i) as f64 / 255.0;
+            let cell = gy * 24 + gx;
+            raw_grid[cell] += lum;
+            counts[cell] += 1;
+
+            if x > 0 && x + 1 < width && y > y0 && y + 1 < y1 {
+                let gx_d = display_luma(rgba, i + 4) as f64 - display_luma(rgba, i - 4) as f64;
+                let gy_d = display_luma(rgba, i + width * 4) as f64 - display_luma(rgba, i - width * 4) as f64;
+                let mag = gx_d.hypot(gy_d);
+                if mag > 4.0 {
+                    let mut ang = gy_d.atan2(gx_d);
+                    if ang < 0.0 {
+                        ang += std::f64::consts::PI;
+                    }
+                    let bin = ((ang / std::f64::consts::PI) * 8.0).floor() as usize % 8;
+                    edge_hist[bin] += mag;
+                    edge_total += mag;
+                }
+            }
+        }
+    }
+
+    let mut mean = 0.0f64;
+    for k in 0..(24 * 16) {
+        if counts[k] > 0 {
+            raw_grid[k] /= counts[k] as f64;
+        }
+        mean += raw_grid[k];
+    }
+    mean /= (24 * 16) as f64;
+    let var = raw_grid.iter().map(|&v| (v - mean) * (v - mean)).sum::<f64>() / (24 * 16) as f64;
+    let std = var.sqrt().max(0.06);
+    let mut grid = [0.0f64; 24 * 16];
+    for k in 0..(24 * 16) {
+        grid[k] = ((raw_grid[k] - mean) / std).clamp(-3.0, 3.0);
+    }
+
+    if edge_total > 1e-6 {
+        for b in &mut edge_hist {
+            *b /= edge_total;
+        }
+    }
+    GrayscaleSignature { grid, edge_hist }
+}
+
+pub fn grayscale_dissimilarity(a: &GrayscaleSignature, b: &GrayscaleSignature) -> f64 {
+    let grid_l1 = a
+        .grid
+        .iter()
+        .zip(&b.grid)
+        .map(|(&u, &v)| (u - v).abs())
+        .sum::<f64>()
+        / (24 * 16) as f64;
+    let grid_norm = (grid_l1 * 0.5).clamp(0.0, 1.0);
+    let hist_tv = 0.5
+        * a.edge_hist
+            .iter()
+            .zip(&b.edge_hist)
+            .map(|(&u, &v)| (u - v).abs())
+            .sum::<f64>();
+    (0.70 * grid_norm + 0.30 * hist_tv).clamp(0.0, 1.0)
+}
+
+pub fn measure_grayscale_wayfinding(
+    named_frames: &[(&str, &[u8])],
+    width: usize,
+    height: usize,
+) -> (Vec<GrayscalePairMetric>, f64) {
+    let sigs: Vec<(&str, GrayscaleSignature)> = named_frames
+        .iter()
+        .map(|&(name, px)| (name, extract_grayscale_signature(px, width, height)))
+        .collect();
+    let mut pairs = Vec::new();
+    let mut min_d = 1.0f64;
+    for i in 0..sigs.len() {
+        for j in (i + 1)..sigs.len() {
+            let d = grayscale_dissimilarity(&sigs[i].1, &sigs[j].1);
+            min_d = min_d.min(d);
+            pairs.push(GrayscalePairMetric {
+                view_a: sigs[i].0.into(),
+                view_b: sigs[j].0.into(),
+                dissimilarity: d,
+                passed: d >= 0.22,
+            });
+        }
+    }
+    (pairs, min_d)
+}
+
+/// Pillar 5: Atmospheric Depth Separation Gate.
+/// Compares local architectural micro-contrast & chroma between lower-frame foreground
+/// (`y ∈ [68%, 95%]`) and upper-mid horizon vista (`y ∈ [28%, 48%]`).
+pub fn measure_atmospheric_depth(
+    view: &str,
+    rgba: &[u8],
+    width: usize,
+    height: usize,
+) -> AtmosphericDepthMetric {
+    let band_stats = |y_lo_frac: f64, y_hi_frac: f64| -> (f64, f64) {
+        let y0 = ((height as f64 * y_lo_frac) as usize).max(2);
+        let y1 = ((height as f64 * y_hi_frac) as usize).min(height.saturating_sub(2));
+        let mut grad_sum = 0.0f64;
+        let mut sat_sum = 0.0f64;
+        let mut count = 0u64;
+        for y in y0..y1 {
+            for x in 2..(width.saturating_sub(2)) {
+                let i = (y * width + x) * 4;
+                let l = display_luma(rgba, i) as f64;
+                let gx = (l - display_luma(rgba, i - 8) as f64).abs();
+                let gy = (l - display_luma(rgba, i - 2 * width * 4) as f64).abs();
+                grad_sum += 0.5 * (gx + gy);
+                let (s, _) = rgb_saturation_value(rgba[i], rgba[i + 1], rgba[i + 2]);
+                sat_sum += s;
+                count += 1;
+            }
+        }
+        let n = count.max(1) as f64;
+        (grad_sum / n, sat_sum / n)
+    };
+
+    let (near_contrast, near_chroma) = band_stats(0.68, 0.95);
+    let (far_contrast, far_chroma) = band_stats(0.28, 0.48);
+    let contrast_attenuation = (near_contrast - far_contrast) / near_contrast.max(1.0);
+    let chroma_attenuation = (near_chroma - far_chroma) / near_chroma.max(0.05);
+    let separation_score = contrast_attenuation.max(0.5 * (contrast_attenuation + chroma_attenuation));
+    let passed = near_contrast >= 2.0
+        && (contrast_attenuation >= 0.08 || (contrast_attenuation > 0.0 && chroma_attenuation >= 0.08));
+
+    AtmosphericDepthMetric {
+        view: view.into(),
+        near_contrast,
+        far_contrast,
+        near_chroma,
+        far_chroma,
+        contrast_attenuation,
+        chroma_attenuation,
+        separation_score,
+        passed,
+    }
+}
+
+/// Pillar 6: 60-30-10 Chromatic Palette Discipline Gate.
+pub fn measure_palette_discipline(
+    view: &str,
+    rgba: &[u8],
+    width: usize,
+    height: usize,
+) -> PaletteDisciplineMetric {
+    let n = width * height;
+    let mut neutral = 0u64;
+    let mut mid = 0u64;
+    let mut high = 0u64;
+    for i in 0..n {
+        let p = i * 4;
+        let (s, _) = rgb_saturation_value(rgba[p], rgba[p + 1], rgba[p + 2]);
+        if s < 0.35 {
+            neutral += 1;
+        } else if s <= 0.72 {
+            mid += 1;
+        } else {
+            high += 1;
+        }
+    }
+    let nf = n.max(1) as f64;
+    let neutral_ratio = neutral as f64 / nf;
+    let mid_chroma_ratio = mid as f64 / nf;
+    let high_accent_ratio = high as f64 / nf;
+    let passed = (0.40..=0.90).contains(&neutral_ratio)
+        && (0.08..=0.52).contains(&mid_chroma_ratio)
+        && high_accent_ratio <= 0.12;
+    PaletteDisciplineMetric {
+        view: view.into(),
+        neutral_ratio,
+        mid_chroma_ratio,
+        high_accent_ratio,
+        passed,
+    }
 }
 
 fn comfort_views_for(map: &BakedMap) -> Vec<(&'static str, CameraView)> {
@@ -512,6 +962,12 @@ fn extra_surface_walls(map_id: &str) -> Vec<(&'static str, CameraView)> {
             ("north", 2.0, -12.0, -half),
             ("west", -1.0, -12.0, half),
             ("outer", -18.0, 21.0, PI),
+        ],
+        "solstice" => &[
+            ("plaza_west", -22.5, 0.0, half),
+            ("plaza_east", 22.5, 0.0, -half),
+            ("bastion_retaining", -10.0, -26.5, 0.0),
+            ("quay_west", -22.5, 42.0, half),
         ],
         _ => &[],
     };
@@ -629,6 +1085,17 @@ fn measure_actor_contrast(
     height: usize,
     distance: f32,
 ) -> (f64, f64, f64, f64) {
+    measure_actor_contrast_with_thresh(pixels, plate, width, height, distance, 24.0)
+}
+
+fn measure_actor_contrast_with_thresh(
+    pixels: &[u8],
+    plate: &[u8],
+    width: usize,
+    height: usize,
+    distance: f32,
+    luma_thresh: f32,
+) -> (f64, f64, f64, f64) {
     let scale = height as f64 / (2.0 * (65.0f64 * std::f64::consts::PI / 360.0).tan() * distance as f64);
     // Exclude ground contact shadow below feet (actor feet are at y=0, eye is at y=1.626 -> screen y = cy + 1.626*scale)
     let foot_y_limit = (height as f64 * 0.5 + 1.56 * scale).min(height as f64) as usize;
@@ -654,12 +1121,12 @@ fn measure_actor_contrast(
             }
             let delta = (display_luma(pixels, i) - display_luma(plate, i)).abs();
             visible += 1;
-            if delta >= 24.0 {
+            if delta >= luma_thresh {
                 distinct += 1;
             }
             if y < head_y_limit {
                 head += 1;
-                if delta >= 24.0 {
+                if delta >= luma_thresh {
                     head_distinct += 1;
                 }
             }
@@ -1143,6 +1610,351 @@ pub fn run_all_visual_gates(out_dir: Option<&std::path::Path>) -> Result<GateSum
         }
     }
 
+    // -------------------------------------------------------------------------
+    // 6. 6-Pillar Deterministic Cinematic Open-World Aesthetic Gate Suite (solstice @ 960×540)
+    // -------------------------------------------------------------------------
+    let cinematic_open_world = if DISTRICT_IDS.contains(&"solstice") {
+        let legacy_ids = ["arcade", "cyber", "harbor", "ridge", "ruins", "garden"];
+        let mut max_w = 0.0f64;
+        let mut max_d = 0.0f64;
+        let mut max_area = 0.0f64;
+        for lid in legacy_ids {
+            let lm = load_embedded_map(lid)?;
+            let lw = (lm.bounds.max_x - lm.bounds.min_x) as f64;
+            let ld = (lm.bounds.max_z - lm.bounds.min_z) as f64;
+            max_w = max_w.max(lw);
+            max_d = max_d.max(ld);
+            max_area = max_area.max(lw * ld);
+        }
+
+        let sol = load_embedded_map("solstice")?;
+        hi_gpu.renderer.load_map(&hi_gpu.device, &sol);
+        hi_gpu.renderer.set_diag_mode(0);
+        hi_gpu.renderer.set_festival_twilight(0.0);
+        hi_gpu.renderer.set_sky_only(false);
+
+        let w_m = (sol.bounds.max_x - sol.bounds.min_x) as f64;
+        let d_m = (sol.bounds.max_z - sol.bounds.min_z) as f64;
+        let area_m2 = w_m * d_m;
+        let w_ratio = w_m / max_w.max(1.0);
+        let d_ratio = d_m / max_d.max(1.0);
+        let area_ratio = area_m2 / max_area.max(1.0);
+        let tris = sol.total_triangles();
+        let gpu_mb = sol.gpu_geometry_bytes() as f64 / 1_048_576.0;
+        let scale_passed = w_ratio >= 2.0
+            && d_ratio >= 2.0
+            && area_ratio >= 4.0
+            && tris <= 235_000
+            && gpu_mb < 10.0;
+        if !scale_passed {
+            failures.push(format!(
+                "solstice scale/budget gate failed: {w_m:.1}x{d_m:.1}m ({area_ratio:.2}x area), {tris} tris, {gpu_mb:.2} MB"
+            ));
+        }
+        let scale_report = OpenWorldScaleReport {
+            map: "solstice".into(),
+            width_m: w_m,
+            depth_m: d_m,
+            area_m2,
+            width_ratio_vs_max_legacy: w_ratio,
+            depth_ratio_vs_max_legacy: d_ratio,
+            area_ratio_vs_max_legacy: area_ratio,
+            triangles: tris,
+            gpu_geometry_mb: (gpu_mb * 100.0).round() / 100.0,
+            chunks: sol.chunks.len(),
+            point_lights: sol.point_lights.len(),
+            spawns: sol.spawns.len(),
+            passed: scale_passed,
+        };
+
+        let render_shot = |gpu: &mut HeadlessRenderer, cam: &CameraView| -> Vec<u8> {
+            let (rgba, _) = gpu.render_to_rgba(cam, &[], None, &[], &vm, None, RenderPreset::Native2K, 1.0);
+            rgba
+        };
+
+        // Hero Vista & Elevated Viaduct Overlook
+        let hero_cam = CameraView {
+            pos: Vec3::new(sol.vista.x, sol.vista.y, sol.vista.z),
+            yaw: sol.vista.yaw,
+            pitch: sol.vista.pitch,
+            fov_deg: 65.0,
+        };
+        let hero_rgba = render_shot(&mut hi_gpu, &hero_cam);
+        let viaduct_cam = CameraView {
+            pos: Vec3::new(18.0, 8.55, 9.75),
+            yaw: 0.42,
+            pitch: -0.06,
+            fov_deg: 65.0,
+        };
+        let viaduct_rgba = render_shot(&mut hi_gpu, &viaduct_cam);
+        let lane_cam = CameraView {
+            pos: Vec3::new(sol.lane.x, sol.lane.y, sol.lane.z),
+            yaw: sol.lane.yaw,
+            pitch: 0.0,
+            fov_deg: 65.0,
+        };
+        let lane_rgba = render_shot(&mut hi_gpu, &lane_cam);
+
+        // Save hero + twilight + live shader diagnostic lens proofs if out_dir is set
+        if let Some(dir) = out_dir {
+            let _ = std::fs::create_dir_all(dir);
+            let _ = hi_gpu.save_png(&dir.join("solstice-hero-vista.png"), &hero_rgba);
+            let _ = hi_gpu.save_png(&dir.join("solstice-viaduct-overlook.png"), &viaduct_rgba);
+            hi_gpu.renderer.set_festival_twilight(1.0);
+            let tw_rgba = render_shot(&mut hi_gpu, &hero_cam);
+            let _ = hi_gpu.save_png(&dir.join("solstice-twilight-festival.png"), &tw_rgba);
+            hi_gpu.renderer.set_festival_twilight(0.0);
+            for mode in 1..=4u32 {
+                hi_gpu.renderer.set_diag_mode(mode);
+                let diag_rgba = render_shot(&mut hi_gpu, &hero_cam);
+                let _ = hi_gpu.save_png(&dir.join(format!("solstice-diag-lens-{mode}.png")), &diag_rgba);
+            }
+            hi_gpu.renderer.set_diag_mode(0);
+        }
+
+        // Pillar 1: Landmark Visibility & Triangulation Gate (4 perimeter arrival vistas looking at Astrolabe Tower)
+        let perimeter_views: [(&str, CameraView); 4] = [
+            ("south_quay", CameraView { pos: Vec3::new(0.0, 2.3, 57.5), yaw: 0.0, pitch: 0.14, fov_deg: 65.0 }),
+            ("west_salt", CameraView { pos: Vec3::new(-53.0, 4.826, -2.0), yaw: -1.27, pitch: 0.16, fov_deg: 65.0 }),
+            ("east_drydock", CameraView { pos: Vec3::new(53.0, 4.826, 14.0), yaw: 1.028, pitch: 0.16, fov_deg: 65.0 }),
+            ("north_bastion", CameraView { pos: Vec3::new(0.0, 4.826, -53.5), yaw: PI, pitch: 0.28, fov_deg: 65.0 }),
+        ];
+        let mut landmark_visibility = Vec::with_capacity(4);
+        let mut perim_frames: Vec<(&str, Vec<u8>)> = Vec::with_capacity(4);
+        for (name, cam) in &perimeter_views {
+            hi_gpu.renderer.set_sky_only(false);
+            let full_rgba = render_shot(&mut hi_gpu, cam);
+            hi_gpu.renderer.set_sky_only(true);
+            let sky_rgba = render_shot(&mut hi_gpu, cam);
+            hi_gpu.renderer.set_sky_only(false);
+            let m = measure_landmark_visibility(name, &full_rgba, &sky_rgba, 960, 540);
+            if !m.passed {
+                failures.push(format!(
+                    "solstice landmark {name}: upperArch={:.1}% (8..90%), skylineΔY={:.1} (>=20), hSpan={:.1}% (>=35%)",
+                    m.upper_non_sky_ratio * 100.0,
+                    m.skyline_contrast,
+                    m.silhouette_height_frac * 100.0
+                ));
+            }
+            landmark_visibility.push(m);
+            perim_frames.push((name, full_rgba));
+        }
+
+        // Pillar 4: Grayscale Wayfinding Distinctiveness Gate (4 district interiors)
+        let district_views: [(&str, CameraView); 4] = [
+            ("tidal_quay", CameraView { pos: Vec3::new(13.5, 1.626, 42.0), yaw: 0.62, pitch: -0.06, fov_deg: 65.0 }),
+            ("salt_alleys", CameraView { pos: Vec3::new(-41.5, 1.626, 18.0), yaw: 0.18, pitch: -0.02, fov_deg: 65.0 }),
+            ("drydock_foundry", CameraView { pos: Vec3::new(32.5, 1.626, 22.0), yaw: -0.52, pitch: 0.02, fov_deg: 65.0 }),
+            ("north_bastion", CameraView { pos: Vec3::new(-16.0, 4.826, -42.0), yaw: -0.82, pitch: -0.04, fov_deg: 65.0 }),
+        ];
+        let mut district_frames: Vec<(&str, Vec<u8>)> = Vec::with_capacity(4);
+        for (name, cam) in &district_views {
+            let rgba = render_shot(&mut hi_gpu, cam);
+            if let Some(dir) = out_dir {
+                let _ = hi_gpu.save_png(&dir.join(format!("solstice-district-{name}.png")), &rgba);
+            }
+            district_frames.push((name, rgba));
+        }
+        let named_refs: Vec<(&str, &[u8])> = district_frames.iter().map(|(n, b)| (*n, b.as_slice())).collect();
+        let (grayscale_wayfinding, min_grayscale_dissimilarity) =
+            measure_grayscale_wayfinding(&named_refs, 960, 540);
+        for pair in &grayscale_wayfinding {
+            if !pair.passed {
+                failures.push(format!(
+                    "solstice grayscale wayfinding {}/{}: dissimilarity={:.3} < 0.220",
+                    pair.view_a, pair.view_b, pair.dissimilarity
+                ));
+            }
+        }
+
+        // Pillar 2: Chiaroscuro Value Hierarchy Gate (Hero Vista + Open District Vistas)
+        let mut value_hierarchy = Vec::new();
+        for &(name, px) in &[
+            ("hero_vista", hero_rgba.as_slice()),
+            ("south_quay", perim_frames[0].1.as_slice()),
+            ("drydock_foundry", district_frames[2].1.as_slice()),
+            ("north_bastion", district_frames[3].1.as_slice()),
+        ] {
+            let m = measure_value_hierarchy(name, px, 960, 540);
+            if !m.passed {
+                failures.push(format!(
+                    "solstice value hierarchy {name}: P10={:.1} [12..68], P50={:.1} [62..165], P95={:.1} [165..248], DR={:.1} (>=105), clipW={:.2}% (<=4.5%), crushB={:.2}% (<=5.0%)",
+                    m.p10,
+                    m.p50,
+                    m.p95,
+                    m.dynamic_range,
+                    m.clipped_white_ratio * 100.0,
+                    m.crushed_black_ratio * 100.0
+                ));
+            }
+            value_hierarchy.push(m);
+        }
+
+        // Pillar 3a: Combat-Band Quietness Gate (Main Lane, Hero Vista, Tidal Quay)
+        let mut combat_band = Vec::new();
+        for &(name, px) in &[
+            ("main_lane", lane_rgba.as_slice()),
+            ("hero_vista", hero_rgba.as_slice()),
+            ("tidal_quay", district_frames[0].1.as_slice()),
+        ] {
+            let m = measure_combat_band(name, px, 960, 540);
+            if !m.passed {
+                failures.push(format!(
+                    "solstice combat-band {name}: glare={:.2}% (<=3.5%), edges={:.2}% (<=12.0%)",
+                    m.glare_ratio * 100.0,
+                    m.edge_clutter_ratio * 100.0
+                ));
+            }
+            combat_band.push(m);
+        }
+
+        // Pillar 3b: Open-World Actor Readability Gate (Near 5.0m, Mid 16.0m, Long 30.0m)
+        let actor_cam = CameraView {
+            pos: Vec3::new(-16.5, 1.626, 26.0),
+            yaw: 0.0,
+            pitch: 0.0,
+            fov_deg: 65.0,
+        };
+        let actor_plate = render_shot(&mut hi_gpu, &actor_cam);
+        let mut open_world_actors = Vec::with_capacity(3);
+        for &(view_name, dist, appearance) in &[
+            ("near", 5.0f32, 0u8),
+            ("mid", 16.0f32, 1u8),
+            ("long_open_world", 30.0f32, 2u8),
+        ] {
+            let target = ActorSnapshot {
+                id: "solstice-gate-bot".into(),
+                name: "GateBot".into(),
+                is_bot: true,
+                alive: true,
+                staged: false,
+                appearance,
+                x: -16.5,
+                y: 0.0,
+                z: 26.0 - dist,
+                vx: 0.0,
+                vz: 0.0,
+                yaw: PI,
+                pitch: 0.0,
+                crouch: 0.0,
+                grounded: true,
+                hp: 100.0,
+                shield: 0.0,
+                weapon: WeaponKind::Rifle,
+                ammo: 30,
+                reserve: 120,
+                aim: false,
+                ads_blend: 0.0,
+                sprint: false,
+                reload_for: 0.0,
+                equip_for: 0.0,
+                kills: 0,
+                deaths: 0,
+                ack: 0,
+            };
+            let (pixels, _) = hi_gpu.render_to_rgba(
+                &actor_cam,
+                &[target],
+                None,
+                &[],
+                &vm,
+                None,
+                RenderPreset::Native2K,
+                1.0,
+            );
+            let (area, head_area, body_contrast, head_contrast) =
+                measure_actor_contrast_with_thresh(&pixels, &actor_plate, 960, 540, dist, 22.0);
+            if !(0.28..=1.35).contains(&area)
+                || !(0.030..=0.32).contains(&head_area)
+                || body_contrast < 0.50
+                || head_contrast < 0.50
+            {
+                failures.push(format!(
+                    "solstice actor {view_name} ({dist}m): area={area:.3}, headArea={head_area:.3}, bodyC={:.1}% (>=50%), headC={:.1}% (>=50%)",
+                    body_contrast * 100.0,
+                    head_contrast * 100.0
+                ));
+            }
+            open_world_actors.push(ActorContrastRow {
+                map: "solstice".into(),
+                view: view_name.into(),
+                distance: dist,
+                area,
+                head_area,
+                body_contrast,
+                head_contrast,
+            });
+        }
+
+        // Pillar 5: Atmospheric Depth Separation Gate (Hero Vista + Elevated Viaduct Overlook)
+        let mut atmospheric_depth = Vec::new();
+        for &(name, px) in &[
+            ("hero_vista", hero_rgba.as_slice()),
+            ("viaduct_overlook", viaduct_rgba.as_slice()),
+        ] {
+            let m = measure_atmospheric_depth(name, px, 960, 540);
+            if !m.passed {
+                failures.push(format!(
+                    "solstice atmospheric depth {name}: nearC={:.2}, farC={:.2}, attenC={:.1}%, nearS={:.3}, farS={:.3}, attenS={:.1}%",
+                    m.near_contrast,
+                    m.far_contrast,
+                    m.contrast_attenuation * 100.0,
+                    m.near_chroma,
+                    m.far_chroma,
+                    m.chroma_attenuation * 100.0
+                ));
+            }
+            atmospheric_depth.push(m);
+        }
+
+        // Pillar 6: 60-30-10 Chromatic Palette Discipline Gate
+        let mut palette_discipline = Vec::new();
+        for &(name, px) in &[
+            ("hero_vista", hero_rgba.as_slice()),
+            ("tidal_quay", district_frames[0].1.as_slice()),
+            ("salt_alleys", district_frames[1].1.as_slice()),
+            ("drydock_foundry", district_frames[2].1.as_slice()),
+            ("north_bastion", district_frames[3].1.as_slice()),
+        ] {
+            let m = measure_palette_discipline(name, px, 960, 540);
+            if !m.passed {
+                failures.push(format!(
+                    "solstice palette discipline {name}: neutral={:.1}% [40..90%], mid={:.1}% [8..52%], accent={:.1}% (<=12%)",
+                    m.neutral_ratio * 100.0,
+                    m.mid_chroma_ratio * 100.0,
+                    m.high_accent_ratio * 100.0
+                ));
+            }
+            palette_discipline.push(m);
+        }
+
+        let all_passed = scale_report.passed
+            && landmark_visibility.iter().all(|v| v.passed)
+            && value_hierarchy.iter().all(|v| v.passed)
+            && combat_band.iter().all(|v| v.passed)
+            && open_world_actors.iter().all(|a| a.body_contrast >= 0.50 && a.head_contrast >= 0.50)
+            && grayscale_wayfinding.iter().all(|p| p.passed)
+            && atmospheric_depth.iter().all(|a| a.passed)
+            && palette_discipline.iter().all(|p| p.passed);
+
+        Some(CinematicOpenWorldReport {
+            map: "solstice".into(),
+            scale: scale_report,
+            landmark_visibility,
+            value_hierarchy,
+            combat_band,
+            open_world_actors,
+            grayscale_districts: district_views.iter().map(|(n, _)| (*n).to_string()).collect(),
+            grayscale_wayfinding,
+            min_grayscale_dissimilarity,
+            atmospheric_depth,
+            palette_discipline,
+            all_passed,
+        })
+    } else {
+        None
+    };
+
     let summary = GateSummary {
         adapter,
         comfort_segments: comfort_rows.len(),
@@ -1156,6 +1968,7 @@ pub fn run_all_visual_gates(out_dir: Option<&std::path::Path>) -> Result<GateSum
         cyber_streets,
         cyber_actors,
         viewmodels: viewmodel_rows,
+        cinematic_open_world,
         failures,
     };
 
@@ -1222,5 +2035,119 @@ mod tests {
         let calm = vec![solid_frame(w, h, 110, 120, 130); 9];
         let m3 = measure_comfort(&calm, w, h, 65.0, &yaws, 0.0).unwrap();
         assert!(m3.failures().is_empty(), "{:?}", m3.failures());
+    }
+
+    #[test]
+    fn cinematic_open_world_gates_catch_anti_gaming_counterexamples() {
+        let (w, h) = (96, 54);
+
+        // 1. Washed-out flat gray frame MUST FAIL Value Hierarchy, Palette Discipline, and Atmospheric Depth
+        let flat_gray = solid_frame(w, h, 128, 128, 128);
+        let vh_flat = measure_value_hierarchy("flat", &flat_gray, w, h);
+        assert!(!vh_flat.passed && vh_flat.dynamic_range < 1.0, "flat gray must fail Value Hierarchy");
+        let pd_flat = measure_palette_discipline("flat", &flat_gray, w, h);
+        assert!(!pd_flat.passed, "monochrome gray must fail 60-30-10 Palette Discipline");
+        let ad_flat = measure_atmospheric_depth("flat", &flat_gray, w, h);
+        assert!(!ad_flat.passed, "flat gray must fail Atmospheric Depth");
+
+        // 2. Neon RGB soup MUST FAIL 60-30-10 Palette Discipline
+        let neon = solid_frame(w, h, 255, 0, 220);
+        let pd_neon = measure_palette_discipline("neon", &neon, w, h);
+        assert!(!pd_neon.passed && pd_neon.high_accent_ratio > 0.99, "neon RGB soup must fail Palette Discipline");
+
+        // 3. Disciplined 60-30-10 Mediterranean synthetic frame PASSES Palette Discipline & Value Hierarchy
+        let mut cinema = vec![0u8; w * h * 4];
+        for y in 0..h {
+            for x in 0..w {
+                let p = (y * w + x) * 4;
+                let (r, g, b) = if y < h / 5 {
+                    (205, 196, 175) // sunlit limestone highlight (neutral S~0.15, Y~197)
+                } else if y < (h * 55) / 100 {
+                    (145, 132, 114) // warm travertine midtone (neutral S~0.21, Y~134)
+                } else if y < (h * 80) / 100 {
+                    (178, 118, 78)  // terracotta / ochre district chroma (S~0.56)
+                } else if x < w / 16 {
+                    (242, 112, 22)  // small amber beacon accent (S~0.91, <5%)
+                } else {
+                    (46, 42, 38)    // grounded shadow (P10 ~ 42)
+                };
+                cinema[p] = r;
+                cinema[p + 1] = g;
+                cinema[p + 2] = b;
+                cinema[p + 3] = 255;
+            }
+        }
+        let vh_ok = measure_value_hierarchy("cinema", &cinema, w, h);
+        assert!(vh_ok.passed, "well-balanced chiaroscuro frame should pass: {vh_ok:?}");
+        let pd_ok = measure_palette_discipline("cinema", &cinema, w, h);
+        assert!(pd_ok.passed, "60-30-10 Mediterranean frame should pass: {pd_ok:?}");
+
+        // 4. Landmark visibility: empty sky fails; contrasting tower silhouette in upper frame passes
+        let sky = solid_frame(w, h, 140, 175, 220);
+        let lv_empty = measure_landmark_visibility("empty", &sky, &sky, w, h);
+        assert!(!lv_empty.passed, "empty sky must fail Landmark Visibility");
+        let mut with_tower = sky.clone();
+        for y in (h / 10)..(h / 2) {
+            for x in (w * 35 / 100)..(w * 65 / 100) {
+                let p = (y * w + x) * 4;
+                with_tower[p] = 72;
+                with_tower[p + 1] = 58;
+                with_tower[p + 2] = 44;
+            }
+        }
+        let lv_ok = measure_landmark_visibility("tower", &with_tower, &sky, w, h);
+        assert!(lv_ok.passed, "contrasting landmark tower should pass: {lv_ok:?}");
+
+        // 5. Combat-band quietness: blinding white glare & noisy checkerboard fail; calm midtone passes
+        let glare_frame = solid_frame(w, h, 245, 245, 245);
+        assert!(!measure_combat_band("glare", &glare_frame, w, h).passed);
+        let calm_belt = solid_frame(w, h, 115, 110, 102);
+        assert!(measure_combat_band("calm", &calm_belt, w, h).passed);
+
+        // 6. Grayscale wayfinding: identical frames & exposure-scaled copies MUST FAIL; distinct layouts PASS
+        let mut d1 = solid_frame(w, h, 120, 120, 120);
+        let mut d2 = solid_frame(w, h, 120, 120, 120);
+        let mut d1_darker = solid_frame(w, h, 80, 80, 80);
+        for y in 0..h {
+            for x in 0..w {
+                let p = (y * w + x) * 4;
+                // d1: strong vertical piers on left half
+                let v1 = if x < w / 2 && (x / 6) % 2 == 0 { 200u8 } else { 65u8 };
+                d1[p] = v1; d1[p + 1] = v1; d1[p + 2] = v1;
+                let v1d = (v1 as f32 * 0.7) as u8;
+                d1_darker[p] = v1d; d1_darker[p + 1] = v1d; d1_darker[p + 2] = v1d;
+                // d2: strong horizontal stepped terraces on right half
+                let v2 = if y > h / 2 && (y / 4) % 2 == 0 { 210u8 } else { 55u8 };
+                d2[p] = v2; d2[p + 1] = v2; d2[p + 2] = v2;
+            }
+        }
+        let (_, min_dup) = measure_grayscale_wayfinding(&[("a", &d1), ("b", &d1)], w, h);
+        assert!(min_dup < 0.01, "identical frames must fail grayscale wayfinding");
+        let (_, min_scaled) = measure_grayscale_wayfinding(&[("a", &d1), ("b", &d1_darker)], w, h);
+        assert!(min_scaled < 0.05, "exposure-scaled duplicate must fail grayscale wayfinding, got {min_scaled}");
+        let (_, min_distinct) = measure_grayscale_wayfinding(&[("a", &d1), ("b", &d2)], w, h);
+        assert!(min_distinct >= 0.22, "distinct district layouts should pass grayscale wayfinding, got {min_distinct}");
+
+        // 7. Atmospheric depth: textured foreground + hazy soft far band passes; inverted fails
+        let mut depth_ok = solid_frame(w, h, 150, 155, 165);
+        for y in (h * 68 / 100)..h {
+            for x in 0..w {
+                let p = (y * w + x) * 4;
+                let v = if ((x / 3) + (y / 3)) % 2 == 0 { 190u8 } else { 90u8 };
+                depth_ok[p] = v;
+                depth_ok[p + 1] = (v as f32 * 0.85) as u8;
+                depth_ok[p + 2] = (v as f32 * 0.65) as u8;
+            }
+        }
+        assert!(measure_atmospheric_depth("ok", &depth_ok, w, h).passed);
+        let mut depth_inv = solid_frame(w, h, 130, 130, 130);
+        for y in (h * 28 / 100)..(h * 48 / 100) {
+            for x in 0..w {
+                let p = (y * w + x) * 4;
+                let v = if ((x / 3) + (y / 3)) % 2 == 0 { 220u8 } else { 40u8 };
+                depth_inv[p] = v; depth_inv[p + 1] = v; depth_inv[p + 2] = v;
+            }
+        }
+        assert!(!measure_atmospheric_depth("inverted", &depth_inv, w, h).passed);
     }
 }

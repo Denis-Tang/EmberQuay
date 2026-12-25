@@ -19,6 +19,11 @@ export const highlands = {
     sun: [0xfff3df, 3.45], hemi: [0xc4e4ff, 0x8a9da6, 1.93], bounce: [0xffeacf, .36],
     sky: 0x075aba, low: 0x379df0, cloud: 0xfffefd, cover: .485, stretch: 1.12, seed: 9402,
   },
+  solstice: {
+    fog: 0xc8ced4, near: 40, far: 255, direction: [-0.74, 0.42, 0.52],
+    sun: [0xffe4b6, 3.68], hemi: [0x5c8dc4, 0x6c6258, 0.96], bounce: [0xdcc29e, .26],
+    sky: 0x1a5496, low: 0x74aed6, cloud: 0xffeacc, cover: .52, stretch: 2.6, seed: 20261,
+  },
 };
 
 // Seamless, seeded cloud noise. Bake once into a 64 KiB red channel, then

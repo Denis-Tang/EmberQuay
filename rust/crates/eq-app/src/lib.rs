@@ -28,13 +28,32 @@ mod wasm_entry {
         renderer: WorldRenderer,
     }
 
+    struct WebBridge {
+        session: Rc<RefCell<GameSession>>,
+        gpu: Rc<RefCell<Option<WebGpuState>>>,
+        window: Rc<RefCell<Option<std::sync::Arc<Window>>>>,
+    }
+
+    thread_local! {
+        static WEB_BRIDGE: RefCell<Option<WebBridge>> = const { RefCell::new(None) };
+    }
+
+    fn is_pointer_locked() -> bool {
+        web_sys::window()
+            .and_then(|w| w.document())
+            .and_then(|d| d.pointer_lock_element())
+            .is_some()
+    }
+
     struct WebApp {
-        window: Option<std::sync::Arc<Window>>,
+        window: Rc<RefCell<Option<std::sync::Arc<Window>>>>,
         gpu: Rc<RefCell<Option<WebGpuState>>>,
         session: Rc<RefCell<GameSession>>,
         ws: Rc<RefCell<Option<web_sys::WebSocket>>>,
         last_time_ms: f64,
         canvas_id: String,
+        drag_active: bool,
+        last_cursor: Option<(f64, f64)>,
     }
 
     impl WebApp {
@@ -75,7 +94,7 @@ mod wasm_entry {
 
     impl ApplicationHandler for WebApp {
         fn resumed(&mut self, event_loop: &ActiveEventLoop) {
-            if self.window.is_some() {
+            if self.window.borrow().is_some() {
                 return;
             }
             let web_win = web_sys::window().expect("web window");
@@ -84,56 +103,154 @@ mod wasm_entry {
                 .get_element_by_id(&self.canvas_id)
                 .and_then(|e| e.dyn_into::<web_sys::HtmlCanvasElement>().ok());
 
+            let css_w = web_win.inner_width().ok().and_then(|v| v.as_f64()).unwrap_or(1280.0).max(320.0);
+            let css_h = web_win.inner_height().ok().and_then(|v| v.as_f64()).unwrap_or(720.0).max(180.0);
+            let dpr = web_win.device_pixel_ratio().clamp(1.0, 2.0);
+            let init_w = ((css_w * dpr).round() as u32).clamp(320, 2048);
+            let init_h = ((css_h * dpr).round() as u32).clamp(180, 1440);
+
             let mut attrs = Window::default_attributes()
                 .with_title("Ember Quay · Rust Web 2K")
-                .with_inner_size(LogicalSize::new(1280, 720));
+                .with_inner_size(LogicalSize::new(css_w, css_h));
             if let Some(c) = canvas {
+                c.set_width(init_w);
+                c.set_height(init_h);
                 attrs = attrs.with_canvas(Some(c));
             }
             let window = std::sync::Arc::new(event_loop.create_window(attrs).expect("create web window"));
-            self.window = Some(window.clone());
+            *self.window.borrow_mut() = Some(window.clone());
 
             let gpu_slot = self.gpu.clone();
             let session_slot = self.session.clone();
             wasm_bindgen_futures::spawn_local(async move {
-                let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor {
-                    backends: wgpu::Backends::BROWSER_WEBGPU | wgpu::Backends::GL,
-                    ..Default::default()
-                });
-                let surface = instance.create_surface(window.clone()).expect("web surface");
-                let adapter = instance
-                    .request_adapter(&wgpu::RequestAdapterOptions {
-                        power_preference: wgpu::PowerPreference::LowPower,
-                        compatible_surface: Some(&surface),
-                        force_fallback_adapter: false,
-                    })
-                    .await
-                    .expect("webgpu/webgl2 adapter");
-                let adapter_label = format!("{} ({:?})", adapter.get_info().name, adapter.get_info().backend);
-                let (device, queue) = adapter
-                    .request_device(
-                        &wgpu::DeviceDescriptor {
-                            label: Some("eq-web-device"),
-                            required_features: wgpu::Features::empty(),
-                            required_limits: wgpu::Limits::downlevel_webgl2_defaults()
-                                .using_resolution(adapter.limits()),
-                            memory_hints: wgpu::MemoryHints::MemoryUsage,
-                        },
-                        None,
-                    )
-                    .await
-                    .expect("web device");
+                // CRITICAL HTML5 <canvas> rule: calling canvas.getContext('webgpu') permanently locks
+                // the canvas so subsequent getContext('webgl2') returns null! Always probe WebGPU
+                // with `compatible_surface: None` FIRST so the canvas stays virgin for WebGL2 fallback.
+                async fn try_webgpu(
+                    window: &std::sync::Arc<Window>,
+                ) -> Result<(wgpu::Surface<'static>, wgpu::Adapter, wgpu::Device, wgpu::Queue), &'static str> {
+                    let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor {
+                        backends: wgpu::Backends::BROWSER_WEBGPU,
+                        ..Default::default()
+                    });
+                    let adapter = instance
+                        .request_adapter(&wgpu::RequestAdapterOptions {
+                            power_preference: wgpu::PowerPreference::HighPerformance,
+                            compatible_surface: None,
+                            force_fallback_adapter: false,
+                        })
+                        .await
+                        .ok_or("no-webgpu-adapter")?;
+                    let surface = instance.create_surface(window.clone()).map_err(|_| "webgpu-surf")?;
+                    if !adapter.is_surface_supported(&surface) {
+                        return Err("webgpu-surf-unsupported");
+                    }
+                    let limits = wgpu::Limits::downlevel_webgl2_defaults()
+                        .using_resolution(adapter.limits());
+                    let (device, queue) = adapter
+                        .request_device(
+                            &wgpu::DeviceDescriptor {
+                                label: Some("eq-webgpu-device"),
+                                required_features: wgpu::Features::empty(),
+                                required_limits: limits,
+                                memory_hints: wgpu::MemoryHints::MemoryUsage,
+                            },
+                            None,
+                        )
+                        .await
+                        .map_err(|_| "webgpu-dev")?;
+                    Ok((surface, adapter, device, queue))
+                }
 
+                async fn try_webgl2(
+                    window: &std::sync::Arc<Window>,
+                ) -> Result<(wgpu::Surface<'static>, wgpu::Adapter, wgpu::Device, wgpu::Queue), &'static str> {
+                    let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor {
+                        backends: wgpu::Backends::GL,
+                        ..Default::default()
+                    });
+                    let surface = instance.create_surface(window.clone()).map_err(|_| "gl-surf")?;
+                    let adapter = match instance
+                        .request_adapter(&wgpu::RequestAdapterOptions {
+                            power_preference: wgpu::PowerPreference::HighPerformance,
+                            compatible_surface: Some(&surface),
+                            force_fallback_adapter: false,
+                        })
+                        .await
+                    {
+                        Some(a) => a,
+                        None => instance
+                            .request_adapter(&wgpu::RequestAdapterOptions {
+                                power_preference: wgpu::PowerPreference::LowPower,
+                                compatible_surface: Some(&surface),
+                                force_fallback_adapter: true,
+                            })
+                            .await
+                            .ok_or("gl-adapter")?,
+                    };
+                    let limits = wgpu::Limits::downlevel_webgl2_defaults()
+                        .using_resolution(adapter.limits());
+                    let (device, queue) = adapter
+                        .request_device(
+                            &wgpu::DeviceDescriptor {
+                                label: Some("eq-webgl2-device"),
+                                required_features: wgpu::Features::empty(),
+                                required_limits: limits,
+                                memory_hints: wgpu::MemoryHints::MemoryUsage,
+                            },
+                            None,
+                        )
+                        .await
+                        .map_err(|_| "gl-dev")?;
+                    Ok((surface, adapter, device, queue))
+                }
+
+                let acquired = match try_webgpu(&window).await {
+                    Ok(v) => Ok(v),
+                    Err(wgpu_err) => match try_webgl2(&window).await {
+                        Ok(v) => Ok(v),
+                        Err(gl_err) => Err(format!("NO GPU ({wgpu_err}/{gl_err})")),
+                    },
+                };
+
+                let (surface, adapter, device, queue) = match acquired {
+                    Ok(v) => v,
+                    Err(msg) => {
+                        web_sys::console::error_1(&JsValue::from_str(&format!("[EmberQuay] {msg}")));
+                        session_slot.borrow_mut().adapter_label = msg;
+                        return;
+                    }
+                };
+
+                let info = adapter.get_info();
+                let is_gl = info.backend == wgpu::Backend::Gl;
+                let adapter_label = format!(
+                    "{} ({})",
+                    if info.name.is_empty() { "Browser GPU" } else { &info.name },
+                    if is_gl { "WebGL2" } else { "WebGPU" }
+                );
+                web_sys::console::log_1(&JsValue::from_str(&format!(
+                    "[EmberQuay] GPU initialized: {adapter_label}"
+                )));
+
+                let max_dim = device.limits().max_texture_dimension_2d.min(2048);
                 let size = window.inner_size();
-                let w = size.width.max(1);
-                let h = size.height.max(1);
+                let w = if size.width > 0 { size.width } else { init_w }.clamp(64, max_dim);
+                let h = if size.height > 0 { size.height } else { init_h }.clamp(64, max_dim);
                 let caps = surface.get_capabilities(&adapter);
-                let format = caps
-                    .formats
-                    .iter()
-                    .copied()
-                    .find(|f| f.is_srgb())
-                    .unwrap_or(caps.formats[0]);
+                let format = if is_gl {
+                    caps.formats
+                        .iter()
+                        .copied()
+                        .find(|f| !f.is_srgb())
+                        .unwrap_or(caps.formats[0])
+                } else {
+                    caps.formats
+                        .iter()
+                        .copied()
+                        .find(|f| f.is_srgb())
+                        .unwrap_or(caps.formats[0])
+                };
                 let config = wgpu::SurfaceConfiguration {
                     usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
                     format,
@@ -146,11 +263,20 @@ mod wasm_entry {
                 };
                 surface.configure(&device, &config);
 
-                let msaa_samples = WorldRenderer::preferred_msaa_samples(&adapter, format);
+                // WebGL2 default canvas framebuffer resolve has cross-driver quirks with 4x MSAA;
+                // use clean 1x on WebGL2 and full hardware 4x MSAA on WebGPU!
+                let msaa_samples = if is_gl {
+                    1
+                } else {
+                    WorldRenderer::preferred_msaa_samples(&adapter, format)
+                };
                 let renderer = {
                     let mut sess = session_slot.borrow_mut();
                     sess.adapter_label = adapter_label;
-                    WorldRenderer::new_with_samples(&device, &queue, format, w, h, &sess.map, msaa_samples)
+                    let mut r = WorldRenderer::new_with_samples(&device, &queue, format, w, h, &sess.map, msaa_samples);
+                    r.set_diag_mode(sess.diag_mode);
+                    r.set_festival_twilight(sess.festival_twilight);
+                    r
                 };
                 *gpu_slot.borrow_mut() = Some(WebGpuState {
                     surface,
@@ -165,7 +291,11 @@ mod wasm_entry {
 
         fn device_event(&mut self, _: &ActiveEventLoop, _: winit::event::DeviceId, event: DeviceEvent) {
             if let DeviceEvent::MouseMotion { delta: (dx, dy) } = event {
-                self.session.borrow_mut().apply_mouse_delta(dx, dy);
+                // Only consume raw DeviceEvent deltas while pointer lock is active so
+                // hovering over HTML UI controls never spins the camera; unlocked look uses click-drag below.
+                if is_pointer_locked() {
+                    self.session.borrow_mut().apply_mouse_delta(dx, dy);
+                }
             }
         }
 
@@ -173,22 +303,58 @@ mod wasm_entry {
             match event {
                 WindowEvent::Resized(size) => {
                     if let Some(g) = self.gpu.borrow_mut().as_mut() {
-                        g.config.width = size.width.max(1);
-                        g.config.height = size.height.max(1);
+                        let max_dim = g.device.limits().max_texture_dimension_2d.min(2048);
+                        g.config.width = size.width.clamp(1, max_dim);
+                        g.config.height = size.height.clamp(1, max_dim);
                         g.surface.configure(&g.device, &g.config);
                         g.renderer.resize(&g.device, g.config.width, g.config.height);
                     }
                 }
+                WindowEvent::CursorMoved { position, .. } => {
+                    let pos = (position.x, position.y);
+                    if !is_pointer_locked() && self.drag_active {
+                        if let Some((lx, ly)) = self.last_cursor {
+                            let dx = pos.0 - lx;
+                            let dy = pos.1 - ly;
+                            if dx.abs() > 0.0 || dy.abs() > 0.0 {
+                                self.session.borrow_mut().apply_mouse_delta(dx * 1.35, dy * 1.35);
+                            }
+                        }
+                    }
+                    self.last_cursor = Some(pos);
+                }
+                WindowEvent::CursorLeft { .. } => {
+                    self.drag_active = false;
+                    self.last_cursor = None;
+                }
                 WindowEvent::MouseInput { state, button, .. } => {
                     let pressed = state == ElementState::Pressed;
                     let mut s = self.session.borrow_mut();
+                    if !pressed {
+                        self.drag_active = false;
+                        self.last_cursor = None;
+                    }
                     if pressed && (!s.playing || s.paused) {
                         s.playing = true;
                         s.paused = false;
-                        if let Some(w) = &self.window {
-                            let _ = w.set_cursor_grab(CursorGrabMode::Locked);
-                            w.set_cursor_visible(false);
+                        if !s.tour_mode {
+                            if let Some(w) = self.window.borrow().as_ref() {
+                                let _ = w.set_cursor_grab(CursorGrabMode::Locked);
+                                w.set_cursor_visible(false);
+                            }
                         }
+                        self.drag_active = true;
+                        return;
+                    }
+                    if pressed {
+                        self.drag_active = true;
+                        if !s.tour_mode && !is_pointer_locked() && button == MouseButton::Left {
+                            if let Some(w) = self.window.borrow().as_ref() {
+                                let _ = w.set_cursor_grab(CursorGrabMode::Locked);
+                            }
+                        }
+                    }
+                    if s.tour_mode {
                         return;
                     }
                     match button {
@@ -227,8 +393,9 @@ mod wasm_entry {
                             s.paused = !s.paused;
                             if s.paused {
                                 s.clear_held_keys();
+                                self.drag_active = false;
                             }
-                            if let Some(w) = &self.window {
+                            if let Some(w) = self.window.borrow().as_ref() {
                                 let _ = w.set_cursor_grab(if s.paused { CursorGrabMode::None } else { CursorGrabMode::Locked });
                                 w.set_cursor_visible(s.paused);
                             }
@@ -249,6 +416,7 @@ mod wasm_entry {
                         KeyCode::Digit4 if down && (!s.playing || s.paused) => s.select_map_index(3),
                         KeyCode::Digit5 if down && (!s.playing || s.paused) => s.select_map_index(4),
                         KeyCode::Digit6 if down && (!s.playing || s.paused) => s.select_map_index(5),
+                        KeyCode::Digit7 if down && (!s.playing || s.paused) => s.select_map_index(6),
                         KeyCode::Equal | KeyCode::NumpadAdd if down && (!s.playing || s.paused) => s.adjust_bots(1),
                         KeyCode::Minus | KeyCode::NumpadSubtract if down && (!s.playing || s.paused) => s.adjust_bots(-1),
                         KeyCode::KeyB if down && (!s.playing || s.paused) => s.cycle_difficulty(),
@@ -296,6 +464,8 @@ mod wasm_entry {
                             g.renderer.load_map(&g.device, &sess.map);
                             sess.map_dirty_gpu = false;
                         }
+                        g.renderer.set_diag_mode(sess.diag_mode);
+                        g.renderer.set_festival_twilight(sess.festival_twilight);
                         if let Ok(output) = g.surface.get_current_texture() {
                             let view = output.texture.create_view(&Default::default());
                             let actors = sess.current_actors();
@@ -319,7 +489,7 @@ mod wasm_entry {
                             output.present();
                         }
                     }
-                    if let Some(w) = &self.window {
+                    if let Some(w) = self.window.borrow().as_ref() {
                         w.request_redraw();
                     }
                 }
@@ -332,13 +502,27 @@ mod wasm_entry {
     pub fn start_web_game(canvas_id: String, initial_map: String, auto_join_ws: Option<String>) {
         console_error_panic_hook::set_once();
         let event_loop = EventLoop::new().expect("wasm event loop");
+        let window = Rc::new(RefCell::new(None));
+        let gpu = Rc::new(RefCell::new(None));
+        let session = Rc::new(RefCell::new(GameSession::new(&initial_map, true)));
+
+        WEB_BRIDGE.with(|slot| {
+            *slot.borrow_mut() = Some(WebBridge {
+                session: session.clone(),
+                gpu: gpu.clone(),
+                window: window.clone(),
+            });
+        });
+
         let app = WebApp {
-            window: None,
-            gpu: Rc::new(RefCell::new(None)),
-            session: Rc::new(RefCell::new(GameSession::new(&initial_map, true))),
+            window,
+            gpu,
+            session,
             ws: Rc::new(RefCell::new(None)),
             last_time_ms: 0.0,
             canvas_id,
+            drag_active: false,
+            last_cursor: None,
         };
         if let Some(url) = auto_join_ws {
             if !url.is_empty() {
@@ -347,5 +531,159 @@ mod wasm_entry {
         }
         use winit::platform::web::EventLoopExtWebSys;
         event_loop.spawn_app(app);
+    }
+
+    #[wasm_bindgen]
+    pub fn set_web_map(map_id: String) {
+        WEB_BRIDGE.with(|slot| {
+            if let Some(b) = slot.borrow().as_ref() {
+                b.session.borrow_mut().select_map_by_id_solo(&map_id);
+            }
+        });
+    }
+
+    #[wasm_bindgen]
+    pub fn teleport_player(x: f32, y: f32, z: f32, yaw: f32, pitch: f32) {
+        WEB_BRIDGE.with(|slot| {
+            if let Some(b) = slot.borrow().as_ref() {
+                b.session.borrow_mut().teleport_player(x, y, z, yaw, pitch);
+            }
+        });
+    }
+
+    #[wasm_bindgen]
+    pub fn set_diag_mode(mode: u32) {
+        WEB_BRIDGE.with(|slot| {
+            if let Some(b) = slot.borrow().as_ref() {
+                b.session.borrow_mut().set_diag_mode(mode);
+                if let Some(g) = b.gpu.borrow_mut().as_mut() {
+                    g.renderer.set_diag_mode(mode);
+                }
+            }
+        });
+    }
+
+    #[wasm_bindgen]
+    pub fn set_festival_twilight(amount: f32) {
+        WEB_BRIDGE.with(|slot| {
+            if let Some(b) = slot.borrow().as_ref() {
+                b.session.borrow_mut().set_festival_twilight(amount);
+                if let Some(g) = b.gpu.borrow_mut().as_mut() {
+                    g.renderer.set_festival_twilight(amount);
+                }
+            }
+        });
+    }
+
+    #[wasm_bindgen]
+    pub fn set_tour_mode(paused_bots: bool) {
+        WEB_BRIDGE.with(|slot| {
+            if let Some(b) = slot.borrow().as_ref() {
+                b.session.borrow_mut().set_tour_mode(paused_bots);
+            }
+        });
+    }
+
+    #[wasm_bindgen]
+    pub fn set_bot_count(count: usize) {
+        WEB_BRIDGE.with(|slot| {
+            if let Some(b) = slot.borrow().as_ref() {
+                b.session.borrow_mut().set_bot_count_live(count);
+            }
+        });
+    }
+
+    #[wasm_bindgen]
+    pub fn set_weapon(idx: u32) {
+        WEB_BRIDGE.with(|slot| {
+            if let Some(b) = slot.borrow().as_ref() {
+                b.session.borrow_mut().set_weapon_index(idx);
+            }
+        });
+    }
+
+    #[wasm_bindgen]
+    pub fn set_render_preset(idx: u32) {
+        WEB_BRIDGE.with(|slot| {
+            if let Some(b) = slot.borrow().as_ref() {
+                b.session.borrow_mut().set_preset_index(idx);
+            }
+        });
+    }
+
+    #[wasm_bindgen]
+    pub fn resume_play() {
+        WEB_BRIDGE.with(|slot| {
+            if let Some(b) = slot.borrow().as_ref() {
+                let mut s = b.session.borrow_mut();
+                s.playing = true;
+                s.paused = false;
+                s.clear_held_keys();
+            }
+        });
+    }
+
+    #[wasm_bindgen]
+    pub fn pause_play() {
+        WEB_BRIDGE.with(|slot| {
+            if let Some(b) = slot.borrow().as_ref() {
+                let mut s = b.session.borrow_mut();
+                s.paused = true;
+                s.clear_held_keys();
+                if let Some(w) = b.window.borrow().as_ref() {
+                    let _ = w.set_cursor_grab(CursorGrabMode::None);
+                    w.set_cursor_visible(true);
+                }
+            }
+        });
+    }
+
+    #[wasm_bindgen]
+    pub fn get_web_telemetry_json() -> String {
+        WEB_BRIDGE.with(|slot| {
+            let borrow = slot.borrow();
+            let Some(b) = borrow.as_ref() else {
+                return "{}".into();
+            };
+            let s = b.session.borrow();
+            let actors = s.current_actors();
+            let me = actors.iter().find(|a| a.id == s.self_id);
+            let (x, y, z, hp, ammo, reserve, kills, deaths) = if let Some(a) = me {
+                (a.x, a.y, a.z, a.hp, a.ammo, a.reserve, a.kills, a.deaths)
+            } else {
+                let sp = s.map.default_spawn;
+                (sp.x, sp.y, sp.z, 100.0, 30, 120, 0, 0)
+            };
+            serde_json::json!({
+                "mapId": s.map.id,
+                "playing": s.playing,
+                "paused": s.paused,
+                "tourMode": s.tour_mode,
+                "x": x,
+                "y": y,
+                "z": z,
+                "yaw": s.yaw,
+                "pitch": s.pitch,
+                "hp": hp,
+                "ammo": ammo,
+                "reserve": reserve,
+                "kills": kills,
+                "deaths": deaths,
+                "weaponIdx": s.weapon_index(),
+                "presetIdx": s.preset_index(),
+                "fps": (s.fps_smooth * 10.0).round() / 10.0,
+                "frameMs": (s.frame_ms_smooth * 100.0).round() / 100.0,
+                "drawCalls": s.last_stats.draw_calls,
+                "visibleTris": s.last_stats.visible_triangles,
+                "visibleChunks": s.last_stats.visible_chunks,
+                "totalChunks": s.last_stats.total_chunks,
+                "diagMode": s.diag_mode,
+                "twilight": s.festival_twilight,
+                "botCount": s.bot_count,
+                "pointerLocked": is_pointer_locked(),
+                "adapter": s.adapter_label,
+            })
+            .to_string()
+        })
     }
 }

@@ -284,6 +284,10 @@ fn handle_http(mut stream: TcpStream, head: &str, web_dir: Option<&Path>, port: 
                     return;
                 }
             }
+            if clean_path != "/" {
+                write_http(&mut stream, "404 Not Found", "text/plain; charset=utf-8", b"Not Found");
+                return;
+            }
         }
     }
 
@@ -299,8 +303,13 @@ fn handle_http(mut stream: TcpStream, head: &str, web_dir: Option<&Path>, port: 
 }
 
 fn write_http(stream: &mut TcpStream, status: &str, content_type: &str, body: &[u8]) {
+    let cache = if content_type.starts_with("application/wasm") || content_type.starts_with("image/") {
+        "public, max-age=300"
+    } else {
+        "no-cache"
+    };
     let header = format!(
-        "HTTP/1.1 {status}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nAccess-Control-Allow-Origin: *\r\nConnection: close\r\n\r\n",
+        "HTTP/1.1 {status}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nCache-Control: {cache}\r\nAccess-Control-Allow-Origin: *\r\nConnection: close\r\n\r\n",
         body.len()
     );
     let _ = stream.write_all(header.as_bytes());
@@ -314,9 +323,13 @@ fn mime_for(path: &Path) -> &'static str {
         "js" | "mjs" => "application/javascript; charset=utf-8",
         "wasm" => "application/wasm",
         "css" => "text/css; charset=utf-8",
-        "json" => "application/json",
+        "json" => "application/json; charset=utf-8",
         "svg" => "image/svg+xml",
         "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "webp" => "image/webp",
+        "ico" => "image/x-icon",
+        "txt" => "text/plain; charset=utf-8",
         "gz" => "application/gzip",
         _ => "application/octet-stream",
     }

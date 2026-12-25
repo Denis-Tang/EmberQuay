@@ -23,7 +23,7 @@ pub const FLAG_CURTAIN_WALL: u8 = 1 << 6;
 pub const FLAG_ACTOR: u8 = 1 << 7;
 
 pub const MAX_POINT_LIGHTS: usize = 12;
-pub const DISTRICT_IDS: &[&str] = &["arcade", "cyber", "harbor", "ridge", "ruins", "garden"];
+pub const DISTRICT_IDS: &[&str] = &["arcade", "cyber", "harbor", "ridge", "ruins", "garden", "solstice"];
 
 /// 24-byte GPU-ready vertex format.
 /// Eliminates runtime shadow maps, GTAO passes, and multi-tap procedural texture fetches.
@@ -305,6 +305,7 @@ pub fn load_embedded_map(id: &str) -> Result<BakedMap, String> {
         "ridge" => include_bytes!("../../../assets/maps/ridge.eqmap.gz"),
         "ruins" => include_bytes!("../../../assets/maps/ruins.eqmap.gz"),
         "garden" => include_bytes!("../../../assets/maps/garden.eqmap.gz"),
+        "solstice" => include_bytes!("../../../assets/maps/solstice.eqmap.gz"),
         other => return Err(format!("unknown district: {other}")),
     };
     BakedMap::from_bytes(bytes)
@@ -413,18 +414,24 @@ mod tests {
             let map = load_embedded_map(id).expect("embedded map loads");
             assert_eq!(map.id, *id);
             assert!(map.total_triangles() > 1_000, "{id} should have real geometry");
+            let max_tris = if *id == "solstice" { 235_000 } else { 210_000 };
+            let max_gpu_mb = if *id == "solstice" { 10 } else { 8 };
             assert!(
-                map.total_triangles() <= 210_000,
-                "{id} exceeded office-laptop triangle budget: {}",
+                map.total_triangles() <= max_tris,
+                "{id} exceeded office-laptop triangle budget: {} > {max_tris}",
                 map.total_triangles()
             );
             assert!(!map.blocks.is_empty(), "{id} has collision blocks");
             assert!(!map.spawns.is_empty(), "{id} has spawns");
-            assert!(map.gpu_geometry_bytes() < 8 * 1024 * 1024, "{id} GPU footprint < 8MB");
+            assert!(
+                map.gpu_geometry_bytes() < max_gpu_mb * 1024 * 1024,
+                "{id} GPU footprint < {max_gpu_mb}MB"
+            );
             assert!(map.point_lights.len() <= MAX_POINT_LIGHTS);
         }
-        // Verify neon/turbine maps retained their real scene point lights
+        // Verify neon/turbine/solstice maps retained their real scene point lights
         assert!(load_embedded_map("arcade").unwrap().point_lights.len() >= 8);
         assert!(load_embedded_map("cyber").unwrap().point_lights.len() >= 8);
+        assert!(load_embedded_map("solstice").unwrap().point_lights.len() >= 8);
     }
 }

@@ -270,4 +270,291 @@ mod tests {
         }
         assert_eq!(tested, 10);
     }
+
+    #[test]
+    fn grounded_stair_step_up_walks_smoothly_without_breaking_high_obstacles() {
+        use eq_assets::{CollisionBox, MapBounds};
+
+        // 10-step staircase climbing from y=0.0m to y=3.2m (rise 0.32m, tread 0.65m)
+        // plus an adjacent 0.78m crate that MUST still block horizontal walking (requires jump).
+        let mut blocks = Vec::new();
+        for i in 0..10 {
+            let z_front = 10.0 - (i as f32) * 0.65;
+            blocks.push(CollisionBox {
+                min_x: -2.0,
+                max_x: 2.0,
+                min_z: z_front - 0.65,
+                max_z: z_front,
+                bottom: 0.0,
+                top: (i + 1) as f32 * 0.32,
+            });
+        }
+        // Top landing at y=3.2m
+        blocks.push(CollisionBox {
+            min_x: -2.0,
+            max_x: 2.0,
+            min_z: 0.0,
+            max_z: 3.5,
+            bottom: 0.0,
+            top: 3.2,
+        });
+        // High obstacle (0.78m) on the side that must NOT be auto-stepped
+        blocks.push(CollisionBox {
+            min_x: 5.0,
+            max_x: 7.0,
+            min_z: 5.0,
+            max_z: 7.0,
+            bottom: 0.0,
+            top: 0.78,
+        });
+        let world = CollisionWorld::new(
+            MapBounds { min_x: -20.0, max_x: 20.0, min_z: -20.0, max_z: 20.0 },
+            blocks,
+        );
+
+        // Walk smoothly up all 10 steps without jumping
+        let mut body = BodyState {
+            x: 0.0,
+            y: 0.0,
+            z: 11.5,
+            vz: -4.5,
+            grounded: true,
+            ..Default::default()
+        };
+        for _ in 0..150 {
+            body.vz = -4.5;
+            world.step_player(&mut body, 1.0 / 60.0, false);
+        }
+        assert!(
+            body.y >= 3.19 && body.z < 3.4 && body.grounded,
+            "player should walk smoothly up 0.32m stairs to y=3.2m, got ({:.2}, {:.2}, {:.2})",
+            body.x,
+            body.y,
+            body.z
+        );
+
+        // Walk into 0.78m obstacle: must stay blocked at y=0 (never auto-steps onto barrels/terraces)
+        let mut blocked = BodyState {
+            x: 6.0,
+            y: 0.0,
+            z: 8.0,
+            vz: -4.5,
+            grounded: true,
+            ..Default::default()
+        };
+        for _ in 0..60 {
+            blocked.vz = -4.5;
+            world.step_player(&mut blocked, 1.0 / 60.0, false);
+        }
+        assert!(
+            blocked.y < 0.05 && blocked.z >= 7.0 + crate::collision::BODY_RADIUS - 0.02,
+            "0.78m obstacle must block walking (require jump), got y={:.2} z={:.2}",
+            blocked.y,
+            blocked.z
+        );
+    }
+
+    #[test]
+    fn solstice_open_world_scale_gate() {
+        assert!(DISTRICT_IDS.contains(&"solstice"), "solstice must be registered in DISTRICT_IDS");
+        let legacy_ids = ["arcade", "cyber", "harbor", "ridge", "ruins", "garden"];
+        let mut max_w = 0.0_f32;
+        let mut max_d = 0.0_f32;
+        let mut max_area = 0.0_f32;
+        for id in legacy_ids {
+            let m = load_embedded_map(id).expect("load legacy map");
+            let w = m.bounds.max_x - m.bounds.min_x;
+            let d = m.bounds.max_z - m.bounds.min_z;
+            max_w = max_w.max(w);
+            max_d = max_d.max(d);
+            max_area = max_area.max(w * d);
+        }
+        let sol = load_embedded_map("solstice").expect("load solstice map");
+        let sol_w = sol.bounds.max_x - sol.bounds.min_x;
+        let sol_d = sol.bounds.max_z - sol.bounds.min_z;
+        let sol_area = sol_w * sol_d;
+        assert!(
+            sol_w >= 2.0 * max_w,
+            "solstice width {sol_w:.1}m must be >= 2.0x max legacy {max_w:.1}m"
+        );
+        assert!(
+            sol_d >= 2.0 * max_d,
+            "solstice depth {sol_d:.1}m must be >= 2.0x max legacy {max_d:.1}m"
+        );
+        assert!(
+            sol_area >= 4.0 * max_area,
+            "solstice area {sol_area:.1}m^2 must be >= 4.0x max legacy {max_area:.1}m^2"
+        );
+    }
+
+    #[test]
+    fn solstice_spawns_and_multi_tier_connectivity_gate() {
+        use std::collections::{HashMap, HashSet, VecDeque};
+
+        assert!(DISTRICT_IDS.contains(&"solstice"), "solstice must be registered in DISTRICT_IDS");
+        let map = load_embedded_map("solstice").expect("load solstice map");
+        let world = CollisionWorld::new(map.bounds, map.blocks.clone());
+
+        assert!(
+            map.spawns.len() >= 16,
+            "solstice should have >= 16 spawns, got {}",
+            map.spawns.len()
+        );
+        assert!(
+            world.player_fits(map.default_spawn.x, map.default_spawn.y, map.default_spawn.z, 0.0)
+                && world.has_support_at(map.default_spawn.x, map.default_spawn.y, map.default_spawn.z),
+            "solstice default_spawn ({:.2}, {:.2}, {:.2}) must fit and have solid support",
+            map.default_spawn.x,
+            map.default_spawn.y,
+            map.default_spawn.z
+        );
+        for (i, s) in map.spawns.iter().enumerate() {
+            assert!(
+                world.player_fits(s.x, s.y, s.z, 0.0),
+                "solstice spawn[{i}] ({:.2}, {:.2}, {:.2}) does not fit",
+                s.x,
+                s.y,
+                s.z
+            );
+            assert!(
+                world.has_support_at(s.x, s.y, s.z),
+                "solstice spawn[{i}] ({:.2}, {:.2}, {:.2}) lacks solid support",
+                s.x,
+                s.y,
+                s.z
+            );
+        }
+
+        // 3D grid BFS / step-up walkability flood-fill from default_spawn across all 5 districts and tiers
+        let cell = 1.0_f32;
+        let nx = ((map.bounds.max_x - map.bounds.min_x) / cell).floor() as i32;
+        let nz = ((map.bounds.max_z - map.bounds.min_z) / cell).floor() as i32;
+        let to_world = |ix: i32, iz: i32| -> (f32, f32) {
+            (
+                map.bounds.min_x + (ix as f32 + 0.5) * cell,
+                map.bounds.min_z + (iz as f32 + 0.5) * cell,
+            )
+        };
+        let to_cell = |x: f32, z: f32| -> (i32, i32) {
+            (
+                ((x - map.bounds.min_x) / cell).floor().clamp(0.0, (nx - 1) as f32) as i32,
+                ((z - map.bounds.min_z) / cell).floor().clamp(0.0, (nz - 1) as f32) as i32,
+            )
+        };
+        let y_key = |y: f32| -> i32 { (y * 10.0).round() as i32 };
+
+        let mut tiers_cache: HashMap<(i32, i32), Vec<f32>> = HashMap::new();
+        let valid_tiers = |ix: i32, iz: i32, cache: &mut HashMap<(i32, i32), Vec<f32>>| -> Vec<f32> {
+            if let Some(v) = cache.get(&(ix, iz)) {
+                return v.clone();
+            }
+            let (wx, wz) = to_world(ix, iz);
+            let mut ys = vec![0.0_f32];
+            for b in &world.blocks {
+                if CollisionWorld::overlaps_footprint(wx, wz, b) && b.top > 0.05 && b.top < 14.0 {
+                    ys.push(b.top);
+                }
+            }
+            ys.sort_by(|a, b| a.total_cmp(b));
+            let mut dedup: Vec<f32> = Vec::new();
+            for y in ys {
+                if dedup.last().is_none_or(|&prev| (y - prev).abs() > 0.06)
+                    && world.player_fits(wx, y, wz, 0.0)
+                {
+                    dedup.push(y);
+                }
+            }
+            cache.insert((ix, iz), dedup.clone());
+            dedup
+        };
+
+        let (sx, sz) = to_cell(map.default_spawn.x, map.default_spawn.z);
+        let start_tiers = valid_tiers(sx, sz, &mut tiers_cache);
+        let start_y = start_tiers
+            .iter()
+            .copied()
+            .min_by(|a, b| (a - map.default_spawn.y).abs().total_cmp(&(b - map.default_spawn.y).abs()))
+            .expect("default spawn grid cell has valid tier");
+
+        let mut visited: HashSet<(i32, i32, i32)> = HashSet::new();
+        let mut queue: VecDeque<(i32, i32, f32)> = VecDeque::new();
+        visited.insert((sx, sz, y_key(start_y)));
+        queue.push_back((sx, sz, start_y));
+
+        let mut max_reached_y = start_y;
+        let mut reached_districts = [false; 5]; // [north_bastion, salt_alleys, drydock_foundry, tidal_quay, astrolabe_plaza]
+
+        while let Some((cx, cz, cy)) = queue.pop_front() {
+            let (wx, wz) = to_world(cx, cz);
+            max_reached_y = max_reached_y.max(cy);
+            if wz < -24.0 {
+                reached_districts[0] = true;
+            } else if wx < -28.0 {
+                reached_districts[1] = true;
+            } else if wx > 28.0 {
+                reached_districts[2] = true;
+            } else if wz > 18.0 {
+                reached_districts[3] = true;
+            } else {
+                reached_districts[4] = true;
+            }
+
+            for (dx, dz) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
+                let (nx_i, nz_i) = (cx + dx, cz + dz);
+                if nx_i < 0 || nx_i >= nx || nz_i < 0 || nz_i >= nz {
+                    continue;
+                }
+                let (nwx, nwz) = to_world(nx_i, nz_i);
+                let mx = 0.5 * (wx + nwx);
+                let mz = 0.5 * (wz + nwz);
+                let n_tiers = valid_tiers(nx_i, nz_i, &mut tiers_cache);
+                for ny in n_tiers {
+                    // Allow walking up 1-2 stair risers across a 1.0m cell (<= 0.72m) or dropping cleanly
+                    if ny - cy > 0.72 {
+                        continue;
+                    }
+                    let yk = y_key(ny);
+                    if visited.contains(&(nx_i, nz_i, yk)) {
+                        continue;
+                    }
+                    let pass_y = cy.max(ny);
+                    if world.player_fits(mx, pass_y, mz, 0.0) {
+                        visited.insert((nx_i, nz_i, yk));
+                        queue.push_back((nx_i, nz_i, ny));
+                    }
+                }
+            }
+        }
+
+        let names = ["north_bastion", "salt_alleys", "drydock_foundry", "tidal_quay", "astrolabe_plaza"];
+        for (i, ok) in reached_districts.iter().enumerate() {
+            assert!(*ok, "solstice BFS failed to reach district {}", names[i]);
+        }
+        assert!(
+            max_reached_y >= 6.0,
+            "solstice BFS must reach elevated viaduct/bastion tiers (y >= 6.0m), max reached = {max_reached_y:.2}m"
+        );
+        // Verify every spawn is reachable from default_spawn
+        for (i, s) in map.spawns.iter().enumerate() {
+            let (gx, gz) = to_cell(s.x, s.z);
+            let mut found = false;
+            for ox in -2..=2 {
+                for oz in -2..=2 {
+                    for dy in -5..=5 {
+                        if visited.contains(&(gx + ox, gz + oz, y_key(s.y) + dy)) {
+                            found = true;
+                            break;
+                        }
+                    }
+                }
+            }
+            assert!(
+                found,
+                "solstice spawn[{i}] ({:.2}, {:.2}, {:.2}) is not connected by walkable route from default_spawn",
+                s.x,
+                s.y,
+                s.z
+            );
+        }
+    }
 }

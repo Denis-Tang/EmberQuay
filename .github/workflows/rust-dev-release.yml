@@ -131,10 +131,10 @@ jobs:
           cargo build --manifest-path rust/Cargo.toml --release --locked -p eq-app --bin ember-quay-rs
           cargo build --manifest-path rust/Cargo.toml --release --locked -p eq-server --bin ember-quay-server
 
-      - name: Run silent 2K (2560x1440) 6-map Vulkan smoke test
+      - name: Run silent 2K (2560x1440) 7-map Vulkan smoke test
         run: ./rust/target/release/ember-quay-rs --smoke --out=.cache/ci-linux-smoke --size=2560x1440
 
-      - name: Run full deterministic visual, comfort, surface & viewmodel gates (Linux Vulkan)
+      - name: Run full deterministic visual, comfort, surface, viewmodel & open-world aesthetic gates (Linux Vulkan)
         run: ./rust/target/release/ember-quay-rs --gate --out=.cache/ci-linux-gate
 
       - name: Install wasm-bindgen-cli 0.2.130
@@ -170,7 +170,10 @@ jobs:
             sleep 0.2
           done
           curl -fsS http://127.0.0.1:14174/healthz | grep -q '"ok":true'
-          curl -fsS http://127.0.0.1:14174/ | grep -q 'ember_quay_web.js'
+          curl -fsS http://127.0.0.1:14174/ | grep -q 'studio-ui.js'
+          curl -fsSI http://127.0.0.1:14174/studio-ui.js | grep -qi 'javascript'
+          curl -fsSI http://127.0.0.1:14174/studio-ui.css | grep -qi 'text/css'
+          curl -fsSI http://127.0.0.1:14174/gate-data.json | grep -qi 'application/json'
           curl -fsSI http://127.0.0.1:14174/pkg/ember_quay_web.js | grep -qi 'javascript'
           curl -fsSI http://127.0.0.1:14174/pkg/ember_quay_web_bg.wasm | grep -qi 'application/wasm'
           echo "HTTP + WASM serving smoke passed"
@@ -181,7 +184,8 @@ jobs:
           mkdir -p stage-linux/web
           cp rust/target/release/ember-quay-rs stage-linux/ember-quay-dev
           cp rust/target/release/ember-quay-server stage-linux/ember-quay-dev-server
-          cp -r rust/web/index.html rust/web/pkg stage-linux/web/
+          cp -r rust/web/. stage-linux/web/
+          cp .cache/ci-linux-gate/gate-report.json stage-linux/web/gate-data.json
           cp .cache/ci-linux-smoke/smoke-report.json stage-linux/linux-smoke-report.json
           cp .cache/ci-linux-gate/gate-report.json stage-linux/linux-gate-report.json
 
@@ -217,11 +221,11 @@ jobs:
           cargo build --manifest-path rust/Cargo.toml --release --locked -p eq-app --bin ember-quay-rs
           cargo build --manifest-path rust/Cargo.toml --release --locked -p eq-server --bin ember-quay-server
 
-      - name: Run silent 2K (2560x1440) 6-map DX12 smoke test
+      - name: Run silent 2K (2560x1440) 7-map DX12 smoke test
         shell: pwsh
         run: ./rust/target/release/ember-quay-rs.exe --smoke --out=.cache/ci-win-smoke --size=2560x1440
 
-      - name: Run full deterministic visual, comfort, surface & viewmodel gates (Windows DX12)
+      - name: Run full deterministic visual, comfort, surface, viewmodel & open-world aesthetic gates (Windows DX12)
         shell: pwsh
         run: ./rust/target/release/ember-quay-rs.exe --gate --out=.cache/ci-win-gate
 

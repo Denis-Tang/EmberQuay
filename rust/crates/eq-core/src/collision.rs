@@ -88,6 +88,14 @@ impl CollisionWorld {
             .any(|b| Self::overlaps_body(x, y, z, h, b))
     }
 
+    pub fn has_support_at(&self, x: f32, y: f32, z: f32) -> bool {
+        y <= 1e-3
+            || self
+                .blocks
+                .iter()
+                .any(|b| (y - b.top).abs() <= 1e-3 && Self::overlaps_footprint(x, z, b))
+    }
+
     fn has_support(&self, s: &BodyState) -> bool {
         s.y <= EPS
             || self
@@ -402,6 +410,8 @@ impl CollisionWorld {
         state.crouch = next;
     }
 
+pub const STEP_UP_HEIGHT: f32 = 0.36;
+
     /// Advance player cylinder physics by `dt` seconds. Returns landing impact speed (`> 0` on landing).
     pub fn step_player(&self, state: &mut BodyState, dt: f32, want_crouch: bool) -> f32 {
         if dt <= 0.0 {
@@ -423,6 +433,42 @@ impl CollisionWorld {
             for _ in 0..5 {
                 let hit = self.sweep(state, h, dx, dy, dz);
                 let t = hit.t.min(1.0);
+                // Grounded auto step-up for low stair risers (<= 0.36m) while preserving
+                // standing-jump gameplay on 0.72m+ terraces and 0.80m harbor barrels.
+                if hit.t <= 1.0 && hit.ny == 0.0 && state.grounded && (dx * dx + dz * dz) > 1e-10 {
+                    let up_hit = self.sweep(state, h, 0.0, Self::STEP_UP_HEIGHT, 0.0);
+                    let lift = Self::STEP_UP_HEIGHT * up_hit.t.min(1.0);
+                    if lift > 0.02 {
+                        let mut lifted = *state;
+                        lifted.y += lift;
+                        let horiz_hit = self.sweep(&lifted, h, dx, 0.0, dz);
+                        let ht = horiz_hit.t.min(1.0);
+                        if ht > t + 0.005 {
+                            lifted.x += dx * ht;
+                            lifted.z += dz * ht;
+                            let down_hit = self.sweep(&lifted, h, 0.0, -lift - 0.02, 0.0);
+                            if down_hit.t <= 1.0
+                                && down_hit.ny > 0.0
+                                && down_hit.plane_y > state.y + EPS
+                                && down_hit.plane_y <= state.y + Self::STEP_UP_HEIGHT + EPS
+                                && self.player_fits(lifted.x, down_hit.plane_y, lifted.z, state.crouch)
+                            {
+                                state.x = lifted.x;
+                                state.y = down_hit.plane_y;
+                                state.z = lifted.z;
+                                state.vy = 0.0;
+                                dy = 0.0;
+                                let rem = 1.0 - ht;
+                                dx *= rem;
+                                dz *= rem;
+                                if horiz_hit.t > 1.0 || rem <= EPS {
+                                    break;
+                                }
+                                continue;
+                            }
+                        }
+                    }
+                }
                 state.x += dx * t;
                 state.y += dy * t;
                 state.z += dz * t;

@@ -1,6 +1,6 @@
 {
   "format": "EQM2+gzip",
-  "totalDiskKB": 10865.4,
+  "totalDiskKB": 12051.6,
   "maps": [
     {
       "id": "arcade",
@@ -17,7 +17,7 @@
       "spawns": 16,
       "gpuKB": 4967.9,
       "diskKB": 1447.3,
-      "bakeMs": 2710
+      "bakeMs": 6972
     },
     {
       "id": "cyber",
@@ -34,7 +34,7 @@
       "spawns": 16,
       "gpuKB": 4138.5,
       "diskKB": 1153,
-      "bakeMs": 2049
+      "bakeMs": 4322
     },
     {
       "id": "harbor",
@@ -51,7 +51,7 @@
       "spawns": 16,
       "gpuKB": 6558.1,
       "diskKB": 3157.2,
-      "bakeMs": 22549
+      "bakeMs": 43508
     },
     {
       "id": "ridge",
@@ -68,7 +68,7 @@
       "spawns": 16,
       "gpuKB": 4528.8,
       "diskKB": 1570.1,
-      "bakeMs": 1949
+      "bakeMs": 3846
     },
     {
       "id": "ruins",
@@ -85,7 +85,7 @@
       "spawns": 16,
       "gpuKB": 4241,
       "diskKB": 1777.5,
-      "bakeMs": 2494
+      "bakeMs": 6032
     },
     {
       "id": "garden",
@@ -102,7 +102,24 @@
       "spawns": 16,
       "gpuKB": 3161,
       "diskKB": 1760.4,
-      "bakeMs": 4986
+      "bakeMs": 10514
+    },
+    {
+      "id": "solstice",
+      "name": "日蚀潮闸城",
+      "enName": "Solstice Citadel",
+      "layoutVersion": "eq-layout-v1-435cf30d6630e143",
+      "rawTris": 92240,
+      "bakedTris": 91940,
+      "reductionX": 1,
+      "bakedVerts": 146982,
+      "chunks": 87,
+      "pointLights": 12,
+      "blocks": 352,
+      "spawns": 26,
+      "gpuKB": 3995.7,
+      "diskKB": 1186.1,
+      "bakeMs": 10611
     }
   ]
 }

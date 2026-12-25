@@ -195,6 +195,79 @@ impl MatchSim {
         self.actors.retain(|a| a.id != id);
     }
 
+    /// Teleport an actor directly to a landmark / POI coordinate (foot height `y`)
+    /// while zeroing velocity and keeping the player alive & responsive.
+    pub fn teleport_actor(
+        &mut self,
+        id: &str,
+        x: f32,
+        y: f32,
+        z: f32,
+        yaw: f32,
+        pitch: f32,
+    ) -> bool {
+        let Some(a) = self.actors.iter_mut().find(|a| a.id == id) else {
+            return false;
+        };
+        let clamped_x = x.clamp(
+            self.world.bounds.min_x + BODY_RADIUS,
+            self.world.bounds.max_x - BODY_RADIUS,
+        );
+        let clamped_z = z.clamp(
+            self.world.bounds.min_z + BODY_RADIUS,
+            self.world.bounds.max_z - BODY_RADIUS,
+        );
+        let clamped_y = y.max(0.0);
+        a.body = BodyState {
+            x: clamped_x,
+            y: clamped_y,
+            z: clamped_z,
+            vx: 0.0,
+            vy: 0.0,
+            vz: 0.0,
+            crouch: 0.0,
+            grounded: true,
+        };
+        a.yaw = yaw_angle(yaw);
+        a.pitch = pitch.clamp(-PITCH_LIMIT, PITCH_LIMIT);
+        a.alive = true;
+        a.hp = 100.0;
+        a.respawn_for = 0.0;
+        a.staged = false;
+        a.inputs.clear();
+        a.prev_input.yaw = a.yaw;
+        a.prev_input.pitch = a.pitch;
+        true
+    }
+
+    /// Live-adjust bot count (e.g. toggling Tour Mode 0 bots <-> Combat Mode 6 bots)
+    /// without resetting the human player's position or orientation.
+    pub fn set_bot_count_live(&mut self, target_count: usize) {
+        let target = target_count.min(BOT_NAMES.len());
+        self.config.bot_count = target;
+        let mut kept_bots = 0usize;
+        self.actors.retain(|a| {
+            if !a.is_bot {
+                return true;
+            }
+            if kept_bots < target {
+                kept_bots += 1;
+                true
+            } else {
+                false
+            }
+        });
+        let mut next_idx = kept_bots;
+        while next_idx < target {
+            let mut candidate = next_idx;
+            while self.actors.iter().any(|a| a.id == format!("bot:{}", candidate + 1)) {
+                candidate += 1;
+            }
+            self.add_bot(candidate);
+            next_idx += 1;
+        }
+    }
+
     fn add_bot(&mut self, index: usize) {
         let id = format!("bot:{}", index + 1);
         let sp = self.choose_spawn(&id);
@@ -515,12 +588,19 @@ impl MatchSim {
                         self.config.bot_difficulty,
                         &mut self.rng,
                     ) {
+                        let bot_shot_range = if (self.world.bounds.max_x - self.world.bounds.min_x) >= 100.0
+                            || (self.world.bounds.max_z - self.world.bounds.min_z) >= 100.0
+                        {
+                            58.0
+                        } else {
+                            SHOT_RANGE
+                        };
                         attacks.push(Attack {
                             shooter_idx: i,
                             weapon: WeaponKind::Rifle,
                             origin,
                             dir,
-                            max_dist: SHOT_RANGE,
+                            max_dist: bot_shot_range,
                             heavy: false,
                             is_bot: true,
                         });

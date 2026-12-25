@@ -252,10 +252,32 @@ impl BotBrain {
         self.aim_head = false;
     }
 
-    fn patrol_goal(x: f32, z: f32, spawns: &[SpawnPoint], rng: &mut FastRng) -> (f32, f32) {
+    fn is_open_world(world: &CollisionWorld) -> bool {
+        let span_x = world.bounds.max_x - world.bounds.min_x;
+        let span_z = world.bounds.max_z - world.bounds.min_z;
+        span_x >= 100.0 || span_z >= 100.0
+    }
+
+    fn effective_view_range(world: &CollisionWorld) -> f32 {
+        if Self::is_open_world(world) {
+            52.0
+        } else {
+            VIEW_RANGE
+        }
+    }
+
+    fn patrol_goal(
+        x: f32,
+        z: f32,
+        spawns: &[SpawnPoint],
+        open_world: bool,
+        rng: &mut FastRng,
+    ) -> (f32, f32) {
         let mut best: Option<(f32, f32)> = None;
         let mut best_score = f32::NEG_INFINITY;
-        let tries = spawns.len().min(6);
+        let tries = spawns.len().min(if open_world { 10 } else { 6 });
+        let target_dist = if open_world { 26.0 } else { 15.0 };
+        let jitter = if open_world { 10.0 } else { 6.0 };
         for _ in 0..tries {
             let idx = (rng.next_f32() * spawns.len() as f32) as usize % spawns.len();
             let s = spawns[idx];
@@ -263,7 +285,7 @@ impl BotBrain {
             if d2 < 4.0 {
                 continue;
             }
-            let val = -(d2.sqrt() - 15.0).abs() + rng.next_f32() * 6.0;
+            let val = -(d2.sqrt() - target_dist).abs() + rng.next_f32() * jitter;
             if val > best_score {
                 best_score = val;
                 best = Some((s.x, s.z));
@@ -282,6 +304,11 @@ impl BotBrain {
             self.mz = 0.0;
             return;
         }
+        let open_world = Self::is_open_world(world);
+        let fits_step = |x: f32, z: f32| -> bool {
+            world.player_fits(x, py, z, crouch)
+                || (open_world && world.player_fits(x, py + CollisionWorld::STEP_UP_HEIGHT, z, crouch))
+        };
         let angle = tz.atan2(tx);
         let speed = len.min(1.0);
         let mut score = f32::NEG_INFINITY;
@@ -293,10 +320,10 @@ impl BotBrain {
             let a = angle + step_idx * dir_sign * std::f32::consts::FRAC_PI_4;
             let dx = a.cos();
             let dz = a.sin();
-            if !world.player_fits(px + dx * 0.42, py, pz + dz * 0.42, crouch) {
+            if !fits_step(px + dx * 0.42, pz + dz * 0.42) {
                 continue;
             }
-            let far = world.player_fits(px + dx * 1.35, py, pz + dz * 1.35, crouch);
+            let far = fits_step(px + dx * 1.35, pz + dz * 1.35);
             if i == 0 && far {
                 mx = dx;
                 mz = dz;
@@ -341,6 +368,8 @@ impl BotBrain {
                 .any(|c| c.id == fid && c.alive && c.connected && !c.staged)
         });
         if now >= self.next_think || focus_lost {
+            let open_world = Self::is_open_world(world);
+            let view_range = Self::effective_view_range(world);
             let mut best_target: Option<BotCandidate<'_>> = None;
             let mut best_score = f32::INFINITY;
             let mut aim_head = false;
@@ -351,7 +380,7 @@ impl BotBrain {
                 }
                 let d2 = (px - other.x).powi(2) + (pz - other.z).powi(2);
                 let is_focus = self.focus_id.as_deref() == Some(other.id);
-                if d2 > VIEW_RANGE * VIEW_RANGE {
+                if d2 > view_range * view_range {
                     continue;
                 }
                 if d2 > 64.0
@@ -430,7 +459,7 @@ impl BotBrain {
                     Some((gx, gz)) => (px - gx).powi(2) + (pz - gz).powi(2) < 1.0 || self.stuck_for > 0.65,
                 };
                 if need_goal {
-                    self.goal = Some(Self::patrol_goal(px, pz, spawns, rng));
+                    self.goal = Some(Self::patrol_goal(px, pz, spawns, open_world, rng));
                     self.stuck_for = 0.0;
                 }
                 let (gx, gz) = self
@@ -499,7 +528,8 @@ impl BotBrain {
         let dx = target.x - px;
         let dz = target.z - pz;
         let horiz = dx.hypot(dz);
-        if horiz > VIEW_RANGE || angle_diff(pyaw, (-dx).atan2(-dz)).abs() > 0.195 {
+        let view_range = Self::effective_view_range(world);
+        if horiz > view_range || angle_diff(pyaw, (-dx).atan2(-dz)).abs() > 0.195 {
             return None;
         }
         let chest_y = target.y + (1.31 - target.crouch * 0.55);

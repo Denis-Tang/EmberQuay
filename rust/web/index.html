@@ -3,43 +3,379 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>余烬港 · Ember Quay (Rust Web 2K Ultra-Light)</title>
-  <style>
-    html, body {
-      margin: 0; padding: 0; width: 100%; height: 100%;
-      overflow: hidden; background: #080c12; color: #e6f0fa;
-      font-family: system-ui, -apple-system, sans-serif;
-    }
-    #eq-canvas {
-      display: block; width: 100vw; height: 100vh; cursor: crosshair;
-    }
-    #status {
-      position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%);
-      padding: 18px 28px; background: rgba(10, 15, 24, 0.9);
-      border: 1px solid rgba(72, 214, 250, 0.5); border-radius: 10px;
-      font-size: 15px; letter-spacing: 0.04em;
-    }
-  </style>
+  <title>日蚀潮闸城 · Solstice Citadel — Ember Quay Rust 2K Showcase</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 28 28'%3E%3Ccircle cx='14' cy='14' r='11.5' fill='%230c121d' stroke='%23f0c46c' stroke-width='2'/%3E%3Cellipse cx='14' cy='14' rx='10' ry='4.5' transform='rotate(-28 14 14)' fill='none' stroke='%23f0c46c' stroke-width='1.6'/%3E%3Ccircle cx='14' cy='14' r='3' fill='%23ffd98a'/%3E%3C/svg%3E" />
+  <link rel="stylesheet" href="./studio-ui.css" />
 </head>
-<body>
-  <canvas id="eq-canvas"></canvas>
-  <div id="status">Loading Ember Quay Rust WASM (WebGPU / WebGL2)...</div>
-  <script type="module">
-    import init, { start_web_game } from './pkg/ember_quay_web.js';
+<body class="in-studio splash-open">
+  <!-- Full-Viewport Real Rust + wgpu WASM Canvas -->
+  <canvas id="eq-canvas" tabindex="0" aria-label="Ember Quay Rust 3D Viewport"></canvas>
 
-    const params = new URLSearchParams(location.search);
-    const map = params.get('map') || 'arcade';
-    const ws = params.get('ws') || (location.port === '4174' ? `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws` : '');
+  <!-- Loading Banner (shown only while WASM initializes) -->
+  <div id="boot-banner" class="boot-banner" role="status" aria-live="polite">
+    <span class="boot-spinner" aria-hidden="true"></span>
+    <span id="boot-text">正在初始化 Rust 2K WebGPU / WebGL2 引擎与日蚀潮闸城世界…</span>
+  </div>
 
-    const status = document.getElementById('status');
-    try {
-      await init();
-      status.remove();
-      start_web_game('eq-canvas', map, ws || undefined);
-    } catch (err) {
-      status.textContent = `Web startup failed: ${err?.message || err}`;
-      console.error(err);
-    }
-  </script>
+  <!-- Top-Left Minimal Studio Stack: Brand Badge + Live Zone Callout + Live Engine Telemetry -->
+  <header id="top-left-hud" class="top-left-hud" aria-label="世界状态与性能遥测">
+    <div class="hud-pill studio-badge">
+      <svg class="astrolabe-mark" viewBox="0 0 28 28" width="22" height="22" aria-hidden="true">
+        <circle cx="14" cy="14" r="11.5" fill="none" stroke="currentColor" stroke-width="1.4" opacity="0.85" />
+        <ellipse cx="14" cy="14" rx="11.5" ry="5.2" transform="rotate(-28 14 14)" fill="none" stroke="currentColor" stroke-width="1.2" />
+        <ellipse cx="14" cy="14" rx="5.2" ry="11.5" transform="rotate(-28 14 14)" fill="none" stroke="currentColor" stroke-width="1.0" opacity="0.7" />
+        <circle cx="14" cy="14" r="2.7" fill="currentColor" />
+      </svg>
+      <div class="studio-badge-text">
+        <div class="studio-title-row">
+          <span id="hud-map-zh" class="studio-title-zh">日蚀潮闸城</span>
+          <span class="studio-dot">·</span>
+          <span id="hud-map-en" class="studio-title-en">SOLSTICE CITADEL</span>
+        </div>
+        <div class="studio-sub">Rust 2K WebGPU/WebGL2 · <span id="hud-scale-tag">16,864 m² · 5.06×</span></div>
+      </div>
+    </div>
+
+    <!-- Live Zone Callout Pill -->
+    <div id="zone-pill" class="hud-pill zone-pill" aria-live="polite">
+      <span id="zone-accent-dot" class="zone-accent-dot" aria-hidden="true"></span>
+      <div class="zone-copy">
+        <div class="zone-name-row">
+          <span id="zone-name-zh" class="zone-name-zh">潮汐船闸广场</span>
+          <span id="zone-tier-badge" class="zone-tier-badge">T1 · 0.0m</span>
+        </div>
+        <div id="zone-name-en" class="zone-name-en">Tidal Lock Basin &amp; Quay</div>
+      </div>
+      <div class="zone-coords" id="zone-coords" title="当前世界坐标 (X, Y, Z)">0.0, 0.0, 54.0</div>
+    </div>
+
+    <!-- Live Telemetry Pill -->
+    <div id="telemetry-pill" class="hud-pill telemetry-pill">
+      <span class="tele-item"><strong id="tele-fps">--</strong><small>FPS</small></span>
+      <span class="tele-sep"></span>
+      <span class="tele-item"><strong id="tele-ms">--</strong><small>ms</small></span>
+      <span class="tele-sep"></span>
+      <span class="tele-item"><strong id="tele-tris">--</strong><small>Tris</small></span>
+      <span class="tele-sep"></span>
+      <span class="tele-item"><strong id="tele-chunks">--/--</strong><small>Chunks</small></span>
+      <span class="tele-sep"></span>
+      <span class="tele-adapter" id="tele-adapter" title="当前渲染后端">WGPU</span>
+      <span id="tele-lens-chip" class="tele-chip hidden"></span>
+      <span id="tele-twilight-chip" class="tele-chip twilight hidden">暮光 0%</span>
+    </div>
+  </header>
+
+  <!-- Top-Right Quick Controls -->
+  <div id="top-right-controls" class="top-right-controls">
+    <button id="btn-mode-pill" class="top-btn mode-pill" type="button" title="切换实战对抗 / 和平漫游模式">
+      <span class="mode-dot" id="mode-dot"></span>
+      <span id="mode-pill-label">和平漫游</span>
+    </button>
+    <button id="btn-event-pill" class="top-btn event-pill" type="button" title="打开《朔望大潮祭》烽火仪式追踪">
+      <svg viewBox="0 0 20 20" width="14" height="14" aria-hidden="true">
+        <path d="M10 2.5C11.8 5.2 14.5 7.4 14.5 11.2a4.5 4.5 0 1 1-9 0c0-2.1 1.1-3.9 2.3-5.3.1 1.4.8 2.2 1.7 2.4-.5-2-.2-4.2.5-5.8Z" fill="currentColor" />
+      </svg>
+      <span>大潮烽火 <strong id="top-beacon-count">0/3</strong></span>
+    </button>
+    <button id="btn-toggle-drawer" class="top-btn studio-toggle" type="button" aria-expanded="false" aria-controls="studio-drawer">
+      <svg viewBox="0 0 20 20" width="15" height="15" aria-hidden="true">
+        <path d="M3 4.5h14M3 10h14M3 15.5h14" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" />
+      </svg>
+      <span>工作室面板</span>
+      <kbd>Tab</kbd>
+    </button>
+  </div>
+
+  <!-- Live Proximity Beacon HUD Banner (auto-appears when near a Ritual Beacon) -->
+  <div id="beacon-proximity-hud" class="beacon-proximity-hud hidden" aria-live="polite">
+    <div class="prox-ring-wrap">
+      <svg class="prox-ring" viewBox="0 0 44 44" width="44" height="44">
+        <circle class="ring-track" cx="22" cy="22" r="18" />
+        <circle id="prox-ring-fill" class="ring-fill" cx="22" cy="22" r="18" stroke-dasharray="113.1" stroke-dashoffset="113.1" />
+      </svg>
+      <span id="prox-pct" class="prox-pct">0%</span>
+    </div>
+    <div class="prox-copy">
+      <div class="prox-kicker">朔望大潮祭 · SOLSTICE RITUAL BEACON</div>
+      <div id="prox-title" class="prox-title">南闸潮汐烽火 · 正在引燃…</div>
+      <div id="prox-sub" class="prox-sub">保持在 7.0m 范围内完成潮汐共鸣</div>
+    </div>
+  </div>
+
+  <!-- Welcome Splash Card over Live Animated 3D World -->
+  <section id="splash-overlay" class="splash-overlay" role="dialog" aria-modal="true" aria-labelledby="splash-heading">
+    <div class="splash-card">
+      <div class="splash-eyebrow">
+        <svg class="astrolabe-mark" viewBox="0 0 28 28" width="24" height="24" aria-hidden="true">
+          <circle cx="14" cy="14" r="11.5" fill="none" stroke="currentColor" stroke-width="1.5" />
+          <ellipse cx="14" cy="14" rx="11.5" ry="5.2" transform="rotate(-28 14 14)" fill="none" stroke="currentColor" stroke-width="1.3" />
+          <ellipse cx="14" cy="14" rx="5.2" ry="11.5" transform="rotate(-28 14 14)" fill="none" stroke="currentColor" stroke-width="1.1" opacity="0.7" />
+          <circle cx="14" cy="14" r="2.8" fill="currentColor" />
+        </svg>
+        <span>EMBER QUAY · RUST + WGPU 2K INTERACTIVE SHOWCASE</span>
+      </div>
+
+      <h1 id="splash-heading" class="splash-title">
+        日蚀潮闸城
+        <span class="splash-title-en">SOLSTICE CITADEL</span>
+      </h1>
+
+      <p class="splash-desc">
+        地中海黄金时刻潮汐要塞与开放世界实战舞台——跨越 <strong>136 × 124 m</strong> 三层立体高差、52 米星晷大钟塔与双层罗马高架水道，内置实时 WGSL 美学门禁滤镜、朔望大潮祭三烽火合相仪式与全套双层十柱确定性门禁仪表盘。
+      </p>
+
+      <div class="splash-metrics">
+        <div class="splash-metric">
+          <span class="sm-val">16,864 m²</span>
+          <span class="sm-lbl">面积 <strong>5.06×</strong> 余烬港</span>
+        </div>
+        <div class="splash-metric">
+          <span class="sm-val">5 大功能区</span>
+          <span class="sm-lbl">0m / 3.2m / 6.8m 三层动线</span>
+        </div>
+        <div class="splash-metric">
+          <span class="sm-val">52m 星晷塔</span>
+          <span class="sm-lbl">全图三角定位宏地标</span>
+        </div>
+        <div class="splash-metric">
+          <span class="sm-val">双层 10 柱</span>
+          <span class="sm-lbl">量化视觉舒缓与美学门禁</span>
+        </div>
+      </div>
+
+      <div class="splash-actions">
+        <button id="btn-start-combat" class="cta-btn cta-primary" type="button">
+          <span class="cta-main">进入实战试玩</span>
+          <span class="cta-sub">Play 6-Bot FPS Combat · 锁鼠/拖拽自动回退</span>
+        </button>
+        <button id="btn-start-tour" class="cta-btn cta-secondary" type="button">
+          <span class="cta-main">地标漫游与美学审查</span>
+          <span class="cta-sub">Explore &amp; Aesthetic Inspector · 0-Bot 开放导览</span>
+        </button>
+      </div>
+
+      <div class="splash-footer">
+        <span id="splash-engine-status" class="engine-status-pill loading">
+          <span class="status-dot"></span>
+          <span id="splash-engine-text">正在加载 Rust WASM 渲染管线…</span>
+        </span>
+        <span class="splash-fallback-note">
+          支持标准锁鼠 FPS 操控；若受浏览器沙箱限制，将自动切换<strong>左键拖拽视角</strong>无障碍畅游。
+        </span>
+      </div>
+    </div>
+  </section>
+
+  <!-- Collapsible Glassmorphic AAA Studio Drawer -->
+  <aside id="studio-drawer" class="studio-drawer" aria-label="AAA 工作室控制与美学门禁面板" aria-hidden="true">
+    <div class="drawer-header">
+      <div class="drawer-brand">
+        <span class="drawer-kicker">AAA STUDIO INSPECTOR</span>
+        <h2 class="drawer-title">日蚀潮闸城 · 控制台</h2>
+      </div>
+      <button id="btn-close-drawer" class="icon-btn" type="button" title="收起面板 (Tab)" aria-label="收起工作室面板">
+        <svg viewBox="0 0 20 20" width="16" height="16" aria-hidden="true">
+          <path d="M5 5l10 10M15 5L5 15" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" />
+        </svg>
+      </button>
+    </div>
+
+    <!-- 4-Tab Studio Bar -->
+    <nav class="drawer-tabs" role="tablist" aria-label="工作室标签页">
+      <button class="tab-btn active" role="tab" aria-selected="true" data-tab="landmarks" id="tab-landmarks" type="button">
+        <svg viewBox="0 0 20 20" width="15" height="15" aria-hidden="true">
+          <path d="M10 2.5a5 5 0 0 1 5 5c0 3.7-5 9.8-5 9.8S5 11.2 5 7.5a5 5 0 0 1 5-5Zm0 3a2 2 0 1 0 0 4 2 2 0 0 0 0-4Z" fill="currentColor" />
+        </svg>
+        <span>地标选图</span>
+      </button>
+      <button class="tab-btn" role="tab" aria-selected="false" data-tab="lenses" id="tab-lenses" type="button">
+        <svg viewBox="0 0 20 20" width="15" height="15" aria-hidden="true">
+          <circle cx="10" cy="10" r="6.5" fill="none" stroke="currentColor" stroke-width="1.6" />
+          <path d="M10 3.5a6.5 6.5 0 0 1 0 13V3.5Z" fill="currentColor" opacity="0.85" />
+        </svg>
+        <span>美学滤镜</span>
+      </button>
+      <button class="tab-btn" role="tab" aria-selected="false" data-tab="liveops" id="tab-liveops" type="button">
+        <svg viewBox="0 0 20 20" width="15" height="15" aria-hidden="true">
+          <path d="M10 2.5C11.8 5.2 14.5 7.4 14.5 11.2a4.5 4.5 0 1 1-9 0c0-2.1 1.1-3.9 2.3-5.3.1 1.4.8 2.2 1.7 2.4-.5-2-.2-4.2.5-5.8Z" fill="currentColor" />
+        </svg>
+        <span>大潮祭典</span>
+      </button>
+      <button class="tab-btn" role="tab" aria-selected="false" data-tab="gates" id="tab-gates" type="button">
+        <svg viewBox="0 0 20 20" width="15" height="15" aria-hidden="true">
+          <path d="M4 15.5V9.5m4 6V5.5m4 10V8m4 7.5V4" stroke="currentColor" stroke-width="2" stroke-linecap="round" />
+        </svg>
+        <span>门禁仪表</span>
+      </button>
+    </nav>
+
+    <div class="drawer-body">
+      <!-- TAB 1: Landmarks & Maps -->
+      <section class="tab-panel active" id="panel-landmarks" role="tabpanel" aria-labelledby="tab-landmarks">
+        <div class="section-block">
+          <div class="section-head">
+            <h3>电影机位与地标传送</h3>
+            <span class="section-sub">6 Cinematic POIs · Solstice Citadel</span>
+          </div>
+          <div id="poi-grid" class="poi-grid"></div>
+        </div>
+
+        <div class="section-block">
+          <div class="section-head">
+            <h3>作战与画质设定</h3>
+            <span class="section-sub">Mode · Arsenal · Quality</span>
+          </div>
+
+          <div class="control-row">
+            <span class="ctrl-label">体验模式</span>
+            <div class="segmented" id="seg-mode">
+              <button type="button" class="seg-btn" data-mode="combat">实战 6-Bot</button>
+              <button type="button" class="seg-btn active" data-mode="tour">和平漫游</button>
+            </div>
+          </div>
+
+          <div class="control-row">
+            <span class="ctrl-label">AI 对手数 <small id="bot-count-val">0</small></span>
+            <div class="stepper">
+              <button type="button" id="btn-bot-dec" class="step-btn" aria-label="减少对手">−</button>
+              <input id="bot-slider" type="range" min="0" max="10" step="1" value="0" aria-label="AI 对手数量" />
+              <button type="button" id="btn-bot-inc" class="step-btn" aria-label="增加对手">+</button>
+            </div>
+          </div>
+
+          <div class="control-row">
+            <span class="ctrl-label">主战武器</span>
+            <div class="segmented quad" id="seg-weapon">
+              <button type="button" class="seg-btn active" data-weapon="0">步枪</button>
+              <button type="button" class="seg-btn" data-weapon="1">狙击</button>
+              <button type="button" class="seg-btn" data-weapon="2">手枪</button>
+              <button type="button" class="seg-btn" data-weapon="3">军刀</button>
+            </div>
+          </div>
+
+          <div class="control-row">
+            <span class="ctrl-label">渲染档位</span>
+            <div class="segmented" id="seg-preset">
+              <button type="button" class="seg-btn active" data-preset="0">原生 2K</button>
+              <button type="button" class="seg-btn" data-preset="1">办公节能</button>
+              <button type="button" class="seg-btn" data-preset="2">1080p 极速</button>
+            </div>
+          </div>
+
+          <div class="quick-action-row">
+            <button id="btn-resume-canvas" class="mini-cta primary" type="button">返回画面游玩 / 环视</button>
+            <button id="btn-show-splash" class="mini-cta" type="button">欢迎页</button>
+          </div>
+        </div>
+
+        <div class="section-block">
+          <div class="section-head">
+            <h3>全 7 张 Rust 实时地图切换</h3>
+            <span class="section-sub">Scale Comparison · 5.06× Area</span>
+          </div>
+          <div id="map-list" class="map-list"></div>
+        </div>
+      </section>
+
+      <!-- TAB 2: Live Shader Gate Lenses -->
+      <section class="tab-panel" id="panel-lenses" role="tabpanel" aria-labelledby="tab-lenses">
+        <div class="section-block">
+          <div class="section-head">
+            <h3>实时 WGSL 美学门禁滤镜</h3>
+            <span class="section-sub">Live Shader Diagnostic Lens (`set_diag_mode`)</span>
+          </div>
+          <div id="lens-list" class="lens-list"></div>
+          <div id="lens-legend" class="lens-legend-card"></div>
+        </div>
+
+        <div class="section-block">
+          <div class="section-head">
+            <h3>《朔望大潮祭》天光氛围演进</h3>
+            <span class="section-sub">Live-Ops Twilight Shift (`set_festival_twilight`)</span>
+          </div>
+          <div class="mood-card">
+            <div class="mood-header">
+              <span class="mood-end left">黄金时刻日落<small>Golden Hour · 0%</small></span>
+              <strong id="twilight-readout" class="mood-readout">0%</strong>
+              <span class="mood-end right">朔望大潮暮光<small>Solstice Festival · 100%</small></span>
+            </div>
+            <input id="twilight-slider" class="twilight-slider" type="range" min="0" max="100" step="1" value="0" aria-label="暮光灯火氛围滑块" />
+            <div class="mood-presets">
+              <button type="button" class="preset-chip active" data-twilight="0">黄金日落 0%</button>
+              <button type="button" class="preset-chip" data-twilight="0.5">晚霞微澜 50%</button>
+              <button type="button" class="preset-chip" data-twilight="1">大潮暮光 100%</button>
+            </div>
+            <p class="mood-note">
+              实时驱动 Rust 着色器天顶皇家靛紫渐深、地平线熔金增暖，并将城内三座祭典烽火与铜铸作坊点光源强度平滑提升至 1.9×。
+            </p>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 3: Live-Ops Event Tracker -->
+      <section class="tab-panel" id="panel-liveops" role="tabpanel" aria-labelledby="tab-liveops">
+        <div class="event-hero-card" id="event-hero-card">
+          <div class="event-badge-row">
+            <span class="event-pill-tag">SEASONAL LIVE-OPS</span>
+            <span id="event-progress-pill" class="event-progress-pill">0 / 3 烽火已燃</span>
+          </div>
+          <h3 class="event-title">《朔望大潮祭 · Solstice Tide Festival》</h3>
+          <p class="event-desc">
+            徒步或导航前往全城三座潮汐祭典烽火台。进入 <strong>7.0 m</strong> 共鸣环即可引燃烽火；三烽齐明后自动触发<strong>朔望大潮合相终章</strong>，全城天光渐入暮光庆典！
+          </p>
+          <div class="event-progress-bar">
+            <div id="event-progress-fill" class="event-progress-fill" style="width: 0%"></div>
+          </div>
+        </div>
+
+        <div id="beacon-list" class="beacon-list"></div>
+
+        <div class="event-footer-card">
+          <div id="finale-status-text" class="finale-status-text">
+            提示：点击任意烽火台的<strong>「传送导航」</strong>可立即抵达祭坛近侧，体验实地走入 7m 共鸣圈的完整仪式。
+          </div>
+          <div class="event-footer-actions">
+            <button id="btn-trigger-finale" class="mini-cta primary" type="button">预览合相终章</button>
+            <button id="btn-reset-ritual" class="mini-cta" type="button">重置祭典仪式</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 4: Deterministic Gate Dashboard -->
+      <section class="tab-panel" id="panel-gates" role="tabpanel" aria-labelledby="tab-gates">
+        <div class="gate-summary-bar" id="gate-summary-bar">
+          <div>
+            <div class="gate-kicker">2-LAYER · 10-PILLAR DETERMINISTIC GATES</div>
+            <div id="gate-status-headline" class="gate-headline">正在读取 gate-data.json…</div>
+            <div id="gate-meta-sub" class="gate-meta-sub">Rust Headless Vulkan 确定性渲染验收</div>
+          </div>
+          <div class="gate-summary-right">
+            <span id="gate-overall-pill" class="gate-badge pending">LOADING</span>
+            <button id="btn-reload-gates" class="icon-btn small" type="button" title="重新加载 ./gate-data.json" aria-label="刷新门禁数据">
+              <svg viewBox="0 0 20 20" width="14" height="14" aria-hidden="true">
+                <path d="M16 10a6 6 0 1 1-1.6-4.1M16 4v3.5h-3.5" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" />
+              </svg>
+            </button>
+          </div>
+        </div>
+
+        <div id="gate-dashboard-content" class="gate-dashboard-content"></div>
+      </section>
+    </div>
+  </aside>
+
+  <!-- Compact Bottom Keyboard Hints -->
+  <footer id="key-hints" class="key-hints" aria-label="按键提示">
+    <span id="drag-fallback-badge" class="hint-chip amber hidden">拖拽视角模式</span>
+    <span id="tour-mode-badge" class="hint-chip teal hidden">和平漫游 · 0 Bot</span>
+    <span class="hint-text">
+      <kbd>WASD</kbd> 移动 · <kbd>Space</kbd> 跳跃 · <kbd>Shift</kbd> 疾跑 · <kbd>LMB</kbd> 射击 · <kbd>RMB</kbd> 瞄准 · 拖拽/锁鼠视角 · <kbd>M</kbd> 静音 · <kbd>Tab</kbd> 工作室面板
+    </span>
+  </footer>
+
+  <!-- Toast Stack -->
+  <div id="toast-stack" class="toast-stack" aria-live="polite" aria-atomic="false"></div>
+
+  <script type="module" src="./studio-ui.js"></script>
 </body>
 </html>

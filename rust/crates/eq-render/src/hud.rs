@@ -164,6 +164,8 @@ pub struct HudState<'a> {
     pub quality_label: &'a str,
     pub sensitivity: f32,
     pub muted: bool,
+    pub web_shell_overlay: bool,
+    pub tour_mode: bool,
 }
 
 pub fn build_hud(batch: &mut HudBatch, width: u32, height: u32, st: &HudState<'_>) {
@@ -173,7 +175,7 @@ pub fn build_hud(batch: &mut HudBatch, width: u32, height: u32, st: &HudState<'_
     let ui = (h / 1080.0).clamp(0.7, 2.2);
 
     // 0. Subtle crimson damage edge vignette when player takes damage
-    if st.playing && !st.paused && st.damage_flash > 0.01 {
+    if st.playing && !st.paused && !st.tour_mode && st.damage_flash > 0.01 {
         let a = (st.damage_flash * 0.42).min(0.45);
         let edge = 36.0 * ui;
         let col = [0.95, 0.14, 0.14, a];
@@ -184,7 +186,7 @@ pub fn build_hud(batch: &mut HudBatch, width: u32, height: u32, st: &HudState<'_
     }
 
     // 1. Sniper Scope Overlay (with crisp circular mil-dot crosshairs & range ticks)
-    if st.playing && !st.paused && st.scoped {
+    if st.playing && !st.paused && !st.tour_mode && st.scoped {
         let r = h * 0.42;
         let cx = w * 0.5;
         let cy = h * 0.5;
@@ -213,7 +215,7 @@ pub fn build_hud(batch: &mut HudBatch, width: u32, height: u32, st: &HudState<'_
             [1.0, 0.36, 0.24, 0.95]
         };
         batch.outlined_rect(cx - 2.5 * ui, cy - 2.5 * ui, 5.0 * ui, 5.0 * ui, 1.0 * ui, dot_col);
-    } else if st.playing && !st.paused {
+    } else if st.playing && !st.paused && !st.tour_mode {
         // 2. Outlined Dynamic Crosshair + Crisp Diagonal X Hitmarker + Reload Bar
         let cx = w * 0.5;
         let cy = h * 0.5;
@@ -269,34 +271,41 @@ pub fn build_hud(batch: &mut HudBatch, width: u32, height: u32, st: &HudState<'_
         }
     }
 
-    // 3. Top-Left Minimap Radar (with player facing wedge!)
+    // 3. Top-Left Minimap Radar (aspect-preserving for open-world maps, shifted cleanly below web header on wasm32)
     if st.playing {
-        let pad = 20.0 * ui;
+        let pad_x = 20.0 * ui;
+        let pad_y = if st.web_shell_overlay { 76.0 * ui } else { 20.0 * ui };
         let size = 180.0 * ui;
-        batch.rect(pad, pad, size, size, [0.04, 0.06, 0.09, 0.78]);
-        batch.rect_outline(pad, pad, size, size, 1.8 * ui, [0.32, 0.78, 0.92, 0.62]);
-        batch.rect(pad, pad, size, 3.0 * ui, [0.28, 0.88, 0.98, 0.88]);
+        batch.rect(pad_x, pad_y, size, size, [0.04, 0.06, 0.09, 0.78]);
+        batch.rect_outline(pad_x, pad_y, size, size, 1.8 * ui, [0.32, 0.78, 0.92, 0.62]);
+        batch.rect(pad_x, pad_y, size, 3.0 * ui, [0.28, 0.88, 0.98, 0.88]);
         let span_x = (st.bounds.max_x - st.bounds.min_x).max(1.0);
         let span_z = (st.bounds.max_z - st.bounds.min_z).max(1.0);
+        let max_span = span_x.max(span_z);
         let inner = size - 16.0 * ui;
-        let ox = pad + 8.0 * ui;
-        let oy = pad + 8.0 * ui;
+        let ox = pad_x + 8.0 * ui + (max_span - span_x) * 0.5 / max_span * inner;
+        let oy = pad_y + 8.0 * ui + (max_span - span_z) * 0.5 / max_span * inner;
         for b in st.blocks {
             if b.top <= 1.2 {
                 continue;
             }
-            let x0 = ox + ((b.min_x - st.bounds.min_x) / span_x) * inner;
-            let z0 = oy + ((b.min_z - st.bounds.min_z) / span_z) * inner;
-            let bw = (((b.max_x - b.min_x) / span_x) * inner).max(2.0);
-            let bh = (((b.max_z - b.min_z) / span_z) * inner).max(2.0);
-            batch.rect(x0, z0, bw, bh, [0.46, 0.58, 0.68, 0.54]);
+            let x0 = ox + ((b.min_x - st.bounds.min_x) / max_span) * inner;
+            let z0 = oy + ((b.min_z - st.bounds.min_z) / max_span) * inner;
+            let bw = (((b.max_x - b.min_x) / max_span) * inner).max(1.6);
+            let bh = (((b.max_z - b.min_z) / max_span) * inner).max(1.6);
+            let col = if b.top >= 6.0 {
+                [0.64, 0.74, 0.82, 0.64]
+            } else {
+                [0.46, 0.58, 0.68, 0.52]
+            };
+            batch.rect(x0, z0, bw, bh, col);
         }
         for a in st.actors {
             if !a.alive || a.staged {
                 continue;
             }
-            let px = ox + ((a.x - st.bounds.min_x) / span_x) * inner;
-            let pz = oy + ((a.z - st.bounds.min_z) / span_z) * inner;
+            let px = ox + ((a.x - st.bounds.min_x) / max_span) * inner;
+            let pz = oy + ((a.z - st.bounds.min_z) / max_span) * inner;
             let is_me = a.id == st.self_id;
             let dot = (if is_me { 7.0 } else { 5.2 }) * ui;
             if is_me {
@@ -314,48 +323,55 @@ pub fn build_hud(batch: &mut HudBatch, width: u32, height: u32, st: &HudState<'_
         }
     }
 
-    // 4. Top-Center Match Bar
-    let mins = (st.remaining_s as u32) / 60;
-    let secs = (st.remaining_s as u32) % 60;
-    let header = format!("{}  {:02}:{:02}  K:{} D:{}", st.map_name, mins, secs, st.kills, st.deaths);
-    let bar_w = ((header.len() as f32) * 6.0 * (2.3 * ui) + 48.0 * ui).max(340.0 * ui);
-    let bar_h = 48.0 * ui;
-    let bx = (w - bar_w) * 0.5;
-    let by = 16.0 * ui;
-    batch.rect(bx, by, bar_w, bar_h, [0.04, 0.06, 0.10, 0.80]);
-    batch.rect_outline(bx, by, bar_w, bar_h, 1.5 * ui, [0.35, 0.78, 0.95, 0.50]);
-    batch.rect(bx, by, bar_w, 3.0 * ui, [0.28, 0.88, 0.98, 0.85]);
-    batch.text_centered(w * 0.5, by + 16.0 * ui, 2.3 * ui, [0.94, 0.97, 1.0, 0.98], &header);
-
-    // 5. Top-Right Performance Telemetry & Kill Feed
-    let perf_str = format!(
-        "{}X{}  {:.0} FPS ({:.2}MS)  {} DC  {}K TRI",
-        width,
-        height,
-        st.fps,
-        st.frame_ms,
-        st.draw_calls,
-        st.triangles / 1000
-    );
-    let pw = (perf_str.len() as f32) * 6.0 * (1.75 * ui) + 22.0 * ui;
-    batch.rect(w - pw - 16.0 * ui, 16.0 * ui, pw, 28.0 * ui, [0.04, 0.06, 0.09, 0.76]);
-    batch.text(
-        w - pw - 5.0 * ui,
-        24.0 * ui,
-        1.75 * ui,
-        [0.42, 0.98, 0.80, 0.96],
-        &perf_str,
-    );
-    for (i, line) in st.kill_feed.iter().rev().take(4).enumerate() {
-        let ky = 54.0 * ui + i as f32 * 26.0 * ui;
-        let kw = (line.len() as f32) * 6.0 * (1.7 * ui) + 20.0 * ui;
-        batch.rect(w - kw - 16.0 * ui, ky, kw, 22.0 * ui, [0.07, 0.05, 0.07, 0.78]);
-        batch.rect(w - 19.0 * ui, ky, 3.0 * ui, 22.0 * ui, [1.0, 0.52, 0.28, 0.9]);
-        batch.text(w - kw - 7.0 * ui, ky + 5.0 * ui, 1.7 * ui, [1.0, 0.88, 0.76, 0.96], line);
+    // 4. Top-Center Match Bar (native desktop / smoke; web shell renders its own header on wasm32)
+    if !st.web_shell_overlay {
+        let mins = (st.remaining_s as u32) / 60;
+        let secs = (st.remaining_s as u32) % 60;
+        let header = format!("{}  {:02}:{:02}  K:{} D:{}", st.map_name, mins, secs, st.kills, st.deaths);
+        let bar_w = ((header.len() as f32) * 6.0 * (2.3 * ui) + 48.0 * ui).max(340.0 * ui);
+        let bar_h = 48.0 * ui;
+        let bx = (w - bar_w) * 0.5;
+        let by = 16.0 * ui;
+        batch.rect(bx, by, bar_w, bar_h, [0.04, 0.06, 0.10, 0.80]);
+        batch.rect_outline(bx, by, bar_w, bar_h, 1.5 * ui, [0.35, 0.78, 0.95, 0.50]);
+        batch.rect(bx, by, bar_w, 3.0 * ui, [0.28, 0.88, 0.98, 0.85]);
+        batch.text_centered(w * 0.5, by + 16.0 * ui, 2.3 * ui, [0.94, 0.97, 1.0, 0.98], &header);
     }
 
-    // 6. Bottom-Left Health Bar & Bottom-Right Ammo / Weapon Bar
-    if st.playing {
+    // 5. Top-Right Performance Telemetry (suppressed when web shell owns top bar) & Kill Feed
+    if !st.web_shell_overlay {
+        let perf_str = format!(
+            "{}X{}  {:.0} FPS ({:.2}MS)  {} DC  {}K TRI",
+            width,
+            height,
+            st.fps,
+            st.frame_ms,
+            st.draw_calls,
+            st.triangles / 1000
+        );
+        let pw = (perf_str.len() as f32) * 6.0 * (1.75 * ui) + 22.0 * ui;
+        batch.rect(w - pw - 16.0 * ui, 16.0 * ui, pw, 28.0 * ui, [0.04, 0.06, 0.09, 0.76]);
+        batch.text(
+            w - pw - 5.0 * ui,
+            24.0 * ui,
+            1.75 * ui,
+            [0.42, 0.98, 0.80, 0.96],
+            &perf_str,
+        );
+    }
+    if !st.tour_mode {
+        let kf_top = if st.web_shell_overlay { 76.0 * ui } else { 54.0 * ui };
+        for (i, line) in st.kill_feed.iter().rev().take(4).enumerate() {
+            let ky = kf_top + i as f32 * 26.0 * ui;
+            let kw = (line.len() as f32) * 6.0 * (1.7 * ui) + 20.0 * ui;
+            batch.rect(w - kw - 16.0 * ui, ky, kw, 22.0 * ui, [0.07, 0.05, 0.07, 0.78]);
+            batch.rect(w - 19.0 * ui, ky, 3.0 * ui, 22.0 * ui, [1.0, 0.52, 0.28, 0.9]);
+            batch.text(w - kw - 7.0 * ui, ky + 5.0 * ui, 1.7 * ui, [1.0, 0.88, 0.76, 0.96], line);
+        }
+    }
+
+    // 6. Bottom-Left Health Bar & Bottom-Right Ammo / Weapon Bar (hidden in peaceful Tour Mode)
+    if st.playing && !st.tour_mode {
         let pad = 22.0 * ui;
         let hp_w = 248.0 * ui;
         let hp_h = 58.0 * ui;
@@ -399,8 +415,8 @@ pub fn build_hud(batch: &mut HudBatch, width: u32, height: u32, st: &HudState<'_
         batch.text(ax + 14.0 * ui, ay + 34.0 * ui, 2.65 * ui, ammo_col, &ammo_str);
     }
 
-    // 7. Start / Pause Overlay Panel
-    if !st.playing || st.paused {
+    // 7. Start / Pause Overlay Panel (suppressed on wasm32 where the HTML Studio Drawer floats over the live 3D world)
+    if (!st.playing || st.paused) && !st.web_shell_overlay {
         batch.rect(0.0, 0.0, w, h, [0.02, 0.03, 0.05, 0.56]);
         let cw = 690.0 * ui;
         let ch = 480.0 * ui;
@@ -420,8 +436,9 @@ pub fn build_hud(batch: &mut HudBatch, width: u32, height: u32, st: &HudState<'_
         );
 
         let mute_txt = if st.muted { "MUTED" } else { "ON" };
+        let map_key_hi = eq_assets::DISTRICT_IDS.len();
         let lines = [
-            format!("MAP [1-6]: {} ({})", st.map_name, st.map_id.to_uppercase()),
+            format!("MAP [1-{map_key_hi}]: {} ({})", st.map_name, st.map_id.to_uppercase()),
             format!("BOTS [+/-]: {}   DIFFICULTY [B]: {}   QUALITY [Q]", st.bot_count, st.bot_diff),
             format!("SENS [[/]]: {:.2}X   AUDIO [M]: {}", st.sensitivity, mute_txt),
             format!("LAN [H=HOST / J=JOIN]: {}", st.lan_status),

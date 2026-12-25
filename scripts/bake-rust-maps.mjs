@@ -8,7 +8,7 @@
 //
 // Usage: node scripts/bake-rust-maps.mjs
 
-import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { gzipSync } from 'node:zlib';
 import * as T from 'three';
@@ -225,7 +225,7 @@ function extractPointLights(scene) {
 }
 
 // Extract flat triangle soup from a Three.js scene into material buckets.
-function extractSceneBuckets(scene, bounds) {
+function extractSceneBuckets(scene, bounds, pad = 180) {
   scene.updateMatrixWorld(true);
   const buckets = new Map();
   const vA = new T.Vector3(), vB = new T.Vector3(), vC = new T.Vector3();
@@ -235,7 +235,7 @@ function extractSceneBuckets(scene, bounds) {
   const instMat = new T.Matrix4(), worldMat = new T.Matrix4();
   const instCol = new T.Color();
 
-  const padX = 180, padZ = 180;
+  const padX = pad, padZ = pad;
   const minBoundX = bounds.minX - padX, maxBoundX = bounds.maxX + padX;
   const minBoundZ = bounds.minZ - padZ, maxBoundZ = bounds.maxZ + padZ;
   let curtainStyleIdx = 0;
@@ -464,7 +464,7 @@ function decimateBucket(bucket, cellSize, minTriArea = 0.0004) {
   return { info: bucket.info, tris: outTris };
 }
 
-function fitToBudget(buckets) {
+function fitToBudget(buckets, targetMaxTris = TARGET_MAX_TRIS) {
   const total = () => buckets.reduce((s, b) => s + b.tris.length, 0);
 
   // Pass 1: Decimate dense foliage/organics strongly first — zero architectural loss!
@@ -475,7 +475,7 @@ function fitToBudget(buckets) {
       buckets[i] = decimateBucket(b, cell, 0.006);
     }
   }
-  if (total() > TARGET_MAX_TRIS) {
+  if (total() > targetMaxTris) {
     for (let i = 0; i < buckets.length; i++) {
       const b = buckets[i];
       if ((b.info.flags & FLAG_FOLIAGE) && b.tris.length > 14_000) {
@@ -488,11 +488,11 @@ function fitToBudget(buckets) {
   // barrels (0.7m wide -> 0.11m cap stays clean), railings, pavilions, and neon stay crisp!
   let step = 0;
   const cells = [0.05, 0.08, 0.11, 0.14, 0.18, 0.22];
-  while (total() > TARGET_MAX_TRIS && step < cells.length) {
+  while (total() > targetMaxTris && step < cells.length) {
     const baseCell = cells[step++];
     const order = buckets.map((b, i) => [b.tris.length, i]).sort((a, b) => b[0] - a[0]);
     for (const [count, idx] of order) {
-      if (total() <= TARGET_MAX_TRIS) break;
+      if (total() <= targetMaxTris) break;
       if (count < 10_000) continue;
       const b = buckets[idx];
       if (b.info.flags & (FLAG_EMISSIVE | FLAG_CURTAIN_WALL | FLAG_GLASS)) continue;
@@ -848,10 +848,19 @@ function lightingFor(id) {
 }
 
 mkdirSync(OUT_DIR, { recursive: true });
-const manifest = [];
-let totalBytes = 0;
+const onlyArg = process.argv.find(a => a.startsWith('--only='))?.slice(7)
+  ?? (process.argv.includes('--only') ? process.argv[process.argv.indexOf('--only') + 1] : null);
+const targetIds = onlyArg ? DISTRICT_IDS.filter(id => id === onlyArg) : DISTRICT_IDS;
+const manifestPath = join(OUT_DIR, 'manifest.json');
+const existingMap = new Map();
+if (onlyArg && existsSync(manifestPath)) {
+  try {
+    const prev = JSON.parse(readFileSync(manifestPath, 'utf8'));
+    for (const r of prev.maps ?? []) existingMap.set(r.id, r);
+  } catch {}
+}
 
-for (const id of DISTRICT_IDS) {
+for (const id of targetIds) {
   const t0 = performance.now();
   const scene = new T.Scene();
   const { createMap, defaultSpawn, shots } = await loadDistrict(id);
@@ -861,9 +870,11 @@ for (const id of DISTRICT_IDS) {
   const lighting = lightingFor(id);
   const pointLights = extractPointLights(scene);
 
-  const rawBuckets = extractSceneBuckets(scene, map.bounds);
+  const pad = id === 'solstice' ? 240 : 180;
+  const maxTris = id === 'solstice' ? 192_000 : TARGET_MAX_TRIS;
+  const rawBuckets = extractSceneBuckets(scene, map.bounds, pad);
   const rawTris = rawBuckets.reduce((s, b) => s + b.tris.length, 0);
-  const optBuckets = fitToBudget(rawBuckets);
+  const optBuckets = fitToBudget(rawBuckets, maxTris);
   const chunks = buildChunks(optBuckets, map.bounds, map.blocks, lighting.sunDir);
   const bakedTris = chunks.reduce((s, c) => s + c.indices.length / 3, 0);
   const bakedVerts = chunks.reduce((s, c) => s + c.verts.length, 0);
@@ -882,7 +893,6 @@ for (const id of DISTRICT_IDS) {
   const outPath = join(OUT_DIR, `${id}.eqmap.gz`);
   writeFileSync(outPath, gz);
   rmSync(join(OUT_DIR, `${id}.eqmap`), { force: true });
-  totalBytes += gz.length;
   const dt = +(performance.now() - t0).toFixed(0);
 
   const row = {
@@ -892,9 +902,11 @@ for (const id of DISTRICT_IDS) {
     blocks: map.blocks.length, spawns: map.spawnPoints.length,
     gpuKB: +(bin.length / 1024).toFixed(1), diskKB: +(gz.length / 1024).toFixed(1), bakeMs: dt,
   };
-  manifest.push(row);
-  console.log(`BAKED ${id.padEnd(7)} ${String(rawTris).padStart(7)} -> ${String(row.bakedTris).padStart(6)} tris (${row.reductionX}x) | ${String(row.chunks).padStart(2)} chunks | ${String(row.pointLights).padStart(2)} lights | GPU ${String(row.gpuKB).padStart(6)} KB | Disk ${String(row.diskKB).padStart(6)} KB | ${dt} ms`);
+  existingMap.set(id, row);
+  console.log(`BAKED ${id.padEnd(8)} ${String(rawTris).padStart(7)} -> ${String(row.bakedTris).padStart(6)} tris (${row.reductionX}x) | ${String(row.chunks).padStart(2)} chunks | ${String(row.pointLights).padStart(2)} lights | GPU ${String(row.gpuKB).padStart(6)} KB | Disk ${String(row.diskKB).padStart(6)} KB | ${dt} ms`);
 }
 
-writeFileSync(join(OUT_DIR, 'manifest.json'), JSON.stringify({ format: 'EQM2+gzip', totalDiskKB: +(totalBytes / 1024).toFixed(1), maps: manifest }, null, 2));
-console.log(`ALL 6 MAPS BAKED (EQM2) -> ${(totalBytes / 1048576).toFixed(2)} MB compressed total in ${OUT_DIR}`);
+const manifest = DISTRICT_IDS.map(id => existingMap.get(id)).filter(Boolean);
+const totalDiskKB = +manifest.reduce((s, r) => s + r.diskKB, 0).toFixed(1);
+writeFileSync(manifestPath, JSON.stringify({ format: 'EQM2+gzip', totalDiskKB, maps: manifest }, null, 2));
+console.log(`BAKED ${targetIds.length}/${DISTRICT_IDS.length} MAPS (EQM2) -> ${(totalDiskKB / 1024).toFixed(2)} MB compressed total in ${OUT_DIR}`);

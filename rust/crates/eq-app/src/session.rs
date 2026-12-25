@@ -69,6 +69,13 @@ pub struct GameSession {
     pub audio: AudioEngine,
     pub muted: bool,
     pub map_dirty_gpu: bool,
+
+    pub diag_mode: u32,
+    pub festival_twilight: f32,
+    pub tour_mode: bool,
+    pub saved_combat_bots: usize,
+    pub has_teleported: bool,
+    pub web_shell_overlay: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -156,6 +163,12 @@ impl GameSession {
             audio: AudioEngine::new(muted_audio),
             muted: muted_audio,
             map_dirty_gpu: false,
+            diag_mode: 0,
+            festival_twilight: 0.0,
+            tour_mode: false,
+            saved_combat_bots: bot_count,
+            has_teleported: false,
+            web_shell_overlay: cfg!(target_arch = "wasm32"),
         }
     }
 
@@ -184,6 +197,7 @@ impl GameSession {
         self.map_idx = next;
         self.map = load_embedded_map(DISTRICT_IDS[self.map_idx]).expect("embedded map");
         self.map_dirty_gpu = true;
+        self.has_teleported = false;
         self.restart_solo();
     }
 
@@ -193,15 +207,29 @@ impl GameSession {
                 self.map_idx = idx;
                 self.map = load_embedded_map(id).expect("embedded map");
                 self.map_dirty_gpu = true;
+                self.has_teleported = false;
+            }
+        }
+    }
+
+    pub fn select_map_by_id_solo(&mut self, id: &str) {
+        if let Some(idx) = DISTRICT_IDS.iter().position(|&m| m == id) {
+            self.map_idx = idx;
+            self.map = load_embedded_map(id).expect("embedded map");
+            self.map_dirty_gpu = true;
+            self.has_teleported = false;
+            if !self.lan_connected {
+                self.restart_solo();
             }
         }
     }
 
     pub fn restart_solo(&mut self) {
+        let active_bots = if self.tour_mode { 0 } else { self.bot_count };
         self.sim = MatchSim::from_map(
             &self.map,
             MatchConfig {
-                bot_count: self.bot_count,
+                bot_count: active_bots,
                 bot_difficulty: self.bot_difficulty,
                 ..Default::default()
             },
@@ -220,10 +248,67 @@ impl GameSession {
         self.tracers.clear();
     }
 
+    pub fn teleport_player(&mut self, x: f32, y: f32, z: f32, yaw: f32, pitch: f32) {
+        self.yaw = yaw_angle(yaw);
+        self.pitch = pitch.clamp(-PITCH_LIMIT, PITCH_LIMIT);
+        self.has_teleported = true;
+        self.clear_held_keys();
+        if !self.lan_connected {
+            self.sim.teleport_actor(&self.self_id, x, y, z, self.yaw, self.pitch);
+        }
+    }
+
+    pub fn set_diag_mode(&mut self, mode: u32) {
+        self.diag_mode = mode.min(4);
+    }
+
+    pub fn set_festival_twilight(&mut self, amount: f32) {
+        self.festival_twilight = amount.clamp(0.0, 1.0);
+    }
+
+    pub fn set_tour_mode(&mut self, paused_bots: bool) {
+        if paused_bots == self.tour_mode {
+            return;
+        }
+        self.tour_mode = paused_bots;
+        if paused_bots {
+            if self.bot_count > 0 {
+                self.saved_combat_bots = self.bot_count;
+            }
+            self.bot_count = 0;
+            self.scoped_now = false;
+            self.clear_held_keys();
+            if !self.lan_connected {
+                self.sim.set_bot_count_live(0);
+            }
+        } else {
+            let restore = self.saved_combat_bots.max(6).min(10);
+            self.bot_count = restore;
+            if !self.lan_connected {
+                self.sim.set_bot_count_live(restore);
+            }
+        }
+    }
+
+    pub fn set_bot_count_live(&mut self, count: usize) {
+        let clamped = count.min(10);
+        self.bot_count = clamped;
+        if clamped > 0 {
+            self.saved_combat_bots = clamped;
+            self.tour_mode = false;
+        }
+        if !self.lan_connected {
+            self.sim.set_bot_count_live(clamped);
+        }
+    }
+
     pub fn adjust_bots(&mut self, delta: i32) {
         let next = (self.bot_count as i32 + delta).clamp(0, 10) as usize;
         if next != self.bot_count {
             self.bot_count = next;
+            if next > 0 {
+                self.saved_combat_bots = next;
+            }
             if !self.lan_connected {
                 self.restart_solo();
             }
@@ -249,10 +334,48 @@ impl GameSession {
         };
     }
 
+    pub fn set_preset_index(&mut self, idx: u32) {
+        self.preset = match idx {
+            1 => RenderPreset::OfficeEco2K,
+            2 => RenderPreset::MaxFps1080p,
+            _ => RenderPreset::Native2K,
+        };
+    }
+
+    pub fn preset_index(&self) -> u32 {
+        match self.preset {
+            RenderPreset::Native2K => 0,
+            RenderPreset::OfficeEco2K => 1,
+            RenderPreset::MaxFps1080p => 2,
+        }
+    }
+
     pub fn switch_weapon(&mut self, next: WeaponKind) {
         if next != self.weapon {
             self.prev_weapon = self.weapon;
             self.weapon = next;
+        }
+    }
+
+    pub fn set_weapon_index(&mut self, idx: u32) {
+        let w = match idx {
+            1 => WeaponKind::Sniper,
+            2 => WeaponKind::Pistol,
+            3 => WeaponKind::Knife,
+            _ => WeaponKind::Rifle,
+        };
+        if matches!(w, WeaponKind::Rifle | WeaponKind::Sniper) {
+            self.primary_weapon = w;
+        }
+        self.switch_weapon(w);
+    }
+
+    pub fn weapon_index(&self) -> u32 {
+        match self.weapon {
+            WeaponKind::Rifle => 0,
+            WeaponKind::Sniper => 1,
+            WeaponKind::Pistol => 2,
+            WeaponKind::Knife => 3,
         }
     }
 
@@ -279,6 +402,7 @@ impl GameSession {
 
     pub fn build_input(&mut self) -> PlayerInput {
         self.input_seq += 1;
+        let allow_combat = !self.tour_mode;
         let inp = PlayerInput {
             seq: self.input_seq,
             yaw: self.yaw,
@@ -291,13 +415,13 @@ impl GameSession {
             jump: self.held.jump,
             crouch: self.held.crouch,
             sprint: self.held.sprint,
-            fire: self.held.fire,
-            aim: self.held.aim,
-            reload: self.held.reload,
-            heavy: self.held.heavy,
+            fire: allow_combat && self.held.fire,
+            aim: allow_combat && self.held.aim,
+            reload: allow_combat && self.held.reload,
+            heavy: allow_combat && self.held.heavy,
             active: true,
-            fire_tap: self.fire_tap,
-            aim_tap: self.aim_tap,
+            fire_tap: allow_combat && self.fire_tap,
+            aim_tap: allow_combat && self.aim_tap,
             auto_rezoom: true,
         };
         self.fire_tap = false;
@@ -530,7 +654,7 @@ impl GameSession {
     }
 
     pub fn camera_and_viewmodel(&self, actors: &[ActorSnapshot]) -> (CameraView, ViewmodelState) {
-        if !self.playing {
+        if !self.playing && !self.has_teleported {
             let v = self.map.vista;
             let orbit = (self.time * 0.14).sin() * 0.06;
             return (
@@ -582,10 +706,10 @@ impl GameSession {
             (Vec3::new(s.x, s.y + eye_height(0.0), s.z), self.weapon, 0.0, 0.0, 0.0, 1.0, true)
         };
 
-        let scoped = weapon == WeaponKind::Sniper && ads > SCOPE_VISIBLE_AT && alive;
-        let cam = CameraView::from_actor(pos, self.yaw, self.pitch, weapon, ads);
+        let scoped = !self.tour_mode && weapon == WeaponKind::Sniper && ads > SCOPE_VISIBLE_AT && alive;
+        let cam = CameraView::from_actor(pos, self.yaw, self.pitch, weapon, if self.tour_mode { 0.0 } else { ads });
         let vm = ViewmodelState {
-            visible: alive && !scoped,
+            visible: self.playing && !self.tour_mode && alive && !scoped,
             weapon,
             ads_blend: ads,
             bob_phase: self.bob_phase,
@@ -647,7 +771,7 @@ impl GameSession {
             reloading,
             reload_frac,
             scoped,
-            crosshair_enemy: !self.lan_connected && self.playing && self.sim.crosshair_on_enemy(&self.self_id),
+            crosshair_enemy: !self.lan_connected && self.playing && !self.tour_mode && self.sim.crosshair_on_enemy(&self.self_id),
             crosshair_spread: spread,
             hit_flash: self.hit_flash,
             headshot_flash: self.headshot_flash,
@@ -677,6 +801,8 @@ impl GameSession {
             quality_label: self.preset.label(),
             sensitivity: self.sensitivity,
             muted: self.muted,
+            web_shell_overlay: self.web_shell_overlay,
+            tour_mode: self.tour_mode,
         }
     }
 }

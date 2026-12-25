@@ -1,0 +1,1632 @@
+{
+  "comfort": [
+    {
+      "map": "arcade",
+      "metrics": {
+        "exposure_jump": 6.057207047203441e-8,
+        "fine_line_area": 0.011870537688759715,
+        "repeated_flash_area": 0.0,
+        "screen_pulse_area": 0.0,
+        "unstable_luma_area": 0.0
+      },
+      "motion": "still",
+      "view": "spawn"
+    },
+    {
+      "map": "arcade",
+      "metrics": {
+        "exposure_jump": 0.0002173002649987559,
+        "fine_line_area": 0.012620837808807734,
+        "repeated_flash_area": 0.0,
+        "screen_pulse_area": 0.0007253086419753087,
+        "unstable_luma_area": 0.0
+      },
+      "motion": "pan",
+      "view": "spawn"
+    },
+    {
+      "map": "arcade",
+      "metrics": {
+        "exposure_jump": 0.0010457811776076495,
+        "fine_line_area": 0.012739306248815316,
+        "repeated_flash_area": 0.0,
+        "screen_pulse_area": 0.004066358024691358,
+        "unstable_luma_area": 0.0
+      },
+      "motion": "turn",
+      "view": "spawn"
+    },
+    {
+      "map": "arcade",
+      "metrics": {
+        "exposure_jump": 8.002862069801784e-8,
+        "fine_line_area": 0.011428255512731408,
+        "repeated_flash_area": 0.0,
+        "screen_pulse_area": 0.0,
+        "unstable_luma_area": 0.0
+      },
+      "motion": "still",
+      "view": "lane"
+    },
+    {
+      "map": "arcade",
+      "metrics": {
+        "exposure_jump": 0.00018151373015185796,
+        "fine_line_area": 0.011523030264737473,
+        "repeated_flash_area": 0.0,
+        "screen_pulse_area": 0.0009645061728395061,
+        "unstable_luma_area": 0.0
+      },
+      "motion": "pan",
+      "view": "lane"
+    },
+    {
+      "map": "arcade",
+      "metrics": {
+        "exposure_jump": 0.0015372121330080887,
+        "fine_line_area": 0.012044291400770835,
+        "repeated_flash_area": 0.0,
+        "screen_pulse_area": 0.015162037037037036,
+        "unstable_luma_area": 0.0
+      },
+      "motion": "turn",
+      "view": "lane"
+    },
+    {
+      "map": "arcade",
+      "metrics": {
+        "exposure_jump": 5.557933350864016e-8,
+        "fine_line_area": 0.007084412712453403,
+        "repeated_flash_area": 0.0,
+        "screen_pulse_area": 0.0,
+        "unstable_luma_area": 0.0
+      },
+      "motion": "still",
+      "view": "facade"
+    },
+    {
+      "map": "arcade",
+      "metrics": {
+        "exposure_jump": 0.0002402337443098436,
+        "fine_line_area": 0.007202881152460984,
+        "repeated_flash_area": 0.0,
+        "screen_pulse_area": 0.000038580246913580246,
+        "unstable_luma_area": 0.0
+      },
+      "motion": "pan",
+      "view": "facade"
+    },
+    {
+      "map": "arcade",
+      "metrics": {
+        "exposure_jump": 0.0029286759273411548,
+        "fine_line_area": 0.0092484362165919,
+        "repeated_flash_area": 0.0,
+        "screen_pulse_area": 0.01597222222222222,
+        "unstable_luma_area": 0.0
+      },
+      "motion": "turn",
+      "view": "facade"
+    },
+    {
+      "map": "cyber",
+      "metrics": {
+        "exposure_jump": 2.7561523623902487e-7,
+        "fine_line_area": 0.011538826056738486,
+        "repeated_flash_area": 0.0,
+        "screen_pulse_area": 0.0,
+        "unstable_luma_area": 0.0
+      },
+      "motion": "still",
+      "view": "spawn"
+    },
+    {
+      "map": "cyber",
+      "metrics": {
+        "exposure_jump": 0.00016987878482582964,
+        "fine_line_area": 0.011538826056738486,
+        "repeated_flash_area": 0.0,
+        "screen_pulse_area": 0.0,
+        "unstable_luma_area": 0.0
+      },
+      "motion": "pan",
+      "view": "spawn"
+    },
+    {
+      "map": "cyber",
+      "metrics": {
+        "exposure_jump": 0.0026674592509643115,
+        "fine_line_area": 0.011538826056738486,
+        "repeated_flash_area": 0.0,
+        "screen_pulse_area": 0.004359567901234568,
+        "unstable_luma_area": 0.0
+      },
+      "motion": "turn",
+      "view": "spawn"
+    },
+    {
+      "map": "cyber",
+      "metrics": {
+        "exposure_jump": 1.6063478175999114e-7,
+        "fine_line_area": 0.005157326088330069,
+        "repeated_flash_area": 0.0,
+        "screen_pulse_area": 0.0,
+        "unstable_luma_area": 0.0
+      },
+      "motion": "still",
+      "view": "lane"
+    },
+    {
+      "map": "cyber",
+      "metrics": {
+        "exposure_jump": 0.00015335974033820813,
+        "fine_line_area": 0.005220509256334113,
+        "repeated_flash_area": 0.0,
+        "screen_pulse_area": 0.0,
+        "unstable_luma_area": 0.0
+      },
+      "motion": "pan",
+      "view": "lane"
+    },
+    {
+      "map": "cyber",
+      "metrics": {
+        "exposure_jump": 0.0016223367294256649,
+        "fine_line_area": 0.00543375244834776,
+        "repeated_flash_area": 0.0,
+        "screen_pulse_area": 0.003958333333333334,
+        "unstable_luma_area": 0.0
+      },
+      "motion": "turn",
+      "view": "lane"
+    },
+    {
+      "map": "cyber",
+      "metrics": {
+        "exposure_jump": 5.849644995903895e-8,
+        "fine_line_area": 0.005457446136349277,
+        "repeated_flash_area": 0.0,
+        "screen_pulse_area": 0.0,
+        "unstable_luma_area": 0.0
+      },
+      "motion": "still",
+      "view": "facade"
+    },
+    {
+      "map": "cyber",
+      "metrics": {
+        "exposure_jump": 0.0002458536051677516,
+        "fine_line_area": 0.005560118784355848,
+        "repeated_flash_area": 0.0,
+        "screen_pulse_area": 0.0,
+        "unstable_luma_area": 0.0
+      },
+      "motion": "pan",
+      "view": "facade"
+    },
+    {
+      "map": "cyber",
+      "metrics": {
+        "exposure_jump": 0.0023954714092252727,
+        "fine_line_area": 0.00585234093637455,
+        "repeated_flash_area": 0.0,
+        "screen_pulse_area": 0.00034722222222222224,
+        "unstable_luma_area": 0.0
+      },
+      "motion": "turn",
+      "view": "facade"
+    },
+    {
+      "map": "cyber",
+      "metrics": {
+        "exposure_jump": 9.039002988073561e-9,
+        "fine_line_area": 0.001579579200101093,
+        "repeated_flash_area": 0.0,
+        "screen_pulse_area": 0.0,
+        "unstable_luma_area": 0.0
+      },
+      "motion": "still",
+      "view": "turbine"
+    },
+    {
+      "map": "cyber",
+      "metrics": {
+        "exposure_jump": 0.0003124768938399894,
+        "fine_line_area": 0.001800720288115246,
+        "repeated_flash_area": 0.0,
+        "screen_pulse_area": 0.0,
+        "unstable_luma_area": 0.0
+      },
+      "motion": "pan",
+      "view": "turbine"
+    },
+    {
+      "map": "cyber",
+      "metrics": {
+        "exposure_jump": 0.0044583787755213345,
+        "fine_line_area": 0.0020771466481329373,
+        "repeated_flash_area": 0.0,
+        "screen_pulse_area": 0.0008487654320987654,
+        "unstable_luma_area": 0.0
+      },
+      "motion": "turn",
+      "view": "turbine"
+    },
+    {
+      "map": "harbor",
+      "metrics": {
+        "exposure_jump": 1.1493444994643883e-6,
+        "fine_line_area": 0.02222467934542238,
+        "repeated_flash_area": 0.0,
+        "screen_pulse_area": 0.0,
+        "unstable_luma_area": 0.0
+      },
+      "motion": "still",
+      "view": "spawn"
+    },
+    {
+      "map": "harbor",
+      "metrics": {
+        "exposure_jump": 0.0004409357941695805,
+        "fine_line_area": 0.023030264737473938,
+        "repeated_flash_area": 0.0,
+        "screen_pulse_area": 0.0002623456790123457,
+        "unstable_luma_area": 0.0
+      },
+      "motion": "pan",
+      "view": "spawn"
+    },
+    {
+      "map": "harbor",
+      "metrics": {
+        "exposure_jump": 0.0034121036200739593,
+        "fine_line_area": 0.02652903266569786,
+        "repeated_flash_area": 0.0,
+        "screen_pulse_area": 0.03608024691358025,
+        "unstable_luma_area": 0.0
+      },
+      "motion": "turn",
+      "view": "spawn"
+    },
+    {
+      "map": "harbor",
+      "metrics": {
+        "exposure_jump": 3.563566133379936e-7,
+        "fine_line_area": 0.010638465912680861,
+        "repeated_flash_area": 0.0,
+        "screen_pulse_area": 0.0,
+        "unstable_luma_area": 0.0
+      },
+      "motion": "still",
+      "view": "lane"
+    },
+    {
+      "map": "harbor",
+      "metrics": {
+        "exposure_jump": 0.0003046274260437421,
+        "fine_line_area": 0.011096543880710179,
+        "repeated_flash_area": 0.0,
+        "screen_pulse_area": 0.0000308641975308642,
+        "unstable_luma_area": 0.0
+      },
+      "motion": "pan",
+      "view": "lane"
+    },
+    {
+      "map": "harbor",
+      "metrics": {
+        "exposure_jump": 0.009714369013009774,
+        "fine_line_area": 0.013205282112845138,
+        "repeated_flash_area": 0.0,
+        "screen_pulse_area": 0.030162037037037036,
+        "unstable_luma_area": 0.0
+      },
+      "motion": "turn",
+      "view": "lane"
+    },
+    {
+      "map": "harbor",
+      "metrics": {
+        "exposure_jump": 1.7428332594809708e-6,
+        "fine_line_area": 0.024025399633537625,
+        "repeated_flash_area": 0.0,
+        "screen_pulse_area": 0.0,
+        "unstable_luma_area": 0.0
+      },
+      "motion": "still",
+      "view": "facade"
+    },
+    {
+      "map": "harbor",
+      "metrics": {
+        "exposure_jump": 0.00022356707083541372,
+        "fine_line_area": 0.024049093321539143,
+        "repeated_flash_area": 0.0,
+        "screen_pulse_area": 0.0016666666666666668,
+        "unstable_luma_area": 0.0
+      },
+      "motion": "pan",
+      "view": "facade"
+    },
+    {
+      "map": "harbor",
+      "metrics": {
+        "exposure_jump": 0.007116065521646912,
+        "fine_line_area": 0.025352246161622544,
+        "repeated_flash_area": 0.0,
+        "screen_pulse_area": 0.07645061728395061,
+        "unstable_luma_area": 0.0
+      },
+      "motion": "turn",
+      "view": "facade"
+    },
+    {
+      "map": "ridge",
+      "metrics": {
+        "exposure_jump": 2.182921348714534e-6,
+        "fine_line_area": 0.02269855310545271,
+        "repeated_flash_area": 0.0,
+        "screen_pulse_area": 0.0,
+        "unstable_luma_area": 0.0
+      },
+      "motion": "still",
+      "view": "spawn"
+    },
+    {
+      "map": "ridge",
+      "metrics": {
+        "exposure_jump": 0.0003543516161153093,
+        "fine_line_area": 0.02312503948948,
+        "repeated_flash_area": 0.0,
+        "screen_pulse_area": 0.0012191358024691357,
+        "unstable_luma_area": 0.0
+      },
+      "motion": "pan",
+      "view": "spawn"
+    },
+    {
+      "map": "ridge",
+      "metrics": {
+        "exposure_jump": 0.004303100339074498,
+        "fine_line_area": 0.023306691097491627,
+        "repeated_flash_area": 0.0,
+        "screen_pulse_area": 0.034837962962962966,
+        "unstable_luma_area": 0.0
+      },
+      "motion": "turn",
+      "view": "spawn"
+    },
+    {
+      "map": "ridge",
+      "metrics": {
+        "exposure_jump": 1.4838860456452326e-6,
+        "fine_line_area": 0.016269665761041257,
+        "repeated_flash_area": 0.0,
+        "screen_pulse_area": 0.0,
+        "unstable_luma_area": 0.0
+      },
+      "motion": "still",
+      "view": "lane"
+    },
+    {
+      "map": "ridge",
+      "metrics": {
+        "exposure_jump": 0.0006681242875645604,
+        "fine_line_area": 0.017375371201112023,
+        "repeated_flash_area": 0.0,
+        "screen_pulse_area": 0.00034722222222222224,
+        "unstable_luma_area": 0.0
+      },
+      "motion": "pan",
+      "view": "lane"
+    },
+    {
+      "map": "ridge",
+      "metrics": {
+        "exposure_jump": 0.007703582128749896,
+        "fine_line_area": 0.017596512289126176,
+        "repeated_flash_area": 0.0,
+        "screen_pulse_area": 0.022407407407407407,
+        "unstable_luma_area": 0.0
+      },
+      "motion": "turn",
+      "view": "lane"
+    },
+    {
+      "map": "ridge",
+      "metrics": {
+        "exposure_jump": 6.452986013351215e-7,
+        "fine_line_area": 0.013434321096859797,
+        "repeated_flash_area": 0.0,
+        "screen_pulse_area": 0.0,
+        "unstable_luma_area": 0.0
+      },
+      "motion": "still",
+      "view": "facade"
+    },
+    {
+      "map": "ridge",
+      "metrics": {
+        "exposure_jump": 0.0009441520213699227,
+        "fine_line_area": 0.013687053768875971,
+        "repeated_flash_area": 0.0,
+        "screen_pulse_area": 0.0005092592592592592,
+        "unstable_luma_area": 0.0
+      },
+      "motion": "pan",
+      "view": "facade"
+    },
+    {
+      "map": "ridge",
+      "metrics": {
+        "exposure_jump": 0.00882237340975948,
+        "fine_line_area": 0.020455550641309155,
+        "repeated_flash_area": 0.0,
+        "screen_pulse_area": 0.018580246913580248,
+        "unstable_luma_area": 0.0
+      },
+      "motion": "turn",
+      "view": "facade"
+    },
+    {
+      "map": "ruins",
+      "metrics": {
+        "exposure_jump": 9.746935770467476e-7,
+        "fine_line_area": 0.018259935553168637,
+        "repeated_flash_area": 0.0,
+        "screen_pulse_area": 0.0,
+        "unstable_luma_area": 0.0
+      },
+      "motion": "still",
+      "view": "spawn"
+    },
+    {
+      "map": "ruins",
+      "metrics": {
+        "exposure_jump": 0.00048404171424026795,
+        "fine_line_area": 0.020281796929298036,
+        "repeated_flash_area": 0.0,
+        "screen_pulse_area": 0.00015432098765432098,
+        "unstable_luma_area": 0.0
+      },
+      "motion": "pan",
+      "view": "spawn"
+    },
+    {
+      "map": "ruins",
+      "metrics": {
+        "exposure_jump": 0.0037417085145105733,
+        "fine_line_area": 0.01995798319327731,
+        "repeated_flash_area": 0.0,
+        "screen_pulse_area": 0.024228395061728396,
+        "unstable_luma_area": 0.0
+      },
+      "motion": "turn",
+      "view": "spawn"
+    },
+    {
+      "map": "ruins",
+      "metrics": {
+        "exposure_jump": 9.240667669125546e-7,
+        "fine_line_area": 0.0029459152081885384,
+        "repeated_flash_area": 0.0,
+        "screen_pulse_area": 0.0,
+        "unstable_luma_area": 0.0
+      },
+      "motion": "still",
+      "view": "lane"
+    },
+    {
+      "map": "ruins",
+      "metrics": {
+        "exposure_jump": 0.0005130092895095363,
+        "fine_line_area": 0.002993302584191571,
+        "repeated_flash_area": 0.0,
+        "screen_pulse_area": 0.0,
+        "unstable_luma_area": 0.0
+      },
+      "motion": "pan",
+      "view": "lane"
+    },
+    {
+      "map": "ruins",
+      "metrics": {
+        "exposure_jump": 0.007729467500711182,
+        "fine_line_area": 0.003269728944209263,
+        "repeated_flash_area": 0.0,
+        "screen_pulse_area": 0.009699074074074074,
+        "unstable_luma_area": 0.0
+      },
+      "motion": "turn",
+      "view": "lane"
+    },
+    {
+      "map": "ruins",
+      "metrics": {
+        "exposure_jump": 6.691047944772391e-7,
+        "fine_line_area": 0.020258103241296517,
+        "repeated_flash_area": 0.0,
+        "screen_pulse_area": 0.0,
+        "unstable_luma_area": 0.0
+      },
+      "motion": "still",
+      "view": "facade"
+    },
+    {
+      "map": "ruins",
+      "metrics": {
+        "exposure_jump": 0.00029485159459089816,
+        "fine_line_area": 0.022003538257408226,
+        "repeated_flash_area": 0.0,
+        "screen_pulse_area": 0.0007175925925925926,
+        "unstable_luma_area": 0.0
+      },
+      "motion": "pan",
+      "view": "facade"
+    },
+    {
+      "map": "ruins",
+      "metrics": {
+        "exposure_jump": 0.004474366641278957,
+        "fine_line_area": 0.021648132937385482,
+        "repeated_flash_area": 0.0,
+        "screen_pulse_area": 0.016450617283950617,
+        "unstable_luma_area": 0.0
+      },
+      "motion": "turn",
+      "view": "facade"
+    },
+    {
+      "map": "garden",
+      "metrics": {
+        "exposure_jump": 1.953965524372495e-6,
+        "fine_line_area": 0.01938933468124092,
+        "repeated_flash_area": 0.0,
+        "screen_pulse_area": 0.0,
+        "unstable_luma_area": 0.0
+      },
+      "motion": "still",
+      "view": "spawn"
+    },
+    {
+      "map": "garden",
+      "metrics": {
+        "exposure_jump": 0.0004682934779262768,
+        "fine_line_area": 0.019499905225247995,
+        "repeated_flash_area": 0.0,
+        "screen_pulse_area": 0.00020833333333333335,
+        "unstable_luma_area": 0.0
+      },
+      "motion": "pan",
+      "view": "spawn"
+    },
+    {
+      "map": "garden",
+      "metrics": {
+        "exposure_jump": 0.00664825146850759,
+        "fine_line_area": 0.020337082201301572,
+        "repeated_flash_area": 0.0,
+        "screen_pulse_area": 0.0416820987654321,
+        "unstable_luma_area": 0.0
+      },
+      "motion": "turn",
+      "view": "spawn"
+    },
+    {
+      "map": "garden",
+      "metrics": {
+        "exposure_jump": 1.2531291900409593e-6,
+        "fine_line_area": 0.023204018449485057,
+        "repeated_flash_area": 0.0,
+        "screen_pulse_area": 0.0,
+        "unstable_luma_area": 0.0
+      },
+      "motion": "still",
+      "view": "lane"
+    },
+    {
+      "map": "garden",
+      "metrics": {
+        "exposure_jump": 0.00029568101551791904,
+        "fine_line_area": 0.02382795223352499,
+        "repeated_flash_area": 0.0,
+        "screen_pulse_area": 0.00005401234567901235,
+        "unstable_luma_area": 0.0
+      },
+      "motion": "pan",
+      "view": "lane"
+    },
+    {
+      "map": "garden",
+      "metrics": {
+        "exposure_jump": 0.005158118058871305,
+        "fine_line_area": 0.024025399633537625,
+        "repeated_flash_area": 0.0,
+        "screen_pulse_area": 0.03939043209876543,
+        "unstable_luma_area": 0.00006632003395585739
+      },
+      "motion": "turn",
+      "view": "lane"
+    },
+    {
+      "map": "garden",
+      "metrics": {
+        "exposure_jump": 4.362991571219431e-6,
+        "fine_line_area": 0.01128609338472231,
+        "repeated_flash_area": 0.0,
+        "screen_pulse_area": 0.0,
+        "unstable_luma_area": 0.0
+      },
+      "motion": "still",
+      "view": "facade"
+    },
+    {
+      "map": "garden",
+      "metrics": {
+        "exposure_jump": 0.0004019790328500137,
+        "fine_line_area": 0.011649396600745562,
+        "repeated_flash_area": 0.0,
+        "screen_pulse_area": 0.000023148148148148147,
+        "unstable_luma_area": 0.0
+      },
+      "motion": "pan",
+      "view": "facade"
+    },
+    {
+      "map": "garden",
+      "metrics": {
+        "exposure_jump": 0.008356704630876063,
+        "fine_line_area": 0.01725690276110444,
+        "repeated_flash_area": 0.0,
+        "screen_pulse_area": 0.02742283950617284,
+        "unstable_luma_area": 0.0
+      },
+      "motion": "turn",
+      "view": "facade"
+    },
+    {
+      "map": "solstice",
+      "metrics": {
+        "exposure_jump": 2.0129046615581084e-6,
+        "fine_line_area": 0.0169093953370822,
+        "repeated_flash_area": 0.0,
+        "screen_pulse_area": 0.0,
+        "unstable_luma_area": 0.0
+      },
+      "motion": "still",
+      "view": "spawn"
+    },
+    {
+      "map": "solstice",
+      "metrics": {
+        "exposure_jump": 0.0004121207523602618,
+        "fine_line_area": 0.018646932457193403,
+        "repeated_flash_area": 0.0,
+        "screen_pulse_area": 0.00013117283950617284,
+        "unstable_luma_area": 0.0
+      },
+      "motion": "pan",
+      "view": "spawn"
+    },
+    {
+      "map": "solstice",
+      "metrics": {
+        "exposure_jump": 0.0043159377212800285,
+        "fine_line_area": 0.019792127377266697,
+        "repeated_flash_area": 0.0,
+        "screen_pulse_area": 0.04839506172839506,
+        "unstable_luma_area": 0.0
+      },
+      "motion": "turn",
+      "view": "spawn"
+    },
+    {
+      "map": "solstice",
+      "metrics": {
+        "exposure_jump": 3.461704106518516e-6,
+        "fine_line_area": 0.013221077904846149,
+        "repeated_flash_area": 0.0,
+        "screen_pulse_area": 0.0,
+        "unstable_luma_area": 0.0
+      },
+      "motion": "still",
+      "view": "lane"
+    },
+    {
+      "map": "solstice",
+      "metrics": {
+        "exposure_jump": 0.000322136443115192,
+        "fine_line_area": 0.013221077904846149,
+        "repeated_flash_area": 0.0,
+        "screen_pulse_area": 0.000046296296296296294,
+        "unstable_luma_area": 0.0
+      },
+      "motion": "pan",
+      "view": "lane"
+    },
+    {
+      "map": "solstice",
+      "metrics": {
+        "exposure_jump": 0.007609773637962877,
+        "fine_line_area": 0.013221077904846149,
+        "repeated_flash_area": 0.0,
+        "screen_pulse_area": 0.0203858024691358,
+        "unstable_luma_area": 0.0
+      },
+      "motion": "turn",
+      "view": "lane"
+    },
+    {
+      "map": "solstice",
+      "metrics": {
+        "exposure_jump": 0.0,
+        "fine_line_area": 0.0,
+        "repeated_flash_area": 0.0,
+        "screen_pulse_area": 0.0,
+        "unstable_luma_area": 0.0
+      },
+      "motion": "still",
+      "view": "facade"
+    },
+    {
+      "map": "solstice",
+      "metrics": {
+        "exposure_jump": 0.00017134395041028727,
+        "fine_line_area": 0.0,
+        "repeated_flash_area": 0.0,
+        "screen_pulse_area": 0.0,
+        "unstable_luma_area": 0.0
+      },
+      "motion": "pan",
+      "view": "facade"
+    },
+    {
+      "map": "solstice",
+      "metrics": {
+        "exposure_jump": 0.002557092376317783,
+        "fine_line_area": 0.0,
+        "repeated_flash_area": 0.0,
+        "screen_pulse_area": 0.0,
+        "unstable_luma_area": 0.0
+      },
+      "motion": "turn",
+      "view": "facade"
+    }
+  ],
+  "summary": {
+    "adapter": "llvmpipe (LLVM 20.1.2, 256 bits) (Vulkan)",
+    "cinematic_open_world": {
+      "all_passed": true,
+      "atmospheric_depth": [
+        {
+          "chroma_attenuation": -0.768541587092016,
+          "contrast_attenuation": 0.6380448628907184,
+          "far_chroma": 0.3309710422076086,
+          "far_contrast": 4.605822738761701,
+          "near_chroma": 0.18714348852368173,
+          "near_contrast": 12.724844232204138,
+          "passed": true,
+          "separation_score": 0.6380448628907184,
+          "view": "hero_vista"
+        },
+        {
+          "chroma_attenuation": -0.5362306164664763,
+          "contrast_attenuation": 0.5711045361527439,
+          "far_chroma": 0.25709073640007757,
+          "far_contrast": 3.6583141591870403,
+          "near_chroma": 0.16735165517754008,
+          "near_contrast": 8.52961727869868,
+          "passed": true,
+          "separation_score": 0.5711045361527439,
+          "view": "viaduct_overlook"
+        }
+      ],
+      "combat_band": [
+        {
+          "edge_clutter_ratio": 0.041525953721075676,
+          "glare_ratio": 0.0020512820512820513,
+          "passed": true,
+          "view": "main_lane"
+        },
+        {
+          "edge_clutter_ratio": 0.06456535334584115,
+          "glare_ratio": 0.013821138211382113,
+          "passed": true,
+          "view": "hero_vista"
+        },
+        {
+          "edge_clutter_ratio": 0.05265791119449656,
+          "glare_ratio": 0.0008505315822388993,
+          "passed": true,
+          "view": "tidal_quay"
+        }
+      ],
+      "grayscale_districts": [
+        "tidal_quay",
+        "salt_alleys",
+        "drydock_foundry",
+        "north_bastion"
+      ],
+      "grayscale_wayfinding": [
+        {
+          "dissimilarity": 0.42448117726481444,
+          "passed": true,
+          "view_a": "tidal_quay",
+          "view_b": "salt_alleys"
+        },
+        {
+          "dissimilarity": 0.3980882143023696,
+          "passed": true,
+          "view_a": "tidal_quay",
+          "view_b": "drydock_foundry"
+        },
+        {
+          "dissimilarity": 0.36302783918658843,
+          "passed": true,
+          "view_a": "tidal_quay",
+          "view_b": "north_bastion"
+        },
+        {
+          "dissimilarity": 0.3624830580135322,
+          "passed": true,
+          "view_a": "salt_alleys",
+          "view_b": "drydock_foundry"
+        },
+        {
+          "dissimilarity": 0.377538313748593,
+          "passed": true,
+          "view_a": "salt_alleys",
+          "view_b": "north_bastion"
+        },
+        {
+          "dissimilarity": 0.4045337206671109,
+          "passed": true,
+          "view_a": "drydock_foundry",
+          "view_b": "north_bastion"
+        }
+      ],
+      "landmark_visibility": [
+        {
+          "passed": true,
+          "silhouette_height_frac": 0.8055555555555556,
+          "skyline_contrast": 49.96887618576084,
+          "upper_non_sky_ratio": 0.1253954475308642,
+          "view": "south_quay"
+        },
+        {
+          "passed": true,
+          "silhouette_height_frac": 1.0,
+          "skyline_contrast": 69.13693334694705,
+          "upper_non_sky_ratio": 0.2285252700617284,
+          "view": "west_salt"
+        },
+        {
+          "passed": true,
+          "silhouette_height_frac": 1.0,
+          "skyline_contrast": 97.72425528766381,
+          "upper_non_sky_ratio": 0.7846354166666667,
+          "view": "east_drydock"
+        },
+        {
+          "passed": true,
+          "silhouette_height_frac": 1.0,
+          "skyline_contrast": 75.56782163460184,
+          "upper_non_sky_ratio": 0.1691599151234568,
+          "view": "north_bastion"
+        }
+      ],
+      "map": "solstice",
+      "min_grayscale_dissimilarity": 0.3624830580135322,
+      "open_world_actors": [
+        {
+          "area": 0.8053146023834105,
+          "body_contrast": 0.7366055997234704,
+          "distance": 5.0,
+          "head_area": 0.09227853117528537,
+          "head_contrast": 0.555052790346908,
+          "map": "solstice",
+          "view": "near"
+        },
+        {
+          "area": 0.8366141439983394,
+          "body_contrast": 0.6592844974446337,
+          "distance": 16.0,
+          "head_area": 0.08551422255519654,
+          "head_contrast": 0.5666666666666667,
+          "map": "solstice",
+          "view": "mid"
+        },
+        {
+          "area": 0.8868760190783082,
+          "body_contrast": 0.8022598870056498,
+          "distance": 30.0,
+          "head_area": 0.08016958364549678,
+          "head_contrast": 0.875,
+          "map": "solstice",
+          "view": "long_open_world"
+        }
+      ],
+      "palette_discipline": [
+        {
+          "high_accent_ratio": 0.006859567901234568,
+          "mid_chroma_ratio": 0.4112770061728395,
+          "neutral_ratio": 0.5818634259259259,
+          "passed": true,
+          "view": "hero_vista"
+        },
+        {
+          "high_accent_ratio": 0.00898533950617284,
+          "mid_chroma_ratio": 0.27274112654320987,
+          "neutral_ratio": 0.7182735339506173,
+          "passed": true,
+          "view": "tidal_quay"
+        },
+        {
+          "high_accent_ratio": 0.03700617283950617,
+          "mid_chroma_ratio": 0.30853973765432097,
+          "neutral_ratio": 0.6544540895061728,
+          "passed": true,
+          "view": "salt_alleys"
+        },
+        {
+          "high_accent_ratio": 0.005576774691358024,
+          "mid_chroma_ratio": 0.3557889660493827,
+          "neutral_ratio": 0.6386342592592592,
+          "passed": true,
+          "view": "drydock_foundry"
+        },
+        {
+          "high_accent_ratio": 0.002515432098765432,
+          "mid_chroma_ratio": 0.28125,
+          "neutral_ratio": 0.7162345679012345,
+          "passed": true,
+          "view": "north_bastion"
+        }
+      ],
+      "scale": {
+        "area_m2": 16864.0,
+        "area_ratio_vs_max_legacy": 5.0551560140327805,
+        "chunks": 87,
+        "depth_m": 124.0,
+        "depth_ratio_vs_max_legacy": 2.230215888543874,
+        "gpu_geometry_mb": 3.89,
+        "map": "solstice",
+        "passed": true,
+        "point_lights": 12,
+        "spawns": 26,
+        "triangles": 91940,
+        "width_m": 136.0,
+        "width_ratio_vs_max_legacy": 2.2666666666666666
+      },
+      "value_hierarchy": [
+        {
+          "clipped_white_ratio": 0.0,
+          "crushed_black_ratio": 0.002939814814814815,
+          "dynamic_range": 134.83040618896484,
+          "p10": 60.92780303955078,
+          "p50": 152.39199829101562,
+          "p95": 195.75820922851562,
+          "passed": true,
+          "view": "hero_vista"
+        },
+        {
+          "clipped_white_ratio": 0.0,
+          "crushed_black_ratio": 0.002839506172839506,
+          "dynamic_range": 133.61381149291992,
+          "p10": 62.1443977355957,
+          "p50": 149.49819946289062,
+          "p95": 195.75820922851562,
+          "passed": true,
+          "view": "south_quay"
+        },
+        {
+          "clipped_white_ratio": 0.0,
+          "crushed_black_ratio": 0.011795910493827161,
+          "dynamic_range": 160.8423957824707,
+          "p10": 30.19540023803711,
+          "p50": 71.1570053100586,
+          "p95": 191.0377960205078,
+          "passed": true,
+          "view": "drydock_foundry"
+        },
+        {
+          "clipped_white_ratio": 0.0,
+          "crushed_black_ratio": 0.00005401234567901235,
+          "dynamic_range": 174.3892059326172,
+          "p10": 36.21659851074219,
+          "p50": 148.61380004882812,
+          "p95": 210.60580444335938,
+          "passed": true,
+          "view": "north_bastion"
+        }
+      ]
+    },
+    "comfort_segments": 66,
+    "cyber_actors": [
+      {
+        "area": 0.808903039167471,
+        "body_contrast": 0.7312460975827313,
+        "distance": 3.5999999046325684,
+        "head_area": 0.0924996607093656,
+        "head_contrast": 0.983619344773791,
+        "map": "arcade",
+        "view": "near"
+      },
+      {
+        "area": 0.8023292289354733,
+        "body_contrast": 0.8468720821661998,
+        "distance": 11.600000381469727,
+        "head_area": 0.09064597264350352,
+        "head_contrast": 1.0,
+        "map": "arcade",
+        "view": "mid"
+      },
+      {
+        "area": 0.8784582127955308,
+        "body_contrast": 0.7659137577002053,
+        "distance": 18.0,
+        "head_area": 0.10642512228939696,
+        "head_contrast": 1.0,
+        "map": "arcade",
+        "view": "far"
+      },
+      {
+        "area": 0.8089751917889292,
+        "body_contrast": 0.9471102390296111,
+        "distance": 3.5999999046325684,
+        "head_area": 0.0924996607093656,
+        "head_contrast": 0.9173166926677067,
+        "map": "cyber",
+        "view": "near"
+      },
+      {
+        "area": 0.8023292289354733,
+        "body_contrast": 0.9253034547152195,
+        "distance": 11.600000381469727,
+        "head_area": 0.09064597264350352,
+        "head_contrast": 1.0,
+        "map": "cyber",
+        "view": "mid"
+      },
+      {
+        "area": 0.8784582127955308,
+        "body_contrast": 0.7351129363449692,
+        "distance": 18.0,
+        "head_area": 0.10642512228939696,
+        "head_contrast": 0.9152542372881356,
+        "map": "cyber",
+        "view": "far"
+      }
+    ],
+    "cyber_art_checks": 8,
+    "cyber_streets": [
+      {
+        "amber": null,
+        "blue": 0.20037798874824192,
+        "edges": 0.02139596193415638,
+        "glare": 0.0033757716049382714,
+        "glow": 0.02728551336146273,
+        "magenta": null,
+        "map": "arcade",
+        "pink": 0.03608034458509142,
+        "shadow": 0.8743275316455696,
+        "teal": null
+      },
+      {
+        "amber": 0.05148558368495077,
+        "blue": null,
+        "edges": 0.03367734053497942,
+        "glare": 0.0010931069958847737,
+        "glow": 0.017035864978902953,
+        "magenta": 0.0,
+        "map": "cyber",
+        "pink": null,
+        "shadow": 0.5662491209563995,
+        "teal": 0.4033315752461322
+      }
+    ],
+    "failures": [],
+    "preset_checks": 2,
+    "surface_sequences": 36,
+    "viewmodel_checks": 14,
+    "viewmodels": [
+      {
+        "lighting": "arcade",
+        "local": 0,
+        "peak": 51.67499542236328,
+        "pose": "rifle-hip",
+        "samples": 6686,
+        "spikes": 0,
+        "weapon": "rifle"
+      },
+      {
+        "lighting": "arcade",
+        "local": 0,
+        "peak": 33.36620330810547,
+        "pose": "rifle-ads",
+        "samples": 9436,
+        "spikes": 0,
+        "weapon": "rifle"
+      },
+      {
+        "lighting": "arcade",
+        "local": 0,
+        "peak": 35.44239807128906,
+        "pose": "rifle-reload",
+        "samples": 1574,
+        "spikes": 0,
+        "weapon": "rifle"
+      },
+      {
+        "lighting": "arcade",
+        "local": 0,
+        "peak": 49.60279846191406,
+        "pose": "sniper-hip",
+        "samples": 6758,
+        "spikes": 0,
+        "weapon": "sniper"
+      },
+      {
+        "lighting": "arcade",
+        "local": 0,
+        "peak": 47.3822021484375,
+        "pose": "pistol-hip",
+        "samples": 2232,
+        "spikes": 0,
+        "weapon": "pistol"
+      },
+      {
+        "lighting": "arcade",
+        "local": 0,
+        "peak": 0.7151947021484375,
+        "pose": "knife-idle",
+        "samples": 673,
+        "spikes": 0,
+        "weapon": "knife"
+      },
+      {
+        "lighting": "arcade",
+        "local": 0,
+        "peak": 34.66699981689453,
+        "pose": "knife-slash",
+        "samples": 1029,
+        "spikes": 0,
+        "weapon": "knife"
+      },
+      {
+        "lighting": "harbor",
+        "local": 3,
+        "peak": 78.76618957519531,
+        "pose": "rifle-hip",
+        "samples": 6686,
+        "spikes": 3,
+        "weapon": "rifle"
+      },
+      {
+        "lighting": "harbor",
+        "local": 0,
+        "peak": 32.510597229003906,
+        "pose": "rifle-ads",
+        "samples": 9436,
+        "spikes": 0,
+        "weapon": "rifle"
+      },
+      {
+        "lighting": "harbor",
+        "local": 0,
+        "peak": 35.44239807128906,
+        "pose": "rifle-reload",
+        "samples": 1574,
+        "spikes": 0,
+        "weapon": "rifle"
+      },
+      {
+        "lighting": "harbor",
+        "local": 5,
+        "peak": 76.12319946289062,
+        "pose": "sniper-hip",
+        "samples": 6758,
+        "spikes": 5,
+        "weapon": "sniper"
+      },
+      {
+        "lighting": "harbor",
+        "local": 0,
+        "peak": 60.493404388427734,
+        "pose": "pistol-hip",
+        "samples": 2232,
+        "spikes": 0,
+        "weapon": "pistol"
+      },
+      {
+        "lighting": "harbor",
+        "local": 0,
+        "peak": 20.127182006835938,
+        "pose": "knife-idle",
+        "samples": 673,
+        "spikes": 0,
+        "weapon": "knife"
+      },
+      {
+        "lighting": "harbor",
+        "local": 0,
+        "peak": 53.62580108642578,
+        "pose": "knife-slash",
+        "samples": 1029,
+        "spikes": 0,
+        "weapon": "knife"
+      }
+    ],
+    "worst_comfort": {
+      "exposure_jump": 0.009714369013009774,
+      "fine_line_area": 0.02652903266569786,
+      "repeated_flash_area": 0.0,
+      "screen_pulse_area": 0.07645061728395061,
+      "unstable_luma_area": 0.00006632003395585739
+    },
+    "worst_surface_peak": 13.036361694335938,
+    "worst_viewmodel_spike_ratio": 0.000739863865048831
+  },
+  "surface": [
+    {
+      "area": 0.023818646232439337,
+      "back": 0.0,
+      "detail": 26.63864774476584,
+      "limit": 15.983188646859503,
+      "map": "arcade",
+      "peak": 7.234893798828125,
+      "view": "spawn",
+      "worst_deg": 3.0
+    },
+    {
+      "area": 0.019412515964240103,
+      "back": 0.0,
+      "detail": 28.138666091739307,
+      "limit": 16.883199655043583,
+      "map": "arcade",
+      "peak": 4.538784027099609,
+      "view": "lane",
+      "worst_deg": 3.0
+    },
+    {
+      "area": 0.01561302681992337,
+      "back": 0.0,
+      "detail": 36.09683610580516,
+      "limit": 21.658101663483095,
+      "map": "arcade",
+      "peak": 5.950050354003906,
+      "view": "facade",
+      "worst_deg": -3.0
+    },
+    {
+      "area": 0.0,
+      "back": 0.0,
+      "detail": 9.936117458084999,
+      "limit": 5.961670474850999,
+      "map": "arcade",
+      "peak": 0.3949699401855469,
+      "view": "east",
+      "worst_deg": -3.0
+    },
+    {
+      "area": 0.0,
+      "back": 0.0,
+      "detail": 7.412392582206612,
+      "limit": 5.0,
+      "map": "arcade",
+      "peak": 0.39307403564453125,
+      "view": "west",
+      "worst_deg": -3.0
+    },
+    {
+      "area": 0.0,
+      "back": 0.0,
+      "detail": 8.316846922055277,
+      "limit": 5.0,
+      "map": "arcade",
+      "peak": 0.3715782165527344,
+      "view": "north",
+      "worst_deg": -3.0
+    },
+    {
+      "area": 0.0,
+      "back": 0.0,
+      "detail": 8.060832643156232,
+      "limit": 5.0,
+      "map": "arcade",
+      "peak": 0.3936309814453125,
+      "view": "south",
+      "worst_deg": -3.0
+    },
+    {
+      "area": 0.00140485312899106,
+      "back": 0.0,
+      "detail": 10.117920192097692,
+      "limit": 6.070752115258615,
+      "map": "arcade",
+      "peak": 0.534759521484375,
+      "view": "tower",
+      "worst_deg": -3.0
+    },
+    {
+      "area": 0.001756066411238825,
+      "back": 0.0,
+      "detail": 19.04463181493695,
+      "limit": 11.426779088962169,
+      "map": "arcade",
+      "peak": 0.56866455078125,
+      "view": "cabinet",
+      "worst_deg": -3.0
+    },
+    {
+      "area": 0.020561941251596424,
+      "back": 0.0,
+      "detail": 30.769591068333263,
+      "limit": 18.461754640999956,
+      "map": "cyber",
+      "peak": 7.2599029541015625,
+      "view": "spawn",
+      "worst_deg": 3.0
+    },
+    {
+      "area": 0.02541507024265645,
+      "back": 0.0,
+      "detail": 34.6334929628464,
+      "limit": 20.78009577770784,
+      "map": "cyber",
+      "peak": 7.0345306396484375,
+      "view": "lane",
+      "worst_deg": -3.0
+    },
+    {
+      "area": 0.018326947637292465,
+      "back": 0.0,
+      "detail": 38.3380700402676,
+      "limit": 23.00284202416056,
+      "map": "cyber",
+      "peak": 4.1046295166015625,
+      "view": "facade",
+      "worst_deg": -3.0
+    },
+    {
+      "area": 0.0,
+      "back": 0.0,
+      "detail": 10.964537827340912,
+      "limit": 6.578722696404547,
+      "map": "cyber",
+      "peak": 0.601409912109375,
+      "view": "pump",
+      "worst_deg": -3.0
+    },
+    {
+      "area": 0.0,
+      "back": 0.0,
+      "detail": 15.298910261395891,
+      "limit": 9.179346156837534,
+      "map": "cyber",
+      "peak": 0.6278762817382812,
+      "view": "east",
+      "worst_deg": 3.0
+    },
+    {
+      "area": 0.0,
+      "back": 0.0,
+      "detail": 2.693472141463032,
+      "limit": 5.0,
+      "map": "cyber",
+      "peak": 0.6512451171875,
+      "view": "north",
+      "worst_deg": -3.0
+    },
+    {
+      "area": 0.013633461047254151,
+      "back": 0.0,
+      "detail": 29.573906568451203,
+      "limit": 17.74434394107072,
+      "map": "cyber",
+      "peak": 0.6009521484375,
+      "view": "west",
+      "worst_deg": 3.0
+    },
+    {
+      "area": 0.005715197956577267,
+      "back": 0.0,
+      "detail": 27.20018797213544,
+      "limit": 16.320112783281264,
+      "map": "cyber",
+      "peak": 0.47097015380859375,
+      "view": "outer",
+      "worst_deg": -3.0
+    },
+    {
+      "area": 0.03266283524904214,
+      "back": 0.0,
+      "detail": 28.549416479297573,
+      "limit": 17.129649887578545,
+      "map": "harbor",
+      "peak": 8.885971069335938,
+      "view": "spawn",
+      "worst_deg": 3.0
+    },
+    {
+      "area": 0.029150702426564496,
+      "back": 0.0,
+      "detail": 34.494929861277086,
+      "limit": 20.69695791676625,
+      "map": "harbor",
+      "peak": 8.998046875,
+      "view": "lane",
+      "worst_deg": 1.0
+    },
+    {
+      "area": 0.011877394636015325,
+      "back": 0.0,
+      "detail": 34.98749460014198,
+      "limit": 20.992496760085185,
+      "map": "harbor",
+      "peak": 5.1920166015625,
+      "view": "facade",
+      "worst_deg": 3.0
+    },
+    {
+      "area": 0.05814176245210728,
+      "back": 0.0,
+      "detail": 50.12967818810403,
+      "limit": 30.077806912862417,
+      "map": "ridge",
+      "peak": 13.036361694335938,
+      "view": "spawn",
+      "worst_deg": -3.0
+    },
+    {
+      "area": 0.023914431673052364,
+      "back": 0.0,
+      "detail": 45.5812668068739,
+      "limit": 27.34876008412434,
+      "map": "ridge",
+      "peak": 8.036033630371094,
+      "view": "lane",
+      "worst_deg": -3.0
+    },
+    {
+      "area": 0.04396551724137931,
+      "back": 0.0,
+      "detail": 53.362515643723114,
+      "limit": 32.01750938623387,
+      "map": "ridge",
+      "peak": 10.512069702148438,
+      "view": "facade",
+      "worst_deg": 3.0
+    },
+    {
+      "area": 0.03892081736909323,
+      "back": 0.0,
+      "detail": 38.55409494570461,
+      "limit": 23.132456967422765,
+      "map": "ruins",
+      "peak": 10.62542724609375,
+      "view": "spawn",
+      "worst_deg": 3.0
+    },
+    {
+      "area": 0.013409961685823755,
+      "back": 0.0,
+      "detail": 31.410916583890103,
+      "limit": 18.84654995033406,
+      "map": "ruins",
+      "peak": 6.5878143310546875,
+      "view": "lane",
+      "worst_deg": -3.0
+    },
+    {
+      "area": 0.017656449553001278,
+      "back": 0.0,
+      "detail": 30.931437915442274,
+      "limit": 18.558862749265362,
+      "map": "ruins",
+      "peak": 6.954399108886719,
+      "view": "facade",
+      "worst_deg": 3.0
+    },
+    {
+      "area": 0.05373563218390805,
+      "back": 0.0,
+      "detail": 41.89940270862706,
+      "limit": 25.139641625176235,
+      "map": "garden",
+      "peak": 12.596595764160156,
+      "view": "spawn",
+      "worst_deg": -3.0
+    },
+    {
+      "area": 0.037675606641123884,
+      "back": 0.0,
+      "detail": 37.73988562465473,
+      "limit": 22.64393137479284,
+      "map": "garden",
+      "peak": 10.7613525390625,
+      "view": "lane",
+      "worst_deg": 3.0
+    },
+    {
+      "area": 0.03837803320561941,
+      "back": 0.0,
+      "detail": 38.289103359842414,
+      "limit": 22.973462015905447,
+      "map": "garden",
+      "peak": 9.851760864257812,
+      "view": "facade",
+      "worst_deg": -3.0
+    },
+    {
+      "area": 0.03975095785440613,
+      "back": 0.0,
+      "detail": 49.611479697876526,
+      "limit": 29.766887818725912,
+      "map": "solstice",
+      "peak": 10.411239624023438,
+      "view": "spawn",
+      "worst_deg": -3.0
+    },
+    {
+      "area": 0.03818646232439336,
+      "back": 0.0,
+      "detail": 57.72769454017481,
+      "limit": 34.63661672410488,
+      "map": "solstice",
+      "peak": 10.302230834960938,
+      "view": "lane",
+      "worst_deg": -3.0
+    },
+    {
+      "area": 0.0,
+      "back": 0.0,
+      "detail": 3.7464014333836513,
+      "limit": 5.0,
+      "map": "solstice",
+      "peak": 0.30670166015625,
+      "view": "facade",
+      "worst_deg": 3.0
+    },
+    {
+      "area": 0.0,
+      "back": 0.0,
+      "detail": 3.915985543937634,
+      "limit": 5.0,
+      "map": "solstice",
+      "peak": 0.5462493896484375,
+      "view": "plaza_west",
+      "worst_deg": 3.0
+    },
+    {
+      "area": 0.0,
+      "back": 0.0,
+      "detail": 9.891968068488406,
+      "limit": 5.935180841093044,
+      "map": "solstice",
+      "peak": 0.513519287109375,
+      "view": "plaza_east",
+      "worst_deg": 3.0
+    },
+    {
+      "area": 0.0,
+      "back": 0.0,
+      "detail": 5.532738177166483,
+      "limit": 5.0,
+      "map": "solstice",
+      "peak": 0.390533447265625,
+      "view": "bastion_retaining",
+      "worst_deg": 3.0
+    },
+    {
+      "area": 0.0059386973180076625,
+      "back": 0.0,
+      "detail": 5.032785095436029,
+      "limit": 5.0,
+      "map": "solstice",
+      "peak": 0.5746231079101562,
+      "view": "quay_west",
+      "worst_deg": -3.0
+    }
+  ]
+}

@@ -231,3 +231,32 @@ test('FFA gate rejects occluding decor, a severed alternate path and missing or 
   const issues=verify().join('\n');
   for(const key of ['planter','continuous','disconnected','returnable','turn','10M','7S'])assert.ok(issues.includes(key),key);
 });
+
+test('FFA gate grand tier supports >2x maps while blocking small maps from gaming relaxed travel/tempo',async()=>{
+  const {checkFFA,GRAND_MIN_FOOTPRINT_SQM}=await import('./gate-ffa.mjs');
+  const bounds={minX:-52,maxX:52,minZ:-44,maxZ:44};
+  assert.ok((bounds.maxX-bounds.minX)*(bounds.maxZ-bounds.minZ)>=GRAND_MIN_FOOTPRINT_SQM);
+  const space={ground:104000,connected:104000,area:6500,turn:96,spawns:24,linked:24,botClear:24,front4:23,
+    spawnMax:28,reached:8,returnable:8,stand:16,far:12,multi7:22,batches:168,triangles:260000};
+  const routes=[42,73].flatMap(seed=>[0,3].map(offset=>({seed,offset,minX:0,minZ:0,meanWalk:11.2,
+    detour:1.09,share:3.1,lost:0,over1:2.4})));
+  const vision=[0,1].map(crouch=>({crouch,open:1000,closed:5000,visualOnly:12,solidOnly:15,
+    checkOpen:2000,checkVisual:18,material:'World / stone'}));
+  const rounds=['3AI','7R','7S','10M'].flatMap(scenario=>[101,102,103,104].map(seed=>({
+    scenario,seed,tempo:scenario==='3AI'?3.5:scenario==='10M'?26:16,returns:18,quiet3:72,dead3:6})));
+  assert.deepEqual(checkFFA({space,routes,vision,rounds,bounds},'grand'),[]);
+  // Arena tier must still reject grand-scale area and walk times.
+  assert.ok(checkFFA({space,routes,vision,rounds,bounds},'arena').some(e=>e.includes('walkable area')));
+  // Unknown tier fails closed.
+  assert.ok(checkFFA({space,routes,vision,rounds,bounds},'mega').some(e=>e.includes('unknown FFA scale')));
+  // Small arena cannot claim grand tier to bypass arena thresholds.
+  const smallBounds={minX:-30,maxX:30,minZ:-27.8,maxZ:27.8};
+  const smallErrors=checkFFA({space:{...space,area:2400,spawns:12,linked:12,botClear:12,front4:12},routes,vision,rounds,bounds:smallBounds},'grand').join('\n');
+  for(const key of ['grand footprint area','walkable area','spawns'])assert.ok(smallErrors.includes(key),key);
+  // Universal invariants stay unrelaxed on grand tier.
+  const brokenVision=[{...vision[0],visualOnly:250},vision[1]];
+  const brokenRounds=rounds.map(r=>r.scenario==='7R'?{...r,dead3:25}:r);
+  const strictErrors=checkFFA({space:{...space,batches:240},routes,vision:brokenVision,rounds:brokenRounds,bounds},'grand').join('\n');
+  for(const key of ['map batches','visual-only','dead within 3s'])assert.ok(strictErrors.includes(key),key);
+});
+

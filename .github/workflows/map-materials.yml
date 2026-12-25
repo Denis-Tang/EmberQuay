@@ -53,6 +53,9 @@ jobs:
       - name: Check materials on every map
         if: ${{ !cancelled() }}
         run: npm run gate:materials
+      - name: Check deterministic map aesthetics and P0 comfort
+        if: ${{ !cancelled() }}
+        run: npm run gate:aesthetic
 
   ffa:
     runs-on: windows-latest
